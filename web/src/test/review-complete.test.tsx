@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReviewHistory } from "@/components/review-history";
 import { StepReviewActions } from "@/components/step-review-actions";
 import { decideWorkflowStep, type StepDecision } from "@/lib/api/approvals";
-import { diffLines } from "@/lib/text-diff";
+import { diffLines, diffWithContext, diffWords } from "@/lib/text-diff";
 import { pendingFrom } from "@/lib/workflow-progress";
 import { loopReviewErrors, type WorkflowNode } from "@/lib/workflow-tree";
 
@@ -28,6 +28,61 @@ describe("diff da edição", () => {
       { kind: "added", text: "valor R$ 210" },
       { kind: "same", text: "ok" },
     ]);
+  });
+
+  it("preserva espaços e pontuação e separa os trechos que mudaram", () => {
+    const diff = diffWords("Prazo: 7 dias.\nOk", "Prazo: 30 dias!\nOk");
+    expect(diff?.before.filter((item) => item.changed).map((item) => item.text)).toEqual([
+      "7",
+      ".",
+    ]);
+    expect(diff?.after.filter((item) => item.changed).map((item) => item.text)).toEqual([
+      "30",
+      "!",
+    ]);
+    expect(diff?.before.map((item) => item.text).join("")).toBe("Prazo: 7 dias.\nOk");
+    expect(diff?.after.map((item) => item.text).join("")).toBe("Prazo: 30 dias!\nOk");
+  });
+
+  it("recorta o contexto distante e mantém juntas as alterações próximas", () => {
+    const between = " um dois três quatro cinco seis sete oito nove dez onze ";
+    const fragments = [
+      { text: "Corte inicial um dois três quatro cinco ", changed: false },
+      { text: "A", changed: true },
+      { text: " perto ", changed: false },
+      { text: "B", changed: true },
+      { text: between, changed: false },
+      { text: "C", changed: true },
+      { text: " um dois três quatro cinco corte final", changed: false },
+    ];
+    const excerpts = diffWithContext(fragments);
+    expect(excerpts.map((excerpt) => excerpt.map(({ text }) => text).join(""))).toEqual([
+      "… um dois três quatro cinco A perto B um dois três quatro cinco …",
+      "… sete oito nove dez onze C um dois três quatro cinco …",
+    ]);
+    expect(excerpts.flat().filter(({ changed }) => changed)).toEqual(
+      fragments.filter(({ changed }) => changed),
+    );
+    expect(diffWithContext([{ text: "Sem alterações", changed: false }])).toEqual([]);
+  });
+
+  it("mantém trechos iguais longos sem calcular diferenças neles", () => {
+    const ending = " prazo informado.".repeat(1000);
+    expect(diffWords("7 dias" + ending, "30 dias" + ending)).toEqual({
+      before: [
+        { text: "7", changed: true },
+        { text: " dias" + ending, changed: false },
+      ],
+      after: [
+        { text: "30", changed: true },
+        { text: " dias" + ending, changed: false },
+      ],
+    });
+    expect(diffWords("Prazo confirmado.", "Prazo confirmado.")).toEqual({
+      before: [{ text: "Prazo confirmado.", changed: false }],
+      after: [{ text: "Prazo confirmado.", changed: false }],
+    });
+    expect(diffWords("sim ".repeat(1000), "não ".repeat(1000))).toBeNull();
   });
 
   it("texto enorme não trava o navegador", () => {

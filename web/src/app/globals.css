@@ -55,7 +55,7 @@
    foco e item ativo; o resto é cinza neutro (zinc). */
 :root {
   color-scheme: light;
-  --background: #ffffff;
+  --background: #f7f8fa;
   --foreground: #09090b;
   --card: #ffffff;
   --card-foreground: #09090b;
@@ -66,7 +66,7 @@
   --secondary: #f4f4f5;
   --secondary-foreground: #18181b;
   --muted: #f4f4f5;
-  --muted-foreground: #71717a;
+  --muted-foreground: #62626d;
   --text-label: #52525b;
   --accent: #2563eb;
   --accent-foreground: #ffffff;
@@ -87,7 +87,7 @@
   --chart-3: #a1a1aa;
   --chart-4: #d4d4d8;
   --chart-5: #f4f4f5;
-  --sidebar: #fafafa;
+  --sidebar: #ffffff;
   --sidebar-foreground: #09090b;
   --sidebar-primary: #2563eb;
   --sidebar-primary-foreground: #ffffff;
@@ -99,29 +99,29 @@
 
 .dark {
   color-scheme: dark;
-  --background: #09090b;
-  --foreground: #fafafa;
-  --card: #18181b;
-  --card-foreground: #fafafa;
-  --popover: #18181b;
-  --popover-foreground: #fafafa;
-  --primary: #fafafa;
-  --primary-foreground: #18181b;
-  --secondary: #27272a;
-  --secondary-foreground: #fafafa;
-  --muted: #27272a;
-  --muted-foreground: #a1a1aa;
-  --text-label: #a1a1aa;
-  --accent: #3b82f6;
+  --background: #15171b;
+  --foreground: #f3f5f8;
+  --card: #21252c;
+  --card-foreground: #f3f5f8;
+  --popover: #252a32;
+  --popover-foreground: #f3f5f8;
+  --primary: #f3f5f8;
+  --primary-foreground: #21252c;
+  --secondary: #2e3540;
+  --secondary-foreground: #f3f5f8;
+  --muted: #2e3540;
+  --muted-foreground: #c0c8d5;
+  --text-label: #d2d9e2;
+  --accent: #94baff;
   --accent-foreground: #ffffff;
-  /* o #3b82f6 serve de texto no escuro, mas com texto branco por cima fica em 3,7:1 */
+  /* fundo de ação com texto branco, também no tema escuro */
   --accent-solid: #2563eb;
-  --destructive: #ef4444;
-  /* como o accent: o #ef4444 com texto branco fica em 3,8:1 */
+  --destructive: #ff7979;
+  /* fundo de ação destrutiva com texto branco */
   --destructive-solid: #dc2626;
-  --border: #27272a;
-  --input: #18181b;
-  --ring: #3b82f6;
+  --border: #465061;
+  --input: #1c2027;
+  --ring: #82aaff;
   /* séries validadas (OKLCH L 0.48–0.67) contra --card escuro */
   --chart-1: #3b82f6;
   --chart-2: #ea580c;
@@ -130,14 +130,14 @@
   --chart-3: #52525b;
   --chart-4: #3f3f46;
   --chart-5: #27272a;
-  --sidebar: #0c0c0e;
-  --sidebar-foreground: #fafafa;
-  --sidebar-primary: #3b82f6;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #18181b;
-  --sidebar-accent-foreground: #fafafa;
-  --sidebar-border: #27272a;
-  --sidebar-ring: #3b82f6;
+  --sidebar: #1a1e24;
+  --sidebar-foreground: #f3f5f8;
+  --sidebar-primary: #94baff;
+  --sidebar-primary-foreground: #15171b;
+  --sidebar-accent: #2e3540;
+  --sidebar-accent-foreground: #f3f5f8;
+  --sidebar-border: #3d4654;
+  --sidebar-ring: #82aaff;
 }
 
 @layer base {
@@ -145,7 +145,7 @@
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background text-foreground transition-colors duration-200;
+    @apply bg-background text-foreground;
   }
   /* o padrão do navegador é min-content: no celular, fieldset com select largo vazava a tela */
   fieldset {

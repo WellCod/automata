@@ -16,6 +16,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.authz import Scope, require_scopes, sees_everyone
 from app.db import get_engine
+from app.privacy import EXECUTION_ERROR, redact_text
 from app.repositories.run import RunRepository
 from app.repositories.user import emails_by_id
 
@@ -86,8 +87,18 @@ async def get_run_trace(run_id: str, request: Request) -> RunTrace:
         duration=trace_data["duration"],
         total_spans=trace_data["total_spans"],
         error_count=trace_data["error_count"],
-        tree=[TraceSpan.model_validate(node) for node in trace_data["tree"]],
+        tree=[_public_span(node) for node in trace_data["tree"]],
     )
+
+
+def _public_span(node: dict[str, Any]) -> TraceSpan:
+    children = [_public_span(child) for child in node.get("spans") or []]
+    data = dict(node)
+    for key in ("name", "input", "output"):
+        if isinstance(data.get(key), str):
+            data[key] = redact_text(data[key], personal=True)
+    data["error"] = EXECUTION_ERROR if node.get("error") else None
+    return TraceSpan.model_validate({**data, "spans": children})
 
 
 class ReviewEntry(BaseModel):

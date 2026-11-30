@@ -68,12 +68,32 @@ const mockVersionSummary = {
 // ---------------------------------------------------------------------------
 
 async function mockAllApiRoutes(page: Page) {
+  await page.route("**/api/auth/instance", (route) =>
+    route.fulfill({ json: { app_name: "automata", app_logo: null, brl_per_usd: null } }),
+  );
+  await page.route("**/api/health", (route) =>
+    route.fulfill({ json: { panel: { version: "dev" } } }),
+  );
   await page.route("**/api/v1/**", (route) => {
     const url = route.request().url();
     const method = route.request().method();
 
+    if (url.endsWith("/api/v1/me")) {
+      return route.fulfill({
+        json: { email: "e2e@test.local", role: "owner", scopes: ["agent_os:admin"] },
+      });
+    }
     if (url.includes("/models/capabilities")) {
       return route.fulfill({ json: mockCapabilities });
+    }
+    if (url.includes("/models/availability")) {
+      return route.fulfill({ json: { "claude-sonnet-4-6": true, "claude-opus-4-7": true } });
+    }
+    if (url.includes("/eval-status")) {
+      return route.fulfill({ json: [] });
+    }
+    if (url.includes("/guardrails/effective")) {
+      return route.fulfill({ json: { floor: null } });
     }
     if (url.includes("/versions")) {
       return route.fulfill({ json: [] });
@@ -125,6 +145,33 @@ test.describe("Lista de agentes", () => {
   test("exibe badge de rascunho quando há draft_version", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByText("Rascunho", { exact: true })).toBeVisible();
+  });
+
+  test("o atalho de teste leva ao chat no celular após carregar o agente", async ({ page }) => {
+    test.setTimeout(60_000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    // Compila a rota de detalhe antes do clique para o HMR não recarregar a lista em dev.
+    await page.goto(`/agents/${AGENT_ID}`);
+    await expect(page.getByRole("heading", { name: "Agente Teste" })).toBeVisible();
+    await page.goto("/");
+    await page.getByRole("link", { name: "Testar Agente Teste" }).click();
+
+    await expect(page).toHaveURL(`/agents/${AGENT_ID}#testar`, { timeout: 40_000 });
+    const panel = page.getByRole("complementary", { name: "Testar", exact: true });
+    await expect(panel.getByRole("heading", { name: "Testar agente" })).toBeInViewport();
+    await expect(panel).toBeFocused();
+
+    const menuButton = page.getByRole("button", { name: "Abrir menu" });
+    await menuButton.focus();
+    await menuButton.press("Enter");
+    const navigation = page.getByRole("navigation", { name: "Navegação principal" });
+    await expect(navigation.getByRole("link", { name: "Agentes" })).toHaveAttribute(
+      "aria-current",
+      "location",
+    );
+    await page.keyboard.press("Escape");
+    await expect(menuButton).toBeFocused();
+    await expect(navigation).toBeHidden();
   });
 
   test("exibe estado vazio quando não há agentes", async ({ page }) => {

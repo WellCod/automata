@@ -296,7 +296,7 @@ def test_servidor_fora_do_ar_vira_run_com_erro(
 
         runs = client.get(f"/api/v1/configs/{agent_id}/runs").json()["items"]
         assert [r["status"] for r in runs] == ["error", "error"]
-        assert "indisponível" in runs[0]["error"]
+        assert runs[0]["error"] == "Não foi possível concluir a execução."
 
 
 def ReplayModelForTest() -> object:  # noqa: N802

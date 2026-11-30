@@ -83,6 +83,7 @@ def _latest_per_config(session: Session, config_ids: list[UUID] | None) -> list[
     """Execução mais recente de cada config, com `DISTINCT ON` do Postgres."""
     stmt = (
         select(EvalRun)
+        .where(EvalRun.is_case_retry.is_(False))
         .distinct(EvalRun.agent_config_id)
         .order_by(EvalRun.agent_config_id, EvalRun.created_at.desc())
     )

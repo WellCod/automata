@@ -6,6 +6,7 @@ segue para o próximo horário. Quem chama agenda o `execute(run.id)`.
 
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agents.capabilities import get_capabilities
@@ -59,6 +60,20 @@ def resolve_version(config: AgentConfig, body: EvalRunCreate) -> UUID:
     return version_id
 
 
+def _lock_config(session: Session, config: AgentConfig) -> AgentConfig:
+    # Serializa o enfileiramento e relê o rascunho depois de obter o lock.
+    stmt = (
+        select(AgentConfig)
+        .where(AgentConfig.id == config.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    locked = session.scalar(stmt)
+    if locked is None:
+        raise EvalRunRefused(404, "Config não encontrada")
+    return locked
+
+
 def create_run(
     session: Session,
     config: AgentConfig,
@@ -73,6 +88,7 @@ def create_run(
     `commit=False` deixa o commit para quem chama: o agendamento grava a execução e
     o próximo horário juntos, com a linha do agendamento ainda travada.
     """
+    config = _lock_config(session, config)
     version_id = resolve_version(config, body)
     version = ConfigRepository(session).get_version(version_id)
     if version is None or version.config_id != config.id:
@@ -110,4 +126,40 @@ def create_run(
     if commit:
         session.commit()
         session.refresh(run)
+    return run
+
+
+def retry_case(
+    session: Session, config: AgentConfig, run_id: UUID, case_id: UUID, *, actor: str
+) -> EvalRun:
+    """Enfileira apenas o caso reprovado, com a entrada e os critérios da suíte original."""
+    config = _lock_config(session, config)
+    runs = EvalRunRepository(session)
+    source = runs.get(config.id, run_id)
+    if source is None or source.is_case_retry:
+        raise EvalRunRefused(404, "Execução da suíte não encontrada")
+    if config.draft_version_id != source.version_id:
+        raise EvalRunRefused(409, "O rascunho mudou. Rode a suíte no rascunho atual.")
+    if source.status != "completed" or not runs.case_failed(source.id, case_id):
+        raise EvalRunRefused(422, "O caso precisa ter falhado na execução da suíte")
+    snapshot = next((case for case in source.cases if case["id"] == str(case_id)), None)
+    if snapshot is None:
+        raise EvalRunRefused(404, "Caso de teste não encontrado nessa execução")
+    if runs.active(config.id) is not None:
+        raise EvalRunRefused(409, "Já há uma execução em andamento")
+    run = runs.add(
+        EvalRun(
+            agent_config_id=config.id,
+            version_id=source.version_id,
+            status="queued",
+            total=1,
+            cases=[snapshot],
+            judge_model=source.judge_model,
+            started_by=actor,
+            trigger="manual",
+            is_case_retry=True,
+        )
+    )
+    session.commit()
+    session.refresh(run)
     return run

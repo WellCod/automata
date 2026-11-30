@@ -45,7 +45,8 @@ class FakeProviders:
         self.sent.append((str(request.url), body))
         if self.fail_status:
             return httpx.Response(
-                self.fail_status, json={"error": {"message": "janela de 24 horas fechada"}}
+                self.fail_status,
+                json={"error": {"code": 131047, "message": "detalhe privado do provedor"}},
             )
         if "graph.facebook.com" in str(request.url):
             return httpx.Response(200, json={"messages": [{"id": f"wamid.{uuid.uuid4().hex}"}]})
@@ -281,7 +282,8 @@ def test_envio_recusado_fica_registrado(client: TestClient, fake: FakeProviders)
             )
         ).one()
     assert out.status == "failed"
-    assert out.error and "24 horas" in out.error
+    assert out.error == "WhatsApp recusou (400, código 131047). A janela de 24 horas está fechada."
+    assert "detalhe privado do provedor" not in out.error
 
 
 def test_slack_responde_na_thread_e_ignora_bot(client: TestClient, fake: FakeProviders) -> None:

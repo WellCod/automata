@@ -163,6 +163,40 @@ def test_base_em_uso_nao_pode_ser_removida(db_url: str, monkeypatch: pytest.Monk
         assert "usa-base" in resp.text
 
 
+def test_dependencias_da_base_mostram_versoes_em_uso(
+    db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with TestClient(_app(monkeypatch)) as client:
+        base = _base_com_documento(client, "mapa")
+        url = f"/api/v1/knowledge-bases/{base}/dependencies"
+        assert client.get(url).raise_for_status().json() == []
+
+        model = {"model_id": "claude-haiku-4-5"}
+        binding = {**model, "knowledge": [{"base_id": base}]}
+        agent, response = _agente(client, "Assistente de RH", binding)
+        response.raise_for_status()
+        client.post(f"/api/v1/configs/{agent}/publish").raise_for_status()
+        draft, response = _agente(client, "Agente em preparação", binding)
+        response.raise_for_status()
+        assert {
+            row["id"]: row["versions"] for row in client.get(url).raise_for_status().json()
+        } == {agent: ["current"], draft: ["draft"]}
+
+        client.put(
+            f"/api/v1/configs/{agent}/draft",
+            json={"name": "Assistente de RH", "description": "Sem a base", "payload": model},
+        ).raise_for_status()
+        client.post(f"/api/v1/configs/{agent}/publish").raise_for_status()
+        client.put(
+            f"/api/v1/configs/{agent}/draft",
+            json={"name": "Assistente de RH", "description": "Com a base", "payload": binding},
+        ).raise_for_status()
+        client.post(f"/api/v1/configs/{agent}/canary", json={"percent": 10}).raise_for_status()
+        assert {
+            row["id"]: row["versions"] for row in client.get(url).raise_for_status().json()
+        } == {agent: ["canary"], draft: ["draft"]}
+
+
 def test_linter_avisa_base_sem_guardrail() -> None:
     from uuid import uuid4
 

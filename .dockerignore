@@ -15,5 +15,10 @@ api/htmlcov
 **/.env.*
 !**/.env.example
 .deploy-keys
+**/.deploy-keys
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
 api/.env
 web/.env.local

@@ -4,7 +4,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
 import type { components } from "@/lib/api/schema.d.ts";
-import { type EvalCaseInput, type EvalScheduleInput, runActive } from "@/lib/eval-checks";
+import {
+  type EvalCaseInput,
+  type EvalScheduleInput,
+  type EvalSettings,
+  runActive,
+} from "@/lib/eval-checks";
 
 // parâmetro de rota comum a quase todas as chamadas da suíte
 const configPath = (configId: string) => ({ params: { path: { config_id: configId } } });
@@ -68,6 +73,26 @@ export function useEvalSettings(configId: string, enabled = true) {
       if (result.error) throw new Error("Falha ao carregar configuração da suíte");
       return result.data!;
     },
+    refetchInterval: (query) => {
+      const run = query.state.data?.draft_run;
+      return run && runActive(run) ? 2_000 : false;
+    },
+  });
+}
+
+export function useJudgeModels(enabled = true) {
+  return useQuery({
+    queryKey: ["models:capabilities"],
+    enabled,
+    queryFn: async () => {
+      const result = await client.GET("/api/v1/models/capabilities");
+      if (!result.data) throw new Error("Falha ao carregar modelos");
+      return result.data;
+    },
+    select: (models) =>
+      Object.entries(models)
+        .filter(([, capabilities]) => capabilities.structured_output)
+        .map(([id]) => id),
   });
 }
 
@@ -129,6 +154,58 @@ export function useEvalComparison(configId: string, base: string | null, target:
   });
 }
 
+export function useRetryEvalCase(configId: string, suiteRunId: string) {
+  return useMutation({
+    mutationFn: async (caseId: string) => {
+      const result = await client.POST(
+        "/api/v1/configs/{config_id}/eval-runs/{run_id}/cases/{case_id}/retry",
+        { params: { path: { config_id: configId, run_id: suiteRunId, case_id: caseId } } },
+      );
+      if (!result.data) throw new Error(apiErrorMessage(result.error, "Falha ao rodar o teste"));
+      return result.data;
+    },
+  });
+}
+
+export function useStartEvalRun(configId: string) {
+  const queryClient = useQueryClient();
+  const settingsKey = ["eval-settings", configId];
+  return useMutation({
+    mutationFn: async (body: { version_id: string | null; judge_model: string | null }) => {
+      const result = await client.POST("/api/v1/configs/{config_id}/eval-runs", {
+        ...configPath(configId),
+        body,
+      });
+      if (!result.data) throw new Error(apiErrorMessage(result.error, "Falha ao rodar a suíte"));
+      return result.data;
+    },
+    onSuccess: (run) => {
+      // Mostra a fila e atualiza o gate antes da próxima leitura de eval-settings.
+      if (runActive(run)) {
+        queryClient.setQueryData<EvalSettings>(settingsKey, (settings) => {
+          if (!settings || settings.draft_version_id !== run.version_id) return settings;
+          const previous = settings.draft_run;
+          if (
+            previous &&
+            (previous.id === run.id || Date.parse(previous.created_at) > Date.parse(run.created_at))
+          )
+            return settings;
+          return {
+            ...settings,
+            draft_run: run,
+            can_publish: !settings.require_passing_evals,
+            reason: settings.require_passing_evals
+              ? "a suíte ainda está rodando no rascunho atual"
+              : null,
+          };
+        });
+      }
+      void queryClient.invalidateQueries({ queryKey: ["eval-runs", configId] });
+      void queryClient.invalidateQueries({ queryKey: settingsKey });
+    },
+  });
+}
+
 export function useEvalMutations(configId: string) {
   const queryClient = useQueryClient();
   const refresh = (...keys: string[]) =>
@@ -161,17 +238,7 @@ export function useEvalMutations(configId: string) {
     onSuccess: () => refresh("eval-cases"),
   });
 
-  const startRun = useMutation({
-    mutationFn: async (body: { version_id: string | null; judge_model: string | null }) => {
-      const result = await client.POST("/api/v1/configs/{config_id}/eval-runs", {
-        ...configPath(configId),
-        body,
-      });
-      if (result.error) throw new Error(apiErrorMessage(result.error, "Falha ao rodar a suíte"));
-      return result.data!;
-    },
-    onSuccess: () => refresh("eval-runs", "eval-settings"),
-  });
+  const startRun = useStartEvalRun(configId);
 
   const updateSettings = useMutation({
     mutationFn: async (requirePassing: boolean) => {

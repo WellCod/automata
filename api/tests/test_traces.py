@@ -15,13 +15,15 @@ from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 from app.routers.traces import router
+from tests.trace_scenario import TEST_CPF, TEST_PHONE, TEST_USER_ID
 
 _NOW = datetime(2026, 10, 15, tzinfo=UTC)
 
 
 class FakeDb:
-    def __init__(self, user_id: str | None = "dono") -> None:
+    def __init__(self, user_id: str | None = "dono", input_value: str | None = None) -> None:
         self.user_id = user_id
+        self.input_value = input_value
 
     def get_trace(self, run_id: str | None = None, trace_id: str | None = None) -> Any:
         if run_id != "r1":
@@ -59,7 +61,7 @@ class FakeDb:
                 start_time=_NOW,
                 end_time=_NOW,
                 duration_ms=1000,
-                attributes={"openinference.span.kind": kind},
+                attributes={"openinference.span.kind": kind, "input.value": self.input_value},
                 created_at=_NOW,
             )
 
@@ -107,7 +109,18 @@ def test_trace_de_outro_usuario_so_para_admin() -> None:
     assert dono.get("/api/v1/runs/r1/trace").status_code == 200
 
 
-def test_spans_reais_de_time_com_tool_mcp() -> None:
+def test_api_do_painel_mascara_dados_em_um_span() -> None:
+    db = FakeDb(input_value=f"CPF {TEST_CPF}, contato {TEST_USER_ID}")
+    response = _app(db).get("/api/v1/runs/r1/trace")
+    assert response.status_code == 200
+    assert TEST_CPF not in response.text and TEST_PHONE not in response.text
+    assert response.json()["tree"][0]["spans"][0]["input"] == (
+        "CPF [CPF removido], contato whatsapp:[telefone removido]"
+    )
+
+
+@pytest.fixture(scope="module")
+def real_trace() -> dict[str, Any]:
     """Tracing de verdade, em processo próprio: o provider do OpenTelemetry é global."""
     from testcontainers.postgres import PostgresContainer
 
@@ -133,16 +146,34 @@ def test_spans_reais_de_time_com_tool_mcp() -> None:
     line = next((x for x in result.stdout.splitlines() if x.startswith("TRACE_JSON=")), None)
     if line is None:
         pytest.fail(f"cenário falhou:\n{result.stdout[-2000:]}\n{result.stderr[-4000:]}")
-    payload = json.loads(line.removeprefix("TRACE_JSON="))
-    assert payload["status"] == 200, payload
+    payload: dict[str, Any] = json.loads(line.removeprefix("TRACE_JSON="))
+    return payload
 
+
+def test_spans_reais_de_time_com_tool_mcp(real_trace: dict[str, Any]) -> None:
     def flatten(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         for n in nodes:
             out += [n, *flatten(n["spans"])]
         return out
 
-    spans = flatten(payload["body"]["tree"])
+    spans = flatten(real_trace["body"]["tree"])
     assert spans[0]["type"] == "TEAM"
     assert {"AGENT", "TOOL"} <= {s["type"] for s in spans}
     assert any("buscar_cliente" in s["name"] for s in spans)
+
+
+def test_trace_novo_protege_cpf_e_telefone_de_whatsapp(real_trace: dict[str, Any]) -> None:
+    privacy = real_trace["privacy"]
+    assert privacy["kept_owner_for_authorization"]
+    for surface in ("stored", "panel_api", "native_api"):
+        assert privacy[surface]["cpf_hidden"], surface
+        assert privacy[surface]["phone_hidden"], surface
+    assert privacy["stored"]["cpf_mask_in_context"]
+    assert privacy["stored"]["phone_mask_in_context"]
+    assert privacy["native_api"]["owner_masked"]
+
+
+def test_agente_time_e_workflow_executam_sem_telemetria_agno(real_trace: dict[str, Any]) -> None:
+    assert real_trace["run_statuses"] == ["COMPLETED"] * 3
+    assert real_trace["agno_telemetry_attempts"] == 0

@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 from app.authz import Scope, require_scopes, sees_everyone
 from app.db import SessionDep
+from app.privacy import EXECUTION_ERROR, redact_text
 from app.repositories.config import ConfigRepository
 from app.repositories.run import RunMetrics, RunRepository
 
@@ -59,6 +60,12 @@ class RunsPage(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+class RunComparisonMetrics(BaseModel):
+    duration_ms: int | None
+    cost: float | None
+    status: str
 
 
 class AgentMetricsResponse(BaseModel):
@@ -150,7 +157,11 @@ def list_runs(
                 run_id=run.run_id,
                 status=run.status,
                 duration_ms=run.duration_ms,
-                error=run.error,
+                error=EXECUTION_ERROR
+                if run.status == "error" and run.error
+                else redact_text(run.error, personal=True)
+                if run.error
+                else run.error,
                 blocked_by=run.blocked_by,
                 screened_tools=[
                     ScreenedTool.model_validate(screened) for screened in run.screened_tools or []
@@ -166,4 +177,22 @@ def list_runs(
         total=total,
         page=page,
         page_size=page_size,
+    )
+
+
+@router.get("/{config_id}/runs/{run_id}/metrics", response_model=RunComparisonMetrics)
+def get_run_comparison_metrics(
+    config_id: UUID, run_id: str, session: SessionDep, request: Request
+) -> RunComparisonMetrics:
+    """Tempo e custo de uma execução específica, para quem a iniciou ou o owner."""
+    repo = RunRepository(session)
+    run = repo.get_by_run_id(config_id, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Execução não encontrada")
+    if not sees_everyone(request) and run.user_id != getattr(request.state, "user_id", None):
+        raise HTTPException(status_code=403, detail="Permissão insuficiente")
+    return RunComparisonMetrics(
+        duration_ms=run.duration_ms,
+        cost=repo.recorded_cost(config_id, run_id),
+        status=run.status,
     )

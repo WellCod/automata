@@ -21,6 +21,7 @@ from app.channels import providers
 from app.db import get_db, get_engine
 from app.models.channel import Channel, ChannelConversation, ChannelMessage
 from app.models.config import AgentConfig
+from app.privacy import EXECUTION_ERROR, redact_text
 from app.secrets import decrypt_json
 from app.settings import get_settings
 
@@ -325,12 +326,13 @@ async def answer(
         run = await target.arun(text, session_id=session_id, user_id=user_id, stream=False)
     except Exception as exc:
         logger.warning(
-            "canal: agente falhou", extra={"channel_id": str(channel.id), "error": str(exc)}
+            "canal: agente falhou",
+            extra={"channel_id": str(channel.id), "error_type": type(exc).__name__},
         )
-        await asyncio.to_thread(_mark, saved.message_id, "failed", str(exc)[:500])
+        await asyncio.to_thread(_mark, saved.message_id, "failed", EXECUTION_ERROR)
         await asyncio.to_thread(deliver, channel, saved.conversation_id, reply, FAILED, "system")
         return
-    content = _text(run).strip()
+    content = redact_text(_text(run)).strip()
     paused = bool(getattr(run, "is_paused", False))
     run_id = getattr(run, "run_id", None)
     if content and not paused:

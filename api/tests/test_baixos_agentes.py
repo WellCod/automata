@@ -29,8 +29,7 @@ def test_erro_do_mcp_nao_volta_com_o_host_interno(monkeypatch: pytest.MonkeyPatc
     with pytest.raises(McpUnavailable) as exc:
         asyncio.run(connect_strict(Broken(), "crm"))  # type: ignore[arg-type]
     assert "10.0.3.7" not in str(exc.value)
-    # o detalhe fica no log, como campo extra
-    assert any("10.0.3.7" in str(e.get("error", "")) for e in logged)
+    assert logged == [{"server": "crm", "error_type": "OSError"}]
 
 
 def test_membro_do_time_grava_bloqueio_no_registro_do_lider(

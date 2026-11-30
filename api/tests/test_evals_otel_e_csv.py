@@ -9,8 +9,11 @@
 """
 
 import os
+import socket
 import threading
+import time
 from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 
@@ -20,39 +23,61 @@ from fastapi.testclient import TestClient
 from opentelemetry import trace
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.trace import (
+    NonRecordingSpan,
+    SpanContext,
+    StatusCode,
+    TraceFlags,
+    TraceState,
+    set_span_in_context,
+)
 from testcontainers.postgres import PostgresContainer
 
 from alembic import command
-from app.settings import get_settings
+from app.settings import Settings, get_settings
 from tests.fake_models import FixedReplyModel
 
 SECRET_MESSAGE = "meu pedido 88812 chegou quebrado"
 REPLY = "Sinto muito, vou abrir a troca."
+TEST_KEY = "credential-otlp-regression-only"
+TEST_CPF = "123.456.789-09"
+TEST_PHONE = "whatsapp:5500000000000"
+TEST_MAIL = "pessoa@exemplo.test"
 
 
 class Collector:
     """Coletor OTLP/HTTP mínimo: guarda o protobuf de cada POST em /v1/traces."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, redirect_to: str | None = None, listening: bool = True) -> None:
         self.requests: list[ExportTraceServiceRequest] = []
+        self.paths: list[str] = []
         collector = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:  # noqa: N802
                 body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                collector.paths.append(self.path)
                 if self.path == "/v1/traces":
                     msg = ExportTraceServiceRequest()
                     msg.ParseFromString(body)
                     collector.requests.append(msg)
-                self.send_response(200)
+                self.send_response(307 if redirect_to else 200)
+                if redirect_to:
+                    self.send_header("Location", redirect_to)
                 self.send_header("Content-Type", "application/x-protobuf")
                 self.end_headers()
 
             def log_message(self, *args: Any) -> None:
                 return
 
-        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.server = HTTPServer(("127.0.0.1", 0), Handler, bind_and_activate=False)
+        self.server.server_bind()
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        if listening:
+            self.start()
+
+    def start(self) -> None:
+        self.server.server_activate()
         self.thread.start()
 
     @property
@@ -71,7 +96,19 @@ class Collector:
         return out
 
     def close(self) -> None:
-        self.server.shutdown()
+        if self.thread.is_alive():
+            self.server.shutdown()
+            self.thread.join()
+        self.server.server_close()
+
+    def trace_ids(self) -> set[str]:
+        return {
+            span.trace_id.hex()
+            for req in self.requests
+            for resource in req.resource_spans
+            for scope in resource.scope_spans
+            for span in scope.spans
+        }
 
 
 def _value(v: Any) -> Any:
@@ -95,6 +132,9 @@ def db_url() -> Generator[str]:
 
 @pytest.fixture
 def client(db_url: str, monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient]:
+    # Nenhuma configuração externa da máquina é usada antes de montar o coletor de teste.
+    monkeypatch.setenv("OTEL_EXPORT_ENABLED", "false")
+    get_settings.cache_clear()
     import app.agents.factory as factory
     from app.main import create_app
 
@@ -122,31 +162,70 @@ def _publish(client: TestClient, kind: str, name: str, payload: dict[str, Any]) 
     return config_id
 
 
+def _configure_collectors(
+    monkeypatch: pytest.MonkeyPatch, primary_url: str, fallback: Collector
+) -> None:
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", fallback.url)
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", f"{primary_url}/v1/traces")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_COMPRESSION", "none")
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", raising=False)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_HEADERS", raising=False)
+
+
+def _provider() -> TracerProvider:
+    provider = trace.get_tracer_provider()
+    assert isinstance(provider, TracerProvider)
+    return provider
+
+
 def _export_run(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, content: bool, agent: str
 ) -> list[tuple[dict[str, Any], dict[str, Any], str]]:
     from app import telemetry
 
     collector = Collector()
+    fallback = Collector()
     try:
-        monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", collector.url)
+        _configure_collectors(monkeypatch, collector.url, fallback)
         monkeypatch.setenv("OTEL_EXPORT_ENABLED", "true")
         monkeypatch.setenv("OTEL_EXPORT_CONTENT", str(content).lower())
         monkeypatch.setenv("OTEL_SERVICE_NAME", "automata-eval")
+        monkeypatch.setenv("SYNTHETIC_REGRESSION_API_KEY", TEST_KEY)
         monkeypatch.setattr(telemetry, "_attached", False)
         get_settings.cache_clear()
         assert telemetry.attach_otlp(get_settings()) is True
+        personal = f"{TEST_CPF} {TEST_PHONE} {TEST_MAIL} {TEST_KEY}"
         resp = client.post(
-            f"/agents/{agent}/runs", data={"message": SECRET_MESSAGE, "stream": "false"}
+            f"/agents/{agent}/runs",
+            data={"message": f"{SECRET_MESSAGE}. {personal}", "stream": "false"},
         )
         assert resp.status_code == 200, resp.text
-        provider = trace.get_tracer_provider()
-        assert isinstance(provider, TracerProvider)
+        provider = _provider()
+        incoming = SpanContext(
+            1, 1, True, TraceFlags(TraceFlags.SAMPLED), TraceState([("test-vendor", TEST_KEY)])
+        )
+        with provider.get_tracer("otlp-regression").start_as_current_span(
+            "diagnostico OTLP",
+            context=set_span_in_context(NonRecordingSpan(incoming)),
+            attributes={"output.value": f"resposta simulada {personal}", "user.id": TEST_PHONE},
+        ) as span:
+            assert span.get_span_context().trace_state.get("test-vendor") == TEST_KEY
+            span.record_exception(ValueError(personal))
+            span.set_status(StatusCode.ERROR, personal)
+        # O provider global também pode conter processadores encerrados por testes anteriores.
         provider.force_flush()
+        assert collector.paths and set(collector.paths) == {"/v1/traces"}
+        assert not fallback.paths
+        wire = b"".join(msg.SerializeToString() for msg in collector.requests)
+        for sensitive in (TEST_CPF, TEST_PHONE.removeprefix("whatsapp:"), TEST_MAIL, TEST_KEY):
+            assert sensitive.encode() not in wire
         return collector.spans()
     finally:
         telemetry.shutdown_otlp()
         collector.close()
+        fallback.close()
         get_settings.cache_clear()
 
 
@@ -174,6 +253,258 @@ def test_conteudo_liberado_chega_ao_coletor(
     agent = _publish(client, "agent", "atendimento otlp conteudo", {"model_id": "claude-haiku-4-5"})
     spans = _export_run(client, monkeypatch, content=True, agent=agent)
     assert SECRET_MESSAGE in repr([a for _, a, _ in spans])
+
+
+def test_otlp_por_padrao_nao_envia_mesmo_com_coletor_configurado(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import telemetry
+
+    collector = Collector()
+    fallback = Collector()
+    try:
+        _configure_collectors(monkeypatch, collector.url, fallback)
+        monkeypatch.delenv("OTEL_EXPORT_ENABLED", raising=False)
+        settings = Settings(
+            _env_file=None,
+            database_url=os.environ["DATABASE_URL"],
+            jwt_private_key="x",
+            jwt_public_key="x",
+        )
+        assert not settings.otel_export_enabled
+        assert not telemetry.attach_otlp(settings)
+        agent = _publish(client, "agent", "otel padrao", {"model_id": "claude-haiku-4-5"})
+        response = client.post(
+            f"/agents/{agent}/runs", data={"message": SECRET_MESSAGE, "stream": "false"}
+        )
+        response.raise_for_status()
+        assert response.json()["status"] == "COMPLETED"
+        _provider().force_flush()
+        assert not collector.paths and not fallback.paths
+    finally:
+        collector.close()
+        fallback.close()
+
+
+def test_coletor_otlp_nao_redireciona_exportacao(
+    db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import telemetry
+
+    fallback = Collector()
+    collector = Collector(redirect_to=f"{fallback.url}/v1/traces")
+    provider = TracerProvider()
+    monkeypatch.setattr(telemetry.trace, "get_tracer_provider", lambda: provider)
+    monkeypatch.setattr(telemetry, "_attached", False)
+    try:
+        _configure_collectors(monkeypatch, collector.url, fallback)
+        settings = Settings(
+            _env_file=None,
+            database_url="postgresql+psycopg://x/y",
+            jwt_private_key="x",
+            jwt_public_key="x",
+        ).model_copy(update={"tracing_enabled": True, "otel_export_enabled": True})
+        assert telemetry.attach_otlp(settings)
+        with provider.get_tracer("otlp-redirect").start_as_current_span("teste redirecionamento"):
+            pass
+        assert provider.force_flush()
+        assert collector.paths and set(collector.paths) == {"/v1/traces"}
+        assert not fallback.paths
+    finally:
+        telemetry.shutdown_otlp()
+        provider.shutdown()
+        collector.close()
+        fallback.close()
+
+
+def test_coletor_otlp_indisponivel_nao_interrompe_agente_nem_desvia_traces(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from opentelemetry.exporter.http.transport._requests import RequestsHTTPTransport
+
+    from app import telemetry
+
+    agent = _publish(client, "agent", "otel indisponivel", {"model_id": "claude-haiku-4-5"})
+    fallback = Collector()
+    started = threading.Event()
+    release = threading.Event()
+    attempted_urls: list[str] = []
+    connection_errors: list[bool] = []
+    original_request = RequestsHTTPTransport.request
+
+    try:
+        # Reserva a porta sem chamar listen(), para provocar uma recusa TCP real.
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as unavailable:
+            unavailable.bind(("127.0.0.1", 0))
+            primary_url = f"http://127.0.0.1:{unavailable.getsockname()[1]}"
+            primary_endpoint = f"{primary_url}/v1/traces"
+            _configure_collectors(monkeypatch, primary_url, fallback)
+            monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_TIMEOUT", "2")
+            monkeypatch.setenv("OTEL_EXPORT_ENABLED", "true")
+            get_settings.cache_clear()
+
+            def observe_request(
+                transport: RequestsHTTPTransport, method: str, url: str, **kwargs: Any
+            ) -> Any:
+                attempted_urls.append(url)
+                if url not in {primary_endpoint, f"{fallback.url}/v1/traces"}:
+                    raise AssertionError("exportação tentou sair dos coletores locais de teste")
+                started.set()
+                if not release.wait(timeout=15):
+                    raise AssertionError("exportação ficou bloqueada durante o run")
+                result = original_request(transport, method, url, **kwargs)
+                connection_errors.append(transport.is_connection_error(result.error))
+                return result
+
+            monkeypatch.setattr(RequestsHTTPTransport, "request", observe_request)
+            assert telemetry.attach_otlp(get_settings())
+            provider = _provider()
+            with provider.get_tracer("otlp-outage").start_as_current_span(
+                "teste indisponibilidade"
+            ):
+                pass
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                flush = executor.submit(provider.force_flush)
+                try:
+                    assert started.wait(timeout=10)
+                    response = client.post(
+                        f"/agents/{agent}/runs", data={"message": SECRET_MESSAGE, "stream": "false"}
+                    )
+                    response.raise_for_status()
+                    run = response.json()
+                    assert (run["status"], run["content"]) == ("COMPLETED", REPLY)
+                    local_trace = client.get(f"/api/v1/runs/{run['run_id']}/trace")
+                    assert local_trace.status_code == 200
+                    assert local_trace.json()["total_spans"] > 0
+                    assert not flush.done()
+                finally:
+                    release.set()
+                flush.result(timeout=15)
+            provider.force_flush()
+            telemetry.shutdown_otlp()
+            assert connection_errors and all(connection_errors)
+            assert set(attempted_urls) == {primary_endpoint}
+            assert not fallback.paths
+    finally:
+        release.set()
+        telemetry.shutdown_otlp()
+        fallback.close()
+        get_settings.cache_clear()
+
+
+def test_otlp_reenvia_lotes_persistidos_apos_reiniciar_exportador(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from opentelemetry.exporter.http.transport._requests import RequestsHTTPTransport
+    from sqlalchemy import select
+
+    from app import telemetry
+    from app.db import get_engine
+    from app.models.otlp_batch import OtlpBatch
+
+    agent = _publish(client, "agent", "otel retomada", {"model_id": "claude-haiku-4-5"})
+    primary = Collector(listening=False)
+    fallback = Collector()
+    endpoint = f"{primary.url}/v1/traces"
+    attempted_urls: list[str] = []
+    connection_refusals = 0
+    failed_batches: set[str] = set()
+    delivered_batches: list[str] = []
+    original_request = RequestsHTTPTransport.request
+
+    def observe_request(
+        transport: RequestsHTTPTransport, method: str, url: str, **kwargs: Any
+    ) -> Any:
+        nonlocal connection_refusals
+        attempted_urls.append(url)
+        if url not in {endpoint, f"{fallback.url}/v1/traces"}:
+            raise AssertionError("exportação tentou sair dos coletores locais de teste")
+        result = original_request(transport, method, url, **kwargs)
+        batch_id = kwargs["headers"]["idempotency-key"]
+        if url == endpoint and transport.is_connection_error(result.error):
+            connection_refusals += 1
+            failed_batches.add(batch_id)
+        elif url == endpoint and result.status_code == 200:
+            delivered_batches.append(batch_id)
+        return result
+
+    def run_trace_id(message: str) -> str:
+        response = client.post(
+            f"/agents/{agent}/runs", data={"message": message, "stream": "false"}
+        )
+        response.raise_for_status()
+        run = response.json()
+        assert (run["status"], run["content"]) == ("COMPLETED", REPLY)
+        local_trace = client.get(f"/api/v1/runs/{run['run_id']}/trace")
+        local_trace.raise_for_status()
+        assert local_trace.json()["total_spans"] > 0
+        return str(local_trace.json()["trace_id"])
+
+    try:
+        _configure_collectors(monkeypatch, primary.url, fallback)
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_TIMEOUT", "2")
+        monkeypatch.setenv("OTEL_EXPORT_ENABLED", "true")
+        monkeypatch.setenv("OTEL_EXPORT_CONTENT", "true")
+        monkeypatch.setenv("SYNTHETIC_REGRESSION_API_KEY", TEST_KEY)
+        get_settings.cache_clear()
+        monkeypatch.setattr(RequestsHTTPTransport, "request", observe_request)
+        assert telemetry.attach_otlp(get_settings())
+        provider = _provider()
+
+        first = run_trace_id(f"durante a queda, dados de teste {TEST_KEY} {TEST_CPF}")
+        provider.force_flush()
+        second = run_trace_id("outro run durante a queda")
+        provider.force_flush()
+        assert connection_refusals > 0
+        assert not primary.paths
+        telemetry.shutdown_otlp()
+
+        with get_engine().connect() as conn:
+            payloads = conn.scalars(select(OtlpBatch.payload).where(OtlpBatch.payload.is_not(None)))
+            queued = b"".join(payload for payload in payloads if payload)
+        assert bytes.fromhex(first) in queued and bytes.fromhex(second) in queued
+        assert TEST_KEY.encode() not in queued and TEST_CPF.encode() not in queued
+
+        # Trocar o destino não permite que esse novo coletor drene o lote antigo.
+        _configure_collectors(monkeypatch, fallback.url, primary)
+        assert telemetry.attach_otlp(get_settings())
+        time.sleep(1.1)
+        telemetry.shutdown_otlp()
+        assert not fallback.paths
+
+        _configure_collectors(monkeypatch, primary.url, fallback)
+        primary.start()
+        assert telemetry.attach_otlp(get_settings())
+        deadline = time.monotonic() + 10
+        while not {first, second} <= primary.trace_ids() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert {first, second} <= primary.trace_ids()
+
+        new = run_trace_id("depois que o coletor voltou")
+        provider.force_flush()
+        telemetry.shutdown_otlp()
+        assert len({first, second, new}) == 3
+        assert {first, second, new} <= primary.trace_ids()
+        assert telemetry.attach_otlp(get_settings())
+        provider.force_flush()
+        telemetry.shutdown_otlp()
+        spans = [
+            (span.trace_id, span.span_id)
+            for req in primary.requests
+            for resource in req.resource_spans
+            for scope in resource.scope_spans
+            for span in scope.spans
+        ]
+        assert len(spans) == len(set(spans))
+        assert failed_batches and failed_batches <= set(delivered_batches)
+        assert len(delivered_batches) == len(set(delivered_batches))
+        assert set(attempted_urls) == {endpoint}
+        assert not fallback.paths
+    finally:
+        telemetry.shutdown_otlp()
+        primary.close()
+        fallback.close()
+        get_settings.cache_clear()
 
 
 def _workflow(client: TestClient, name: str) -> str:

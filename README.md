@@ -70,7 +70,15 @@ Antes de salvar, a API recusa o que quebraria em produção:
 - base de conhecimento apagada;
 - instrução acoplada a um provider.
 
-Enquanto se edita, o painel mostra o **linter de prompt** e a **estimativa de custo** por mensagem e por volume mensal.
+O editor oferece o **linter de prompt**. Na aba Versões, a **prévia de publicação** reúne as mudanças do rascunho salvo, a última execução da suíte e uma estimativa de custo baseada nos preços da instância. Em workflows, a prévia usa o custo registrado na suíte como referência.
+
+Em **Testes do rascunho**, o botão **Rodar suíte** executa os casos contra a versão exibida e atualiza o resultado e a regra de publicação na própria prévia. Se houver falhas, abra um caso para ver o resultado esperado, a resposta do rascunho e os motivos da falha. Use **Rodar só este teste** para repetir aquele caso no mesmo rascunho e comparar a resposta e o status do reteste com os da execução original. A regra de publicação continua usando o resultado da suíte completa.
+
+Ao publicar um agente ou time, a prévia também mostra quais times e workflows em produção passam a usar a nova versão, inclusive por meio de um time.
+
+Com uma versão ativa e um rascunho salvo, o **modo teste** e a **prévia de publicação** comparam as duas com a mesma mensagem em sessões independentes. O painel mostra respostas, ferramentas chamadas, tempo e custo registrado.
+
+A aba **Dependências** mostra os times e workflows que usam um agente, inclusive workflows que passam por um time. Nas bases de conhecimento, a mesma aba lista os agentes vinculados e indica se o vínculo está na versão ativa, no rascunho ou no canário.
 
 Numa instância vazia, a lista de agentes mostra os três passos até a primeira resposta e agentes de exemplo para começar (atendimento, suporte, análise financeira). O seletor de modelo desabilita o que não tem a chave do provedor configurada, e o modo teste mostra as tools chamadas e tem botão de parar. A matriz traz Claude Opus 4.7, Sonnet 4.6 e Haiku 4.5, GPT-4o, GPT-4o mini, o3 e o3-mini; no Opus 4.7 e no Sonnet 4.6, o pensamento estendido roda no modo adaptativo. Modelos novos, Azure OpenAI e endpoints compatíveis entram por `EXTRA_MODELS`, sem nova versão do Automata.
 

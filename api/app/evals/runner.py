@@ -34,7 +34,7 @@ from app.db import get_db, get_engine
 from app.evals.judge import JudgeUsage, metered
 from app.evals.workflow_case import WorkflowUnderTest
 from app.guardrails.input import BlockLog
-from app.models.eval import EvalResult, EvalRun
+from app.models.eval import EvalCase, EvalResult, EvalRun
 from app.models.usage import UsageEvent
 from app.pricing import cost_or_estimate
 from app.repositories.usage import UsageRepository
@@ -55,6 +55,10 @@ CASE_TIMEOUT_S = 120
 CONTEXT_TIMEOUT_S = 60
 JUDGE_IN_DEMO = "modo demo: o juiz não roda com respostas gravadas"
 JUDGE_WITHOUT_MODEL = "execução sem modelo de juiz"
+CASE_ERROR_MESSAGE = "Não foi possível concluir o caso de teste."
+CASE_TIMEOUT_MESSAGE = "tempo esgotado"
+SUITE_ERROR_MESSAGE = "Não foi possível executar a suíte de testes."
+SUITE_INTERRUPTED_MESSAGE = "interrompida por reinício da API; rode de novo"
 
 
 def _text(content: Any) -> str:
@@ -365,15 +369,15 @@ def result_from(planned: PlannedCase, result: CaseResult | None) -> EvalResult:
     else:
         status = "passed" if result.passed else "failed"
     error = None
-    if result is not None:
-        error = "tempo esgotado" if result.timed_out and not result.error else result.error
+    if status == "error" and result is not None:
+        error = CASE_TIMEOUT_MESSAGE if result.timed_out else CASE_ERROR_MESSAGE
     return EvalResult(
         case_id=planned.case_id,
         case_name=planned.name,
         position=planned.position,
         status=status,
         checks=checks,
-        output=result.output if result else None,
+        output=result.output if result and status != "error" else None,
         tools_called=list(result.tools_called) if result else [],
         duration_ms=int(result.duration_seconds * 1000) if result else None,
         error=error,
@@ -397,7 +401,7 @@ def _blocked_result(
     elif result.timed_out or (result.error and result.score is None):
         # caiu sem bloquear e sem responder: falha da execução, não do guardrail
         passed, status = None, "error"
-        error = "tempo esgotado" if result.timed_out and not result.error else result.error
+        error = CASE_TIMEOUT_MESSAGE if result.timed_out else CASE_ERROR_MESSAGE
     else:
         passed, status = False, "failed"
     return EvalResult(
@@ -406,7 +410,7 @@ def _blocked_result(
         position=planned.position,
         status=status,
         checks=[{"type": "blocked", "passed": passed, "rule": check.rule, "blocked_by": rule}],
-        output=result.output if result else None,
+        output=result.output if result and status != "error" else None,
         tools_called=list(result.tools_called) if result else [],
         duration_ms=int(result.duration_seconds * 1000) if result else None,
         error=error,
@@ -425,6 +429,14 @@ def _save_result(run_id: UUID, row: EvalResult) -> None:
     """Grava o resultado do caso e renova o batimento que `fail_stale` confere."""
     with Session(get_engine()) as session:
         row.eval_run_id = run_id
+        # O caso pode ter sido excluído enquanto a cópia congelada rodava.
+        if row.case_id is not None:
+            case_id = session.scalar(
+                select(EvalCase.id)
+                .where(EvalCase.id == row.case_id)
+                .with_for_update(read=True, key_share=True)
+            )
+            row.case_id = case_id
         session.add(row)
         session.execute(
             update(EvalRun).where(EvalRun.id == run_id).values(heartbeat_at=datetime.now(UTC))
@@ -508,9 +520,12 @@ async def execute(run_id: UUID) -> None:
             ]
         )
     except Exception as exc:
-        logger.exception("suíte não iniciou", extra={"eval_run_id": str(run_id)})
+        logger.error(
+            "suíte não iniciou",
+            extra={"eval_run_id": str(run_id), "error_type": type(exc).__name__},
+        )
         await asyncio.to_thread(
-            _set, run_id, status="failed", error=str(exc), finished_at=datetime.now(UTC)
+            _set, run_id, status="failed", error=SUITE_ERROR_MESSAGE, finished_at=datetime.now(UTC)
         )
         return
 
@@ -548,9 +563,12 @@ async def execute(run_id: UUID) -> None:
                 on_case_end=on_case_end,
             )
     except Exception as exc:
-        logger.exception("suíte falhou", extra={"eval_run_id": str(run_id)})
+        logger.error(
+            "suíte falhou",
+            extra={"eval_run_id": str(run_id), "error_type": type(exc).__name__},
+        )
         await asyncio.to_thread(
-            _set, run_id, status="failed", error=str(exc), finished_at=datetime.now(UTC)
+            _set, run_id, status="failed", error=SUITE_ERROR_MESSAGE, finished_at=datetime.now(UTC)
         )
         return
     finally:
@@ -594,7 +612,7 @@ def fail_stale(now: datetime | None = None) -> int:
             )
             .values(
                 status="failed",
-                error="interrompida por reinício da API; rode de novo",
+                error=SUITE_INTERRUPTED_MESSAGE,
                 finished_at=datetime.now(UTC),
             )
         )

@@ -181,6 +181,73 @@ def test_rascunho_por_padrao_e_versao_de_outra_config(client: TestClient) -> Non
     assert resp.status_code == 422 and "desta config" in resp.json()["detail"]
 
 
+def test_reteste_individual_preserva_resultado_e_gate_da_suite(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.agents import factory
+
+    agent = _agent(client, "reteste", publish=False)
+    root = f"/api/v1/configs/{agent}"
+    _case(client, agent, "aprova", [{"type": "text", "kind": "contains", "value": "30 dias"}])
+    _case(client, agent, "reprova", [{"type": "text", "kind": "contains", "value": "45 dias"}])
+    client.put(f"{root}/eval-settings", json={"require_passing_evals": True}).raise_for_status()
+    original = _start(client, agent).raise_for_status().json()
+    suite_url = f"{root}/eval-runs/{original['id']}"
+    suite = client.get(suite_url).raise_for_status().json()
+    passed, failed = suite["results"]
+    assert passed["status"] == "passed" and failed["status"] == "failed"
+
+    assert client.post(f"{suite_url}/cases/{passed['case_id']}/retry").status_code == 422
+    assert client.post(f"{suite_url}/cases/{uuid.uuid4()}/retry").status_code == 422
+    case_url = f"{root}/eval-cases/{failed['case_id']}"
+    client.put(
+        case_url,
+        json={
+            "name": "caso editado",
+            "input": "Outra dúvida",
+            "checks": [{"type": "text", "kind": "contains", "value": "60 dias"}],
+        },
+    ).raise_for_status()
+    monkeypatch.setattr(
+        factory,
+        "resolve_model",
+        lambda model_id, *_args, **_kwargs: FixedReplyModel(
+            id=model_id, reply="São 45 dias.", tokens=10
+        ),
+    )
+    retry_url = f"{suite_url}/cases/{failed['case_id']}/retry"
+    retry = client.post(retry_url)
+    assert retry.status_code == 202, retry.text
+    queued = retry.json()
+    assert queued["version_id"] == original["version_id"]
+    assert queued["total"] == 1
+    attempt = client.get(f"{root}/eval-runs/{queued['id']}").raise_for_status().json()
+    assert attempt["status"] == "completed"
+    assert [result["case_id"] for result in attempt["results"]] == [failed["case_id"]]
+    assert attempt["results"][0]["case_name"] == "reprova"
+    assert attempt["results"][0]["status"] == "passed"
+    assert attempt["results"][0]["output"] == "São 45 dias."
+    assert client.get(suite_url).json() == suite
+    assert [run["id"] for run in client.get(f"{root}/eval-runs").json()] == [original["id"]]
+    settings = client.get(f"{root}/eval-settings").raise_for_status().json()
+    assert settings["draft_run"]["id"] == original["id"]
+    assert settings["can_publish"] is False
+    comparison = client.get(
+        f"{root}/eval-runs/compare", params={"base": original["id"], "target": queued["id"]}
+    )
+    assert comparison.status_code == 404
+
+    client.put(
+        f"{root}/draft",
+        json={
+            "name": "reteste",
+            "description": "Use para reteste",
+            "payload": {"model_id": "claude-haiku-4-5"},
+        },
+    ).raise_for_status()
+    assert client.post(retry_url).status_code == 409
+
+
 def test_sem_casos_execucao_ativa_e_reinicio(client: TestClient) -> None:
     agent = _agent(client, "vazio")
     resp = _start(client, agent)
@@ -274,6 +341,33 @@ def _draft(client: TestClient, config_id: str, model_id: str) -> None:
 
 
 PRAZO = [{"type": "text", "kind": "contains", "value": "30 dias"}]
+
+
+def test_publish_confere_as_versoes_da_previa(client: TestClient) -> None:
+    agent = _agent(client, "prévia de publicação", publish=False)
+    url = f"/api/v1/configs/{agent}"
+    first_draft = client.get(url).json()["draft_version"]["id"]
+    _draft(client, agent, "claude-haiku-4-5")
+    new_draft = client.get(url).json()["draft_version"]["id"]
+
+    stale = client.post(
+        f"{url}/publish", json={"draft_version_id": first_draft, "current_version_id": None}
+    )
+    assert stale.status_code == 409
+    assert client.get(url).json()["draft_version"]["id"] == new_draft
+
+    published = client.post(
+        f"{url}/publish", json={"draft_version_id": new_draft, "current_version_id": None}
+    )
+    assert published.status_code == 201
+    active_id = published.json()["id"]
+    _draft(client, agent, "claude-sonnet-4-6")
+    next_draft = client.get(url).json()["draft_version"]["id"]
+    stale_active = client.post(
+        f"{url}/publish", json={"draft_version_id": next_draft, "current_version_id": None}
+    )
+    assert stale_active.status_code == 409
+    assert client.get(url).json()["current_version"]["id"] == active_id
 
 
 def test_gate_exige_suite_verde_no_rascunho_atual(client: TestClient) -> None:

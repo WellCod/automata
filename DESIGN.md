@@ -17,22 +17,22 @@ Cinzas neutros (zinc) para superfícies, texto e bordas. Azul só em ação prin
 
 | Token | Claro | Escuro | Uso |
 |---|---|---|---|
-| `--background` | `#FFFFFF` | `#09090B` | Fundo da aplicação |
-| `--card` | `#FFFFFF` | `#18181B` | Card, painel, tabela |
-| `--sidebar` | `#FAFAFA` | `#0C0C0E` | Sidebar |
-| `--muted` | `#F4F4F5` | `#27272A` | Hover, fundos silenciados |
-| `--border` | `#E4E4E7` | `#27272A` | Bordas 1px |
-| `--input` | `#FFFFFF` | `#18181B` | Fundo de campo |
-| `--foreground` | `#09090B` | `#FAFAFA` | Texto primário |
-| `--muted-foreground` | `#71717A` | `#A1A1AA` | Texto secundário |
-| `--text-label` | `#52525B` | `#A1A1AA` | Rótulo de par rótulo/valor |
-| `--accent` | `#2563EB` | `#3B82F6` | Ação principal, foco, link, item ativo |
+| `--background` | `#F7F8FA` | `#15171B` | Fundo da aplicação |
+| `--card` | `#FFFFFF` | `#21252C` | Card, painel, tabela |
+| `--sidebar` | `#FFFFFF` | `#1A1E24` | Sidebar |
+| `--muted` | `#F4F4F5` | `#2E3540` | Hover, fundos silenciados |
+| `--border` | `#E4E4E7` | `#465061` | Bordas 1px |
+| `--input` | `#FFFFFF` | `#1C2027` | Fundo de campo |
+| `--foreground` | `#09090B` | `#F3F5F8` | Texto primário |
+| `--muted-foreground` | `#62626D` | `#C0C8D5` | Texto secundário |
+| `--text-label` | `#52525B` | `#D2D9E2` | Rótulo de par rótulo/valor |
+| `--accent` | `#2563EB` | `#94BAFF` | Link e item ativo |
 | `--accent-solid` | `#2563EB` | `#2563EB` | Fundo do botão `strong`, com texto branco |
-| `--destructive` | `#DC2626` | `#EF4444` | Erro, ação destrutiva |
+| `--destructive` | `#DC2626` | `#FF7979` | Erro, ação destrutiva |
 | `--destructive-solid` | `#DC2626` | `#DC2626` | Fundo do botão `destructive`, com texto branco (4.8:1) |
-| `--ring` | igual ao accent | igual ao accent | Anel de foco |
+| `--ring` | `#2563EB` | `#82AAFF` | Anel de foco |
 
-Contraste (WCAG AA, 4.5:1 para texto): `--muted-foreground` passa nos dois modos (`#71717A` sobre branco 4.8:1; `#A1A1AA` sobre `#09090B` 7.9:1). O texto branco vai sobre `--accent-solid` (5.2:1 nos dois modos). No escuro, o `#3B82F6` do accent fica em 3.7:1 com branco, então ele serve só como cor de texto e de borda.
+O texto secundário atende ao contraste de 4,5:1 no fundo e nos cartões de ambos os temas. Use `--accent-solid` como fundo quando o texto for branco, com contraste de 5,2:1 em ambos os temas.
 
 Estados com cor própria usam o par claro/escuro do Tailwind: pendente `text-amber-700` / `dark:text-amber-400`, sucesso `text-green-600` / `dark:text-green-500`. Nunca `amber-400` no claro (contraste baixo).
 
@@ -49,10 +49,12 @@ Geist Sans (variável `--font-geist-sans`), sem troca de família. Texto sempre 
 | Nível | Tamanho | Uso |
 |---|---|---|
 | Corpo, botão, aba | 13px | Conteúdo, campos, ações |
-| Título de página e de card | 14px (`text-sm`) | Cabeçalhos |
+| Título de catálogo | 24px (`text-2xl`) | Agentes, Times, Workflows e Conhecimento |
+| Título de card no catálogo | 16px (`text-base`) | Nome de um recurso |
+| Título de painel | 14px (`text-sm`) | Cabeçalhos de seções densas |
 | Apoio | 11–12px | Metadados, dicas, selos |
 
-Hierarquia por cor (`foreground`, `muted-foreground`, `text-label`) e peso (`font-medium`), não por tamanho.
+Use tamanho e peso para distinguir o título do catálogo dos nomes dos recursos. Dentro dos painéis densos, use peso e os tokens de texto.
 
 ## Botões
 
@@ -86,10 +88,10 @@ Tamanhos: `default` (h-8), `sm` (h-7), `xs` (h-6), `icon`. Seletor de opção (p
 
 ## Navegação lateral
 
-- Largura fixa de 200px, fundo `--sidebar`.
-- Abaixo de `md` (768px) vira gaveta: uma barra de topo de 44px, que rola com a página, traz o botão de menu. A gaveta fecha com Esc, com clique fora e ao navegar. Páginas de detalhe empilham o painel lateral (Testar, Suíte) abaixo de `lg`.
+- Largura de 224px, fundo `--sidebar` e rolagem independente para a navegação principal.
+- Abaixo de `md` (768px), uma barra de 56px traz o botão da gaveta e a marca da instância. A gaveta fecha com Esc, com clique fora e ao navegar. No editor de agente, o painel Testar fica abaixo da configuração até `xl` (1280px).
 - `fieldset` tem `min-width: 0` no CSS base: o padrão do navegador é a largura do conteúdo, e um `select` largo vazava a tela no celular.
-- Item: ícone 16px e rótulo 13px, altura 32px; ativo em azul, sem fundo.
+- Item com ícone de 16px, rótulo de 13px e altura mínima de 36px. A seção ativa usa texto azul e fundo leve, inclusive em páginas de detalhe.
 - Rodapé: e-mail de quem está logado, seletor de tema e sair. Itens só de owner (Usuários) não aparecem para os outros papéis.
 
 ## Inputs
@@ -98,7 +100,7 @@ Fundo `--input`, borda 1px `--border` e foco com borda azul. Placeholder em `--m
 
 ## Densidade
 
-Base de 4px. O painel é denso de propósito: gap de 4px em listas e padding de 12px em card.
+Base de 4px. Nos catálogos, use 12px entre cartões, 16px de padding e 40px de altura para busca e ação principal. As áreas de configuração mantêm controles mais compactos.
 
 ## Gráficos
 

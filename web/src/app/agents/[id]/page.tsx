@@ -9,6 +9,7 @@ import {
   FlaskConical,
   History,
   ListChecks,
+  Network,
   Settings2,
   TrendingUp,
 } from "lucide-react";
@@ -20,6 +21,7 @@ import { Controller, useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 import { CostPanel } from "@/components/cost-panel";
+import { DependenciesPanel } from "@/components/dependencies-panel";
 import { EvalSuitePanel } from "@/components/eval-suite-panel";
 import { LintPanel } from "@/components/lint-panel";
 import {
@@ -130,6 +132,7 @@ const EMPTY_CAPS = { extended_thinking: false, structured_output: false, vision:
 
 const PAGE_TABS = [
   { id: "config" as const, label: "Configuração", icon: Settings2 },
+  { id: "dependencias" as const, label: "Dependências", icon: Network },
   { id: "runs" as const, label: "Execuções", icon: Activity },
   { id: "desempenho" as const, label: "Desempenho", icon: TrendingUp },
   { id: "testes" as const, label: "Testes", icon: ListChecks },
@@ -158,36 +161,6 @@ function StatusBadge({ data }: { data: AgentConfigDetail | undefined }) {
   return <Badge tone="neutral">Sem versão</Badge>;
 }
 
-// Publicar o agente muda o comportamento destes times (ADR-0011)
-function TeamsUsingAgent({ agentId }: { agentId: string }) {
-  const { data: teams } = useQuery({
-    queryKey: ["config", agentId, "teams"],
-    queryFn: async () => {
-      const result = await client.GET("/api/v1/configs/{config_id}/teams", {
-        params: { path: { config_id: agentId } },
-      });
-      if (result.error) throw new Error("Falha ao carregar times");
-      return result.data!;
-    },
-  });
-  // aviso secundário: resposta inesperada não pode derrubar a tela de edição
-  if (!Array.isArray(teams) || teams.length === 0) return null;
-  return (
-    <p className="border-border text-muted-foreground rounded border px-3 py-2 text-[13px]">
-      Membro de{" "}
-      {teams.map((team, i) => (
-        <span key={team.id}>
-          {i > 0 && ", "}
-          <Link href={`/times/${team.id}`} className="text-accent hover:underline">
-            {team.name}
-          </Link>
-        </span>
-      ))}
-      . Publicar este agente muda o comportamento desses times.
-    </p>
-  );
-}
-
 const ADVANCED_FIELDS = ["guardrails", "conversation", "memory", "run", "output_schema"] as const;
 
 export default function AgentEditPage() {
@@ -200,7 +173,10 @@ export default function AgentEditPage() {
   const [apiRejected, setApiRejected] = useState(false);
   // viewer não vê salvar nem o chat de teste, que a API recusaria (UX-06)
   const canWrite = useCan("configs:write");
+  const canPublish = useCan("configs:publish");
+  const canRunSuite = useCan("evals:run");
   const canRun = useCan("agents:run");
+  const testSection = useRef<HTMLElement>(null);
   const queryClient = useQueryClient();
 
   const {
@@ -218,6 +194,16 @@ export default function AgentEditPage() {
       return result.data!;
     },
   });
+
+  const agentReady = Boolean(data);
+  useEffect(() => {
+    if (!agentReady || !canRun) return;
+    const { hash, search } = window.location;
+    if (hash === "#testar" || new URLSearchParams(search).get("tab") === "test") {
+      testSection.current?.focus({ preventScroll: true });
+      testSection.current?.scrollIntoView?.({ block: "start" });
+    }
+  }, [id, agentReady, canRun]);
 
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -369,8 +355,8 @@ export default function AgentEditPage() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <header className="border-border bg-background sticky top-0 z-10 flex h-11 flex-none items-center justify-between gap-3 border-b px-4 md:px-6">
+    <main className="flex min-h-screen flex-col">
+      <header className="border-border bg-card sticky top-0 z-10 flex min-h-14 flex-none items-center justify-between gap-3 border-b px-4 md:px-6">
         <div className="flex min-w-0 items-center gap-3">
           <Link
             href="/"
@@ -379,7 +365,7 @@ export default function AgentEditPage() {
           >
             <ArrowLeft className="h-3.5 w-3.5" />
           </Link>
-          <h1 className="text-foreground truncate text-[13px] font-medium">
+          <h1 className="text-foreground truncate text-base font-semibold">
             {data?.name ?? "Agente"}
           </h1>
           <span className="hidden sm:contents">
@@ -387,6 +373,15 @@ export default function AgentEditPage() {
           </span>
         </div>
         <div className="flex flex-none items-center gap-3">
+          {canRun && (
+            <a
+              href="#testar"
+              aria-label="Ir para o painel de teste"
+              className="text-muted-foreground hover:text-accent focus-visible:ring-ring flex size-9 items-center justify-center rounded-md focus-visible:ring-2 focus-visible:outline-none xl:hidden"
+            >
+              <FlaskConical className="size-4" aria-hidden />
+            </a>
+          )}
           {isDirty && !mutation.isPending && (
             <span className="hidden text-[11px] text-amber-600 sm:inline dark:text-amber-400">
               Alterações não salvas
@@ -402,13 +397,13 @@ export default function AgentEditPage() {
         </div>
       </header>
 
-      <div className="flex flex-1 flex-col lg:flex-row">
+      <div className="flex flex-1 flex-col xl:flex-row">
         <Tabs
           value={tab}
           onValueChange={(value) => setTab(value as PageTab)}
           className="min-w-0 flex-1 px-4 pt-2 pb-6 md:px-8"
         >
-          <TabsList className="overflow-x-auto [mask-image:linear-gradient(to_right,black_85%,transparent)] md:[mask-image:none]">
+          <TabsList className="overflow-x-auto">
             {PAGE_TABS.map(({ id: tid, label, icon: Icon }) => (
               <TabsTrigger key={tid} value={tid}>
                 <Icon />
@@ -424,8 +419,6 @@ export default function AgentEditPage() {
               onSubmit={form.handleSubmit((values) => mutation.mutate(values))}
               className="mx-auto flex max-w-2xl flex-col gap-5"
             >
-              <TeamsUsingAgent agentId={id} />
-
               <FieldGroup>
                 <Field data-invalid={!!form.formState.errors.name}>
                   <FieldLabel htmlFor="agent-name" className="gap-0.5">
@@ -614,13 +607,23 @@ export default function AgentEditPage() {
               <VersionsPanel
                 suite
                 canary
+                showPublicationImpact
+                comparisonKind={canWrite && canRun ? "agents" : undefined}
                 agentId={id}
                 currentVersionId={data?.current_version?.id}
                 draftVersionId={data ? (data.draft_version?.id ?? null) : undefined}
                 hasUnsavedChanges={isDirty}
+                canPublish={canPublish}
+                canRunSuite={canRunSuite}
               />
             </div>
           </TabsContent>
+          <TabsContent value="dependencias" className="pt-5">
+            <div className="mx-auto max-w-3xl">
+              <DependenciesPanel id={id} resource="agent" />
+            </div>
+          </TabsContent>
+
           <TabsContent value="memoria" className="pt-5">
             <div className="mx-auto max-w-3xl">
               <MemoriesPanel agentId={id} />
@@ -628,26 +631,34 @@ export default function AgentEditPage() {
           </TabsContent>
         </Tabs>
 
-        <aside
-          aria-label="Testar"
-          className="border-border bg-background w-full flex-none border-t lg:sticky lg:top-11 lg:max-h-[calc(100vh-2.75rem)] lg:w-[400px] lg:overflow-y-auto lg:border-t-0 lg:border-l"
-        >
-          <div className="border-border flex h-9 items-center gap-1.5 border-b px-4">
-            <FlaskConical className="text-muted-foreground h-3.5 w-3.5" />
-            <h2 className="text-foreground text-[11px] font-medium">Testar</h2>
-          </div>
-          <div className="p-4">
-            {canRun && (
+        {canRun && (
+          <aside
+            ref={testSection}
+            id="testar"
+            aria-label="Testar"
+            tabIndex={-1}
+            className="border-border bg-card focus-visible:ring-ring w-full flex-none scroll-mt-14 border-t focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset xl:sticky xl:top-14 xl:max-h-[calc(100vh-3.5rem)] xl:w-[360px] xl:self-start xl:overflow-y-auto xl:border-t-0 xl:border-l 2xl:w-[400px]"
+          >
+            <div className="border-border flex h-11 items-center gap-2 border-b px-4">
+              <FlaskConical className="text-muted-foreground size-4" aria-hidden />
+              <h2 className="text-foreground text-sm font-semibold">Testar agente</h2>
+            </div>
+            <div className="p-4">
               <TestPanel
                 agentId={id}
                 draftVersionId={data?.draft_version?.id}
                 hasCurrentVersion={Boolean(data?.current_version)}
+                comparison={
+                  canWrite && data?.current_version && data.draft_version
+                    ? { current: data.current_version, draft: data.draft_version }
+                    : undefined
+                }
                 defaultOpen
               />
-            )}
-          </div>
-        </aside>
+            </div>
+          </aside>
+        )}
       </div>
-    </div>
+    </main>
   );
 }

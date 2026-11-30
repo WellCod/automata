@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, FileText, FolderSync, Search, Settings2, Upload } from "lucide-react";
+import { ArrowLeft, FileText, FolderSync, Network, Search, Settings2, Upload } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useRef, useState } from "react";
@@ -15,6 +15,7 @@ import {
   ReprocessBase,
 } from "@/components/chunking-settings";
 import { KnowledgeConnectors } from "@/components/knowledge-connectors";
+import { DependenciesPanel } from "@/components/dependencies-panel";
 import { DEFAULT_RETRIEVAL, RetrievalFields } from "@/components/retrieval-settings";
 import { DocumentFieldsEditor, FieldChips, parseFields } from "@/components/document-fields";
 import { Button } from "@/components/ui/button";
@@ -762,10 +763,14 @@ export default function KnowledgeBasePage() {
         )}
         {base && (
           <Tabs defaultValue="documentos">
-            <TabsList>
+            <TabsList className="overflow-x-auto">
               <TabsTrigger value="documentos">
                 <FileText />
                 Documentos
+              </TabsTrigger>
+              <TabsTrigger value="dependencias">
+                <Network />
+                Dependências
               </TabsTrigger>
               <TabsTrigger value="conectores">
                 <FolderSync />
@@ -791,6 +796,9 @@ export default function KnowledgeBasePage() {
             </TabsContent>
             <TabsContent value="config" className="pt-5">
               <Settings base={base} />
+            </TabsContent>
+            <TabsContent value="dependencias" className="pt-5">
+              <DependenciesPanel id={base.id} resource="base" />
             </TabsContent>
           </Tabs>
         )}

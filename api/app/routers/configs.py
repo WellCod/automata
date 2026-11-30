@@ -26,9 +26,12 @@ from app.schemas.config import (
     CreateConfigInput,
     DraftInput,
     GuardrailSettings,
+    PublishInput,
     RollbackInput,
 )
+from app.schemas.dependencies import AgentDependencies
 from app.services.config import ConfigService, PlanLimitError
+from app.services.dependencies import agent_dependencies, publication_impact
 
 router = APIRouter(
     prefix="/api/v1/configs",
@@ -175,6 +178,26 @@ def list_teams_using(config_id: UUID, session: SessionDep) -> list[AgentConfigRe
     return [_to_response(team) for team in ConfigRepository(session).teams_using(config_id)]
 
 
+@router.get("/{config_id}/dependencies", response_model=AgentDependencies)
+def get_agent_dependencies(config_id: UUID, session: SessionDep) -> AgentDependencies:
+    """Times e workflows que usam o agente nas versões que podem ser operadas."""
+    repo = ConfigRepository(session)
+    agent = repo.get_config(config_id)
+    if agent is None or agent.kind != ConfigKind.agent:
+        raise HTTPException(status_code=404, detail="Agente não encontrado")
+    return agent_dependencies(repo, config_id)
+
+
+@router.get("/{config_id}/publication-impact", response_model=AgentDependencies)
+def get_publication_impact(config_id: UUID, session: SessionDep) -> AgentDependencies:
+    """Times e workflows em produção cujo vínculo passará a usar a versão publicada."""
+    repo = ConfigRepository(session)
+    config = repo.get_config(config_id)
+    if config is None:
+        raise HTTPException(status_code=404, detail="Config não encontrada")
+    return publication_impact(repo, config)
+
+
 @router.get("/{config_id}/versions", response_model=list[AgentConfigVersionDetail])
 def list_versions(config_id: UUID, session: SessionDep) -> list[AgentConfigVersionDetail]:
     """Todas as versões do config com o payload de cada uma, para o diff."""
@@ -207,13 +230,25 @@ def list_versions(config_id: UUID, session: SessionDep) -> list[AgentConfigVersi
     dependencies=[Depends(require_scopes(Scope.CONFIGS_PUBLISH))],
 )
 def publish_draft(
-    config_id: UUID, session: SessionDep, request: Request
+    config_id: UUID, session: SessionDep, request: Request, body: PublishInput | None = None
 ) -> AgentConfigVersionSummary:
     """Publica o rascunho como vigente; com o gate ligado, só com a suíte verde."""
     config_repo = ConfigRepository(session)
     # trava a linha: publicar e mexer no canário ao mesmo tempo não se atropelam (Fase 49)
     config = session.get(AgentConfig, config_id, with_for_update=True)
     previous_version_id = config.current_version_id if config is not None else None
+    if (
+        body is not None
+        and config is not None
+        and (
+            body.draft_version_id != config.draft_version_id
+            or body.current_version_id != config.current_version_id
+        )
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="O rascunho ou a versão ativa mudou. Abra a prévia novamente.",
+        )
     if config is not None and config.require_passing_evals:
         verdict = draft_verdict(session, config)
         if not verdict.ok:

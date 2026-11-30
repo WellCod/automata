@@ -114,7 +114,7 @@ def version_stats(
     )
     latest_suite_run = session.scalars(
         select(EvalRun)
-        .where(EvalRun.version_id == version.id)
+        .where(EvalRun.version_id == version.id, EvalRun.is_case_retry.is_(False))
         .order_by(EvalRun.created_at.desc())
         .limit(1)
     ).first()

@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.config import AgentConfig, AgentConfigVersion
@@ -44,6 +44,33 @@ class ConfigRepository:
             .order_by(AgentConfig.name)
         )
         return list(self._session.scalars(stmt))
+
+    def dependency_versions(
+        self,
+        kind: ConfigKind,
+        *,
+        matching: ColumnElement[bool] | None = None,
+        include_history: bool = False,
+    ) -> list[tuple[AgentConfig, AgentConfigVersion]]:
+        stmt = (
+            select(AgentConfig, AgentConfigVersion)
+            .join(AgentConfigVersion, AgentConfigVersion.config_id == AgentConfig.id)
+            .where(AgentConfig.kind == kind.value)
+            .order_by(AgentConfig.name, AgentConfig.id)
+        )
+        if not include_history:
+            stmt = stmt.where(
+                AgentConfigVersion.id.in_(
+                    [
+                        AgentConfig.current_version_id,
+                        AgentConfig.draft_version_id,
+                        AgentConfig.canary_version_id,
+                    ]
+                )
+            )
+        if matching is not None:
+            stmt = stmt.where(matching)
+        return [(config, version) for config, version in self._session.execute(stmt)]
 
     def create_config(
         self, name: str, description: str, kind: ConfigKind = ConfigKind.agent

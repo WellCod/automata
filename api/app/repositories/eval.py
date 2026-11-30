@@ -79,11 +79,19 @@ class EvalRunRepository:
     def list_by_config(self, config_id: UUID, limit: int = 20) -> list[EvalRun]:
         stmt = (
             select(EvalRun)
-            .where(EvalRun.agent_config_id == config_id)
+            .where(EvalRun.agent_config_id == config_id, EvalRun.is_case_retry.is_(False))
             .order_by(EvalRun.created_at.desc())
             .limit(limit)
         )
         return list(self._session.scalars(stmt))
+
+    def case_failed(self, run_id: UUID, case_id: UUID) -> bool:
+        stmt = select(EvalResult.id).where(
+            EvalResult.eval_run_id == run_id,
+            EvalResult.case_id == case_id,
+            EvalResult.status.in_(("failed", "error")),
+        )
+        return self._session.scalars(stmt).first() is not None
 
     def results(self, run_id: UUID) -> list[EvalResult]:
         stmt = (

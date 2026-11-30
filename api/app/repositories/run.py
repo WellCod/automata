@@ -99,6 +99,31 @@ class RunRepository:
         stmt = select(AgentRun.pending_steps).where(AgentRun.run_id == run_id)
         return list(self._session.scalar(stmt) or [])
 
+    def get_by_run_id(self, config_id: UUID, run_id: str) -> AgentRun | None:
+        stmt = select(AgentRun).where(
+            AgentRun.agent_config_id == config_id,
+            AgentRun.run_id == run_id,
+            AgentRun.eval_run_id.is_(None),
+        )
+        return self._session.scalars(stmt).first()
+
+    def recorded_cost(self, config_id: UUID, run_id: str) -> float | None:
+        """Custo registrado no run e, para workflow, nos runs das etapas."""
+        children = select(AgentRun.run_id).where(AgentRun.parent_run_id == run_id)
+        stmt = select(
+            func.count(UsageEvent.id).label("events"),
+            func.count(UsageEvent.cost).label("priced"),
+            func.sum(UsageEvent.cost).label("total"),
+        ).where(
+            or_(
+                (UsageEvent.run_id == run_id) & (UsageEvent.agent_config_id == config_id),
+                UsageEvent.run_id.in_(children),
+            ),
+            UsageEvent.eval_run_id.is_(None),
+        )
+        row = self._session.execute(stmt).one()
+        return float(row.total) if row.total is not None and row.events == row.priced else None
+
     def append_reviews(self, run_id: str, entries: list[dict[str, Any]]) -> None:
         """Acrescenta ao registro do run num UPDATE só: dois continues ao mesmo tempo não
         perdem entrada (ADR-0028, auditoria da Fase 33)."""

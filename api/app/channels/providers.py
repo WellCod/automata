@@ -7,6 +7,7 @@ texto e mandar a resposta. A saída passa pelo `guarded_client`.
 import hashlib
 import hmac
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
 
@@ -113,13 +114,15 @@ def whatsapp_send(creds: dict[str, str], reply_to: dict[str, str], text: str) ->
     except (httpx.HTTPError, ValueError) as exc:
         raise SendError(f"WhatsApp fora do ar: {exc.__class__.__name__}") from exc
     if response.status_code >= 400:
-        detail = ""
-        try:
-            detail = str(response.json().get("error", {}).get("message", ""))[:200]
-        except ValueError:
-            detail = ""
-        # 131047 é a janela de 24 horas fechada: só modelo de mensagem passa
-        raise SendError(f"WhatsApp recusou ({response.status_code}): {detail}".strip())
+        code = None
+        with suppress(AttributeError, ValueError):
+            code = response.json().get("error", {}).get("code")
+        # O motivo conhecido fica legível sem reutilizar o texto recebido.
+        detail = f", código {code}" if type(code) is int else ""
+        message = f"WhatsApp recusou ({response.status_code}{detail})"
+        if code == 131047:
+            message += ". A janela de 24 horas está fechada."
+        raise SendError(message)
     messages = response.json().get("messages") or [{}]
     return str(messages[0].get("id")) if messages[0].get("id") else None
 
@@ -192,7 +195,7 @@ def slack_send(creds: dict[str, str], reply_to: dict[str, str], text: str) -> st
     # o Slack responde 200 com `ok: false` quando recusa: o corpo é que decide
     response_body = response.json() if response.status_code < 500 else {}
     if response.status_code >= 400 or not response_body.get("ok"):
-        raise SendError(f"Slack recusou: {response_body.get('error') or response.status_code}")
+        raise SendError(f"Slack recusou ({response.status_code})")
     return str(response_body.get("ts")) if response_body.get("ts") else None
 
 

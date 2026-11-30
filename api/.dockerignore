@@ -1,6 +1,14 @@
 .env
 .env.*
+**/.env
+**/.env.*
 !.env.example
+.deploy-keys
+**/.deploy-keys
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
 .venv
 htmlcov
 .coverage

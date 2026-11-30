@@ -113,12 +113,12 @@ class PiiRule(BaseModel):
 
 
 class OutputRule(BaseModel):
-    """Validação da resposta. No stream o texto já saiu quando ela roda (ADR-0013)."""
+    """Validação da resposta antes de o HTTP publicar o texto final."""
 
     pii: bool = False
     pii_types: list[PiiType] = Field(default_factory=lambda: list(PII_TYPES))
     blocked_terms: list[str] = Field(default_factory=list, max_length=50)
-    # depois dos termos e dos dados pessoais; no stream, só marca o run (ADR-0034)
+    # depois dos termos e dos dados pessoais (ADR-0034)
     classifier: OutputClassifierRule | None = None
 
     @field_validator("blocked_terms")
@@ -420,6 +420,11 @@ class DraftInput(BaseModel):
 
 class AgentConfigVersionDetail(AgentConfigVersionSummary):
     payload: ConfigPayload
+
+
+class PublishInput(BaseModel):
+    draft_version_id: UUID
+    current_version_id: UUID | None
 
 
 class RollbackInput(BaseModel):

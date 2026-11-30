@@ -38,6 +38,7 @@ from app.knowledge.tools import knowledge_instructions, knowledge_tool
 from app.mcp.client import build_mcp_tools
 from app.mcp.egress import EgressDenied
 from app.models.knowledge_base import KnowledgeBase
+from app.privacy import protect_run_output
 from app.repositories.config import ConfigRepository
 from app.repositories.knowledge_base import KnowledgeBaseRepository
 from app.repositories.mcp_server import McpServerRepository
@@ -49,6 +50,7 @@ class FactoryInput(BaseModel):
     """`factory_input` aceito pelas rotas de run do AgentOS para agente, time e workflow."""
 
     version_id: UUID | None = None
+    comparison: bool = False
     # usuário final do sistema integrado (ADR-0045, LLM-02): separa a memória de cada
     # pessoa atrás de um mesmo token de integração. Ignorado para usuário do painel
     end_user: str | None = Field(
@@ -206,8 +208,8 @@ def build_instructions(
     return "\n\n".join(section for section in sections if section) or None
 
 
-def _post_hooks(hook: Callable[..., Any] | None) -> list[Any] | None:
-    return [hook] if hook is not None else None
+def _post_hooks(hook: Callable[..., Any] | None) -> list[Any]:
+    return [protect_run_output, hook] if hook is not None else [protect_run_output]
 
 
 # turnos anteriores da mesma sessão que vão ao modelo. O padrão do Agno é não levar
@@ -370,6 +372,9 @@ def memory_owner(ctx: RequestContext) -> str | None:
     `factory_input.end_user`, chamada de integração fica sem memória; com ele, a memória é
     de `integration:<id>:<end_user>`.
     """
+    # As duas versões devem começar com o mesmo contexto, sem alterar a memória da conta.
+    if isinstance(ctx.input, FactoryInput) and ctx.input.version_id and ctx.input.comparison:
+        return None
     user_id = ctx.user_id
     if user_id is None:
         return None

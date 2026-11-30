@@ -132,3 +132,25 @@ def test_cliente_nao_segue_redirect_nem_usa_proxy_do_ambiente() -> None:
     with guarded_client(timeout=5) as client:
         assert client.follow_redirects is False
         assert client._trust_env is False
+
+
+async def test_cliente_mcp_conecta_ao_ip_conferido_com_host_original(
+    monkeypatch: pytest.MonkeyPatch, server: _Server
+) -> None:
+    import app.mcp.egress as egress
+
+    # O servidor de teste é local, mas a conexão deve usar o endereço retornado pelo filtro.
+    seen: list[tuple[str, int]] = []
+
+    def resolve(host: str, port: int) -> str:
+        seen.append((host, port))
+        return "127.0.0.1"
+
+    monkeypatch.setattr(egress, "resolve_public", resolve)
+    async with egress.guarded_mcp_client(timeout=5) as client:
+        response = await client.get(f"http://mcp.test:{server.port}/")
+        assert client.trust_env is False
+        assert client.follow_redirects is False
+    assert response.text == "ok"
+    assert seen == [("mcp.test", server.port)]
+    assert server.hosts == [f"mcp.test:{server.port}"]

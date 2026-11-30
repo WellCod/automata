@@ -6,6 +6,7 @@ import { blockLabel, CHECK_ERROR_TYPES } from "@/lib/guardrail-labels";
 import { readSse } from "@/lib/sse";
 import { Button } from "@/components/ui/button";
 import { failureText } from "@/lib/run-failure";
+import { CompareRuns, type ComparisonVersions } from "@/components/compare-runs";
 
 interface ChatMessage {
   id: number;
@@ -41,6 +42,7 @@ interface Props {
   // time usa as rotas /teams e eventos TeamRun*; membros aparecem no rastro
   kind?: "agent" | "team";
   memberNames?: Record<string, string>;
+  comparison?: ComparisonVersions;
 }
 
 interface TraceStep {
@@ -73,6 +75,7 @@ export function TestPanel({
   defaultOpen = false,
   kind = "agent",
   memberNames = {},
+  comparison,
 }: Props) {
   // rota do BFF e prefixo dos eventos SSE mudam entre agente (RunContent) e time (TeamRunContent)
   const base = kind === "team" ? "teams" : "agents";
@@ -276,6 +279,11 @@ export function TestPanel({
 
       {open && (
         <div className="flex flex-col gap-3">
+          {comparison && (
+            <div>
+              <CompareRuns configId={agentId} kind={base} versions={comparison} />
+            </div>
+          )}
           {draftVersionId && hasCurrentVersion && (
             <label className="text-muted-foreground flex items-center gap-2 text-[13px]">
               <input

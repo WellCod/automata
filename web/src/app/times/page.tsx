@@ -9,6 +9,7 @@ import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
 import { useSuiteStatus } from "@/lib/api/evals";
 import { SuiteBadge } from "@/components/suite-badge";
+import { CatalogHeader } from "@/components/layout/catalog-header";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/status-badge";
 import { useCan } from "@/lib/api/users";
@@ -107,24 +108,27 @@ export default function TeamsPage() {
   });
 
   return (
-    <div className="w-full px-6 py-6">
-      <div className="mb-4 flex items-center justify-between">
-        <div>
-          <h1 className="text-foreground text-sm font-medium">Times</h1>
-          <p className="text-muted-foreground mt-0.5 text-[13px]">
-            Um líder que delega a agentes especialistas.
-          </p>
-        </div>
-        {canWrite && (
-          <Button onClick={() => setShowNew(true)} variant="accent">
-            <Plus className="h-3.5 w-3.5" aria-hidden />
-            Novo time
-          </Button>
-        )}
-      </div>
+    <main className="mx-auto w-full max-w-[88rem] px-4 py-6 sm:px-7 lg:px-10 lg:py-9">
+      <CatalogHeader
+        title="Times"
+        description="Reúna agentes especialistas sob um líder que coordena as respostas."
+        action={
+          canWrite && (
+            <Button
+              onClick={() => setShowNew(true)}
+              variant={showNew ? "muted" : "strong"}
+              className="h-10"
+              aria-expanded={showNew}
+            >
+              <Plus aria-hidden />
+              Novo time
+            </Button>
+          )
+        }
+      />
 
-      {showNew && (
-        <div className="mb-4">
+      {canWrite && showNew && (
+        <div className="mb-5">
           <NewTeamForm onCancel={() => setShowNew(false)} />
         </div>
       )}
@@ -136,7 +140,7 @@ export default function TeamsPage() {
         </p>
       )}
       {data && data.items.length === 0 && !showNew && (
-        <div className="border-border flex flex-col items-center gap-3 rounded border border-dashed px-6 py-12 text-center">
+        <div className="border-border bg-card flex flex-col items-center gap-3 rounded-lg border border-dashed px-6 py-12 text-center">
           <Users className="text-accent h-5 w-5" aria-hidden />
           <p className="text-foreground text-sm">Nenhum time ainda</p>
           <p className="text-muted-foreground max-w-md text-[13px]">
@@ -146,14 +150,16 @@ export default function TeamsPage() {
         </div>
       )}
       {data && data.items.length > 0 && (
-        <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {data.items.map((team) => (
             <li key={team.id}>
               <Link
                 href={`/times/${team.id}`}
-                className="border-border bg-card hover:border-accent flex h-full flex-col gap-1 rounded border p-4 transition-colors"
+                className="border-border bg-card hover:border-accent/50 focus-visible:ring-ring flex h-full min-w-0 flex-col gap-2 rounded-lg border p-4 transition-colors focus-visible:ring-2 focus-visible:outline-none"
               >
-                <span className="text-foreground text-sm font-medium">{team.name}</span>
+                <span className="text-foreground text-base font-semibold wrap-break-word">
+                  {team.name}
+                </span>
                 <span className="text-muted-foreground line-clamp-2 text-[13px]">
                   {team.description}
                 </span>
@@ -172,6 +178,6 @@ export default function TeamsPage() {
           ))}
         </ul>
       )}
-    </div>
+    </main>
   );
 }
