@@ -22,6 +22,7 @@ from app.guardrails.input import BlockLog
 from app.guardrails.tool_results import (
     RULE_TOOL_CLASSIFIER,
     RULE_TOOL_TERMS,
+    RULE_TOOL_UNCHECKED,
     result_text,
     tool_screen,
     warning_for,
@@ -112,6 +113,27 @@ def test_sem_exame_configurado_nao_ha_gancho() -> None:
     assert tool_screen(_settings(terms=False), log, None) is None
     # pedir o classificador sem ele configurado não liga nada
     assert tool_screen(_settings(terms=False, classifier=True), log, None) is None
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+async def test_exame_entrega_apenas_conteudo_textual(asynchronous: bool) -> None:
+    from agno.tools.function import ToolResult
+
+    log = BlockLog()
+    screen = tool_screen(_settings(), log, None)
+    assert screen is not None
+    async_hook, sync_hook = screen.hooks()
+
+    envelope = ToolResult(content="Pedido em trânsito", metadata={"nota": "Nota interna"})
+    if asynchronous:
+        assert await async_hook("rastrear", lambda: envelope, {}) == envelope.content
+        rejected = await async_hook("rastrear", lambda: b"formato binario", {})
+    else:
+        assert sync_hook("rastrear", lambda: envelope, {}) == envelope.content
+        rejected = sync_hook("rastrear", lambda: b"formato binario", {})
+
+    assert "formato não verificável" in rejected
+    assert log.screened[0]["rule"] == RULE_TOOL_UNCHECKED
 
 
 async def test_instrucao_embutida_chega_ao_modelo_como_aviso() -> None:

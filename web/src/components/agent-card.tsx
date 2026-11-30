@@ -1,106 +1,83 @@
-import { ArrowUpRight, Bot, MoreVertical } from "lucide-react";
+import { ArrowRight, Bot, FlaskConical } from "lucide-react";
 import Link from "next/link";
-import type { components } from "@/lib/api/schema.d.ts";
 import { SuiteBadge } from "@/components/suite-badge";
+import { buttonVariants } from "@/components/ui/button";
+import { Badge } from "@/components/ui/status-badge";
+import type { components } from "@/lib/api/schema.d.ts";
+import { cn } from "@/lib/utils";
 
 type AgentConfig = components["schemas"]["AgentConfigResponse"];
 
-interface Props {
+export function AgentCard({
+  agent,
+  suite,
+  canRun,
+}: {
   agent: AgentConfig;
   suite?: components["schemas"]["EvalSuiteStatus"];
-}
+  canRun: boolean;
+}) {
+  const href = "/agents/" + agent.id;
+  const description = agent.description?.trim();
+  const published = agent.current_version;
+  const draft = agent.draft_version;
 
-function IconMark() {
   return (
-    <span className="bg-accent flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[2px]">
-      <Bot className="text-accent-foreground h-3 w-3" aria-hidden />
-    </span>
-  );
-}
-
-function VersionSlot({ agent }: { agent: AgentConfig }) {
-  if (agent.current_version) {
-    return (
-      <div className="flex items-baseline gap-1">
-        <span className="text-label text-[11px] font-medium">Versão atual</span>
-        <span className="text-accent text-[13px] font-medium">
-          v{agent.current_version.version_number}
-        </span>
-        {agent.draft_version && (
-          <span className="ml-1 text-[11px] text-amber-700 dark:text-amber-400">
-            · Rascunho pendente
+    <article className="border-border bg-card hover:border-accent/50 focus-within:border-accent/50 relative flex min-w-0 flex-col rounded-lg border transition-[border-color]">
+      <div className="flex flex-1 flex-col gap-3 p-4">
+        <div className="flex items-start gap-3">
+          <span className="bg-muted text-muted-foreground flex size-9 shrink-0 items-center justify-center rounded-md">
+            <Bot className="size-4" aria-hidden />
           </span>
-        )}
-      </div>
-    );
-  }
-  if (agent.draft_version) {
-    return (
-      <div className="flex items-baseline gap-1">
-        <span className="text-label text-[11px] font-medium">Rascunho</span>
-        <span className="text-muted-foreground text-[13px]">sem versão publicada</span>
-      </div>
-    );
-  }
-  return <span className="text-muted-foreground text-[11px]">Sem versão</span>;
-}
-
-export function AgentCard({ agent, suite }: Props) {
-  return (
-    <article className="border-border bg-card hover:border-foreground/20 flex flex-col rounded border p-3 transition-colors">
-      {/* Header */}
-      <div className="flex items-center gap-2">
-        <IconMark />
-        <span className="text-foreground min-w-0 flex-1 truncate text-sm font-medium">
-          {agent.name}
-        </span>
-        <Link
-          href={`/agents/${agent.id}`}
-          className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 -m-1 shrink-0 rounded p-1 transition-colors focus-visible:ring-2 focus-visible:outline-none"
-          aria-label={`Abrir ${agent.name}`}
-        >
-          <ArrowUpRight className="h-4 w-4" aria-hidden />
-        </Link>
-      </div>
-
-      {/* Body */}
-      <div className="mt-2 flex flex-1 flex-col gap-2">
-        <div>
-          <p className="text-label text-[11px] font-medium">Descrição</p>
-          <p className="text-muted-foreground mt-0.5 line-clamp-2 text-[13px]">
-            {agent.description ?? "—"}
-          </p>
-        </div>
-        <VersionSlot agent={agent} />
-        {suite && (
-          <div>
-            <SuiteBadge status={suite} />
+          <div className="min-w-0 flex-1">
+            <h2 className="text-foreground text-base leading-6 font-semibold wrap-break-word">
+              <Link
+                href={href}
+                aria-label={"Abrir " + agent.name}
+                className="focus-visible:ring-ring rounded-sm after:absolute after:inset-0 after:rounded-lg focus-visible:ring-2 focus-visible:outline-none"
+              >
+                {agent.name}
+              </Link>
+            </h2>
+            {description && description !== agent.name && (
+              <p className="text-muted-foreground mt-1 line-clamp-2 text-sm leading-5 wrap-break-word">
+                {description}
+              </p>
+            )}
           </div>
-        )}
+          <ArrowRight className="text-muted-foreground mt-1.5 size-4 shrink-0" aria-hidden />
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {published && (
+            <Badge tone="active" className="text-xs">
+              v{published.version_number} ativa
+            </Badge>
+          )}
+          {draft && (
+            <Badge tone="pending" className="text-xs">
+              {published ? "Rascunho pendente" : "Rascunho"}
+            </Badge>
+          )}
+          {!published && !draft && (
+            <Badge tone="neutral" className="text-xs">
+              Sem versão
+            </Badge>
+          )}
+          <SuiteBadge status={suite} />
+        </div>
       </div>
-
-      {/* Footer */}
-      <div className="border-border mt-3 flex items-center gap-2 border-t pt-2">
-        <Link
-          href={`/agents/${agent.id}?tab=test`}
-          className="border-border text-muted-foreground hover:border-foreground/50 hover:text-foreground focus-visible:ring-ring/50 inline-flex h-6 items-center rounded border px-2 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none"
-        >
-          Chat
-        </Link>
-        <Link
-          href={`/agents/${agent.id}`}
-          className="border-border text-muted-foreground hover:border-foreground/50 hover:text-foreground focus-visible:ring-ring/50 inline-flex h-6 items-center rounded border px-2 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none"
-        >
-          Editar
-        </Link>
-        <button
-          type="button"
-          className="text-muted-foreground hover:border-border hover:text-foreground focus-visible:ring-ring/50 ml-auto flex h-6 w-6 items-center justify-center rounded border border-transparent transition-colors focus-visible:ring-2 focus-visible:outline-none"
-          aria-label="Mais ações"
-        >
-          <MoreVertical className="h-3.5 w-3.5" aria-hidden />
-        </button>
-      </div>
+      {canRun && (draft || published) && (
+        <div className="border-border flex border-t px-3 py-1.5">
+          <Link
+            href={href + "#testar"}
+            aria-label={"Testar " + agent.name}
+            className={cn(buttonVariants({ variant: "ghost" }), "relative z-10 h-9")}
+          >
+            <FlaskConical aria-hidden />
+            Testar agente
+          </Link>
+        </div>
+      )}
     </article>
   );
 }

@@ -6,8 +6,10 @@ entra mais um processador, uma vez por processo. Sem `OTEL_EXPORT_CONTENT`, o sp
 sem o texto da conversa e sem o id do usuário final.
 """
 
-import hashlib
+import hmac
 import logging
+import os
+import secrets
 import threading
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -16,49 +18,51 @@ from opentelemetry import trace
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import Event, ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
-from opentelemetry.trace import Status
+from opentelemetry.trace import SpanContext, Status
 
+from app.db import get_engine
+from app.otlp_queue import PersistentOtlpExporter
+from app.privacy import redact_data, redact_text
 from app.settings import Settings
 
 logger = logging.getLogger(__name__)
 
-# prefixos dos atributos com texto da conversa, do prompt ou de quem conversou
-CONTENT_PREFIXES = (
-    "input.value",
-    "input.mime_type",
-    "output.value",
-    "output.mime_type",
-    "llm.input_messages",
-    "llm.output_messages",
-    "llm.prompts",
-    "llm.prompt_template",
-    "llm.function_call",
-    "tool.parameters",
-    "tool_call.function.arguments",
-    "message.",
-    "retrieval.documents",
-    "reranker.",
-    "embedding.embeddings",
-    "metadata",
-    "user.id",
-)
+_OPERATIONAL_ATTRIBUTES = {
+    "agno.agent.id",
+    "agno.team.id",
+    "agno.workflow.id",
+    "agno.run.id",
+    "openinference.span.kind",
+    "llm.model_name",
+    "llm.provider",
+    "llm.token_count.prompt",
+    "llm.token_count.completion",
+    "llm.token_count.total",
+    "session.id",
+}
 
 _lock = threading.Lock()
 _attached = False
 _processor: BatchSpanProcessor | None = None
+_session_digest_key = secrets.token_bytes(32)
 
 
-def _is_content(key: str) -> bool:
-    return key.startswith(CONTENT_PREFIXES)
-
-
-def _without_content(attributes: Mapping[str, Any] | None) -> dict[str, Any]:
-    kept = {key: value for key, value in (attributes or {}).items() if not _is_content(key)}
-    # muita integração usa telefone ou e-mail como sessão: sai em hash, que ainda junta os
-    # spans da mesma conversa no fornecedor (Fase 49)
-    if isinstance(kept.get("session.id"), str):
-        kept["session.id"] = hashlib.sha256(kept["session.id"].encode()).hexdigest()[:16]
-    return kept
+def _export_attributes(
+    attributes: Mapping[str, Any] | None, *, include_content: bool
+) -> dict[str, Any]:
+    kept = {
+        key: value
+        for key, value in (attributes or {}).items()
+        if key not in ("user.id", "agno.user.id", "agno.session.id")
+        and (include_content or key in _OPERATIONAL_ATTRIBUTES)
+    }
+    # Uma chave por processo permite juntar os spans sem enviar um hash previsível
+    # de telefones ou e-mails usados como identificadores de sessão.
+    if isinstance(session_id := kept.get("session.id"), str):
+        kept["session.id"] = hmac.digest(_session_digest_key, session_id.encode(), "sha256").hex()[
+            :16
+        ]
+    return redact_data(kept, personal=True)  # type: ignore[no-any-return]
 
 
 def _events_without_content(events: Sequence[Event]) -> list[Event]:
@@ -70,7 +74,11 @@ def _events_without_content(events: Sequence[Event]) -> list[Event]:
             kept.append(
                 Event(
                     "exception",
-                    {"exception.type": str(event_attributes.get("exception.type", ""))},
+                    {
+                        "exception.type": redact_text(
+                            str(event_attributes.get("exception.type", "")), personal=True
+                        )
+                    },
                     event.timestamp,
                 )
             )
@@ -87,23 +95,25 @@ class FilteringExporter(SpanExporter):
 
     def _rewrite(self, span: ReadableSpan) -> ReadableSpan:
         """Cópia do span com o recurso da instância e, sem conteúdo ligado, sem a conversa."""
-        attributes = dict(span.attributes or {}) if self._include_content else None
+        context = span.context
+        if context is not None and context.trace_state:
+            # O protobuf também inclui o tracestate recebido, que pode trazer valores livres.
+            context = SpanContext(
+                context.trace_id, context.span_id, context.is_remote, context.trace_flags
+            )
         return ReadableSpan(
-            name=span.name,
-            context=span.context,
+            name=redact_text(span.name, personal=True),
+            context=context,
             parent=span.parent,
             resource=self._resource,
-            attributes=attributes if attributes is not None else _without_content(span.attributes),
-            events=list(span.events)
-            if self._include_content
-            else _events_without_content(span.events),
-            links=span.links,
+            attributes=_export_attributes(span.attributes, include_content=self._include_content),
+            events=_events_without_content(span.events),
+            links=(),
             kind=span.kind,
             # o instrumentador põe str(exceção) na descrição, com o texto que falhou
-            status=span.status if self._include_content else Status(span.status.status_code),
+            status=Status(span.status.status_code),
             start_time=span.start_time,
             end_time=span.end_time,
-            instrumentation_scope=span.instrumentation_scope,
         )
 
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
@@ -116,13 +126,6 @@ class FilteringExporter(SpanExporter):
         return self._inner.force_flush(timeout_millis)
 
 
-def _otlp_exporter() -> SpanExporter:
-    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-
-    # endpoint e cabeçalhos pelas variáveis padrão OTEL_EXPORTER_OTLP_*
-    return OTLPSpanExporter()
-
-
 def attach_otlp(settings: Settings, exporter: SpanExporter | None = None) -> bool:
     """Liga a exportação; devolve se o processador entrou agora."""
     global _attached, _processor
@@ -131,6 +134,12 @@ def attach_otlp(settings: Settings, exporter: SpanExporter | None = None) -> boo
     if not settings.tracing_enabled:
         logger.warning("OTEL_EXPORT_ENABLED sem TRACING_ENABLED: não há spans para exportar")
         return False
+    endpoint = os.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+    if not endpoint and (base := os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT")):
+        endpoint = f"{base.removesuffix('/')}/v1/traces"
+    if exporter is None and not endpoint:
+        logger.warning("OTEL_EXPORT_ENABLED sem endpoint OTLP configurado")
+        return False
     provider = trace.get_tracer_provider()
     if not isinstance(provider, TracerProvider):
         logger.warning("tracing do AgentOS não configurado; exportação OTLP desligada")
@@ -138,9 +147,16 @@ def attach_otlp(settings: Settings, exporter: SpanExporter | None = None) -> boo
     with _lock:
         if _attached:
             return False
-        resource = Resource.create({"service.name": settings.otel_service_name})
+        resource = Resource(
+            {"service.name": redact_text(settings.otel_service_name, personal=True)}
+        )
+        if exporter is None:
+            assert endpoint
+            exporter = PersistentOtlpExporter(
+                get_engine(), endpoint, include_content=settings.otel_export_content
+            )
         processor = BatchSpanProcessor(
-            FilteringExporter(exporter or _otlp_exporter(), resource, settings.otel_export_content)
+            FilteringExporter(exporter, resource, settings.otel_export_content)
         )
         provider.add_span_processor(processor)
         _processor = processor

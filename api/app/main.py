@@ -9,7 +9,6 @@ from agno.agent import Agent
 from agno.agent.factory import AgentFactory
 from agno.agent.protocol import AgentProtocol
 from agno.agent.remote import RemoteAgent
-from agno.db.postgres import PostgresDb
 from agno.os import AgentOS
 from agno.os.authz import Authorization
 from agno.os.config import MCPConfig
@@ -45,9 +44,11 @@ from app.routers.channel_hooks import router as channel_hooks_router
 from app.routers.connector_webhook import router as connector_webhook_router
 from app.routers.health import router as health_router
 from app.run_limit import RunRateLimitMiddleware
+from app.runtime_privacy import RuntimePrivacyMiddleware
 from app.session_id import SessionIdMiddleware
 from app.settings import get_settings
 from app.telemetry import attach_otlp
+from app.trace_storage import PrivacyPostgresDb
 from app.websocket_guard import NoWebSocketMiddleware
 
 logger = logging.getLogger(__name__)
@@ -177,7 +178,7 @@ def create_app(
     settings = get_settings()
     configure_logging(settings.log_level)
     # o engine da API: um pool só para o Automata e o Agno, dentro do DB_POOL_SIZE (OPS-09)
-    agno_db = PostgresDb(db_engine=get_engine())
+    agno_db = PrivacyPostgresDb(db_engine=get_engine())
 
     # Fora de dev o schema e as páginas de docs não são servidos; o export do
     # OpenAPI para o painel usa app.openapi() direto (scripts/export_openapi.py)
@@ -258,6 +259,7 @@ def create_app(
     outer.add_middleware(RunRateLimitMiddleware)
     # aprovação só da tool pendente, com os argumentos mostrados (LLM-03)
     outer.add_middleware(ContinueGuardMiddleware)
+    outer.add_middleware(RuntimePrivacyMiddleware)
     if enable_auth:
         outer.add_middleware(RevocationMiddleware, revoked=revoked)
     # dentro do RequestID, para a trilha levar o mesmo request_id do log (ADR-0041)

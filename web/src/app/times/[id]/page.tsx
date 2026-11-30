@@ -144,6 +144,8 @@ const inputCls =
 
 export default function TeamEditPage() {
   const canWrite = useCan("configs:write");
+  const canPublish = useCan("configs:publish");
+  const canRunSuite = useCan("evals:run");
   const canRun = useCan("teams:run");
   const { id } = useParams<{ id: string }>();
   const { data: floor } = useGuardrailFloor(id);
@@ -519,6 +521,11 @@ export default function TeamEditPage() {
                   memberNames={memberNames}
                   draftVersionId={data?.draft_version?.id}
                   hasCurrentVersion={Boolean(data?.current_version)}
+                  comparison={
+                    canWrite && data?.current_version && data.draft_version
+                      ? { current: data.current_version, draft: data.draft_version }
+                      : undefined
+                  }
                   defaultOpen
                 />
               )}
@@ -528,8 +535,13 @@ export default function TeamEditPage() {
                 agentId={id}
                 suite
                 canary
+                showPublicationImpact
+                comparisonKind={canWrite && canRun ? "teams" : undefined}
                 currentVersionId={data?.current_version?.id}
                 draftVersionId={data ? (data.draft_version?.id ?? null) : undefined}
+                hasUnsavedChanges={form.formState.isDirty}
+                canPublish={canPublish}
+                canRunSuite={canRunSuite}
               />
             )}
             {activePanel === "runs" && (

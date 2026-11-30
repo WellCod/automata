@@ -139,6 +139,8 @@ describe("AgentsPage", () => {
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: /novo agente/i })).not.toBeInTheDocument(),
     );
+    expect(screen.queryByRole("link", { name: /testar agente/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Abrir Agente Alpha" })).toBeInTheDocument();
   });
 
   it("exibe mensagem de erro quando a API falha", async () => {

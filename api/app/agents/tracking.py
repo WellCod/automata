@@ -37,6 +37,7 @@ from app.db import get_engine
 from app.guardrails.input import BlockLog
 from app.mcp.client import McpUnavailable, connect_strict
 from app.pricing import answered_by, run_cost
+from app.privacy import EXECUTION_ERROR
 from app.repositories.run import RunRepository
 from app.repositories.usage import UsageRepository
 
@@ -125,7 +126,7 @@ def persist(record: RunRecord) -> None:
             run_id=record.run_id,
             status=record.status,
             duration_ms=record.duration_ms,
-            error=record.error,
+            error=EXECUTION_ERROR if record.status == "error" and record.error else record.error,
             session_id=record.session_id,
             pending_tools=record.pending_tools,
             blocked_by=record.blocked_by,
@@ -650,16 +651,18 @@ class TrackedWorkflow(Workflow):
         except asyncio.CancelledError:
             RunTracking._schedule(self._record(kwargs, start, None, None, "cancelled", None))
             raise
-        except Exception as exc:
-            failed = self._failed(kwargs, None, str(exc))
+        except Exception:
+            failed = self._failed(kwargs, None, EXECUTION_ERROR)
             await RunTracking._save(
-                self._record(kwargs, start, failed, failed.run_id, "error", str(exc))
+                self._record(kwargs, start, failed, failed.run_id, "error", EXECUTION_ERROR)
             )
             return failed
         finally:
             current_workflow_run.reset(token)
         status = _STATUS.get(output.status, "success") if output.status else "success"
-        error = str(output.content) if status == "error" and output.content else None
+        error = EXECUTION_ERROR if status == "error" else None
+        if error:
+            output.content = error
         pending = pending_steps(output.step_requirements) if status == "paused" else None
         await RunTracking._save(
             self._record(kwargs, start, output, output.run_id, status, error, pending)
@@ -694,15 +697,17 @@ class TrackedWorkflow(Workflow):
         except asyncio.CancelledError, GeneratorExit:
             RunTracking._schedule(self._record(kwargs, start, None, run_id, "cancelled", None))
             raise
-        except Exception as exc:
+        except Exception:
             yield WorkflowErrorEvent(
                 workflow_id=self.id,
                 run_id=run_id,
                 session_id=kwargs.get("session_id"),
-                error=str(exc),
+                error=EXECUTION_ERROR,
                 error_type="step_failed",
             )
-            await RunTracking._save(self._record(kwargs, start, None, run_id, "error", str(exc)))
+            await RunTracking._save(
+                self._record(kwargs, start, None, run_id, "error", EXECUTION_ERROR)
+            )
             return
         status = _WORKFLOW_END_EVENTS.get(last_event or "", "success")
         # pausa vista só pela etapa: os requisitos vêm do run que o Agno gravou

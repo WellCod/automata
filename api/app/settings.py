@@ -6,10 +6,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", hide_input_in_errors=True
+    )
 
-    database_url: str
-    jwt_private_key: str
+    database_url: str = Field(repr=False)
+    jwt_private_key: str = Field(repr=False)
     jwt_public_key: str
     # Chave pública da troca anterior: tokens assinados com ela continuam valendo até vencer
     # (ADR-0026). A emissão usa sempre a atual
@@ -17,7 +19,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     # "development" liga /docs, /redoc e /openapi.json; qualquer outro valor os desliga
     app_env: str = "production"
-    redis_url: str | None = None
+    redis_url: str | None = Field(default=None, repr=False)
     # pool do SQLAlchemy por processo; multiplique pelas réplicas e compare com o
     # max_connections do Postgres
     db_pool_size: int = 10
@@ -28,9 +30,9 @@ class Settings(BaseSettings):
     # Vazio: o header é ignorado e vale o IP da conexão.
     trusted_proxies: str = ""
     # Chave Fernet que cifra os segredos em repouso: MCP, webhooks, alertas e conectores (ADR-0010)
-    mcp_secrets_key: str | None = None
+    mcp_secrets_key: str | None = Field(default=None, repr=False)
     # Chave Fernet anterior, só decifra durante a rotação (ADR-0026)
-    mcp_secrets_previous_key: str | None = None
+    mcp_secrets_previous_key: str | None = Field(default=None, repr=False)
     # Hosts liberados da checagem de rede interna (separados por vírgula)
     mcp_allowed_hosts: str = ""
     # URL pública da API, usada para montar o endereço do /mcp nas integrações
@@ -63,7 +65,7 @@ class Settings(BaseSettings):
     # login por SSO (ADR-0042); sem issuer, client_id e redirect, o botão não aparece
     oidc_issuer: str = ""
     oidc_client_id: str = ""
-    oidc_client_secret: str = ""
+    oidc_client_secret: str = Field(default="", repr=False)
     oidc_redirect_uri: str = ""
     oidc_label: str = "SSO"
     oidc_scopes: str = "openid email profile"
@@ -90,7 +92,7 @@ class Settings(BaseSettings):
     # Bases de conhecimento (ADR-0012): embedder escolhido na criação de cada base
     knowledge_default_embedder: Literal["voyage", "openai"] = "voyage"
     # Lida pelo SDK da Voyage; a do OpenAI vem de OPENAI_API_KEY, como nos modelos
-    voyage_api_key: str | None = None
+    voyage_api_key: str | None = Field(default=None, repr=False)
     knowledge_max_upload_mb: int = 20
     knowledge_allowed_extensions: str = "pdf,docx,md,txt,csv,json"
 

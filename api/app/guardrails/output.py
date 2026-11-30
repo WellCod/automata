@@ -5,8 +5,8 @@ sem run_input e o erro é engolido. Esta função recebe o run_output.
 
 O Agno só troca o conteúdo pelo texto da exceção quando ele está vazio; a
 resposta bloqueada sairia mesmo assim. Por isso o hook troca a resposta (e a
-mensagem do assistente que vai para a sessão) antes de levantar. No stream o
-texto já foi entregue enquanto era gerado: ali o hook só marca o run.
+mensagem do assistente que vai para a sessão) antes de levantar. O filtro HTTP
+retém os deltas e só publica a resposta validada no fim da execução.
 """
 
 import asyncio

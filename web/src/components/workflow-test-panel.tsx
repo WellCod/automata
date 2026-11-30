@@ -14,6 +14,7 @@ import {
 import { useState } from "react";
 import { decideWorkflowStep, type StepDecision } from "@/lib/api/approvals";
 import { StepReviewActions } from "@/components/step-review-actions";
+import { CompareRuns, type ComparisonVersions } from "@/components/compare-runs";
 import { blockLabel } from "@/lib/guardrail-labels";
 import { readSse } from "@/lib/sse";
 import {
@@ -31,6 +32,7 @@ interface Props {
   workflowId: string;
   draftVersionId?: string;
   hasCurrentVersion?: boolean;
+  comparison?: ComparisonVersions;
 }
 
 const KIND_ICON: Record<ProgressKind, typeof Bot> = {
@@ -56,7 +58,12 @@ const STATUS_LABEL: Record<ProgressStatus, string> = {
   blocked: "bloqueada",
 };
 
-export function WorkflowTestPanel({ workflowId, draftVersionId, hasCurrentVersion = true }: Props) {
+export function WorkflowTestPanel({
+  workflowId,
+  draftVersionId,
+  hasCurrentVersion = true,
+  comparison,
+}: Props) {
   const queryClient = useQueryClient();
   const [progress, setProgress] = useState<WorkflowProgress>(EMPTY_PROGRESS);
   const [input, setInput] = useState("");
@@ -130,7 +137,10 @@ export function WorkflowTestPanel({ workflowId, draftVersionId, hasCurrentVersio
 
   return (
     <div className="flex flex-col gap-3">
-      <h2 className="text-foreground text-[13px] font-medium">Modo teste</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-foreground text-[13px] font-medium">Modo teste</h2>
+        {comparison && <CompareRuns configId={workflowId} kind="workflows" versions={comparison} />}
+      </div>
       {!hasCurrentVersion && (
         <p className="text-muted-foreground text-[13px]">
           {draftVersionId

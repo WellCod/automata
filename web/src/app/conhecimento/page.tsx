@@ -1,15 +1,17 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { BookOpen } from "lucide-react";
+import { BookOpen, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { CatalogHeader } from "@/components/layout/catalog-header";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
 import { type EmbedderInfo, useEmbedders, useKnowledgeBases } from "@/lib/api/knowledge";
+import { useCan } from "@/lib/api/users";
 
 const inputCls =
   "w-full rounded border border-border bg-[var(--input)] px-3 py-1.5 text-[13px] text-foreground placeholder:text-muted-foreground transition-colors focus:border-accent focus:outline-none";
@@ -149,23 +151,31 @@ export default function KnowledgeBasesPage() {
   const { data: bases, isPending, isError } = useKnowledgeBases();
   const { data: embedders } = useEmbedders();
   const [creating, setCreating] = useState(false);
+  const canWrite = useCan("knowledge_bases:write");
   const noKey = embedders && !embedders.some((e) => e.configured);
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <header className="border-border bg-background sticky top-0 z-10 flex h-11 flex-none items-center justify-between border-b px-6">
-        <h1 className="text-foreground text-sm font-medium">Conhecimento</h1>
-        <Button variant="accent" onClick={() => setCreating(true)} disabled={creating}>
-          Nova base
-        </Button>
-      </header>
+    <main className="mx-auto w-full max-w-[88rem] px-4 py-6 sm:px-7 lg:px-10 lg:py-9">
+      <CatalogHeader
+        title="Conhecimento"
+        description="Organize os documentos que seus agentes consultam ao responder."
+        action={
+          canWrite && (
+            <Button
+              variant={creating ? "muted" : "strong"}
+              className="h-10"
+              onClick={() => setCreating(true)}
+              disabled={creating}
+              aria-expanded={creating}
+            >
+              <Plus aria-hidden />
+              Nova base
+            </Button>
+          )
+        }
+      />
 
-      <main className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-6 py-6">
-        <p className="text-muted-foreground text-[13px]">
-          Documentos que os agentes consultam antes de responder. Uma base pode servir vários
-          agentes; o conteúdo vale na hora para todos que a usam.
-        </p>
-
+      <div className="flex flex-col gap-4">
         {noKey && (
           <p
             className="rounded border border-amber-400/40 px-3 py-2 text-[13px] text-amber-600 dark:text-amber-400"
@@ -176,7 +186,7 @@ export default function KnowledgeBasesPage() {
           </p>
         )}
 
-        {creating && embedders && (
+        {canWrite && creating && embedders && (
           <NewBaseForm embedders={embedders} onDone={() => setCreating(false)} />
         )}
 
@@ -187,7 +197,7 @@ export default function KnowledgeBasesPage() {
           </p>
         )}
         {bases && bases.length === 0 && !creating && (
-          <div className="border-border flex flex-col items-center gap-3 rounded border border-dashed px-6 py-10 text-center">
+          <div className="border-border bg-card flex flex-col items-center gap-3 rounded-lg border border-dashed px-6 py-10 text-center">
             <BookOpen className="text-accent h-5 w-5" aria-hidden />
             <p className="text-foreground text-sm">Nenhuma base de conhecimento</p>
             <p className="text-muted-foreground max-w-md text-[13px]">
@@ -202,9 +212,11 @@ export default function KnowledgeBasesPage() {
               <li key={base.id}>
                 <Link
                   href={`/conhecimento/${base.id}`}
-                  className="border-border bg-card hover:border-accent/60 flex flex-col gap-1 rounded border px-4 py-3 transition-colors"
+                  className="border-border bg-card hover:border-accent/50 focus-visible:ring-ring flex flex-col gap-1 rounded-lg border px-4 py-3 transition-colors focus-visible:ring-2 focus-visible:outline-none"
                 >
-                  <span className="text-foreground text-sm font-medium">{base.name}</span>
+                  <span className="text-foreground text-base font-semibold wrap-break-word">
+                    {base.name}
+                  </span>
                   {base.description && (
                     <span className="text-muted-foreground text-[13px]">{base.description}</span>
                   )}
@@ -216,7 +228,7 @@ export default function KnowledgeBasesPage() {
             ))}
           </ul>
         )}
-      </main>
-    </div>
+      </div>
+    </main>
   );
 }

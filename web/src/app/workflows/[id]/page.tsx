@@ -45,6 +45,8 @@ const inputCls =
 
 export default function WorkflowEditPage() {
   const canWrite = useCan("configs:write");
+  const canPublish = useCan("configs:publish");
+  const canRunSuite = useCan("evals:run");
   const canRun = useCan("workflows:run");
   const { id } = useParams<{ id: string }>();
   const fieldId = useId();
@@ -255,15 +257,23 @@ export default function WorkflowEditPage() {
                   workflowId={id}
                   draftVersionId={data?.draft_version?.id}
                   hasCurrentVersion={Boolean(data?.current_version)}
+                  comparison={
+                    canWrite && data?.current_version && data.draft_version
+                      ? { current: data.current_version, draft: data.draft_version }
+                      : undefined
+                  }
                 />
               )}
             </div>
             {activePanel === "versoes" && (
               <VersionsPanel
                 agentId={id}
+                comparisonKind={canWrite && canRun ? "workflows" : undefined}
                 currentVersionId={data?.current_version?.id}
                 draftVersionId={data ? (data.draft_version?.id ?? null) : undefined}
                 hasUnsavedChanges={isDirty}
+                canPublish={canPublish}
+                canRunSuite={canRunSuite}
                 suite
               />
             )}

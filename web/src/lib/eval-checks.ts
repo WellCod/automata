@@ -1,4 +1,5 @@
 import type { components } from "@/lib/api/schema";
+import { blockLabel } from "@/lib/guardrail-labels";
 
 type Schemas = components["schemas"];
 export type TextCheck = Schemas["TextCheck"];
@@ -39,6 +40,77 @@ export const CHECK_LABEL: Record<EvalCheck["type"], string> = {
   steps: "Etapas que rodaram",
   schema: "Resposta no schema",
 };
+
+export function checkExpectation(check: EvalResult["checks"][number]): string {
+  switch (check.type) {
+    case "text": {
+      const rules =
+        (check.rules as { kind: string; value: string; passed?: boolean; step?: string }[]) ?? [];
+      return rules
+        .filter((rule) => rule.passed !== true)
+        .map(({ kind, value, step }) => {
+          const option = TEXT_KINDS.find((item) => item.value === kind);
+          const condition = option
+            ? option.label + (option.needsValue ? " “" + value + "”" : "")
+            : kind;
+          return step ? step + " · " + condition : condition;
+        })
+        .join("\n");
+    }
+    case "tools": {
+      const expected = ((check.expected as string[]) ?? []).join(", ");
+      return expected && check.allow_additional === false ? "Apenas " + expected : expected;
+    }
+    case "steps": {
+      const expected = ((check.expected as string[]) ?? []).join(" → ");
+      return expected && check.exclusive ? "Apenas " + expected : expected;
+    }
+    case "judge":
+      return String(check.criteria ?? "");
+    case "blocked":
+      return check.rule ? blockLabel(String(check.rule)) : "Bloqueio por qualquer regra";
+    case "schema":
+      return "Resposta válida segundo o schema do rascunho.";
+    default:
+      return "";
+  }
+}
+
+export function checkSummary(check: EvalResult["checks"][number]): string {
+  const type = String(check.type) as keyof typeof CHECK_LABEL;
+  if (type === "text") {
+    const rules = (check.rules as { kind: string; value: string; passed?: boolean }[]) ?? [];
+    return rules
+      .map((rule) => `${rule.passed === false ? "✗" : "✓"} ${rule.kind} "${rule.value}"`)
+      .join(" · ");
+  }
+  if (type === "tools") return `esperadas: ${((check.expected as string[]) ?? []).join(", ")}`;
+  if (type === "steps") {
+    const missing = (check.missing as string[] | undefined) ?? [];
+    const extra = (check.extra as string[] | undefined) ?? [];
+    const ran = (check.ran as string[] | undefined) ?? [];
+    const parts = [`rodou: ${ran.length ? ran.join(" → ") : "nenhuma"}`];
+    if (missing.length) parts.push(`faltou: ${missing.join(", ")}`);
+    if (extra.length) parts.push(`fora da lista: ${extra.join(", ")}`);
+    return parts.join(" · ");
+  }
+  if (type === "schema") {
+    if (check.reason) return String(check.reason);
+    const errors = (check.errors as string[] | undefined) ?? [];
+    if (errors.length) return errors.join(" · ");
+    return check.passed === false
+      ? "A resposta está fora do schema."
+      : "a resposta valida contra o schema";
+  }
+  if (type === "blocked") {
+    const expected = check.rule ? blockLabel(String(check.rule)) : "qualquer regra";
+    return check.blocked_by
+      ? `esperado: ${expected} · barrou: ${blockLabel(String(check.blocked_by))}`
+      : `esperado: ${expected} · respondeu sem bloquear`;
+  }
+  const score = check.score != null ? `nota ${String(check.score)}` : "";
+  return [String(check.reason ?? ""), score].filter(Boolean).join(" · ");
+}
 
 // mesmo recorte de CHECKS_BY_KIND em app/schemas/eval.py: tools e bloqueio são de
 // cada etapa do workflow, e etapas só existem nele (ADR-0022)

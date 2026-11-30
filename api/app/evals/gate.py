@@ -29,7 +29,7 @@ def latest_run(session: Session, config: AgentConfig) -> EvalRun | None:
         return None
     stmt = (
         select(EvalRun)
-        .where(EvalRun.version_id == config.draft_version_id)
+        .where(EvalRun.version_id == config.draft_version_id, EvalRun.is_case_retry.is_(False))
         .order_by(EvalRun.created_at.desc())
         .limit(1)
     )

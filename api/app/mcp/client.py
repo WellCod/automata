@@ -3,11 +3,15 @@
 import asyncio
 import contextlib
 import logging
+from typing import Any
 
+import httpx2
 from agno.tools.mcp import MCPTools
 from agno.tools.mcp.params import StreamableHTTPClientParams
+from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
 
-from app.mcp.egress import check_url
+from app.mcp.egress import check_url, guarded_mcp_client
 from app.models.mcp_server import McpServer
 from app.schemas.mcp_server import McpToolInfo
 from app.secrets import decrypt_json
@@ -17,6 +21,38 @@ logger = logging.getLogger(__name__)
 
 class McpUnavailable(RuntimeError):
     """Servidor MCP que não conectou: o run deve falhar em vez de seguir sem as tools."""
+
+
+class _GuardedMCPTools(MCPTools):
+    async def _connect(self) -> None:
+        if self.initialized:
+            return
+        params = self.server_params
+        if not isinstance(params, StreamableHTTPClientParams):
+            raise ValueError("MCP externo só aceita Streamable HTTP")
+
+        def http_client(
+            headers: dict[str, str] | None = None,
+            timeout: httpx2.Timeout | None = None,
+            auth: httpx2.Auth | None = None,
+            **_: Any,
+        ) -> httpx2.AsyncClient:
+            return guarded_mcp_client(
+                headers=headers,
+                auth=auth,
+                timeout=httpx2.Timeout(params.timeout, read=params.sse_read_timeout),
+            )
+
+        transport = StreamableHttpTransport(
+            params.url, headers=params.headers, httpx_client_factory=http_client
+        )
+        # Sem provedor dinâmico de cabeçalhos, o Agno usa esta sessão para todas as tools.
+        # O Agno não anota o contexto interno da sessão.
+        client: Any = Client(transport, timeout=self.timeout_seconds, mode=self.protocol_mode)
+        self._session_context = client
+        self.session = await client.__aenter__()
+        self._active_contexts.append(client)
+        await self.initialize()
 
 
 def build_mcp_tools(
@@ -33,7 +69,7 @@ def build_mcp_tools(
         headers=headers,
         timeout=float(server.timeout_seconds),
     )
-    return MCPTools(
+    return _GuardedMCPTools(
         name=f"mcp_{server.slug}",
         transport="streamable-http",
         server_params=params,
@@ -70,8 +106,10 @@ async def connect_strict(tools: MCPTools, label: str) -> None:
         raise McpUnavailable(f"servidor MCP '{label}' indisponível") from exc
     except Exception as exc:
         await _cleanup(tools)
-        # o detalhe (host, porta, resposta do servidor) fica no log, não volta ao cliente
-        logger.warning("servidor MCP indisponível", extra={"server": label, "error": str(exc)})
+        logger.warning(
+            "servidor MCP indisponível",
+            extra={"server": label, "error_type": type(exc).__name__},
+        )
         raise McpUnavailable(f"servidor MCP '{label}' indisponível") from exc
     if not tools.initialized:
         # o `initialize()` do Agno engole o erro do handshake e da descoberta de tools:

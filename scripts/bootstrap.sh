@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Bootstrap do ambiente de desenvolvimento local.
 # Idempotente: reexecuta sem destruir configuração existente.
+set +x
 set -euo pipefail
+umask 077
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; BOLD='\033[1m'; NC='\033[0m'
 ok()    { echo -e "  ${GREEN}ok${NC}"; }
@@ -93,6 +95,8 @@ else
 fi
 
 # ── 6. dependências ───────────────────────────────────────────────────────────
+chmod 600 .env api/.env web/.env.local
+
 step "uv sync"
 (cd api && uv sync --quiet 2>/dev/null)
 ok

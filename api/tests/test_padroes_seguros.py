@@ -117,6 +117,10 @@ def test_memoria_por_usuario_final_do_integrador() -> None:
     # usuário do painel não troca de dono mandando end_user
     painel = SimpleNamespace(user_id="u-1", input=FactoryInput(end_user="outro"))
     assert memory_owner(painel) == "u-1"  # type: ignore[arg-type]
+    comparacao = SimpleNamespace(
+        user_id="u-1", input=FactoryInput(version_id=uuid4(), comparison=True)
+    )
+    assert memory_owner(comparacao) is None  # type: ignore[arg-type]
     with pytest.raises(pydantic.ValidationError):
         FactoryInput(end_user="tem espaço")
 

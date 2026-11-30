@@ -1,5 +1,6 @@
 """Run barrado por guardrail: status blocked, motivo gravado e fora da taxa de erro (ADR-0013)."""
 
+import json
 import os
 from collections.abc import Generator
 from typing import Any
@@ -16,6 +17,7 @@ from app.agents.replay import ReplayModel
 from app.db import get_engine
 from app.models.run import AgentRun
 from app.settings import get_settings
+from tests.fake_models import FixedReplyModel
 
 CPF = "529.982.247-25"
 
@@ -76,6 +78,60 @@ def _runs(config_id: str) -> list[AgentRun]:
                 .order_by(AgentRun.created_at)
             )
         )
+
+
+def test_comparacao_fixa_versoes_e_mede_runs_independentes(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.agents.factory as factory
+
+    monkeypatch.setattr(
+        factory,
+        "resolve_model",
+        lambda model_id, *_args, **_kwargs: FixedReplyModel(
+            id=model_id, reply=f"Resposta de {model_id}", tokens=10
+        ),
+    )
+    agent_id = _config(client, "comparação", {"model_id": "claude-haiku-4-5"})
+    config_url = f"/api/v1/configs/{agent_id}"
+    current = client.get(config_url).json()["current_version"]["id"]
+    draft = client.put(
+        f"{config_url}/draft",
+        json={
+            "name": "comparação",
+            "description": "Use para comparar",
+            "payload": {"model_id": "claude-sonnet-4-6"},
+        },
+    ).json()["id"]
+
+    for version, model in ((current, "claude-haiku-4-5"), (draft, "claude-sonnet-4-6")):
+        stream = client.post(
+            f"/agents/{agent_id}/runs",
+            data={
+                "message": "Olá",
+                "stream": "true",
+                "factory_input": json.dumps({"version_id": version, "comparison": True}),
+            },
+        )
+        assert stream.status_code == 200, stream.text
+        assert "RunCompleted" in stream.text
+        assert f"Resposta de {model}" in stream.text
+
+    active_run, draft_run = _runs(agent_id)
+    assert [str(active_run.version_id), str(draft_run.version_id)] == [current, draft]
+    assert active_run.session_id and draft_run.session_id
+    assert active_run.session_id != draft_run.session_id
+    costs = []
+    for run in (active_run, draft_run):
+        response = client.get(f"{config_url}/runs/{run.run_id}/metrics")
+        assert response.status_code == 200, response.text
+        metrics = response.json()
+        assert metrics["status"] == "success"
+        assert metrics["duration_ms"] == run.duration_ms
+        assert metrics["cost"] is not None
+        costs.append(metrics["cost"])
+    assert costs[0] < costs[1]
+    assert client.get(f"{config_url}/runs/nao-existe/metrics").status_code == 404
 
 
 def test_bloqueio_gravado_com_motivo_sem_o_dado(client: TestClient) -> None:

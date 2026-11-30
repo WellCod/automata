@@ -81,6 +81,9 @@ class EvalRun(Base):
     # soma do usage_event da execução: casos e juiz
     total_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     cost: Mapped[float | None] = mapped_column(Numeric(14, 8), nullable=True)
+    is_case_retry: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     # cópia dos casos como estavam: o resultado continua legível depois de editar o caso
     cases: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
     started_by: Mapped[str] = mapped_column(String(255), nullable=False)

@@ -26,9 +26,15 @@ from app.db import SessionDep, get_db
 from app.evals import csv_cases, webhook
 from app.evals.compare import compare, suite_states
 from app.evals.gate import draft_verdict, latest_run
-from app.evals.runner import execute
+from app.evals.runner import (
+    CASE_ERROR_MESSAGE,
+    CASE_TIMEOUT_MESSAGE,
+    SUITE_ERROR_MESSAGE,
+    SUITE_INTERRUPTED_MESSAGE,
+    execute,
+)
 from app.evals.scheduler import next_run, validate
-from app.evals.service import EvalRunRefused, check_judge, create_run
+from app.evals.service import EvalRunRefused, check_judge, create_run, retry_case
 from app.evals.suggest import suggest
 from app.guardrails.instance import effective
 from app.guardrails.instance import floor as instance_floor
@@ -452,7 +458,7 @@ def _summary(session: SessionDep, run: EvalRun) -> EvalRunSummary:
         passed=run.passed,
         failed=run.failed,
         not_evaluated=run.not_evaluated,
-        error=run.error,
+        error=run.error if run.error in (None, SUITE_INTERRUPTED_MESSAGE) else SUITE_ERROR_MESSAGE,
         judge_model=run.judge_model,
         total_tokens=run.total_tokens,
         cost=float(run.cost) if run.cost is not None else None,
@@ -474,10 +480,10 @@ def _result(result: EvalResult) -> EvalResultResponse:
         position=result.position,
         status=result.status,
         checks=result.checks,
-        output=result.output,
+        output=None if result.status == "error" else result.output,
         tools_called=result.tools_called,
         duration_ms=result.duration_ms,
-        error=result.error,
+        error=result.error if result.error in (None, CASE_TIMEOUT_MESSAGE) else CASE_ERROR_MESSAGE,
         session_id=result.session_id,
     )
 
@@ -506,6 +512,30 @@ def start_run(
     return _summary(session, run)
 
 
+@runs_router.post(
+    "/{run_id}/cases/{case_id}/retry",
+    response_model=EvalRunSummary,
+    status_code=202,
+    dependencies=[Depends(require_resource_scope("evals", "run"))],
+)
+def start_case_retry(
+    config_id: UUID,
+    run_id: UUID,
+    case_id: UUID,
+    request: Request,
+    background: BackgroundTasks,
+    session: SessionDep,
+) -> EvalRunSummary:
+    """Enfileira um caso reprovado no rascunho sem substituir o resultado da suíte."""
+    config = _config_or_404(session, config_id)
+    try:
+        run = retry_case(session, config, run_id, case_id, actor=_actor(request))
+    except EvalRunRefused as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    background.add_task(execute, run.id)
+    return _summary(session, run)
+
+
 @runs_router.get("", response_model=list[EvalRunSummary])
 def list_runs(config_id: UUID, session: SessionDep) -> list[EvalRunSummary]:
     _config_or_404(session, config_id)
@@ -521,7 +551,7 @@ def compare_runs(config_id: UUID, base: UUID, target: UUID, session: SessionDep)
     _config_or_404(session, config_id)
     run_repo = EvalRunRepository(session)
     before, after = run_repo.get(config_id, base), run_repo.get(config_id, target)
-    if before is None or after is None:
+    if before is None or after is None or before.is_case_retry or after.is_case_retry:
         raise HTTPException(status_code=404, detail="Execução não encontrada")
     cases = [
         CaseComparison.model_validate(asdict(comparison))

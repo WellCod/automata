@@ -14,6 +14,7 @@ from testcontainers.postgres import PostgresContainer
 from alembic import command
 from app.agents.replay import ReplayModel
 from app.agents.workflow_factory import rule_matches
+from app.privacy import EXECUTION_ERROR
 from app.schemas.workflow import WorkflowRule
 from app.settings import get_settings
 from tests.fake_models import FixedReplyModel
@@ -129,6 +130,113 @@ def test_regras() -> None:
     assert rule_matches(WorkflowRule(), "")
 
 
+def test_dependencias_do_agente_incluem_etapas_e_time_fixado(client: TestClient) -> None:
+    agent = _agent(client, "Especialista", "claude-haiku-4-5")
+    other = _agent(client, "Outro agente", "claude-haiku-4-5")
+    team = _publish(
+        client,
+        "team",
+        "Time de triagem",
+        {"model_id": "claude-haiku-4-5", "team": {"members": [{"agent_id": agent}]}},
+    )
+    team_version = client.get(f"/api/v1/configs/{team}").json()["current_version"]["id"]
+    condition = {
+        "type": "condition",
+        "name": "Urgente",
+        "rule": {"kind": "contains", "value": "urgente"},
+        "steps": [_step("Triagem direta", agent)],
+    }
+    direct_workflow = _publish(
+        client, "workflow", "Triagem de pedidos", {"workflow": {"steps": [condition]}}
+    )
+    team_step = {"name": "Triagem", "type": "step", "team_id": team}
+    fixed_workflow = _publish(
+        client,
+        "workflow",
+        "Triagem com versão fixa",
+        {"workflow": {"steps": [{**team_step, "version_id": team_version}]}},
+    )
+    live_team_workflow = _publish(
+        client, "workflow", "Triagem do time", {"workflow": {"steps": [team_step]}}
+    )
+    agent_version = client.get(f"/api/v1/configs/{agent}").json()["current_version"]["id"]
+    fixed_team = _publish(
+        client,
+        "team",
+        "Time com agente fixado",
+        {
+            "model_id": "claude-haiku-4-5",
+            "team": {"members": [{"agent_id": agent, "version_id": agent_version}]},
+        },
+    )
+    fixed_agent_workflow = _publish(
+        client,
+        "workflow",
+        "Triagem com agente fixado",
+        {"workflow": {"steps": [_step("Triagem", agent, version_id=agent_version)]}},
+    )
+    client.put(
+        f"/api/v1/configs/{direct_workflow}/draft",
+        json={
+            "name": "Triagem de pedidos",
+            "description": "Testa a delegação pelo time",
+            "payload": {"workflow": {"steps": [team_step]}},
+        },
+    ).raise_for_status()
+    client.put(
+        f"/api/v1/configs/{fixed_agent_workflow}/draft",
+        json={
+            "name": "Triagem com agente fixado",
+            "description": "O vínculo segue a ativa só no rascunho",
+            "payload": {"workflow": {"steps": [_step("Triagem", agent)]}},
+        },
+    ).raise_for_status()
+
+    url = f"/api/v1/configs/{agent}/dependencies"
+    report = client.get(url).raise_for_status().json()
+    assert {row["id"]: row["versions"] for row in report["teams"]} == {
+        team: ["current"],
+        fixed_team: ["current"],
+    }
+    workflows = {row["id"]: row for row in report["workflows"]}
+    assert workflows[direct_workflow]["versions"] == ["current", "draft"]
+    assert workflows[direct_workflow]["direct"] is True
+    assert workflows[direct_workflow]["via_teams"] == ["Time de triagem"]
+    assert workflows[fixed_workflow]["direct"] is False
+    assert fixed_agent_workflow in workflows
+
+    impact_url = f"/api/v1/configs/{agent}/publication-impact"
+    impact = client.get(impact_url).raise_for_status().json()
+    assert [(row["id"], row["versions"]) for row in impact["teams"]] == [(team, ["current"])]
+    affected_workflows = {row["id"]: row for row in impact["workflows"]}
+    assert set(affected_workflows) == {direct_workflow, fixed_workflow, live_team_workflow}
+    assert affected_workflows[direct_workflow]["versions"] == ["current"]
+    assert affected_workflows[direct_workflow]["via_teams"] == []
+    assert affected_workflows[fixed_workflow]["via_teams"] == ["Time de triagem"]
+    team_impact = client.get(f"/api/v1/configs/{team}/publication-impact").raise_for_status().json()
+    assert team_impact["teams"] == []
+    assert [row["id"] for row in team_impact["workflows"]] == [live_team_workflow]
+
+    client.put(
+        f"/api/v1/configs/{team}/draft",
+        json={
+            "name": "Time de triagem",
+            "description": "Usa outro especialista",
+            "payload": {"model_id": "claude-haiku-4-5", "team": {"members": [{"agent_id": other}]}},
+        },
+    ).raise_for_status()
+    client.post(f"/api/v1/configs/{team}/publish").raise_for_status()
+    report = client.get(url).raise_for_status().json()
+    workflows = {row["id"]: row for row in report["workflows"]}
+    assert [row["id"] for row in report["teams"]] == [fixed_team]
+    assert workflows[direct_workflow]["versions"] == ["current"]
+    assert workflows[fixed_workflow]["via_teams"] == ["Time de triagem"]
+    assert client.get(f"/api/v1/configs/{team}/dependencies").status_code == 404
+    impact = client.get(impact_url).raise_for_status().json()
+    assert impact["teams"] == []
+    assert {row["id"] for row in impact["workflows"]} == {direct_workflow, fixed_workflow}
+
+
 def test_sequencia_paralelo_e_condicao(client: TestClient) -> None:
     triagem = _agent(client, "triagem", "claude-haiku-4-5")
     tecnica = _agent(client, "tecnica", "claude-sonnet-4-6")
@@ -174,6 +282,13 @@ def test_sequencia_paralelo_e_condicao(client: TestClient) -> None:
     assert run["run_id"] == out["run_id"]
     assert run["steps"] == 5
     assert run["total_tokens"] == 50
+    comparison = client.get(f"/api/v1/configs/{wf}/runs/{out['run_id']}/metrics")
+    assert comparison.status_code == 200
+    assert comparison.json() == {
+        "status": "success",
+        "duration_ms": run["duration_ms"],
+        "cost": run["cost"],
+    }
     assert _items(client, triagem)[0]["steps"] is None
 
     out = _run(client, wf, "qual o status do pedido?")
@@ -230,7 +345,7 @@ def test_etapa_com_erro_para_o_fluxo(client: TestClient) -> None:
     )
     out = _run(client, wf, "oi")
     assert out["status"] == "ERROR"
-    assert "fora do ar" in out["content"]
+    assert out["content"] == EXECUTION_ERROR
     assert _runs(client, quebrado) == 1
     assert _runs(client, depois) == 0
     runs = client.get(f"/api/v1/configs/{wf}/runs").json()["items"]
@@ -238,6 +353,7 @@ def test_etapa_com_erro_para_o_fluxo(client: TestClient) -> None:
 
     stream = client.post(f"/workflows/{wf}/runs", data={"message": "oi", "stream": "true"})
     assert "WorkflowError" in stream.text
+    assert "provedor fora do ar" not in stream.text
     assert _runs(client, depois) == 0
     assert _runs(client, wf) == 2
     # no stream o pai também chega à etapa

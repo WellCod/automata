@@ -383,6 +383,46 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/configs/{config_id}/dependencies": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Agent Dependencies
+     * @description Times e workflows que usam o agente nas versões que podem ser operadas.
+     */
+    get: operations["get_agent_dependencies_api_v1_configs__config_id__dependencies_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/configs/{config_id}/publication-impact": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Publication Impact
+     * @description Times e workflows em produção cujo vínculo passará a usar a versão publicada.
+     */
+    get: operations["get_publication_impact_api_v1_configs__config_id__publication_impact_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/configs/{config_id}/versions": {
     parameters: {
       query?: never;
@@ -969,6 +1009,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/configs/{config_id}/eval-runs/{run_id}/cases/{case_id}/retry": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Start Case Retry
+     * @description Enfileira um caso reprovado no rascunho sem substituir o resultado da suíte.
+     */
+    post: operations["start_case_retry_api_v1_configs__config_id__eval_runs__run_id__cases__case_id__retry_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/configs/{config_id}/eval-runs/compare": {
     parameters: {
       query?: never;
@@ -1275,6 +1335,26 @@ export interface paths {
      * @description Remove a base; recusa com 409 enquanto algum agente ou time usa ela.
      */
     delete: operations["delete_base_api_v1_knowledge_bases__base_id__delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/knowledge-bases/{base_id}/dependencies": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Base Dependencies
+     * @description Agentes com a base vinculada na versão ativa, no rascunho ou no canário.
+     */
+    get: operations["get_base_dependencies_api_v1_knowledge_bases__base_id__dependencies_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -1969,6 +2049,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/configs/{config_id}/runs/{run_id}/metrics": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Run Comparison Metrics
+     * @description Tempo e custo de uma execução específica, para quem a iniciou ou o owner.
+     */
+    get: operations["get_run_comparison_metrics_api_v1_configs__config_id__runs__run_id__metrics_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/templates": {
     parameters: {
       query?: never;
@@ -2437,6 +2537,32 @@ export interface components {
       page: number;
       /** Page Size */
       page_size: number;
+    };
+    /** AgentDependencies */
+    AgentDependencies: {
+      /** Teams */
+      teams: components["schemas"]["DependencyLink"][];
+      /** Workflows */
+      workflows: components["schemas"]["DependencyLink"][];
+    };
+    /** DependencyLink */
+    DependencyLink: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Name */
+      name: string;
+      /** Versions */
+      versions?: ("current" | "draft" | "canary")[];
+      /**
+       * Direct
+       * @default true
+       */
+      direct: boolean;
+      /** Via Teams */
+      via_teams?: string[];
     };
     /** AgentConfigResponse */
     AgentConfigResponse: {
@@ -5022,6 +5148,16 @@ export interface components {
       /** After */
       after?: string | null;
     };
+    /** PublishInput */
+    PublishInput: {
+      /**
+       * Draft Version Id
+       * Format: uuid
+       */
+      draft_version_id: string;
+      /** Current Version Id */
+      current_version_id: string | null;
+    };
     /** RollbackInput */
     RollbackInput: {
       /**
@@ -5117,6 +5253,15 @@ export interface components {
       error_count: number;
       /** Tree */
       tree: components["schemas"]["TraceSpan"][];
+    };
+    /** RunComparisonMetrics */
+    RunComparisonMetrics: {
+      /** Duration Ms */
+      duration_ms: number | null;
+      /** Cost */
+      cost: number | null;
+      /** Status */
+      status: string;
     };
     /** RunsPage */
     RunsPage: {
@@ -6535,6 +6680,68 @@ export interface operations {
       };
     };
   };
+  get_agent_dependencies_api_v1_configs__config_id__dependencies_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        config_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentDependencies"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_publication_impact_api_v1_configs__config_id__publication_impact_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        config_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentDependencies"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   list_versions_api_v1_configs__config_id__versions_get: {
     parameters: {
       query?: never;
@@ -6575,7 +6782,11 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody?: {
+      content: {
+        "application/json": components["schemas"]["PublishInput"] | null;
+      };
+    };
     responses: {
       /** @description Successful Response */
       201: {
@@ -7569,6 +7780,39 @@ export interface operations {
       };
     };
   };
+  start_case_retry_api_v1_configs__config_id__eval_runs__run_id__cases__case_id__retry_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        config_id: string;
+        run_id: string;
+        case_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["EvalRunSummary"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   compare_runs_api_v1_configs__config_id__eval_runs_compare_get: {
     parameters: {
       query: {
@@ -8128,6 +8372,37 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["KnowledgeBaseResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_base_dependencies_api_v1_knowledge_bases__base_id__dependencies_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        base_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DependencyLink"][];
         };
       };
       /** @description Validation Error */
@@ -9563,6 +9838,38 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["RunsPage"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_run_comparison_metrics_api_v1_configs__config_id__runs__run_id__metrics_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        config_id: string;
+        run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RunComparisonMetrics"];
         };
       };
       /** @description Validation Error */

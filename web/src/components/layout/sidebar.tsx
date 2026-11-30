@@ -10,7 +10,7 @@ import {
   FileLock,
   History,
   KeyRound,
-  LayoutGrid,
+  Bot,
   ListOrdered,
   Lock,
   MessagesSquare,
@@ -36,7 +36,7 @@ import { useQuery } from "@tanstack/react-query";
 
 // em grupos: 14 itens numa lista só não se liam (Fase 44)
 const navItems = [
-  { group: "Construir", href: "/", label: "Agentes", icon: LayoutGrid, exact: true },
+  { group: "Construir", href: "/", label: "Agentes", icon: Bot, exact: true },
   { group: "Construir", href: "/times", label: "Times", icon: Users, exact: false },
   { group: "Construir", href: "/workflows", label: "Workflows", icon: Workflow, exact: false },
   {
@@ -143,7 +143,7 @@ export function BrandMark({ logo }: { logo: string | null }) {
 export function LogoMark() {
   return (
     <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden>
-      <rect width="18" height="18" rx="4" className="fill-accent" />
+      <rect width="18" height="18" rx="4" className="fill-accent-solid" />
       <rect x="4" y="4" width="4" height="4" className="fill-accent-foreground" />
       <rect x="10" y="4" width="4" height="4" className="fill-accent-foreground" />
       <rect x="4" y="10" width="4" height="4" className="fill-accent-foreground" />
@@ -183,18 +183,22 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
       id={SIDEBAR_ID}
       aria-label="Menu"
       className={cn(
-        "border-sidebar-border bg-sidebar fixed inset-y-0 left-0 z-30 flex w-[200px] flex-col border-r transition-transform md:translate-x-0",
-        open ? "translate-x-0" : "-translate-x-full",
+        "border-sidebar-border bg-sidebar fixed inset-y-0 left-0 z-30 flex w-(--sidebar-width) flex-col border-r md:visible md:translate-x-0",
+        open ? "visible translate-x-0" : "invisible -translate-x-full",
       )}
     >
-      <div className="border-sidebar-border flex h-11 items-center gap-2 border-b px-3">
-        <BrandMark logo={instance.app_logo} />
-        <span className="text-foreground text-[13px] font-medium tracking-tight">
-          {instance.app_name}
-        </span>
+      <div className="border-sidebar-border flex h-14 shrink-0 items-center gap-2 border-b px-3">
+        <Link
+          href="/"
+          className="text-foreground focus-visible:ring-ring flex min-w-0 items-center gap-2.5 rounded-md px-1 py-2 text-sm font-semibold focus-visible:ring-2 focus-visible:outline-none [&>svg]:shrink-0"
+        >
+          <BrandMark logo={instance.app_logo} />
+          <span className="truncate">{instance.app_name}</span>
+        </Link>
         {onClose && (
           <button
             type="button"
+            data-close-menu
             onClick={onClose}
             aria-label="Fechar menu"
             className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 ml-auto flex h-8 w-8 items-center justify-center rounded focus-visible:ring-2 focus-visible:outline-none md:hidden"
@@ -204,25 +208,36 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
         )}
       </div>
 
-      <nav className="flex-1 px-3 py-2">
+      <nav
+        aria-label="Navegação principal"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3"
+      >
         {visible.map(({ group, href, label, icon: Icon, exact }, index) => {
-          const active = exact ? pathname === href : pathname.startsWith(href);
+          const current = pathname === href;
+          const active =
+            current ||
+            (href === "/" && pathname.startsWith("/agents/")) ||
+            (!exact && pathname.startsWith(`${href}/`));
           const heading = index === 0 || visible[index - 1].group !== group;
           return (
             <Fragment key={href}>
               {heading && (
-                <p className="text-muted-foreground/70 mt-3 mb-1 text-[11px] font-medium first:mt-1">
+                <p className="text-muted-foreground mt-5 mb-1 px-2.5 text-xs font-medium first:mt-0">
                   {group}
                 </p>
               )}
               <Link
                 href={href}
+                aria-current={current ? "page" : active ? "location" : undefined}
+                onClick={open ? onClose : undefined}
                 className={cn(
-                  "flex h-8 items-center gap-2 px-0 text-[13px] transition-colors",
-                  active ? "text-accent" : "text-muted-foreground hover:text-foreground",
+                  "focus-visible:ring-ring flex min-h-9 items-center gap-2.5 rounded-md px-2.5 text-[13px] transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset",
+                  active
+                    ? "bg-accent/10 text-accent font-semibold"
+                    : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
                 )}
               >
-                <Icon className="h-4 w-4" />
+                <Icon className="size-4 shrink-0" aria-hidden />
                 {label}
                 {href === "/aprovacoes" && pending && pending.length > 0 && (
                   <span

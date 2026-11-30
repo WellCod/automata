@@ -20,9 +20,11 @@ from app.knowledge.search import search as run_search
 from app.models.knowledge_base import KnowledgeBase
 from app.models.knowledge_content import KnowledgeContent, KnowledgeContentOriginal
 from app.proxy import get_client_ip
+from app.repositories.config import ConfigRepository
 from app.repositories.embedding_usage import EmbeddingTotals, EmbeddingUsageRepository
 from app.repositories.knowledge_base import KnowledgeBaseRepository
 from app.routers.knowledge_contents import to_response as content_response
+from app.schemas.dependencies import DependencyLink
 from app.schemas.knowledge_base import (
     CROSS_ENCODER_MODELS,
     ChunkingSettings,
@@ -41,6 +43,7 @@ from app.schemas.knowledge_base import (
     SearchResult,
     overlap_problem,
 )
+from app.services.dependencies import agents_using_base
 from app.settings import get_settings
 
 router = APIRouter(
@@ -51,6 +54,17 @@ router = APIRouter(
 logger = logging.getLogger(__name__)
 
 _WRITE = [Depends(require_scopes(Scope.KNOWLEDGE_WRITE))]
+
+
+@router.get(
+    "/{base_id}/dependencies",
+    response_model=list[DependencyLink],
+    dependencies=[Depends(require_scopes(Scope.CONFIGS_READ))],
+)
+def get_base_dependencies(base_id: UUID, session: SessionDep) -> list[DependencyLink]:
+    """Agentes com a base vinculada na versão ativa, no rascunho ou no canário."""
+    _get_or_404(KnowledgeBaseRepository(session), base_id)
+    return agents_using_base(ConfigRepository(session), base_id)
 
 
 def to_response(b: KnowledgeBase, usage: EmbeddingTotals | None = None) -> KnowledgeBaseResponse:

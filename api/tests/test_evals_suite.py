@@ -125,7 +125,14 @@ def _result(**fields: Any) -> CaseResult:
     [
         ({"reliability_passed": True}, "passed"),
         ({"reliability_passed": False}, "failed"),
-        ({"reliability_passed": True, "error": "agent: provedor fora do ar"}, "error"),
+        (
+            {
+                "reliability_passed": True,
+                "error": "agent: provedor fora do ar",
+                "output": "detalhe do provedor",
+            },
+            "error",
+        ),
         ({"timed_out": True}, "error"),
         ({"skipped": True}, "not_evaluated"),
     ],
@@ -138,6 +145,28 @@ def test_resultado_do_runner_vira_status(
     assert row.status == status
     if fields.get("timed_out"):
         assert row.error == "tempo esgotado"
+    if fields.get("error"):
+        assert row.error == "Não foi possível concluir o caso de teste."
+        assert row.output is None
+
+
+def test_resposta_da_api_oculta_detalhes_de_erros_gravados_antes_do_filtro() -> None:
+    from app.models.eval import EvalResult
+    from app.routers.evals import _result as to_response
+
+    row = EvalResult(
+        id=uuid4(),
+        case_name="caso",
+        position=0,
+        status="error",
+        checks=[],
+        tools_called=[],
+        error="detalhe do provedor",
+        output="detalhe do provedor",
+    )
+    response = to_response(row)
+    assert response.error == "Não foi possível concluir o caso de teste."
+    assert response.output is None
 
 
 def test_gate_so_libera_suite_completa_e_verde(monkeypatch: pytest.MonkeyPatch) -> None:

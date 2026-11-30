@@ -15,11 +15,13 @@ import {
   useEvalRun,
   useEvalRuns,
   useEvalSettings,
+  useJudgeModels,
   useEvalSuggestion,
 } from "@/lib/api/evals";
 import {
   CHANGE_LABEL,
   CHECK_LABEL,
+  checkSummary,
   type EvalCase,
   type EvalCaseInput,
   type EvalResult,
@@ -30,7 +32,6 @@ import {
   runActive,
   TRIGGER_LABEL,
 } from "@/lib/eval-checks";
-import { blockLabel } from "@/lib/guardrail-labels";
 import { useEvalCsv } from "@/components/eval-csv";
 import { Button } from "@/components/ui/button";
 import { Badge, type BadgeTone } from "@/components/ui/status-badge";
@@ -94,39 +95,6 @@ function usageLine(run: EvalRunSummary): string {
     );
   if (run.judge_model) parts.push(`juiz ${run.judge_model}`);
   return parts.join(" · ");
-}
-
-function checkSummary(check: EvalResult["checks"][number]): string {
-  const type = String(check.type) as keyof typeof CHECK_LABEL;
-  if (type === "text") {
-    const rules = (check.rules as { kind: string; value: string; passed?: boolean }[]) ?? [];
-    return rules
-      .map((rule) => `${rule.passed === false ? "✗" : "✓"} ${rule.kind} "${rule.value}"`)
-      .join(" · ");
-  }
-  if (type === "tools") return `esperadas: ${((check.expected as string[]) ?? []).join(", ")}`;
-  if (type === "steps") {
-    const missing = (check.missing as string[] | undefined) ?? [];
-    const extra = (check.extra as string[] | undefined) ?? [];
-    const ran = (check.ran as string[] | undefined) ?? [];
-    const parts = [`rodou: ${ran.length ? ran.join(" → ") : "nenhuma"}`];
-    if (missing.length) parts.push(`faltou: ${missing.join(", ")}`);
-    if (extra.length) parts.push(`fora da lista: ${extra.join(", ")}`);
-    return parts.join(" · ");
-  }
-  if (type === "schema") {
-    if (check.reason) return String(check.reason);
-    const errors = (check.errors as string[] | undefined) ?? [];
-    return errors.length ? errors.join(" · ") : "a resposta valida contra o schema";
-  }
-  if (type === "blocked") {
-    const expected = check.rule ? blockLabel(String(check.rule)) : "qualquer regra";
-    return check.blocked_by
-      ? `esperado: ${expected} · barrou: ${blockLabel(String(check.blocked_by))}`
-      : `esperado: ${expected} · respondeu sem bloquear`;
-  }
-  const score = check.score != null ? ` · nota ${String(check.score)}` : "";
-  return `${String(check.reason ?? "")}${score}`;
 }
 
 function ResultItem({ result }: { result: EvalResult }) {
@@ -225,22 +193,6 @@ function CaseItem({
       </Button>
     </li>
   );
-}
-
-function useJudgeModels() {
-  return useQuery({
-    queryKey: ["models:capabilities"],
-    queryFn: async () => {
-      const result = await client.GET("/api/v1/models/capabilities");
-      if (result.error) throw new Error("Falha ao carregar modelos");
-      return result.data as Record<string, { structured_output: boolean }>;
-    },
-    // o juiz responde num schema: só modelos com saída estruturada
-    select: (models) =>
-      Object.entries(models)
-        .filter(([, caps]) => caps.structured_output)
-        .map(([id]) => id),
-  });
 }
 
 function SuggestedCase({

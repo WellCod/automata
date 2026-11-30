@@ -1,4 +1,4 @@
-"""Guardrail de saída (ADR-0013): resposta trocada no não-stream, run marcado no stream."""
+"""Guardrail de saída (ADR-0013): o HTTP só publica a saída validada."""
 
 import os
 from collections.abc import Generator
@@ -89,12 +89,12 @@ def client(db_url: str, monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient
         yield c
 
 
-def _agente(client: TestClient) -> str:
+def _agente(client: TestClient, *, check_pii: bool = True) -> str:
     agent_id = client.post("/api/v1/configs", json={"name": "saida", "description": "x"}).json()[
         "id"
     ]
     guardrails: dict[str, Any] = {
-        "output": {"pii": True},
+        "output": {"pii": check_pii},
         "blocked_message": "Não posso compartilhar esse dado.",
     }
     client.put(
@@ -138,13 +138,34 @@ def test_nao_stream_entrega_mensagem_de_bloqueio_e_nao_grava_o_dado(client: Test
     )
 
 
-def test_stream_marca_o_run_depois_do_texto(client: TestClient) -> None:
+def test_stream_retem_o_texto_bloqueado_antes_de_enviar(client: TestClient) -> None:
     agent_id = _agente(client)
     resp = client.post(
         f"/agents/{agent_id}/runs", data={"message": "qual o cpf?", "stream": "true"}
     )
-    # limite registrado no ADR: no stream o texto já saiu quando a saída é validada
     assert "RunError" in resp.text
+    assert CPF not in resp.text
+    assert "Não posso compartilhar esse dado." in resp.text
     with Session(get_engine()) as session:
         run = session.scalars(select(AgentRun).where(AgentRun.agent_config_id == agent_id)).one()
     assert (run.status, run.blocked_by) == ("blocked", RULE_OUTPUT)
+
+
+def test_stream_entrega_resposta_com_credencial_redigida(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNTHETIC_API_KEY", CPF)
+    agent_id = _agente(client, check_pii=False)
+    resp = client.post(
+        f"/agents/{agent_id}/runs",
+        data={"message": "responda", "stream": "true", "session_id": "s-safe-output"},
+    )
+    assert "event: RunContent\n" in resp.text
+    assert "event: RunCompleted\n" in resp.text
+    assert "[redigido]" in resp.text
+    assert CPF not in resp.text
+    with get_engine().connect() as conn:
+        stored = conn.execute(
+            text("SELECT run_data::text FROM ai.agno_runs WHERE session_id = 's-safe-output'")
+        ).scalar_one()
+    assert CPF not in stored

@@ -2,7 +2,9 @@
 # Demo pública, não instância de cliente: Railway (API + DB + Redis) + Vercel (painel), com
 # DEMO_REPLAY e execuções falsas. Instância de cliente: scripts/instance.sh (docs/atualizacao.md)
 # Uso: bash scripts/deploy-demo.sh
+set +x
 set -euo pipefail
+umask 077
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BOLD='\033[1m'; NC='\033[0m'
 ok()    { echo -e " ${GREEN}✓${NC} $*"; }
@@ -13,7 +15,7 @@ pause() { echo -e "\n${YELLOW}Pressione ENTER quando estiver pronto...${NC}"; re
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-KEYS_FILE=".deploy-keys"
+KEYS_FILE="$ROOT/.deploy-keys"
 
 # ─────────────────────────────────────────────────────────────────────────────
 step "1/7 · Verificando pré-requisitos"
@@ -39,6 +41,7 @@ step "2/7 · Gerando chaves RSA"
 # ─────────────────────────────────────────────────────────────────────────────
 
 if [ -f "$KEYS_FILE" ]; then
+  chmod 600 "$KEYS_FILE"
   warn "Arquivo $KEYS_FILE já existe — reaproveitando chaves existentes"
   # shellcheck source=/dev/null
   source "$KEYS_FILE"
@@ -111,11 +114,13 @@ if [ -z "$DATABASE_URL" ] || [ -z "$REDIS_URL" ]; then
   echo "  Abra o dashboard Railway → seu projeto → serviço PostgreSQL"
   echo "  Copie o valor de DATABASE_URL e cole abaixo:"
   printf "  DATABASE_URL: "
-  read -r DATABASE_URL
+  read -rs DATABASE_URL
+  printf '\n'
   echo
   echo "  Agora abra o serviço Redis e cole o REDIS_URL:"
   printf "  REDIS_URL: "
-  read -r REDIS_URL
+  read -rs REDIS_URL
+  printf '\n'
 fi
 
 ok "DATABASE_URL: ${DATABASE_URL:0:40}..."
@@ -142,12 +147,12 @@ fi
 
 # Configura variáveis de ambiente da API
 echo "  Configurando variáveis de ambiente..."
-railway variables set \
-  DATABASE_URL="$DATABASE_URL" \
-  JWT_PRIVATE_KEY="$JWT_PRIVATE_KEY_API" \
+printf '%s' "$DATABASE_URL" | railway variable set DATABASE_URL --stdin --skip-deploys
+printf '%s' "$JWT_PRIVATE_KEY_API" | railway variable set JWT_PRIVATE_KEY --stdin --skip-deploys
+printf '%s' "$MCP_SECRETS_KEY" | railway variable set MCP_SECRETS_KEY --stdin --skip-deploys
+printf '%s' "$REDIS_URL" | railway variable set REDIS_URL --stdin --skip-deploys
+railway variable set --skip-deploys \
   JWT_PUBLIC_KEY="$JWT_PUBLIC_KEY" \
-  MCP_SECRETS_KEY="$MCP_SECRETS_KEY" \
-  REDIS_URL="$REDIS_URL" \
   LOG_LEVEL="INFO" \
   DEMO_REPLAY="true"
 
@@ -243,7 +248,7 @@ echo -e "  ${BOLD}Login:${NC}"
 echo -e "  Email: $SEED_EMAIL"
 echo -e "  Senha: (a que você definiu)"
 echo
-echo -e "  ${YELLOW}Chaves RSA salvas em: $ROOT/$KEYS_FILE${NC}"
+echo -e "  ${YELLOW}Chaves RSA salvas em: $KEYS_FILE${NC}"
 echo -e "  ${YELLOW}Guarde esse arquivo. Você precisará das chaves se recriar os serviços.${NC}"
 echo
 warn "DEMO_REPLAY=true — respostas são fixtures, sem custo de LLM."

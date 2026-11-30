@@ -1,18 +1,20 @@
 "use client";
 
+import { Dialog } from "@base-ui/react/dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
 import { AuditLog } from "@/components/audit-log";
 import { CanaryPanel, useCanary } from "@/components/canary-panel";
+import { PublishPreview } from "@/components/publish-preview";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/status-badge";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
-import { useEvalCases, useEvalSettings } from "@/lib/api/evals";
+import { useEvalCases, useEvalSettings, useStartEvalRun } from "@/lib/api/evals";
 import { useMe } from "@/lib/api/users";
-import { type EvalSettings, runActive } from "@/lib/eval-checks";
 import type { components } from "@/lib/api/schema.d.ts";
+import type { ComparisonKind } from "@/lib/run-comparison";
 
 type AgentConfigVersionDetail = components["schemas"]["AgentConfigVersionDetail"];
 type ConfigPayload = components["schemas"]["ConfigPayload"];
@@ -24,7 +26,10 @@ interface Props {
   // rascunho de verdade do config: versões antigas seguem com status draft depois de publicadas
   draftVersionId?: string | null;
   hasUnsavedChanges?: boolean;
-  // agente e time têm suíte de testes (ADR-0015); workflow ainda não
+  canPublish?: boolean;
+  canRunSuite?: boolean;
+  showPublicationImpact?: boolean;
+  comparisonKind?: ComparisonKind;
   suite?: boolean;
   // liberação gradual (ADR-0040): agente e time
   canary?: boolean;
@@ -41,34 +46,8 @@ function OwnerHistory({ configId }: { configId: string }) {
   );
 }
 
-function SuiteStatus({ settings, cases }: { settings: EvalSettings | undefined; cases: number }) {
-  if (!settings || (cases === 0 && !settings.require_passing_evals)) return null;
-  const blocked = settings.require_passing_evals && !settings.can_publish;
-  const run = settings.draft_run;
-  let text = "A suíte ainda não rodou no rascunho atual.";
-  if (run && runActive(run)) text = "A suíte está rodando no rascunho atual…";
-  else if (run?.status === "failed") text = "A última execução da suíte no rascunho falhou.";
-  else if (run) text = `Suíte no rascunho: ${run.passed} de ${run.total} passaram.`;
-  const green = run?.status === "completed" && run.passed === run.total && run.total > 0;
-  return (
-    <div
-      role="status"
-      aria-label="Suíte do rascunho"
-      className="border-border rounded border px-3 py-2 text-[12px]"
-    >
-      <p className={green ? "text-green-600 dark:text-green-500" : "text-muted-foreground"}>
-        {text}
-      </p>
-      {blocked && (
-        <p className="text-destructive mt-0.5">
-          Publicação bloqueada pelo gate: {settings.reason}. Rode a suíte na aba Testes.
-        </p>
-      )}
-    </div>
-  );
-}
-
-type Pending = { kind: "publish" } | { kind: "rollback"; versionId: string; versionNumber: number };
+type PublishInput = components["schemas"]["PublishInput"];
+type Rollback = { versionId: string; versionNumber: number };
 
 const STATUS_LABELS: Record<string, string> = {
   draft: "Rascunho",
@@ -143,13 +122,22 @@ export function VersionsPanel({
   currentVersionId,
   draftVersionId,
   hasUnsavedChanges = false,
+  canPublish = true,
+  canRunSuite = false,
+  showPublicationImpact = false,
+  comparisonKind,
   suite = false,
   canary = false,
 }: Props) {
   const queryClient = useQueryClient();
-  const [pending, setPending] = useState<Pending | null>(null);
-  const { data: settings } = useEvalSettings(agentId, suite);
-  const { data: cases = [] } = useEvalCases(agentId, suite);
+  const [preview, setPreview] = useState<PublishInput | null>(null);
+  const [comparisonRunning, setComparisonRunning] = useState(false);
+  const [clearConfirmationOpen, setClearConfirmationOpen] = useState(false);
+  const [rollback, setRollback] = useState<Rollback | null>(null);
+  const evalSettings = useEvalSettings(agentId, suite && (canary || preview !== null));
+  const { data: settings } = evalSettings;
+  const evalCases = useEvalCases(agentId, suite && preview !== null);
+  const startSuite = useStartEvalRun(agentId);
   const blocked = suite && !!settings?.require_passing_evals && !settings.can_publish;
   const { data: canaryState } = useCanary(agentId, canary);
   const canaryOn = !!canaryState?.active;
@@ -171,17 +159,24 @@ export function VersionsPanel({
   });
 
   const publishMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (body: PublishInput) => {
       const result = await client.POST("/api/v1/configs/{config_id}/publish", {
         params: { path: { config_id: agentId } },
+        body,
       });
       // o 409 do gate explica por que não publicou
-      if (result.error)
+      if (result.error) {
+        if (result.response?.status === 409) {
+          void queryClient.invalidateQueries({ queryKey: ["config", agentId] });
+          void queryClient.invalidateQueries({ queryKey: ["versions", agentId] });
+          void queryClient.invalidateQueries({ queryKey: ["eval-settings", agentId] });
+        }
         throw new Error(apiErrorMessage(result.error, "Erro ao publicar. Tente novamente."));
+      }
       return result.data!;
     },
-    onError: (error) => toast.error(error.message),
     onSuccess: (version) => {
+      setPreview(null);
       toast.success(`v${version.version_number} publicada`);
       void queryClient.invalidateQueries({ queryKey: ["versions", agentId] });
       void queryClient.invalidateQueries({ queryKey: ["config", agentId] });
@@ -218,59 +213,120 @@ export function VersionsPanel({
       : versions?.find((version) => version.id === draftVersionId);
   const current = versions?.find((version) => version.id === currentVersionId);
   const busy = publishMutation.isPending || rollbackMutation.isPending;
-
-  function confirm() {
-    if (!pending) return;
-    if (pending.kind === "publish") publishMutation.mutate();
-    else rollbackMutation.mutate(pending.versionId);
-    setPending(null);
-  }
+  const previewDraft = versions?.find((version) => version.id === preview?.draft_version_id);
+  const previewCurrent = versions?.find((version) => version.id === preview?.current_version_id);
+  const stale =
+    preview !== null &&
+    (preview.draft_version_id !== draft?.id ||
+      preview.current_version_id !== (currentVersionId ?? null));
+  const matchingSettings = settings?.draft_version_id === previewDraft?.id ? settings : undefined;
+  const waiting =
+    suite &&
+    !evalSettings.isError &&
+    (evalSettings.isPending || (!!settings && !matchingSettings && evalSettings.isFetching));
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between">
         <h2 className="text-foreground text-[13px] font-medium">Versões</h2>
-        {draft && (
-          <Button
-            variant="accent"
-            size="sm"
-            onClick={() => setPending({ kind: "publish" })}
-            disabled={busy || pending !== null || blocked}
-          >
-            {publishMutation.isPending ? "Publicando…" : "Publicar"}
-          </Button>
-        )}
+        <Dialog.Root
+          open={preview !== null}
+          disablePointerDismissal={clearConfirmationOpen}
+          onOpenChange={(open, event) => {
+            if (publishMutation.isPending || comparisonRunning || startSuite.isPending) {
+              event.cancel();
+              return;
+            }
+            if (open && draft) {
+              publishMutation.reset();
+              startSuite.reset();
+              setPreview({
+                draft_version_id: draft.id,
+                current_version_id: currentVersionId ?? null,
+              });
+              if (suite) void evalSettings.refetch();
+            } else {
+              setPreview(null);
+            }
+          }}
+        >
+          {canPublish && draft && (
+            <Dialog.Trigger
+              render={<Button variant="accent" disabled={busy || rollback !== null} />}
+            >
+              Prévia de publicação
+            </Dialog.Trigger>
+          )}
+          {preview && previewDraft && (
+            <PublishPreview
+              configId={agentId}
+              draft={previewDraft}
+              current={previewCurrent}
+              impactConfigId={showPublicationImpact ? agentId : undefined}
+              comparison={comparisonKind ? { configId: agentId, kind: comparisonKind } : undefined}
+              comparisonRunning={comparisonRunning}
+              onComparisonRunningChange={setComparisonRunning}
+              onClearConfirmationOpenChange={setClearConfirmationOpen}
+              suite={suite}
+              waiting={waiting}
+              settings={matchingSettings}
+              caseCount={evalCases.data?.length}
+              suiteAction={
+                suite && canRunSuite
+                  ? {
+                      cases: evalCases.data,
+                      casesError: evalCases.isError,
+                      retryCases: () => {
+                        void evalCases.refetch();
+                      },
+                      starting: startSuite.isPending,
+                      error: startSuite.error?.message,
+                      start: (judgeModel) =>
+                        startSuite.mutate({
+                          version_id: previewDraft.id,
+                          judge_model: judgeModel,
+                        }),
+                    }
+                  : undefined
+              }
+              canaryOn={canaryOn}
+              hasUnsavedChanges={hasUnsavedChanges}
+              stale={stale || (preview.current_version_id !== null && !previewCurrent)}
+              busy={publishMutation.isPending}
+              error={publishMutation.error?.message}
+              onConfirm={() => publishMutation.mutate(preview)}
+            />
+          )}
+        </Dialog.Root>
       </div>
 
-      {suite && draft && <SuiteStatus settings={settings} cases={cases.length} />}
-
-      {pending && (
+      {rollback && (
         <div
           role="alertdialog"
           aria-label="Confirmar"
           className="border-border bg-card flex flex-col gap-2 rounded border px-3 py-2"
         >
           <p className="text-foreground text-[13px]">
-            {pending.kind === "publish"
-              ? "Publicar o rascunho? A nova versão passa a responder em produção."
-              : `Reverter para v${pending.versionNumber}? Ela volta a responder em produção.`}
+            Reverter para v{rollback.versionNumber}? Ela volta a responder em produção.
           </p>
           {canaryOn && (
             <p className="text-[11px] text-amber-600 dark:text-amber-400">
               O canário em andamento é desligado.
             </p>
           )}
-          {pending.kind === "publish" && hasUnsavedChanges && (
-            <p className="text-[11px] text-amber-600 dark:text-amber-400">
-              Há alterações não salvas no formulário. Elas não entram na publicação.
-            </p>
-          )}
           <div className="flex justify-end gap-2">
-            <Button size="sm" onClick={() => setPending(null)}>
+            <Button size="sm" onClick={() => setRollback(null)}>
               Cancelar
             </Button>
-            <Button variant="accent" size="sm" onClick={confirm}>
-              {pending.kind === "publish" ? "Confirmar publicação" : "Confirmar reversão"}
+            <Button
+              variant="accent"
+              size="sm"
+              onClick={() => {
+                rollbackMutation.mutate(rollback.versionId);
+                setRollback(null);
+              }}
+            >
+              Confirmar reversão
             </Button>
           </div>
         </div>
@@ -326,19 +382,19 @@ export function VersionsPanel({
                     {version.id === canaryVersionId && (
                       <Badge tone="pending">Canário {canaryState?.percent}%</Badge>
                     )}
-                    {version.status === "published" &&
+                    {canPublish &&
+                      version.status === "published" &&
                       version.id !== currentVersionId &&
                       version.id !== canaryVersionId && (
                         <Button
                           size="xs"
                           onClick={() =>
-                            setPending({
-                              kind: "rollback",
+                            setRollback({
                               versionId: version.id,
                               versionNumber: version.version_number,
                             })
                           }
-                          disabled={busy || pending !== null}
+                          disabled={busy || rollback !== null}
                         >
                           Reverter
                         </Button>

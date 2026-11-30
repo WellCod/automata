@@ -10,6 +10,7 @@
 #   scripts/instance.sh status           /health da instância
 #
 # Passo a passo em docs/atualizacao.md e docs/restauracao.md.
+set +x
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -27,12 +28,17 @@ profiles() {
 
 set_var() {
   local key="$1" value="$2"
-  if grep -q "^${key}=" .env; then
-    # | como separador: valores com / (URL) não quebram o sed
-    sed -i "s|^${key}=.*|${key}=${value}|" .env
-  else
-    printf '%s=%s\n' "$key" "$value" >>.env
-  fi
+  local line temp
+  temp="$(mktemp .env.XXXXXX)"
+  {
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      if [[ "$line" != "$key="* ]]; then
+        printf '%s\n' "$line"
+      fi
+    done <.env
+    printf '%s=%s\n' "$key" "$value"
+  } >"$temp"
+  mv -- "$temp" .env
 }
 
 health() {
@@ -48,6 +54,7 @@ health() {
 }
 
 provision() {
+  umask 077
   [ -f .env ] && die ".env já existe; provision é só para instância nova"
   : "${DOMAIN:?defina DOMAIN, o endereço do painel}"
   : "${OWNER_EMAIL:?defina OWNER_EMAIL, o primeiro owner}"

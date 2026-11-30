@@ -20,6 +20,7 @@ from typing import Any
 from uuid import UUID
 
 from agno.run import RunContext
+from agno.tools.function import ToolResult
 
 from app.guardrails.input import INJECTION_TERMS, BlockLog, normalize
 from app.guardrails.pii import PII_SCAN_MAX_CHARS, find_pii, mask
@@ -77,14 +78,14 @@ def warning_for(tool: str) -> str:
 
 
 def result_text(result: Any) -> str | None:
-    """Texto que o modelo leria; tipo que não dá para examinar passa como veio."""
-    content = getattr(result, "content", result)
+    """Texto verificável de um resultado simples ou de um ToolResult do Agno."""
+    content = result.content if isinstance(result, ToolResult) else result
     if isinstance(content, str):
         return content
-    if isinstance(content, (dict, list)):
+    if content is None or isinstance(content, (dict, list, bool, int, float)):
         try:
             return json.dumps(content, ensure_ascii=False)
-        except TypeError, ValueError:
+        except TypeError, ValueError, RecursionError:
             return None
     return None
 
@@ -101,17 +102,6 @@ def excerpt(text: str, term: str | None) -> str:
     masked = mask(text, find_pii(text))
     start = max(masked.lower().find(term) - 40, 0) if term and term in masked.lower() else 0
     return masked[start : start + EXCERPT_CHARS]
-
-
-def capped(result: Any) -> Any:
-    """Resultado acima do teto vira texto cortado, para nada chegar ao modelo sem exame."""
-    text = result_text(result)
-    if text is None or len(text) <= MAX_TOOL_RESULT_CHARS:
-        return result
-    return (
-        f"{text[:MAX_TOOL_RESULT_CHARS]}\n"
-        f"[resultado cortado em {MAX_TOOL_RESULT_CHARS} caracteres pelo exame de tool]"
-    )
 
 
 @dataclass
@@ -137,6 +127,20 @@ class ToolScreen:
             }
         )
         logger.info("resultado de tool retirado", extra={"tool": tool, "rule": rule})
+
+    def _prepare(self, tool: str, result: Any) -> Any:
+        """Entrega só o que o exame pode inspecionar, dentro do limite."""
+        text = result_text(result)
+        if text is None:
+            self._note(tool, RULE_TOOL_UNCHECKED, "", None)
+            return f"[resultado de {tool} retirado: formato não verificável pelo exame de tool]"
+        if len(text) > MAX_TOOL_RESULT_CHARS:
+            return (
+                f"{text[:MAX_TOOL_RESULT_CHARS]}\n"
+                f"[resultado cortado em {MAX_TOOL_RESULT_CHARS} caracteres pelo exame de tool]"
+            )
+        # O exame é de texto. Mídia e metadados do envelope não passam por ele.
+        return text if isinstance(result, ToolResult) else result
 
     def by_terms(self, tool: str, result: Any) -> Any:
         """Resultado ou, com termo de instrução embutida, o aviso no lugar dele."""
@@ -214,7 +218,7 @@ class ToolScreen:
             result = function_call(**arguments)
             if isawaitable(result):
                 return result
-            return self.by_terms(function_name, capped(result))
+            return self.by_terms(function_name, self._prepare(function_name, result))
 
         async def screen_async(
             function_name: str,
@@ -225,7 +229,7 @@ class ToolScreen:
             result = function_call(**arguments)
             if isawaitable(result):
                 result = await result
-            result = capped(result)
+            result = self._prepare(function_name, result)
             screened = self.by_terms(function_name, result)
             if screened is not result:
                 return screened

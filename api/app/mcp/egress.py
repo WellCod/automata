@@ -10,6 +10,7 @@ pelo nome: sem isso, um DNS de TTL zero responderia um IP público ao check e um
 interno à conexão (DNS rebinding).
 """
 
+import asyncio
 import ipaddress
 import socket
 from collections.abc import Iterable
@@ -17,7 +18,9 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpcore
+import httpcore2
 import httpx
+import httpx2
 
 from app.settings import get_settings
 
@@ -73,6 +76,26 @@ class _PinnedBackend(httpcore.SyncBackend):
     ) -> httpcore.NetworkStream:
         ip = resolve_public(host, port)
         return super().connect_tcp(ip, port, timeout, local_address, socket_options)
+
+
+class _PinnedAsyncBackend(httpcore2.AnyIOBackend):
+    async def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[Any] | None = None,
+    ) -> httpcore2.AsyncNetworkStream:
+        ip = await asyncio.to_thread(resolve_public, host, port)
+        return await super().connect_tcp(ip, port, timeout, local_address, socket_options)
+
+
+def guarded_mcp_client(**kwargs: Any) -> httpx2.AsyncClient:
+    """Cliente do SDK MCP que conecta ao IP conferido e valida o TLS pelo hostname."""
+    transport = httpx2.AsyncHTTPTransport(trust_env=False)
+    transport._pool._network_backend = _PinnedAsyncBackend()
+    return httpx2.AsyncClient(transport=transport, trust_env=False, **kwargs)
 
 
 def guarded_client(**kwargs: Any) -> httpx.Client:
