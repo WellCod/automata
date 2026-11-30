@@ -55,10 +55,10 @@ def agent_dependencies(
         include_history=True,
     ):
         if publication_only:
-            settings = ConfigPayload.model_validate(version.payload).team
-            if settings is None or not any(
+            team_settings = ConfigPayload.model_validate(version.payload).team
+            if team_settings is None or not any(
                 candidate.agent_id == agent_id and candidate.version_id is None
-                for candidate in settings.members
+                for candidate in team_settings.members
             ):
                 continue
         _add_link(teams, team, version.id, publication_only=publication_only)
@@ -67,12 +67,12 @@ def agent_dependencies(
             active_teams[team.id] = team.name
 
     for workflow, version in repo.dependency_versions(ConfigKind.workflow):
-        settings = ConfigPayload.model_validate(version.payload).workflow
-        if settings is None:
+        workflow_settings = ConfigPayload.model_validate(version.payload).workflow
+        if workflow_settings is None:
             continue
         direct = False
         via: set[str] = set()
-        for step in step_nodes(settings.steps):
+        for step in step_nodes(workflow_settings.steps):
             if step.agent_id == agent_id and (not publication_only or step.version_id is None):
                 direct = True
             if step.team_id is not None:
