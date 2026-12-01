@@ -207,3 +207,80 @@ def test_retencao_desligada_por_padrao(client: TestClient) -> None:
     retention._last_run = None
     assert get_settings().conversation_retention_days == 0
     assert retention.purge_daily(NOW) == {}
+
+
+@pytest.mark.parametrize("erase_subject", [True, False], ids=["exclusao", "retencao"])
+def test_lote_otlp_de_trace_excluido_nao_volta_para_fila(
+    client: TestClient, erase_subject: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from uuid import uuid4
+
+    from agno.tracing.schemas import Trace
+    from opentelemetry.sdk.trace import ReadableSpan
+    from opentelemetry.sdk.trace.export import SpanExportResult
+    from opentelemetry.trace import SpanContext, TraceFlags
+
+    from app.db import get_db, get_engine
+    from app.models.otlp_batch import OtlpBatch, OtlpErasedTrace
+    from app.otlp_queue import PersistentOtlpExporter
+    from app.retention import purge
+
+    subject = "teste-otlp-excluir" if erase_subject else "teste-otlp-expirar"
+    deleted, kept = uuid4().hex, uuid4().hex
+    get_db().upsert_trace(
+        Trace(
+            trace_id=deleted,
+            name="trace fictício",
+            status="OK",
+            start_time=OLD,
+            end_time=OLD,
+            duration_ms=0,
+            total_spans=1,
+            error_count=0,
+            run_id=None,
+            session_id=None,
+            user_id=subject,
+            agent_id=None,
+            team_id=None,
+            workflow_id=None,
+            created_at=OLD,
+        )
+    )
+    engine = get_engine()
+    with Session(engine) as session:
+        for trace_id in (deleted, kept):
+            session.add(
+                OtlpBatch(
+                    destination="destino-teste",
+                    batch_id=trace_id,
+                    payload=b"lote ficticio",
+                    trace_ids=[trace_id],
+                )
+            )
+        session.commit()
+
+    if erase_subject:
+        response = client.post(f"/api/v1/data-subjects/{subject}/erase", json={"confirm": subject})
+        assert response.status_code == 202
+    else:
+        assert purge(NOW, 30)["otlp_batches"] == 1
+
+    def no_send(*args: Any) -> bool:
+        pytest.fail("um trace revogado foi enviado")
+
+    monkeypatch.setattr(PersistentOtlpExporter, "_send", no_send)
+    exporter = PersistentOtlpExporter(engine, "http://127.0.0.1:1/v1/traces", include_content=False)
+    try:
+        span = ReadableSpan(
+            name="span atrasado",
+            context=SpanContext(int(deleted, 16), 1, False, TraceFlags(TraceFlags.SAMPLED)),
+        )
+        assert exporter.export([span]) is SpanExportResult.SUCCESS
+    finally:
+        exporter.shutdown()
+    with Session(engine) as session:
+        assert session.get(OtlpErasedTrace, deleted) is not None
+        assert not session.scalars(
+            select(OtlpBatch).where(OtlpBatch.trace_ids.overlap([deleted]))
+        ).all()
+        assert session.get(OtlpBatch, ("destino-teste", kept)) is not None

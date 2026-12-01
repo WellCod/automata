@@ -21,6 +21,7 @@ from app.db import get_engine
 from app.models.channel import ChannelConversation, ChannelMessage
 from app.models.run import AgentRun
 from app.models.usage import UsageEvent
+from app.otlp_queue import erase_queued_traces
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +69,7 @@ def purge(now: datetime, days: int) -> dict[str, int]:
             trace_ids = list(
                 conn.scalars(select(traces.c.trace_id).where(_older(traces, "created_at", cutoff)))
             )
+        counts["otlp_batches"] = erase_queued_traces(conn, trace_ids)
         counts["spans"] = _delete_in(conn, agno_table(conn, "spans"), "trace_id", trace_ids)
         counts["traces"] = _delete_in(conn, traces, "trace_id", trace_ids)
 

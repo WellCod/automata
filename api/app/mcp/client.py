@@ -11,7 +11,7 @@ from agno.tools.mcp.params import StreamableHTTPClientParams
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 
-from app.mcp.egress import check_url, guarded_mcp_client
+from app.mcp.egress import check_mcp_url, guarded_mcp_client
 from app.models.mcp_server import McpServer
 from app.schemas.mcp_server import McpToolInfo
 from app.secrets import decrypt_json
@@ -62,7 +62,7 @@ def build_mcp_tools(
     requires_confirmation: list[str] | None = None,
 ) -> MCPTools:
     """MCPTools de um servidor cadastrado: só streamable-http, prefixo pelo slug."""
-    check_url(server.url)
+    check_mcp_url(server.url)
     headers = decrypt_json(server.headers_encrypted) if server.headers_encrypted else None
     params = StreamableHTTPClientParams(
         url=server.url,

@@ -172,6 +172,39 @@ def test_crud_nao_devolve_segredo(client: TestClient) -> None:
     assert client.get(f"/api/v1/mcp-servers/{data['id']}").status_code == 404
 
 
+def test_url_mcp_nao_expoe_credenciais_nem_reusa_headers_em_outra_origem(
+    client: TestClient,
+) -> None:
+    from app.mcp.client import build_mcp_tools
+
+    marker = "segredo-ficticio-url-mcp"
+    body = {**_BODY, "slug": "crmprivado", "name": "CRM privado"}
+    invalid_url = f"http://fake:{marker}@mcp.interno.local:8080/mcp?token={marker}"
+    refused = client.post("/api/v1/mcp-servers", json={**body, "url": invalid_url})
+    assert refused.status_code == 422 and marker not in refused.text
+    invalid_headers = client.post(
+        "/api/v1/mcp-servers", json={**body, "headers": {"nome inválido": marker}}
+    )
+    assert invalid_headers.status_code == 422 and marker not in invalid_headers.text
+    server_id = client.post("/api/v1/mcp-servers", json=body).json()["id"]
+    path = f"/api/v1/mcp-servers/{server_id}"
+    with Session(get_engine()) as session:
+        row = session.get(McpServer, server_id)
+        assert row is not None
+        row.url = invalid_url
+        session.commit()
+        with pytest.raises(EgressDenied):
+            build_mcp_tools(row)
+    response = client.get(path)
+    assert response.json()["url"] == body["url"] and marker not in response.text
+    assert marker not in client.get("/api/v1/mcp-servers").text
+
+    new_url = "http://mcp.interno.local:8081/mcp"
+    assert client.put(path, json={**body, "url": new_url, "headers": None}).status_code == 422
+    updated = client.put(path, json={**body, "url": new_url, "headers": {}})
+    assert updated.status_code == 200 and updated.json()["header_names"] == []
+
+
 def test_url_interna_recusada_na_escrita(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -225,33 +258,32 @@ def _keys() -> tuple[str, str]:
     return priv, pub
 
 
-@pytest.mark.parametrize(("role", "esperado_escrita"), [("viewer", 403), ("editor", 403)])
+@pytest.mark.parametrize("role", ["viewer", "editor"])
 def test_so_owner_cadastra_servidor(
-    monkeypatch: pytest.MonkeyPatch, role: str, esperado_escrita: int
+    db_url: str, env: None, monkeypatch: pytest.MonkeyPatch, role: str
 ) -> None:
+    priv, pub = _keys()
+    monkeypatch.setenv("JWT_PRIVATE_KEY", priv)
+    monkeypatch.setenv("JWT_PUBLIC_KEY", pub)
+    get_settings.cache_clear()
+
     from app.auth import issue_token
     from app.main import create_app
     from app.models.user import UserRole
     from app.schemas.user import ROLE_SCOPES
 
-    priv, pub = _keys()
-    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://u:p@localhost/db")
-    monkeypatch.setenv("JWT_PRIVATE_KEY", priv)
-    monkeypatch.setenv("JWT_PUBLIC_KEY", pub)
-    get_settings.cache_clear()
-    client = TestClient(
-        create_app(auto_provision_dbs=False, enable_auth=True), raise_server_exceptions=False
-    )
     headers = {"Authorization": f"Bearer {issue_token(role, ROLE_SCOPES[UserRole(role)])}"}
-
-    assert client.post("/api/v1/mcp-servers", json=_BODY, headers=headers).status_code == 403
-    # leitura passa da autorização (falha depois, sem banco)
-    assert client.get("/api/v1/mcp-servers", headers=headers).status_code not in (401, 403)
-
     admin = {"Authorization": f"Bearer {issue_token('owner', ['agent_os:admin'])}"}
-    resp = client.post("/api/v1/mcp-servers", json=_BODY, headers=admin)
-    assert resp.status_code not in (401, 403)
-    get_settings.cache_clear()
+    body = {**_BODY, "slug": f"crm_{role}", "name": f"CRM {role}"}
+    with TestClient(
+        create_app(auto_provision_dbs=False, enable_auth=True, enable_mcp_server=False)
+    ) as client:
+        assert client.post("/api/v1/mcp-servers", json=body, headers=headers).status_code == 403
+        created = client.post("/api/v1/mcp-servers", json=body, headers=admin)
+        assert created.status_code == 201
+        response = client.get("/api/v1/mcp-servers", headers=headers)
+        assert response.status_code == 200
+        assert any(server["id"] == created.json()["id"] for server in response.json())
 
 
 # --- descoberta contra servidor MCP real ---
