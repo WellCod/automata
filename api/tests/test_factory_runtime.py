@@ -490,6 +490,12 @@ def test_continue_com_argumento_trocado_e_recusado(
         assert forged_tool.status_code == 409  # type: ignore[attr-defined]
         assert calls == []
 
+        with monkeypatch.context() as patch:
+            patch.setattr("app.continue_guard._pending", lambda _: None)
+            absent = resume(original)
+        assert absent.status_code == 409  # type: ignore[attr-defined]
+        assert calls == []
+
         ok = resume(original)
         assert ok.status_code == 200, ok.text  # type: ignore[attr-defined]
         assert ("cancelar_assinatura", {"cliente_id": "7"}) in calls

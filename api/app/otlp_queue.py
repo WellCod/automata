@@ -10,15 +10,30 @@ from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
-from sqlalchemy import Engine, func, select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import Connection, Engine, String, cast, delete, func, select
+from sqlalchemy.dialects.postgresql import ARRAY, insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.models.otlp_batch import OtlpBatch
+from app.models.otlp_batch import OtlpBatch, OtlpErasedTrace
 
 logger = logging.getLogger(__name__)
 _RETRY_DELAY = timedelta(seconds=5)
+# Serializa a revogação com a entrada de novos lotes, sem bloquear outros INSERTs.
+_ERASE_LOCK = 0x4F544C50
+
+
+def erase_queued_traces(conn: Connection, trace_ids: Sequence[str]) -> int:
+    if not trace_ids:
+        return 0
+    conn.execute(select(func.pg_advisory_xact_lock(_ERASE_LOCK)))
+    conn.execute(
+        insert(OtlpErasedTrace)
+        .from_select(["trace_id"], select(func.unnest(cast(list(trace_ids), ARRAY(String(32))))))
+        .on_conflict_do_nothing()
+    )
+    removed = conn.execute(delete(OtlpBatch).where(OtlpBatch.trace_ids.overlap(list(trace_ids))))
+    return int(removed.rowcount or 0)
 
 
 class PersistentOtlpExporter(SpanExporter):
@@ -34,15 +49,39 @@ class PersistentOtlpExporter(SpanExporter):
         self._worker.start()
 
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
-        payload = encode_spans(spans).SerializeToString(deterministic=True)
-        batch_id = hashlib.sha256(payload).hexdigest()
+        # Separa por trace para excluir um lote sem afetar traces de outros titulares.
+        by_trace: dict[str, list[ReadableSpan]] = {}
+        for span in spans:
+            if span.context is not None and span.context.is_valid:
+                by_trace.setdefault(f"{span.context.trace_id:032x}", []).append(span)
+        if not by_trace:
+            return SpanExportResult.SUCCESS
+        payloads = {
+            trace_id: encode_spans(items).SerializeToString(deterministic=True)
+            for trace_id, items in by_trace.items()
+        }
         try:
             with self._engine.begin() as conn:
-                conn.execute(
-                    insert(OtlpBatch)
-                    .values(destination=self._destination, batch_id=batch_id, payload=payload)
-                    .on_conflict_do_nothing()
+                conn.execute(select(func.pg_advisory_xact_lock_shared(_ERASE_LOCK)))
+                revoked = set(
+                    conn.scalars(
+                        select(OtlpErasedTrace.trace_id).where(
+                            OtlpErasedTrace.trace_id.in_(payloads)
+                        )
+                    )
                 )
+                rows = [
+                    {
+                        "destination": self._destination,
+                        "batch_id": hashlib.sha256(payload).hexdigest(),
+                        "payload": payload,
+                        "trace_ids": [trace_id],
+                    }
+                    for trace_id, payload in payloads.items()
+                    if trace_id not in revoked
+                ]
+                if rows:
+                    conn.execute(insert(OtlpBatch).on_conflict_do_nothing(), rows)
         except SQLAlchemyError:
             logger.error("não foi possível gravar o lote OTLP")
             return SpanExportResult.FAILURE

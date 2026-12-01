@@ -80,3 +80,36 @@ def test_migracao_do_boot_com_lock_passa_pelo_indice_concorrente(db: str) -> Non
     worker.start()
     assert done.wait(120), "migração do boot travou"
     assert _version() is not None and _version() >= "0052"
+
+
+def test_migracao_otlp_preserva_lote_valido_e_bloqueia_lote_orfao(db: str) -> None:
+    from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+
+    from app.db import get_engine
+
+    present, missing = "1" * 32, "2" * 32
+    config = Config("alembic.ini")
+    command.downgrade(config, "0063")
+    engine = get_engine()
+    with engine.begin() as conn:
+        conn.execute(text("CREATE SCHEMA IF NOT EXISTS ai"))
+        conn.execute(text("CREATE TABLE ai.agno_traces (trace_id varchar(32) PRIMARY KEY)"))
+        conn.execute(text("INSERT INTO ai.agno_traces VALUES (:id)"), {"id": present})
+        for trace_id in (present, missing):
+            payload = ExportTraceServiceRequest()
+            spans = payload.resource_spans.add().scope_spans.add().spans
+            spans.add(trace_id=bytes.fromhex(trace_id))
+            conn.execute(
+                text(
+                    "INSERT INTO otlp_batch (destination, batch_id, payload) "
+                    "VALUES ('test', :id, :p)"
+                ),
+                {"id": trace_id, "p": payload.SerializeToString()},
+            )
+    command.upgrade(config, "head")
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT batch_id, payload, trace_ids FROM otlp_batch ORDER BY batch_id")
+        ).all()
+    assert rows[0].batch_id == present and rows[0].payload and rows[0].trace_ids == [present]
+    assert rows[1] == (missing, None, [])

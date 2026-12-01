@@ -32,7 +32,9 @@ def _pending(run_id: str) -> list[dict[str, Any]] | None:
     """Tools pendentes gravadas no run; None quando o run não existe ou não tem pendência."""
     with Session(get_engine()) as session:
         rows = session.scalars(
-            select(AgentRun.pending_tools).where(AgentRun.run_id == run_id).limit(1)
+            select(AgentRun.pending_tools)
+            .where(AgentRun.run_id == run_id, AgentRun.status == "paused")
+            .limit(1)
         ).all()
     return rows[0] if rows and rows[0] else None
 
@@ -41,7 +43,7 @@ def mismatch(pending: list[dict[str, Any]], sent: list[Any]) -> bool:
     """Alguma tool enviada difere da pendente de mesmo `tool_call_id`, ou não existia."""
     pending_by_call_id = {tool.get("tool_call_id"): tool for tool in pending}
     for tool in sent:
-        if not isinstance(tool, dict):
+        if not isinstance(tool, dict) or not isinstance(tool.get("tool_call_id"), str):
             return True
         original = pending_by_call_id.get(tool.get("tool_call_id"))
         if original is None:
@@ -68,8 +70,7 @@ class ContinueGuardMiddleware(BaseHTTPMiddleware):
     async def _check(self, request: Request, run_id: str) -> Response | None:
         """Resposta de recusa, ou None para o continue seguir até a rota do Agno.
 
-        Só o campo `tools` do form é conferido: é por ele que o cliente troca a tool
-        gravada. Form ilegível, sem `tools` ou run sem pendência gravada segue adiante.
+        O continue sem decisões segue ao Agno. Cada decisão exige uma tool pendente gravada.
         """
         content_type = request.headers.get("content-type", "")
         if not content_type.startswith(_FORMS):
@@ -87,22 +88,24 @@ class ContinueGuardMiddleware(BaseHTTPMiddleware):
         try:
             form = await form_request.form()
         except Exception:
-            return None
+            return JSONResponse({"detail": "Formulário do continue inválido"}, status_code=422)
         try:
-            tools_field = form.get("tools")
+            tools_fields = form.getlist("tools")
         finally:
             await form.close()
-        if not isinstance(tools_field, str) or not tools_field.strip():
+        if not tools_fields:
             return None
+        if len(tools_fields) != 1 or not isinstance(tools_field := tools_fields[0], str):
+            return JSONResponse({"detail": "Campo tools inválido"}, status_code=422)
         try:
             sent = json.loads(tools_field)
         except json.JSONDecodeError:
-            return None
+            return JSONResponse({"detail": "Campo tools inválido"}, status_code=422)
         if not isinstance(sent, list):
+            return JSONResponse({"detail": "Campo tools inválido"}, status_code=422)
+        if not sent:
             return None
         pending = await run_in_threadpool(_pending, run_id)
-        if pending is None:
-            return None
-        if mismatch(pending, sent):
+        if pending is None or mismatch(pending, sent):
             return JSONResponse({"detail": MISMATCH}, status_code=409)
         return None

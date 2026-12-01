@@ -48,9 +48,18 @@ TEST_MAIL = "pessoa@exemplo.test"
 class Collector:
     """Coletor OTLP/HTTP mínimo: guarda o protobuf de cada POST em /v1/traces."""
 
-    def __init__(self, *, redirect_to: str | None = None, listening: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        redirect_to: str | None = None,
+        listening: bool = True,
+        lose_first_ack: bool = False,
+        honor_idempotency_key: bool = False,
+    ) -> None:
         self.requests: list[ExportTraceServiceRequest] = []
         self.paths: list[str] = []
+        self.attempts: list[tuple[str | None, bytes]] = []
+        accepted_keys: set[str] = set()
         collector = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -58,9 +67,19 @@ class Collector:
                 body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
                 collector.paths.append(self.path)
                 if self.path == "/v1/traces":
-                    msg = ExportTraceServiceRequest()
-                    msg.ParseFromString(body)
-                    collector.requests.append(msg)
+                    key = self.headers.get("Idempotency-Key")
+                    if lose_first_ack:
+                        collector.attempts.append((key, body))
+                    if not honor_idempotency_key or not key or key not in accepted_keys:
+                        msg = ExportTraceServiceRequest()
+                        msg.ParseFromString(body)
+                        collector.requests.append(msg)
+                        if key and honor_idempotency_key:
+                            accepted_keys.add(key)
+                    if lose_first_ack and len(collector.attempts) == 1:
+                        # A ingestão já aconteceu. Encerra o socket sem enviar status HTTP.
+                        self.close_connection = True
+                        return
                 self.send_response(307 if redirect_to else 200)
                 if redirect_to:
                     self.send_header("Location", redirect_to)
@@ -499,6 +518,70 @@ def test_otlp_reenvia_lotes_persistidos_apos_reiniciar_exportador(
         assert failed_batches and failed_batches <= set(delivered_batches)
         assert len(delivered_batches) == len(set(delivered_batches))
         assert set(attempted_urls) == {endpoint}
+        assert not fallback.paths
+    finally:
+        telemetry.shutdown_otlp()
+        primary.close()
+        fallback.close()
+        get_settings.cache_clear()
+
+
+@pytest.mark.parametrize("honor_key", [True, False], ids=["deduplica", "ignora-a-chave"])
+def test_otlp_confirmacao_perdida_reusa_chave_e_coletor_controla_duplicacao(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, honor_key: bool
+) -> None:
+    from sqlalchemy import select
+
+    from app import telemetry
+    from app.db import get_engine
+    from app.models.otlp_batch import OtlpBatch
+
+    agent = _publish(
+        client, "agent", f"otel confirmacao {honor_key}", {"model_id": "claude-haiku-4-5"}
+    )
+    primary = Collector(lose_first_ack=True, honor_idempotency_key=honor_key)
+    fallback = Collector()
+    try:
+        _configure_collectors(monkeypatch, primary.url, fallback)
+        monkeypatch.setenv("OTEL_EXPORT_ENABLED", "true")
+        get_settings.cache_clear()
+        assert telemetry.attach_otlp(get_settings())
+        response = client.post(
+            f"/agents/{agent}/runs", data={"message": SECRET_MESSAGE, "stream": "false"}
+        )
+        response.raise_for_status()
+        run = response.json()
+        assert (run["status"], run["content"]) == ("COMPLETED", REPLY)
+        _provider().force_flush()
+        telemetry.shutdown_otlp()
+
+        assert len(primary.requests) == len(primary.attempts) == 1
+        key, body = primary.attempts[0]
+        assert key
+        trace = client.get(f"/api/v1/runs/{run['run_id']}/trace")
+        trace.raise_for_status()
+        assert primary.trace_ids() == {trace.json()["trace_id"]}
+        with get_engine().connect() as conn:
+            assert conn.execute(
+                select(OtlpBatch.payload).where(OtlpBatch.batch_id == key)
+            ).one() == (body,)
+
+        assert telemetry.attach_otlp(get_settings())
+        deadline = time.monotonic() + 10
+        acknowledged = False
+        while time.monotonic() < deadline:
+            with get_engine().connect() as conn:
+                acknowledged = conn.execute(
+                    select(OtlpBatch.payload).where(OtlpBatch.batch_id == key)
+                ).one() == (None,)
+            if acknowledged:
+                break
+            time.sleep(0.05)
+        telemetry.shutdown_otlp()
+
+        assert acknowledged
+        assert primary.attempts == [(key, body), (key, body)]
+        assert len(primary.requests) == (1 if honor_key else 2)
         assert not fallback.paths
     finally:
         telemetry.shutdown_otlp()

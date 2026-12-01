@@ -15,7 +15,7 @@ import ipaddress
 import socket
 from collections.abc import Iterable
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import httpcore
 import httpcore2
@@ -110,6 +110,30 @@ def guarded_client(**kwargs: Any) -> httpx.Client:
     # em _network_backend. test_egress confere que a troca vale
     transport._pool._network_backend = _PinnedBackend()  # type: ignore[attr-defined]
     return client
+
+
+def mcp_origin(url: str) -> tuple[str, str | None, int | None]:
+    parts = urlsplit(url)
+    port = parts.port
+    if port is None:
+        port = {"http": 80, "https": 443}.get(parts.scheme)
+    return parts.scheme, parts.hostname, port
+
+
+def public_mcp_url(url: str) -> str:
+    """URL para a API, inclusive para registros antigos com credenciais no endereço."""
+    try:
+        parts = urlsplit(url)
+        return urlunsplit((parts.scheme, parts.netloc.rsplit("@", 1)[-1], parts.path, "", ""))
+    except ValueError:
+        return ""
+
+
+def check_mcp_url(url: str) -> None:
+    parts = urlsplit(url)
+    if parts.username is not None or parts.password is not None or parts.query or parts.fragment:
+        raise EgressDenied("URL MCP não aceita credenciais, parâmetros ou fragmentos. Use headers.")
+    check_url(url)
 
 
 def check_url(url: str) -> None:

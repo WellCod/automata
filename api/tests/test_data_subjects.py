@@ -128,6 +128,35 @@ def test_arquivo_vencido_sai_com_o_id_em_claro(client: TestClient) -> None:
     assert client.get(f"/api/v1/data-subject-requests/{missing}/download").status_code == 404
 
 
+def test_download_redige_diagnosticos_de_arquivo_antigo(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.db import get_engine
+    from app.models.data_subject import DataSubjectRequest
+
+    credential = "credencial-ficticia-de-exportacao-001"
+    cpf = "123.456.789-09"
+    monkeypatch.setenv("SYNTHETIC_EXPORT_API_KEY", credential)
+    request_id = client.post(f"/api/v1/data-subjects/{BIA}/export").json()["id"]
+    with Session(get_engine()) as session:
+        old = {
+            "user_id": BIA,
+            "agno": {"spans": [{"attributes": {"input.value": f"CPF {cpf} {credential}"}}]},
+            "agent_runs": [{"pending_tools": [{"tool_args": {"api_key": credential, "cpf": cpf}}]}],
+        }
+        session.execute(
+            update(DataSubjectRequest)
+            .where(DataSubjectRequest.id == request_id)
+            .values(result=gzip.compress(json.dumps(old).encode()))
+        )
+        session.commit()
+    result = client.get(f"/api/v1/data-subject-requests/{request_id}/download")
+    result.raise_for_status()
+    downloaded = gzip.decompress(result.content).decode()
+    assert credential not in downloaded and cpf not in downloaded
+    assert json.loads(downloaded)["user_id"] == BIA
+
+
 # --- exclusão ---
 
 

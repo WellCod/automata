@@ -1,23 +1,43 @@
 import logging
+from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from starlette.concurrency import run_in_threadpool
 
 from app.authz import Scope, require_scopes
 from app.db import SessionDep
 from app.mcp.client import McpUnavailable, discover_tools
-from app.mcp.egress import EgressDenied, check_url
+from app.mcp.egress import EgressDenied, check_mcp_url, mcp_origin, public_mcp_url
 from app.models.mcp_server import McpServer
 from app.repositories.mcp_server import McpServerRepository
 from app.schemas.mcp_server import McpServerInput, McpServerResponse, McpToolInfo
 from app.secrets import SecretsKeyMissing, encrypt_json
 
+
+class McpServerRoute(APIRoute):
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def handle(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except RequestValidationError as exc:
+                # Os detalhes padrão podem incluir o corpo ou os valores dos headers.
+                raise HTTPException(status_code=422, detail="Configuração MCP inválida") from exc
+
+        return handle
+
+
 router = APIRouter(
     prefix="/api/v1/mcp-servers",
     tags=["mcp-servers"],
     dependencies=[Depends(require_scopes(Scope.MCP_SERVERS_READ))],
+    route_class=McpServerRoute,
 )
 logger = logging.getLogger(__name__)
 
@@ -35,7 +55,7 @@ def to_response(s: McpServer) -> McpServerResponse:
         id=s.id,
         name=s.name,
         slug=s.slug,
-        url=s.url,
+        url=public_mcp_url(s.url),
         timeout_seconds=s.timeout_seconds,
         header_names=list(s.header_names),
         tools=tools,
@@ -58,7 +78,13 @@ def _apply(server: McpServer, body: McpServerInput, author: str) -> None:
     """
     url = str(body.url)
     try:
-        check_url(url)
+        check_mcp_url(url)
+        if (
+            server.headers_encrypted
+            and body.headers is None
+            and mcp_origin(server.url) != mcp_origin(url)
+        ):
+            raise EgressDenied("Para trocar a origem, substitua ou remova os headers salvos.")
         if body.headers is not None:
             server.headers_encrypted = encrypt_json(body.headers) if body.headers else None
             server.header_names = sorted(body.headers)

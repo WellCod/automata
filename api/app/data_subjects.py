@@ -22,9 +22,27 @@ from app.db import get_engine
 from app.models.data_subject import DataSubjectRequest
 from app.models.run import AgentRun
 from app.models.usage import UsageEvent
+from app.otlp_queue import erase_queued_traces
+from app.privacy import redact_data
 from app.settings import get_settings
 
 logger = logging.getLogger(__name__)
+
+_EXPORT_DIAGNOSTICS = frozenset(
+    {
+        "spans",
+        "pending_tools",
+        "pending_steps",
+        "review_log",
+        "screened_tools",
+        "tools",
+        "tool_calls",
+        "tool_args",
+        "tool_results",
+        "error",
+    }
+)
+_EXPORT_OMIT = frozenset({"status_message", "exception.message", "exception.stacktrace"})
 
 EXPORT_TTL = timedelta(days=7)
 AGNO_SCHEMA = "ai"
@@ -202,6 +220,15 @@ def _finish(request_id: UUID, **values: Any) -> None:
         session.commit()
 
 
+def sanitized_export_archive(payload: bytes) -> bytes:
+    """Filtra o JSON antes de arquivar ou servir, inclusive para arquivos antigos."""
+    data = json.loads(payload)
+    if not isinstance(data, dict):
+        raise ValueError("Exportação inválida")
+    safe = redact_data(data, omit=_EXPORT_OMIT, personal_fields=_EXPORT_DIAGNOSTICS)
+    return gzip.compress(json.dumps(safe, ensure_ascii=False).encode())
+
+
 def run_export(request_id: UUID) -> None:
     """Background: gera o arquivo e guarda por 7 dias. Nunca levanta."""
     with Session(get_engine()) as session:
@@ -234,7 +261,7 @@ def run_export(request_id: UUID) -> None:
                 .values(
                     status="done",
                     counts=counts,
-                    result=gzip.compress(payload),
+                    result=sanitized_export_archive(payload),
                     expires_at=datetime.now(UTC) + EXPORT_TTL,
                     finished_at=datetime.now(UTC),
                 )
@@ -244,9 +271,14 @@ def run_export(request_id: UUID) -> None:
             logger.info("exportação do titular pronta", extra={"request_id": str(request_id)})
         else:
             _finish(request_id, status="expired")
-    except Exception as exc:
+    except Exception:
         logger.warning("exportação do titular falhou", extra={"request_id": str(request_id)})
-        _finish(request_id, status="failed", error=str(exc)[:500], subject=None)
+        _finish(
+            request_id,
+            status="failed",
+            error="Não foi possível preparar a exportação.",
+            subject=None,
+        )
 
 
 def purge_expired(session: Session, now: datetime | None = None) -> int:
@@ -310,6 +342,7 @@ def erase(user_id: str) -> dict[str, int]:
             trace_ids = list(
                 conn.scalars(select(traces.c.trace_id).where(traces.c.user_id == user_id))
             )
+        counts["otlp_batches"] = erase_queued_traces(conn, trace_ids)
         counts["spans"] = _delete(conn, agno_table(conn, "spans"), "trace_id", trace_ids)
         for key in AGNO_BY_USER:
             # runs fora de sessão do titular também saem

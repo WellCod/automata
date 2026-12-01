@@ -6,6 +6,7 @@ fez. Quem usa o painel pede os próprios dados em `/me/data`.
 """
 
 import contextlib
+import gzip
 from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
@@ -25,6 +26,7 @@ from app.data_subjects import (
     purge_expired,
     run_erase,
     run_export,
+    sanitized_export_archive,
     subject_hash,
 )
 from app.db import SessionDep
@@ -186,8 +188,12 @@ def _download(export_request: DataSubjectRequest | None) -> Response:
         raise HTTPException(status_code=409, detail="Exportação ainda não pronta ou vencida")
     date_stamp = (export_request.finished_at or datetime.now(UTC)).strftime("%Y%m%d")
     filename = f"titular-{export_request.subject_hash[:12]}-{date_stamp}.json.gz"
+    try:
+        content = sanitized_export_archive(gzip.decompress(export_request.result))
+    except (OSError, EOFError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Exportação indisponível") from exc
     return Response(
-        content=export_request.result,
+        content=content,
         media_type="application/gzip",
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',
