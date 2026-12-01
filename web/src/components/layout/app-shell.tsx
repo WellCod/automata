@@ -1,9 +1,10 @@
 "use client";
 
-import { Menu } from "lucide-react";
+import { Menu, Search } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useInstance } from "@/lib/instance";
+import { GlobalSearch } from "./global-search";
 import { BrandMark, Sidebar, SIDEBAR_ID } from "./sidebar";
 
 const BARE_PAGES = ["/login", "/trocar-senha", "/esqueci-senha", "/redefinir-senha"];
@@ -20,6 +21,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 function WorkspaceShell({ children, pathname }: { children: React.ReactNode; pathname: string }) {
   const instance = useInstance();
   const menuButton = useRef<HTMLButtonElement>(null);
+  const searchTrigger = useRef<HTMLButtonElement>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  function openSearch(button: HTMLButtonElement) {
+    searchTrigger.current = button;
+    setSearchOpen(true);
+  }
   // abaixo de md a barra lateral vira gaveta, aberta pelo botão da barra de topo
   const [open, setOpen] = useState(false);
   const [openedAt, setOpenedAt] = useState(pathname);
@@ -96,6 +104,14 @@ function WorkspaceShell({ children, pathname }: { children: React.ReactNode; pat
         </button>
         <BrandMark logo={instance.app_logo} />
         <span className="text-foreground truncate text-sm font-semibold">{instance.app_name}</span>
+        <button
+          type="button"
+          aria-label="Buscar no painel"
+          onClick={(event) => openSearch(event.currentTarget)}
+          className="text-muted-foreground hover:text-foreground focus-visible:ring-ring ml-auto grid size-10 shrink-0 place-items-center rounded-md focus-visible:ring-2 focus-visible:outline-none"
+        >
+          <Search className="size-4" aria-hidden />
+        </button>
       </div>
       {open && (
         <div
@@ -109,6 +125,7 @@ function WorkspaceShell({ children, pathname }: { children: React.ReactNode; pat
       )}
       <Sidebar
         open={open}
+        onSearch={openSearch}
         onClose={() => {
           setOpen(false);
           menuButton.current?.focus();
@@ -122,6 +139,7 @@ function WorkspaceShell({ children, pathname }: { children: React.ReactNode; pat
       >
         {children}
       </div>
+      <GlobalSearch open={searchOpen} onOpenChange={setSearchOpen} trigger={searchTrigger} />
     </div>
   );
 }

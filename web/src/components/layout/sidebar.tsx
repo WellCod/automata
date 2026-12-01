@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3,
   Bell,
@@ -11,6 +11,7 @@ import {
   CircleUserRound,
   FileLock,
   History,
+  Inbox,
   KeyRound,
   ListOrdered,
   Lock,
@@ -18,6 +19,7 @@ import {
   LogOut,
   MessagesSquare,
   Plug,
+  Search,
   Settings,
   ShieldCheck,
   ShieldHalf,
@@ -232,9 +234,18 @@ export function LogoMark() {
   );
 }
 
-export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: () => void }) {
+export function Sidebar({
+  open = false,
+  onClose,
+  onSearch,
+}: {
+  open?: boolean;
+  onClose?: () => void;
+  onSearch?: (button: HTMLButtonElement) => void;
+}) {
   const pathname = usePathname();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { data: pending } = usePendingApprovals();
   const { data: me } = useMe();
   const instance = useInstance();
@@ -249,6 +260,7 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
   const canSee = ({ roles }: NavItem) => !roles || (!!me?.role && roles.includes(me.role));
 
   const operations: NavItem[] = [
+    { href: "/operacao", label: "Caixa de entrada", icon: Inbox },
     { href: "/aprovacoes", label: "Aprovações", icon: ShieldCheck, count: pending?.length },
     { href: "/conversas", label: "Conversas", icon: MessagesSquare, roles: OPERATORS },
     { href: "/analytics", label: "Analytics", icon: BarChart3 },
@@ -264,6 +276,7 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
 
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });
+    queryClient.clear();
     router.push("/login");
   }
 
@@ -304,6 +317,19 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
         aria-label="Navegação principal"
         className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-3 py-4"
       >
+        {onSearch && (
+          <button
+            type="button"
+            onClick={(event) => onSearch(event.currentTarget)}
+            className={cn(
+              rowClass,
+              "border-sidebar-border text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground hidden border md:flex",
+            )}
+          >
+            <Search className="size-4 shrink-0" aria-hidden />
+            Buscar no painel
+          </button>
+        )}
         <NavList label="Criação" items={creation} pathname={pathname} onNavigate={onNavigate} />
         <NavList
           label="Operação"
