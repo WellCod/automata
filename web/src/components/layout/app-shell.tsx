@@ -31,21 +31,50 @@ function WorkspaceShell({ children, pathname }: { children: React.ReactNode; pat
 
   useEffect(() => {
     if (!open) return;
-    document.getElementById(SIDEBAR_ID)?.querySelector<HTMLElement>("[data-close-menu]")?.focus();
+    const sidebar = document.getElementById(SIDEBAR_ID);
+    sidebar?.querySelector<HTMLElement>("[data-close-menu]")?.focus();
+
+    const desktop = window.matchMedia?.("(min-width: 48rem)");
+    const onResize = (event: MediaQueryListEvent) => {
+      if (event.matches) setOpen(false);
+    };
+
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
         setOpen(false);
         menuButton.current?.focus();
       }
+      if (event.key !== "Tab" || !sidebar) return;
+
+      const focusable = Array.from(
+        sidebar.querySelectorAll<HTMLElement>("a[href], button:not(:disabled)"),
+      ).filter((element) => element.getClientRects().length > 0 && !element.closest("[hidden]"));
+      const first = focusable[0];
+      const last = focusable.at(-1);
+      const focused = document.activeElement;
+      const outside = !sidebar.contains(focused);
+      if (event.shiftKey && (focused === first || outside)) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && (focused === last || outside)) {
+        event.preventDefault();
+        first?.focus();
+      }
     };
+    desktop?.addEventListener("change", onResize);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      desktop?.removeEventListener("change", onResize);
+      window.removeEventListener("keydown", onKey);
+    };
   }, [open]);
 
   return (
-    <div className="flex min-h-full min-w-0 flex-1 flex-col [--sidebar-width:14rem]">
+    <div className="flex min-h-full min-w-0 flex-1 flex-col [--sidebar-width:15rem]">
       <a
         href="#conteudo"
+        tabIndex={open ? -1 : undefined}
         className="focus:bg-accent-solid sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-40 focus:rounded-md focus:px-4 focus:py-2 focus:text-white"
       >
         Ir para o conteúdo
@@ -75,7 +104,7 @@ function WorkspaceShell({ children, pathname }: { children: React.ReactNode; pat
             setOpen(false);
             menuButton.current?.focus();
           }}
-          className="fixed inset-0 z-20 bg-black/40 md:hidden"
+          className="fixed inset-0 z-20 touch-none bg-black/50 md:hidden"
         />
       )}
       <Sidebar
@@ -87,6 +116,7 @@ function WorkspaceShell({ children, pathname }: { children: React.ReactNode; pat
       />
       <div
         id="conteudo"
+        inert={open}
         tabIndex={-1}
         className="min-w-0 flex-1 outline-none md:pl-(--sidebar-width)"
       >
