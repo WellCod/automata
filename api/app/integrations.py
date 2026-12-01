@@ -199,6 +199,8 @@ class RevocationMiddleware(BaseHTTPMiddleware):
         self._revoked = revoked
 
     async def dispatch(self, request: Request, call_next: object) -> Response:
+        if getattr(request.state, "oauth_mcp_verified", False):
+            return await call_next(request)  # type: ignore[operator, no-any-return]
         token = bearer_token(request.headers.get("authorization", ""))
         if token:
             try:

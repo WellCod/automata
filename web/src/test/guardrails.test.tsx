@@ -173,7 +173,8 @@ describe("bloqueios no analytics", () => {
           error: undefined,
         } as never;
       }
-      if (path.includes("timeseries")) return { data: [], error: undefined } as never;
+      if (path.includes("timeseries") || path.endsWith("/costs"))
+        return { data: [], error: undefined } as never;
       return {
         data: {
           total_runs: 10,
@@ -195,7 +196,7 @@ describe("bloqueios no analytics", () => {
         <AnalyticsPage />
       </QueryClientProvider>,
     );
-    expect(await screen.findByText("Bloqueios", { selector: "span" })).toBeInTheDocument();
+    expect(await screen.findByText("Bloqueios", { selector: "dt" })).toBeInTheDocument();
     expect(screen.getByText("Dados pessoais 3")).toBeInTheDocument();
     expect(await screen.findByRole("columnheader", { name: "Bloqueios" })).toBeInTheDocument();
   });

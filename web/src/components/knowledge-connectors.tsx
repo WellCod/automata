@@ -1,5 +1,7 @@
 "use client";
 
+import { setWorkspaceParam, useWorkspaceParam } from "@/lib/workspace-url";
+
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -473,6 +475,8 @@ function ConnectorRow({
 
 export function KnowledgeConnectors({ baseId }: { baseId: string }) {
   const { data, isPending, isError } = useConnectors(baseId);
+  const selected = useWorkspaceParam("conector");
+  const connectors = selected ? data?.filter((item) => item.id === selected) : data;
   const { data: me } = useMe();
   const [creating, setCreating] = useState(false);
   // credencial de conector é do owner; o editor sincroniza (ADR-0024)
@@ -485,7 +489,17 @@ export function KnowledgeConnectors({ baseId }: { baseId: string }) {
         ou do Google Drive. A sincronização compara pela versão de cada arquivo: novo entra,
         alterado é reindexado, removido sai da base.
       </p>
-      {canManage && !creating && (
+      {selected && (
+        <Button
+          size="sm"
+          variant="muted"
+          className="self-start"
+          onClick={() => setWorkspaceParam("conector", null)}
+        >
+          Ver todos os conectores
+        </Button>
+      )}
+      {canManage && !creating && !selected && (
         <div>
           <Button size="sm" onClick={() => setCreating(true)}>
             Novo conector
@@ -499,14 +513,15 @@ export function KnowledgeConnectors({ baseId }: { baseId: string }) {
           Não foi possível carregar os conectores.
         </p>
       )}
-      {data && data.length === 0 && !creating && (
+      {connectors && connectors.length === 0 && !creating && (
         <p className="text-muted-foreground text-[13px]">
-          Nenhum conector.{!canManage && " Só o owner da instância cadastra."}
+          {selected ? "Conector indisponível." : "Nenhum conector."}
+          {!selected && !canManage && " Só o owner da instância cadastra."}
         </p>
       )}
-      {data && data.length > 0 && (
+      {connectors && connectors.length > 0 && (
         <ul className="flex flex-col gap-1.5" aria-label="Conectores">
-          {data.map((connector) => (
+          {connectors.map((connector) => (
             <ConnectorRow
               key={connector.id}
               baseId={baseId}

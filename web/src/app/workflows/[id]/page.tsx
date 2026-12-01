@@ -1,11 +1,13 @@
 "use client";
 
+import { useWorkspaceTab } from "@/lib/workspace-url";
+
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, ArrowLeft, FlaskConical, History, ListChecks } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
 import { EvalSuitePanel } from "@/components/eval-suite-panel";
@@ -38,7 +40,6 @@ const PANEL_TABS = [
   { id: "runs" as const, label: "Execuções", icon: Activity },
   { id: "suite" as const, label: "Suíte", icon: ListChecks },
 ];
-type PanelId = (typeof PANEL_TABS)[number]["id"];
 
 const inputCls =
   "w-full rounded border border-border bg-[var(--input)] px-3 py-1.5 text-[13px] text-foreground placeholder:text-muted-foreground transition-colors focus:border-accent focus:outline-none";
@@ -51,7 +52,7 @@ export default function WorkflowEditPage() {
   const { id } = useParams<{ id: string }>();
   const fieldId = useId();
   const queryClient = useQueryClient();
-  const [activePanel, setActivePanel] = useState<PanelId>("teste");
+  const [activePanel, setActivePanel] = useWorkspaceTab(PANEL_TABS, "teste");
 
   const { data, isPending } = useQuery({
     queryKey: ["config", id],

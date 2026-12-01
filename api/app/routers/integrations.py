@@ -149,7 +149,8 @@ def issue(body: IntegrationInput, session: SessionDep, request: Request) -> Issu
         expires_in=int(expires_in.total_seconds()),
         jti=jti,
     )
-    public_base_url = get_settings().public_base_url
+    settings = get_settings()
+    public_base_url = None if settings.mcp_oauth_enabled else settings.public_base_url
     logger.info("token de integração emitido", extra={"integration_id": str(token_id)})
     return IssuedIntegration(
         **_to_response(integration, integration.signing_kid).model_dump(),

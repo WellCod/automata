@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import AnalyticsPage from "@/app/analytics/page";
 
@@ -16,6 +16,7 @@ function wrapper({ children }: { children: React.ReactNode }) {
 
 describe("AnalyticsPage", () => {
   beforeEach(() => {
+    window.history.replaceState(null, "", "/");
     vi.clearAllMocks();
   });
 
@@ -23,15 +24,113 @@ describe("AnalyticsPage", () => {
     vi.mocked(client.GET).mockResolvedValue({ data: undefined, error: { detail: "x" } } as never);
     render(<AnalyticsPage />, { wrapper });
     expect(await screen.findByText("Erro ao carregar o resumo do período.")).toBeInTheDocument();
-    expect(screen.getByText("Erro ao carregar o uso por agente.")).toBeInTheDocument();
-    expect(screen.queryByText("Conversas")).not.toBeInTheDocument();
+    expect(screen.getByText("Erro ao carregar o uso por recurso.")).toBeInTheDocument();
+    expect(screen.queryByText("Taxa de falha")).not.toBeInTheDocument();
     expect(screen.getByText("Erro ao carregar os gráficos.")).toBeInTheDocument();
+  });
+
+  it("aplica apenas datas válidas e mantém o custo parcial visível", async () => {
+    vi.mocked(client.GET).mockImplementation(async (path: string) => {
+      if (!path.endsWith("/summary")) {
+        return {
+          data: path.endsWith("/reconciliation") ? { providers: [], rows: [] } : [],
+        } as never;
+      }
+      return {
+        data: {
+          total_runs: 4,
+          error_rate: 0.25,
+          p50_ms: 100,
+          p95_ms: 800,
+          total_tokens: 200,
+          total_cost: 0.01,
+          cost_events: 2,
+          unpriced_events: 1,
+        },
+      } as never;
+    });
+    render(<AnalyticsPage />, { wrapper });
+    expect(await screen.findByText(/parcial/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Data inicial"), { target: { value: "2026-03-12" } });
+    fireEvent.change(screen.getByLabelText("Data final"), { target: { value: "2026-03-11" } });
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar datas" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("1 a 366 dias");
+    expect(window.location.search).toBe("");
+    fireEvent.change(screen.getByLabelText("Data final"), { target: { value: "2026-03-12" } });
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar datas" }));
+    await waitFor(() =>
+      expect(client.GET).toHaveBeenCalledWith("/api/v1/metrics/timeseries", {
+        params: { query: { start: "2026-03-12", end: "2026-03-12", agent_id: undefined } },
+      }),
+    );
+    expect(window.location.search).toContain("periodo=2026-03-12..2026-03-12");
+    expect(screen.getByRole("link", { name: "Exportar recorte (CSV)" })).toHaveAttribute(
+      "href",
+      expect.stringContaining("start=2026-03-12&end=2026-03-12"),
+    );
+  });
+
+  it("aplica cada tipo de recurso aos indicadores, às tabelas e ao CSV", async () => {
+    const resources = [
+      { id: "00000000-0000-4000-8000-000000000001", name: "Agente A", kind: "agent" },
+      { id: "00000000-0000-4000-8000-000000000002", name: "Time A", kind: "team" },
+      { id: "00000000-0000-4000-8000-000000000003", name: "Workflow A", kind: "workflow" },
+    ];
+    const metrics = {
+      start: "2026-03-12",
+      end: "2026-03-12",
+      total_runs: 1,
+      error_rate: 0,
+      p50_ms: 400,
+      p95_ms: 600,
+      total_tokens: 10,
+      total_cost: 0.01,
+    };
+    vi.mocked(client.GET).mockImplementation(async (path: string) => {
+      if (path === "/api/v1/configs") return { data: { items: resources, total: 3 } } as never;
+      if (path.endsWith("/summary")) return { data: metrics } as never;
+      if (path.endsWith("/comparison")) {
+        return { data: { current: metrics, previous: metrics, partial_day: false } } as never;
+      }
+      return { data: path.endsWith("/reconciliation") ? { providers: [], rows: [] } : [] } as never;
+    });
+    render(<AnalyticsPage />, { wrapper });
+    const select = screen.getByRole("combobox", { name: "Recurso" });
+    const button = await screen.findByRole("button", { name: "Comparar com período anterior" });
+    fireEvent.click(button);
+    await screen.findByRole("option", { name: "Workflow A" });
+    for (const item of resources) {
+      fireEvent.change(select, { target: { value: item.id } });
+      expect(new URLSearchParams(window.location.search).get("recurso")).toBe(item.id);
+      expect(screen.getByRole("link", { name: "Exportar recorte (CSV)" })).toHaveAttribute(
+        "href",
+        expect.stringContaining("agent_id=" + item.id),
+      );
+      await waitFor(() => {
+        for (const endpoint of ["summary", "timeseries", "comparison", "by-agent", "costs"]) {
+          expect(client.GET).toHaveBeenCalledWith("/api/v1/metrics/" + endpoint, {
+            params: { query: expect.objectContaining({ agent_id: item.id }) },
+          });
+        }
+      });
+    }
+    fireEvent.change(screen.getByLabelText("Modelo"), { target: { value: "gpt" } });
+    fireEvent.click(screen.getByRole("button", { name: "Filtrar custos" }));
+    const csv = screen.getByRole("link", { name: "Exportar recorte (CSV)" });
+    expect(csv).toHaveAttribute("href", expect.stringContaining("model=gpt"));
+    expect(csv).toHaveAttribute("href", expect.stringContaining("agent_id=" + resources[2].id));
+
+    fireEvent.change(select, { target: { value: "" } });
+    expect(new URLSearchParams(window.location.search).has("recurso")).toBe(false);
+    expect(csv).not.toHaveAttribute("href", expect.stringContaining("agent_id="));
+    expect(csv).toHaveAttribute("href", expect.stringContaining("model=gpt"));
   });
 
   it("mostra o resumo quando a API responde", async () => {
     vi.mocked(client.GET).mockImplementation(async (path: string) => {
       if (path.includes("by-agent")) return { data: [], error: undefined } as never;
-      if (path.includes("timeseries")) return { data: [], error: undefined } as never;
+      if (path.includes("timeseries") || path.endsWith("/costs"))
+        return { data: [], error: undefined } as never;
       return {
         data: {
           total_runs: 42,

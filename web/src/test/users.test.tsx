@@ -6,8 +6,10 @@ import UsersPage from "@/app/usuarios/page";
 import { Sidebar } from "@/components/layout/sidebar";
 import { temporaryPassword } from "@/lib/api/users";
 
+const nav = vi.hoisted(() => ({ pathname: "/" }));
+
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/",
+  usePathname: () => nav.pathname,
   useRouter: () => ({ push: vi.fn() }),
 }));
 
@@ -104,19 +106,40 @@ describe("UsersPage", () => {
 
 describe("Sidebar", () => {
   beforeEach(() => {
+    nav.pathname = "/";
     vi.clearAllMocks();
   });
 
-  it("mostra Usuários só para owner", async () => {
+  it("recolhe Configurações e só mostra Usuários para owner ao expandir", async () => {
     mockGet("owner");
     const { unmount } = render(<Sidebar />, { wrapper });
-    expect(await screen.findByRole("link", { name: /usuários/i })).toBeInTheDocument();
+    const settings = screen.getByRole("button", { name: "Configurações" });
+    expect(settings).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("link", { name: "Usuários" })).not.toBeInTheDocument();
+    await userEvent.click(settings);
+    expect(await screen.findByRole("link", { name: "Usuários" })).toBeInTheDocument();
     unmount();
 
     mockGet("editor");
     render(<Sidebar />, { wrapper });
     await screen.findByText("dono@empresa.com");
-    expect(screen.queryByRole("link", { name: /usuários/i })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Configurações" }));
+    expect(screen.getByRole("link", { name: "Integrações" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Usuários" })).not.toBeInTheDocument();
+  });
+
+  it("expande Configurações ao abrir uma página do grupo e marca seu link ativo", () => {
+    nav.pathname = "/mcp";
+    mockGet("viewer");
+    render(<Sidebar />, { wrapper });
+    expect(screen.getByRole("button", { name: "Configurações" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByRole("link", { name: "Servidores MCP" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
   });
 });
 

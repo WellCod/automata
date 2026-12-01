@@ -205,6 +205,7 @@ def _runner_for(config_id: UUID, kind: str, version_id: UUID, actor: str) -> tup
             **history_kwargs(resolved),
         )
         workflow.automata_config_id = config_id
+        workflow.automata_version_id = resolved.version_id
         return "agent", WorkflowUnderTest(workflow, set(resolved.executors))
     if kind == "team":
         return "team", team_from(config_id, load_team(config_id, version_id))

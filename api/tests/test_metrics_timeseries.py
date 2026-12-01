@@ -131,3 +131,276 @@ def test_periodo_das_metricas_tem_teto() -> None:
     assert _parse_period("99999d") == MAX_SERIES_DAYS
     assert _parse_period("9" * 40 + "d") == MAX_SERIES_DAYS
     assert _parse_period("0d") == 1
+
+
+def test_janela_inclusiva_e_estados_reais(session: Session) -> None:
+    from app.analytics_range import AnalyticsRange
+    from app.routers.metrics import get_by_agent, get_summary, get_timeseries
+
+    agent = _agent(session, "semantica-analytics")
+    day = date(2026, 3, 12)
+    window = AnalyticsRange(day, day)
+    last_moment = window.until - timedelta(microseconds=1)
+    for state in ("success", "error", "blocked", "paused", "cancelled"):
+        _run(session, agent, last_moment, state)
+    _run(session, agent, window.until)
+    child = RunRepository(session).record(
+        agent_config_id=agent, user_id="u", status="success", parent_run_id="fluxo"
+    )
+    child.created_at = last_moment
+    _usage(session, agent, last_moment, 100, 0.01)
+    unknown = UsageRepository(session).record_event(
+        agent_config_id=agent,
+        user_id="u",
+        model_id="sem-tabela",
+        input_tokens=200,
+        output_tokens=0,
+        total_tokens=200,
+        cost=None,
+    )
+    unknown.created_at = last_moment
+    session.flush()
+
+    summary = get_summary(session, window)
+    assert summary.total_runs == 5 and summary.error_rate == pytest.approx(0.2)
+    assert summary.total_tokens == 300
+    assert (summary.cost_events, summary.unpriced_events) == (2, 1)
+    assert summary.total_cost == pytest.approx(0.01)
+    (point,) = get_timeseries(session, window, agent_id=None)
+    assert (point.total_runs, point.success_count, point.error_count, point.blocked_count) == (
+        5,
+        1,
+        1,
+        1,
+    )
+    assert (point.cost_events, point.unpriced_events) == (2, 1)
+    (resource,) = get_by_agent(session, window)
+    assert (resource.total_runs, resource.step_count) == (5, 1)
+
+
+def test_datas_e_comparacao_têm_janelas_equivalentes(session: Session) -> None:
+    from fastapi import HTTPException
+
+    from app.analytics_range import analytics_range
+    from app.routers.metrics import compare_periods, get_timeseries
+
+    assert len(get_timeseries(session, analytics_range("7d"), agent_id=None)) == 7
+    for start, end in (
+        (date(2026, 3, 12), date(2026, 3, 11)),
+        (None, date(2026, 3, 11)),
+        (date(2024, 1, 1), date(2025, 1, 1)),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            analytics_range(start=start, end=end)
+        assert exc.value.status_code == 422
+    window = analytics_range(start=date(2024, 1, 1), end=date(2024, 12, 31))
+    assert len(get_timeseries(session, window, agent_id=None)) == 366
+    comparison = compare_periods(session, window)
+    assert comparison.current.period_days == comparison.previous.period_days == 366
+    assert comparison.previous.end == date(2023, 12, 31)
+    assert comparison.partial_day is False
+
+
+def test_analytics_filtra_versao_sem_duplicar_e_exporta_cobertura(session: Session) -> None:
+    from app.analytics_range import AnalyticsRange
+    from app.models.config import AgentConfig, AgentConfigVersion
+    from app.repositories.analytics_costs import CostFilters
+    from app.routers.metrics import analytics_costs, export_costs
+
+    agent = _agent(session, "=recurso-auditoria")
+    config = session.get(AgentConfig, agent)
+    assert config is not None and config.current_version_id is not None
+    version = session.get(AgentConfigVersion, config.current_version_id)
+    assert version is not None
+    at = datetime(2026, 3, 12, 14, tzinfo=UTC)
+    for _ in range(2):
+        run = RunRepository(session).record(
+            agent_config_id=agent,
+            user_id="u",
+            status="success",
+            run_id="repetido",
+            version_id=version.id,
+        )
+        run.created_at = at
+    event = UsageRepository(session).record_event(
+        agent_config_id=agent,
+        user_id="identidade-fora-do-csv",
+        run_id="repetido",
+        model_id="gpt-4o",
+        input_tokens=30,
+        output_tokens=0,
+        total_tokens=30,
+        cost=None,
+    )
+    event.created_at = at
+    session.flush()
+    window = AnalyticsRange(at.date(), at.date())
+    filters = CostFilters(source="runs", kind="agent", model="GPT", version=version.version_number)
+    (row,) = analytics_costs(session, window, filters)
+    assert row.version == version.version_number
+    assert (row.tokens, row.cost_events, row.unpriced_events, row.total_cost) == (30, 1, 1, None)
+    response = export_costs(session, window, filters)
+    output = bytes(response.body).decode("utf-8-sig")
+    assert "eventos_sem_preco" in output and "'=recurso-auditoria" in output
+    assert "identidade-fora-do-csv" not in output
+
+
+def test_custo_de_workflow_agrupa_as_etapas_por_versao_do_pai(session: Session) -> None:
+    from app.analytics_range import AnalyticsRange
+    from app.models.config import AgentConfig, AgentConfigVersion
+    from app.repositories.analytics_costs import CostFilters
+    from app.routers.metrics import analytics_costs
+
+    agent = _agent(session, "executor")
+    workflow_id = _agent(session, "fluxo")
+    workflow = session.get(AgentConfig, workflow_id)
+    assert workflow is not None and workflow.current_version_id is not None
+    workflow.kind = "workflow"
+    version = session.get(AgentConfigVersion, workflow.current_version_id)
+    assert version is not None
+    at = datetime(2026, 3, 12, 14, tzinfo=UTC)
+    repo = RunRepository(session)
+    parent = repo.record(
+        agent_config_id=workflow_id,
+        user_id="u",
+        status="success",
+        run_id="workflow-raiz",
+        version_id=version.id,
+    )
+    parent.created_at = at
+    child = repo.record(
+        agent_config_id=agent,
+        user_id="u",
+        status="success",
+        run_id="etapa",
+        parent_run_id="workflow-raiz",
+    )
+    child.created_at = at
+    event = UsageRepository(session).record_event(
+        agent_config_id=agent,
+        user_id="u",
+        run_id="etapa",
+        model_id="gpt-4o",
+        input_tokens=100,
+        output_tokens=0,
+        total_tokens=100,
+        cost=0.01,
+    )
+    event.created_at = at
+    session.flush()
+    window = AnalyticsRange(at.date(), at.date())
+    (row,) = analytics_costs(
+        session, window, CostFilters(kind="workflow", version=version.version_number)
+    )
+    assert (row.config_id, row.version, row.cost_events) == (workflow_id, version.version_number, 1)
+    (direct,) = analytics_costs(session, window, CostFilters())
+    assert direct.config_id == agent and direct.cost_events == 1
+
+
+def test_filtro_de_recurso_alinha_resumo_serie_e_comparacao(session: Session) -> None:
+    import csv
+    import io
+
+    from app.analytics_range import AnalyticsRange
+    from app.models.config import AgentConfig
+    from app.models.embedding_usage import EmbeddingUsage
+    from app.repositories.analytics_costs import CostFilters
+    from app.routers.metrics import (
+        analytics_costs,
+        compare_periods,
+        export_costs,
+        get_by_agent,
+        get_summary,
+        get_timeseries,
+    )
+
+    agent = _agent(session, "agente-analytics")
+    team = _agent(session, "time-analytics")
+    workflow = _agent(session, "workflow-analytics")
+    for config_id, kind in ((team, "team"), (workflow, "workflow")):
+        config = session.get(AgentConfig, config_id)
+        assert config is not None
+        config.kind = kind
+    day = date(2026, 3, 12)
+    at = datetime(2026, 3, 12, 15, tzinfo=UTC)
+    runs = RunRepository(session)
+    usage = UsageRepository(session)
+    for config_id, run_id, parent, tokens, cost in (
+        (workflow, "raiz", None, 0, None),
+        (agent, "etapa", "raiz", 100, 0.01),
+        (agent, "independente", None, 30, None),
+        (team, "time", None, 300, 0.03),
+    ):
+        run = runs.record(
+            agent_config_id=config_id,
+            user_id="fixture",
+            status="success",
+            run_id=run_id,
+            parent_run_id=parent,
+        )
+        run.created_at = at
+        if tokens:
+            event = usage.record_event(
+                agent_config_id=config_id,
+                user_id="fixture",
+                run_id=run_id,
+                model_id="gpt-4o",
+                input_tokens=tokens,
+                output_tokens=0,
+                total_tokens=tokens,
+                cost=cost,
+            )
+            event.created_at = at
+    _run(session, team, at - timedelta(days=1))
+    _usage(session, team, at - timedelta(days=1), 50, 0.005)
+    for config_id, tokens in ((agent, 10), (team, 20)):
+        session.add(
+            EmbeddingUsage(
+                agent_config_id=config_id,
+                kind="search",
+                model="fixture-embedding",
+                period="202603",
+                tokens=tokens,
+                cost=0.001,
+                created_at=at,
+            )
+        )
+    session.flush()
+
+    window = AnalyticsRange(day, day)
+    for config_id, run_count, tokens, unpriced, embedding_tokens in (
+        (agent, 2, 130, 1, 10),
+        (team, 1, 300, 0, 20),
+        (workflow, 1, 100, 0, 0),
+    ):
+        summary = get_summary(session, window, agent_id=config_id)
+        (point,) = get_timeseries(session, window, agent_id=config_id)
+        comparison = compare_periods(session, window, agent_id=config_id)
+        assert summary.total_runs == point.total_runs == comparison.current.total_runs == run_count
+        assert (
+            summary.total_tokens == point.total_tokens == comparison.current.total_tokens == tokens
+        )
+        assert summary.unpriced_events == point.unpriced_events == unpriced
+        assert summary.embedding_tokens == embedding_tokens
+        assert comparison.previous.total_runs == (1 if config_id == team else 0)
+        assert comparison.previous.total_tokens == (50 if config_id == team else 0)
+
+        (breakdown,) = get_by_agent(session, window, agent_id=config_id)
+        assert breakdown.agent_config_id == config_id and breakdown.total_tokens == tokens
+        assert breakdown.unpriced_events == unpriced
+        assert breakdown.total_runs + breakdown.step_count == run_count
+
+        filters = CostFilters(source="runs", model="gpt", agent_id=config_id)
+        (cost,) = analytics_costs(session, window, filters)
+        assert cost.config_id == config_id and cost.tokens == tokens
+        assert cost.unpriced_events == unpriced
+
+        csv_body = bytes(export_costs(session, window, filters).body).decode("utf-8-sig")
+        (row,) = csv.DictReader(io.StringIO(csv_body), delimiter=";")
+        assert row["recurso"] == breakdown.agent_name
+        assert int(row["tokens"]) == cost.tokens
+        assert int(row["eventos_sem_preco"]) == cost.unpriced_events
+
+    aggregate = get_summary(session, window)
+    assert aggregate.total_runs == 3
+    assert aggregate.total_tokens == 430
