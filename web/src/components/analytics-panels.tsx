@@ -27,11 +27,12 @@ const signed = new Intl.NumberFormat("pt-BR", {
   maximumFractionDigits: 1,
 });
 
-export function ComparePeriods({ range }: { range: SeriesRange }) {
+export function ComparePeriods({ range, agentId }: { range: SeriesRange; agentId?: string }) {
+  const filters = { ...range, agent_id: agentId };
   const query = useQuery({
-    queryKey: ["analytics:comparison", range],
+    queryKey: ["analytics:comparison", filters],
     queryFn: async () => {
-      const result = await client.GET("/api/v1/metrics/comparison", { params: { query: range } });
+      const result = await client.GET("/api/v1/metrics/comparison", { params: { query: filters } });
       if (!result.data) throw new Error("Falha ao comparar");
       return result.data;
     },
@@ -138,13 +139,21 @@ const time = new Intl.DateTimeFormat("pt-BR", {
   timeZone: "UTC",
 });
 
-export function DayFailures({ day, onClose }: { day: string; onClose: () => void }) {
+export function DayFailures({
+  day,
+  agentId,
+  onClose,
+}: {
+  day: string;
+  agentId?: string;
+  onClose: () => void;
+}) {
   const [page, setPage] = useState(1);
   const query = useQuery({
-    queryKey: ["analytics:day-runs", day, page],
+    queryKey: ["analytics:day-runs", day, page, agentId],
     queryFn: async () => {
       const result = await client.GET("/api/v1/metrics/day-runs", {
-        params: { query: { day, page } },
+        params: { query: { day, page, agent_id: agentId } },
       });
       if (!result.data) throw new Error("Falha ao carregar execuções");
       return result.data;
@@ -236,11 +245,17 @@ export function DayFailures({ day, onClose }: { day: string; onClose: () => void
 
 const PER_PAGE = 20;
 
-export function AnalyticsCosts({ range }: { range: SeriesRange }) {
+export function AnalyticsCosts({ range, agentId }: { range: SeriesRange; agentId?: string }) {
   const [filters, setFilters] = useState<CostQuery>({});
   const [invalid, setInvalid] = useState(false);
   const [page, setPage] = useState(1);
-  const params = { ...range, ...filters };
+  const params = {
+    ...range,
+    ...filters,
+    agent_id: agentId,
+    kind: agentId ? undefined : filters.kind,
+    name: agentId ? undefined : filters.name,
+  };
   const query = useQuery({
     queryKey: ["analytics:costs", params],
     queryFn: async () => {
@@ -263,13 +278,17 @@ export function AnalyticsCosts({ range }: { range: SeriesRange }) {
     }
     setInvalid(false);
     setPage(1);
-    setFilters({
-      source: read("source") as CostQuery["source"],
-      kind: read("kind") as CostQuery["kind"],
-      name: read("name"),
-      model: read("model"),
+    const kind = read("kind") as CostQuery["kind"];
+    const name = read("name");
+    const source = read("source") as CostQuery["source"];
+    const model = read("model");
+    setFilters((previous) => ({
+      source,
+      kind: agentId ? previous.kind : kind,
+      name: agentId ? previous.name : name,
+      model,
       version: version ? Number(version) : undefined,
-    });
+    }));
   }
   const csv = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
@@ -300,21 +319,30 @@ export function AnalyticsCosts({ range }: { range: SeriesRange }) {
             ))}
           </select>
         </label>
-        <label className="flex flex-col gap-1 text-sm">
-          Tipo
-          <select className={inputClass} name="kind">
-            <option value="">Todos</option>
-            {Object.entries(resourceKinds).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex min-w-0 flex-col gap-1 text-sm">
-          Nome do recurso
-          <input className={inputClass + " w-36"} name="name" maxLength={120} />
-        </label>
+        <div hidden={Boolean(agentId)}>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="flex flex-col gap-1 text-sm">
+              Tipo
+              <select className={inputClass} name="kind" disabled={Boolean(agentId)}>
+                <option value="">Todos</option>
+                {Object.entries(resourceKinds).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex min-w-0 flex-col gap-1 text-sm">
+              Nome do recurso
+              <input
+                className={inputClass + " w-36"}
+                name="name"
+                maxLength={120}
+                disabled={Boolean(agentId)}
+              />
+            </label>
+          </div>
+        </div>
         <label className="flex min-w-0 flex-col gap-1 text-sm">
           Modelo
           <input className={inputClass + " w-36"} name="model" maxLength={120} />
@@ -347,7 +375,8 @@ export function AnalyticsCosts({ range }: { range: SeriesRange }) {
       </form>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-muted-foreground text-xs">
-          {filters.kind === "workflow"
+          {params.kind === "workflow" ||
+          (agentId && query.data?.some((row) => row.kind === "workflow"))
             ? "Inclui o custo das etapas por workflow. A versão aparece quando registrada."
             : "A cobertura conta os eventos com preço conhecido."}
         </p>
