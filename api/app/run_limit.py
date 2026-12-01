@@ -2,7 +2,7 @@
 
 As rotas de run e o `/mcp` não tinham limite: um token de integração vazado usava o
 agente como proxy de LLM pago pela instância. O sub do token vem do `current_actor`,
-que o `RevocationMiddleware` põe antes; sem ele a request não tem token e o Agno recusa.
+preenchido pela autenticação OAuth do MCP ou pelo `RevocationMiddleware` no fluxo legado.
 """
 
 import re

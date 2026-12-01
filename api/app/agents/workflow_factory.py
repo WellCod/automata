@@ -115,6 +115,7 @@ class ResolvedWorkflow:
     # resolução por etapa: a mesma config em duas etapas ganha instâncias separadas
     executors: dict[str, ResolvedStep]
     history_runs: int = 0
+    version_id: UUID | None = None
 
 
 def history_kwargs(resolved: ResolvedWorkflow) -> dict[str, Any]:
@@ -141,7 +142,12 @@ def load_workflow(config_id: UUID, version_id: UUID | None) -> ResolvedWorkflow:
         elif node.team_id is not None:
             executors[node.name] = ResolvedStep(node, team=load_team(node.team_id, node.version_id))
     return ResolvedWorkflow(
-        resolved.name, resolved.description, workflow.steps, executors, workflow.history_runs
+        resolved.name,
+        resolved.description,
+        workflow.steps,
+        executors,
+        workflow.history_runs,
+        version_id=resolved.version_id,
     )
 
 
@@ -357,6 +363,7 @@ def make_workflow_factory(config_id: UUID, db: BaseDb | AsyncBaseDb) -> Workflow
             **history_kwargs(resolved),
         )
         workflow.automata_config_id = config_id
+        workflow.automata_version_id = resolved.version_id
         return workflow
 
     return WorkflowFactory(

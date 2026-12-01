@@ -49,7 +49,16 @@ POST /api/v1/data-subjects/{user_id}/erase   {"confirm": "<o mesmo user_id>"}
 
 ## MCP
 
-Assistentes de IA usam `POST /mcp` (Streamable HTTP) com o mesmo token. As tools `run_agent` e `run_team` só enxergam o que foi liberado.
+O endpoint `/mcp` usa Streamable HTTP. Instalações com OAuth configurado anunciam o provedor no desafio `WWW-Authenticate` e em `/.well-known/oauth-protected-resource/mcp`. Com as três URLs vazias e sem clientes OAuth configurados, o MCP legado continua aceitando o token de integração. Uma configuração OAuth parcial impede a inicialização.
+
+### Configurar OAuth no servidor MCP
+
+1. Configure um provedor OAuth confiável para emitir access tokens JWT RS256 com `typ: at+jwt`, o escopo `mcp:access` e audiência exclusiva igual à URL pública do MCP, por exemplo `https://api.exemplo.com/mcp`. Configure a validade no provedor para até cinco minutos. Para acesso delegado, configure Authorization Code com PKCE S256 no provedor e restrinja quem pode autorizar cada cliente. Para automação, use clientes confidenciais separados.
+2. Configure `MCP_OAUTH_BASE_URL` com a origem pública, `MCP_OAUTH_ISSUER` com o valor exato de `iss` e `MCP_OAUTH_JWKS_URL` com o endpoint de chaves públicas. A origem deve encaminhar `/mcp` e `/.well-known/oauth-protected-resource/mcp` para a API. HTTPS é obrigatório, com HTTP em loopback permitido apenas em desenvolvimento.
+3. Defina as permissões no Automata em `MCP_OAUTH_CLIENT_SCOPES`, um objeto JSON indexado pelo `client_id` emitido pelo provedor. Exemplo: `{"assistente-interno":["agents:123e4567-e89b-12d3-a456-426614174000:run"]}`. Use os IDs dos recursos e conceda somente os escopos necessários. O Automata aplica o escopo local a cada chamada de ferramenta. Todos os sujeitos do mesmo cliente recebem os mesmos escopos locais e têm sessões isoladas por sujeito.
+4. No cliente MCP, use a URL pública terminada em `/mcp` como recurso OAuth e solicite `mcp:access`. Encaminhe o access token em `Authorization: Bearer <token>`. Em modo OAuth, tokens REST e PATs são recusados no MCP. A API REST continua usando os tokens já emitidos pelo Automata.
+
+O servidor exige `iss`, `aud`, `exp`, `iat`, `sub`, `client_id` e `jti`. O limite entre emissão e expiração é de 300 segundos por padrão e pode ser ajustado até 900 segundos com `MCP_OAUTH_MAX_TOKEN_SECONDS`. Remover um cliente da configuração e reiniciar a API retira seu acesso, inclusive para tokens que ainda não expiraram. O limite de execuções também se aplica aos clientes OAuth. Os orçamentos por token da página Integrações valem para os tokens emitidos por ela.
 
 ## Erros
 

@@ -560,6 +560,7 @@ class TrackedWorkflow(Workflow):
     """
 
     automata_config_id: UUID | None = None
+    automata_version_id: UUID | None = None
 
     def arun(self, *args: Any, **kwargs: Any) -> Any:
         if self.automata_config_id is None or kwargs.get("background"):
@@ -617,6 +618,7 @@ class TrackedWorkflow(Workflow):
         evaluation = current_eval_run.get()
         return RunRecord(
             agent_config_id=self.automata_config_id,
+            version_id=self.automata_version_id,
             model_id="",
             user_id=kwargs.get("user_id") or self.user_id or "anonymous",
             run_id=run_id or (output.run_id if output is not None else None),

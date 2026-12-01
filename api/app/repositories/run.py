@@ -19,6 +19,7 @@ class AgentRunSummary:
     total_runs: int
     error_count: int
     blocked_count: int = 0
+    step_count: int = 0
 
 
 @dataclass
@@ -31,6 +32,7 @@ class DailyRunStats:
     p50_ms: float | None
     p95_ms: float | None
     blocked_count: int = 0
+    success_count: int = 0
 
 
 @dataclass
@@ -44,6 +46,7 @@ class RunMetrics:
     period_days: int
     # barrados por guardrail (ADR-0013): contam no total, não na taxa de erro
     blocked_runs: int = 0
+    latency_samples: int = 0
 
 
 class RunRepository:
@@ -269,11 +272,17 @@ class RunRepository:
         status: str | None = None,
         since: datetime | None = None,
         until: datetime | None = None,
+        record_id: UUID | None = None,
+        user_id: str | None = None,
     ) -> tuple[list[AgentRun], int]:
         """Página de runs do config, mais recentes primeiro, com o total para a paginação."""
         base = select(AgentRun).where(
             AgentRun.agent_config_id == config_id, AgentRun.eval_run_id.is_(None)
         )
+        if record_id is not None:
+            base = base.where(AgentRun.id == record_id)
+        if user_id is not None:
+            base = base.where(AgentRun.user_id == user_id)
         if status:
             base = base.where(AgentRun.status == status)
         if since is not None:
@@ -351,19 +360,27 @@ class RunRepository:
         since: datetime | None = None,
         until: datetime | None = None,
         period_days: int = 30,
+        config_id: UUID | None = None,
     ) -> list[AgentRunSummary]:
         """Contagens por config no período, do que mais rodou ao que menos rodou."""
         if since is None:
             since = datetime.now(UTC) - timedelta(days=period_days)
         where_clauses = [AgentRun.created_at >= since, AgentRun.eval_run_id.is_(None)]
         if until is not None:
-            where_clauses.append(AgentRun.created_at <= until)
+            where_clauses.append(AgentRun.created_at < until)
+        if config_id is not None:
+            where_clauses.append(AgentRun.agent_config_id == config_id)
         rows = self._session.execute(
             select(
                 AgentRun.agent_config_id,
-                func.count(AgentRun.id).label("total"),
-                func.count(AgentRun.id).filter(AgentRun.status == "error").label("errors"),
-                func.count(AgentRun.id).filter(AgentRun.status == "blocked").label("blocked"),
+                func.count(AgentRun.id).filter(AgentRun.parent_run_id.is_(None)).label("total"),
+                func.count(AgentRun.id).filter(AgentRun.parent_run_id.is_not(None)).label("steps"),
+                func.count(AgentRun.id)
+                .filter(AgentRun.parent_run_id.is_(None), AgentRun.status == "error")
+                .label("errors"),
+                func.count(AgentRun.id)
+                .filter(AgentRun.parent_run_id.is_(None), AgentRun.status == "blocked")
+                .label("blocked"),
             )
             .where(*where_clauses)
             .group_by(AgentRun.agent_config_id)
@@ -372,6 +389,7 @@ class RunRepository:
         return [
             AgentRunSummary(
                 agent_config_id=row.agent_config_id,
+                step_count=int(row.steps),
                 total_runs=int(row.total),
                 error_count=int(row.errors),
                 blocked_count=int(row.blocked),
@@ -385,17 +403,23 @@ class RunRepository:
         since: datetime | None = None,
         until: datetime | None = None,
         period_days: int = 30,
+        config_id: UUID | None = None,
     ) -> RunMetrics:
-        """Métricas da instância inteira; sem `since`, os últimos `period_days` dias."""
+        """Métricas da instância ou de um recurso; sem `since`, os últimos `period_days` dias."""
         if since is None:
             since = datetime.now(UTC) - timedelta(days=period_days)
         where_clauses = [AgentRun.created_at >= since, AgentRun.eval_run_id.is_(None)]
         if until is not None:
-            where_clauses.append(AgentRun.created_at <= until)
+            where_clauses.append(AgentRun.created_at < until)
 
+        if config_id is None:
+            where_clauses.append(AgentRun.parent_run_id.is_(None))
+        else:
+            where_clauses.append(AgentRun.agent_config_id == config_id)
         stats = self._session.execute(
             select(
                 func.count(AgentRun.id).label("total"),
+                func.count(AgentRun.duration_ms).label("latency_samples"),
                 func.count(AgentRun.id).filter(AgentRun.status == "error").label("errors"),
                 func.count(AgentRun.id).filter(AgentRun.status == "blocked").label("blocked"),
             ).where(*where_clauses)
@@ -420,6 +444,7 @@ class RunRepository:
             total_runs=total,
             error_rate=error_rate,
             blocked_runs=int(stats.blocked),
+            latency_samples=int(stats.latency_samples),
             p50_ms=p50,
             p95_ms=p95,
             period_days=period_days,
@@ -431,18 +456,22 @@ class RunRepository:
         since: datetime,
         until: datetime | None = None,
         config_id: UUID | None = None,
+        top_level: bool = False,
     ) -> list[DailyRunStats]:
         """Runs por dia (UTC); dias sem run não aparecem."""
         day = cast(func.timezone("UTC", AgentRun.created_at), Date).label("day")
         where_clauses = [AgentRun.created_at >= since, AgentRun.eval_run_id.is_(None)]
         if until is not None:
-            where_clauses.append(AgentRun.created_at <= until)
+            where_clauses.append(AgentRun.created_at < until)
+        if top_level:
+            where_clauses.append(AgentRun.parent_run_id.is_(None))
         if config_id is not None:
             where_clauses.append(AgentRun.agent_config_id == config_id)
         rows = self._session.execute(
             select(
                 day,
                 func.count(AgentRun.id).label("total"),
+                func.count(AgentRun.id).filter(AgentRun.status == "success").label("successes"),
                 func.count(AgentRun.id).filter(AgentRun.status == "error").label("errors"),
                 func.count(AgentRun.id).filter(AgentRun.status == "blocked").label("blocked"),
                 func.percentile_cont(0.5).within_group(AgentRun.duration_ms).label("p50"),
@@ -455,6 +484,7 @@ class RunRepository:
         return [
             DailyRunStats(
                 day=row.day,
+                success_count=int(row.successes),
                 total_runs=int(row.total),
                 error_count=int(row.errors),
                 blocked_count=int(row.blocked),
@@ -470,6 +500,7 @@ class RunRepository:
         since: datetime,
         until: datetime | None = None,
         config_id: UUID | None = None,
+        top_level: bool = False,
     ) -> dict[str, int]:
         """Runs bloqueados por regra; bloqueio sem regra gravada conta como "desconhecido"."""
         where = [
@@ -478,7 +509,9 @@ class RunRepository:
             AgentRun.eval_run_id.is_(None),
         ]
         if until is not None:
-            where.append(AgentRun.created_at <= until)
+            where.append(AgentRun.created_at < until)
+        if top_level:
+            where.append(AgentRun.parent_run_id.is_(None))
         if config_id is not None:
             where.append(AgentRun.agent_config_id == config_id)
         rows = self._session.execute(

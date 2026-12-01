@@ -1234,6 +1234,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/knowledge-bases/{base_id}/dependencies": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Base Dependencies
+     * @description Agentes com a base vinculada na versão ativa, no rascunho ou no canário.
+     */
+    get: operations["get_base_dependencies_api_v1_knowledge_bases__base_id__dependencies_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/knowledge-bases/embedders": {
     parameters: {
       query?: never;
@@ -1335,26 +1355,6 @@ export interface paths {
      * @description Remove a base; recusa com 409 enquanto algum agente ou time usa ela.
      */
     delete: operations["delete_base_api_v1_knowledge_bases__base_id__delete"];
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/knowledge-bases/{base_id}/dependencies": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Get Base Dependencies
-     * @description Agentes com a base vinculada na versão ativa, no rascunho ou no canário.
-     */
-    get: operations["get_base_dependencies_api_v1_knowledge_bases__base_id__dependencies_get"];
-    put?: never;
-    post?: never;
-    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -1936,10 +1936,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /**
-     * Get Summary
-     * @description Totais da instância no período: runs, latência, bloqueios e custo por origem.
-     */
+    /** Get Summary */
     get: operations["get_summary_api_v1_metrics_summary_get"];
     put?: never;
     post?: never;
@@ -1958,7 +1955,7 @@ export interface paths {
     };
     /**
      * Get By Agent
-     * @description Runs e custo por agente no período, do que mais rodou para o que menos rodou.
+     * @description Execuções principais, etapas e custo de modelos por recurso.
      */
     get: operations["get_by_agent_api_v1_metrics_by_agent_get"];
     put?: never;
@@ -1976,10 +1973,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /**
-     * Get Timeseries
-     * @description Série diária da instância ou de um agente, com no máximo um ano de dias.
-     */
+    /** Get Timeseries */
     get: operations["get_timeseries_api_v1_metrics_timeseries_get"];
     put?: never;
     post?: never;
@@ -1996,11 +1990,128 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /**
-     * Get Reconciliation
-     * @description Custo informado pelo provedor e estimado pelo Automata, por dia (ADR-0037).
-     */
+    /** Get Reconciliation */
     get: operations["get_reconciliation_api_v1_metrics_reconciliation_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/metrics/comparison": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Compare Periods
+     * @description Compara janelas adjacentes de mesma duração, com o mesmo corte intradiário.
+     */
+    get: operations["compare_periods_api_v1_metrics_comparison_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/metrics/day-runs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Day Runs
+     * @description Falhas de execução da data. Fora do owner, só aparecem as próprias.
+     */
+    get: operations["day_runs_api_v1_metrics_day_runs_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/metrics/costs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Analytics Costs
+     * @description Consumo e cobertura de preço por origem, recurso, modelo e versão.
+     */
+    get: operations["analytics_costs_api_v1_metrics_costs_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/metrics/costs/export": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Export Costs
+     * @description Exporta os filtros de custo da tela, sem identidade de usuários.
+     */
+    get: operations["export_costs_api_v1_metrics_costs_export_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/operations/failed-runs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Failed Runs
+     * @description Erros recentes de execuções reais. Quem não é owner vê somente as próprias.
+     */
+    get: operations["failed_runs_api_v1_operations_failed_runs_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/operations/failed-syncs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Failed Syncs
+     * @description Conectores cuja sincronização mais recente falhou.
+     */
+    get: operations["failed_syncs_api_v1_operations_failed_syncs_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -2481,12 +2592,32 @@ export interface components {
     /** AgentBreakdownItem */
     AgentBreakdownItem: {
       /**
+       * Cost Events
+       * @default 0
+       */
+      cost_events: number;
+      /**
+       * Unpriced Events
+       * @default 0
+       */
+      unpriced_events: number;
+      /**
        * Agent Config Id
        * Format: uuid
        */
       agent_config_id: string;
       /** Agent Name */
       agent_name: string;
+      /**
+       * Kind
+       * @default agent
+       */
+      kind: string;
+      /**
+       * Step Count
+       * @default 0
+       */
+      step_count: number;
       /** Total Runs */
       total_runs: number;
       /** Error Rate */
@@ -2537,32 +2668,6 @@ export interface components {
       page: number;
       /** Page Size */
       page_size: number;
-    };
-    /** AgentDependencies */
-    AgentDependencies: {
-      /** Teams */
-      teams: components["schemas"]["DependencyLink"][];
-      /** Workflows */
-      workflows: components["schemas"]["DependencyLink"][];
-    };
-    /** DependencyLink */
-    DependencyLink: {
-      /**
-       * Id
-       * Format: uuid
-       */
-      id: string;
-      /** Name */
-      name: string;
-      /** Versions */
-      versions?: ("current" | "draft" | "canary")[];
-      /**
-       * Direct
-       * @default true
-       */
-      direct: boolean;
-      /** Via Teams */
-      via_teams?: string[];
     };
     /** AgentConfigResponse */
     AgentConfigResponse: {
@@ -2629,6 +2734,13 @@ export interface components {
        * Format: date-time
        */
       created_at: string;
+    };
+    /** AgentDependencies */
+    AgentDependencies: {
+      /** Teams */
+      teams: components["schemas"]["DependencyLink"][];
+      /** Workflows */
+      workflows: components["schemas"]["DependencyLink"][];
     };
     /** AgentMetricsResponse */
     AgentMetricsResponse: {
@@ -2873,6 +2985,38 @@ export interface components {
       status: string;
       /** Delivered */
       delivered: boolean;
+    };
+    /** AnalyticsCostRow */
+    AnalyticsCostRow: {
+      /**
+       * Cost Events
+       * @default 0
+       */
+      cost_events: number;
+      /**
+       * Unpriced Events
+       * @default 0
+       */
+      unpriced_events: number;
+      /**
+       * Source
+       * @enum {string}
+       */
+      source: "runs" | "evals" | "embeddings";
+      /** Config Id */
+      config_id: string | null;
+      /** Name */
+      name: string | null;
+      /** Kind */
+      kind: ("agent" | "team" | "workflow") | null;
+      /** Model */
+      model: string;
+      /** Version */
+      version: number | null;
+      /** Tokens */
+      tokens: number;
+      /** Total Cost */
+      total_cost: number | null;
     };
     /** ApprovalItem */
     ApprovalItem: {
@@ -3625,6 +3769,19 @@ export interface components {
        */
       last_message_at: string;
     };
+    /** CostCoverage */
+    CostCoverage: {
+      /**
+       * Cost Events
+       * @default 0
+       */
+      cost_events: number;
+      /**
+       * Unpriced Events
+       * @default 0
+       */
+      unpriced_events: number;
+    };
     /** CreateConfigInput */
     CreateConfigInput: {
       /** Name */
@@ -3708,6 +3865,16 @@ export interface components {
     /** DailyMetricsPoint */
     DailyMetricsPoint: {
       /**
+       * Cost Events
+       * @default 0
+       */
+      cost_events: number;
+      /**
+       * Unpriced Events
+       * @default 0
+       */
+      unpriced_events: number;
+      /**
        * Date
        * Format: date
        */
@@ -3716,6 +3883,11 @@ export interface components {
       total_runs: number;
       /** Error Count */
       error_count: number;
+      /**
+       * Success Count
+       * @default 0
+       */
+      success_count: number;
       /**
        * Blocked Count
        * @default 0
@@ -3766,6 +3938,54 @@ export interface components {
       created_at: string;
       /** Finished At */
       finished_at: string | null;
+    };
+    /** DayRun */
+    DayRun: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Config Id
+       * Format: uuid
+       */
+      config_id: string;
+      /** Name */
+      name: string;
+      /** Kind */
+      kind: string;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+    };
+    /** DayRuns */
+    DayRuns: {
+      /** Items */
+      items: components["schemas"]["DayRun"][];
+      /** Total */
+      total: number;
+    };
+    /** DependencyLink */
+    DependencyLink: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Name */
+      name: string;
+      /** Versions */
+      versions?: ("current" | "draft" | "canary")[];
+      /**
+       * Direct
+       * @default true
+       */
+      direct: boolean;
+      /** Via Teams */
+      via_teams?: string[];
     };
     /** DraftInput */
     DraftInput: {
@@ -4183,6 +4403,47 @@ export interface components {
       /** Regressions */
       regressions: number;
     };
+    /** FailedRun */
+    FailedRun: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Config Id
+       * Format: uuid
+       */
+      config_id: string;
+      /** Name */
+      name: string;
+      /** Kind */
+      kind: string;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+    };
+    /** FailedSync */
+    FailedSync: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Base Id
+       * Format: uuid
+       */
+      base_id: string;
+      /** Base Name */
+      base_name: string;
+      /** Name */
+      name: string;
+      /** Last Sync At */
+      last_sync_at: string | null;
+    };
     /** ForgotPasswordInput */
     ForgotPasswordInput: {
       /**
@@ -4193,6 +4454,16 @@ export interface components {
     };
     /** GlobalMetricsSummary */
     GlobalMetricsSummary: {
+      /**
+       * Cost Events
+       * @default 0
+       */
+      cost_events: number;
+      /**
+       * Unpriced Events
+       * @default 0
+       */
+      unpriced_events: number;
       /** Total Runs */
       total_runs: number;
       /** Error Rate */
@@ -4233,6 +4504,35 @@ export interface components {
       eval_cost?: number | null;
       /** Period Days */
       period_days: number;
+      /**
+       * Start
+       * Format: date
+       */
+      start: string;
+      /**
+       * End
+       * Format: date
+       */
+      end: string;
+      /**
+       * Latency Samples
+       * @default 0
+       */
+      latency_samples: number;
+      /**
+       * @default {
+       *       "cost_events": 0,
+       *       "unpriced_events": 0
+       *     }
+       */
+      embedding_coverage: components["schemas"]["CostCoverage"];
+      /**
+       * @default {
+       *       "cost_events": 0,
+       *       "unpriced_events": 0
+       *     }
+       */
+      eval_coverage: components["schemas"]["CostCoverage"];
     };
     /**
      * GuardrailSettings
@@ -4911,7 +5211,7 @@ export interface components {
     };
     /**
      * OutputRule
-     * @description Validação da resposta. No stream o texto já saiu quando ela roda (ADR-0013).
+     * @description Validação da resposta antes de o HTTP publicar o texto final.
      */
     OutputRule: {
       /**
@@ -4975,6 +5275,13 @@ export interface components {
         [key: string]: unknown;
       };
     };
+    /** PeriodComparison */
+    PeriodComparison: {
+      current: components["schemas"]["GlobalMetricsSummary"];
+      previous: components["schemas"]["GlobalMetricsSummary"];
+      /** Partial Day */
+      partial_day: boolean;
+    };
     /** PiiRule */
     PiiRule: {
       /**
@@ -4987,6 +5294,16 @@ export interface components {
       types?: ("cpf" | "cnpj" | "cartao" | "email" | "telefone")[];
       /** Custom */
       custom?: components["schemas"]["CustomPiiPattern"][];
+    };
+    /** PublishInput */
+    PublishInput: {
+      /**
+       * Draft Version Id
+       * Format: uuid
+       */
+      draft_version_id: string;
+      /** Current Version Id */
+      current_version_id: string | null;
     };
     /** QueueJob */
     QueueJob: {
@@ -5037,6 +5354,16 @@ export interface components {
     };
     /** ReconciliationRow */
     ReconciliationRow: {
+      /**
+       * Cost Events
+       * @default 0
+       */
+      cost_events: number;
+      /**
+       * Unpriced Events
+       * @default 0
+       */
+      unpriced_events: number;
       /** Provider */
       provider: string;
       /**
@@ -5047,9 +5374,9 @@ export interface components {
       /** Reported Usd */
       reported_usd: number;
       /** Estimated Usd */
-      estimated_usd: number;
+      estimated_usd: number | null;
       /** Diff Usd */
-      diff_usd: number;
+      diff_usd: number | null;
       /** Diff Percent */
       diff_percent: number | null;
       /** Closed */
@@ -5148,16 +5475,6 @@ export interface components {
       /** After */
       after?: string | null;
     };
-    /** PublishInput */
-    PublishInput: {
-      /**
-       * Draft Version Id
-       * Format: uuid
-       */
-      draft_version_id: string;
-      /** Current Version Id */
-      current_version_id: string | null;
-    };
     /** RollbackInput */
     RollbackInput: {
       /**
@@ -5214,6 +5531,15 @@ export interface components {
       rule: components["schemas"]["WorkflowRule"];
       step: components["schemas"]["StepNode"];
     };
+    /** RunComparisonMetrics */
+    RunComparisonMetrics: {
+      /** Duration Ms */
+      duration_ms: number | null;
+      /** Cost */
+      cost: number | null;
+      /** Status */
+      status: string;
+    };
     /**
      * RunControls
      * @description Controle do run (ADR-0027). Padrão vazio: nenhum agente publicado muda sem versão nova.
@@ -5253,15 +5579,6 @@ export interface components {
       error_count: number;
       /** Tree */
       tree: components["schemas"]["TraceSpan"][];
-    };
-    /** RunComparisonMetrics */
-    RunComparisonMetrics: {
-      /** Duration Ms */
-      duration_ms: number | null;
-      /** Cost */
-      cost: number | null;
-      /** Status */
-      status: string;
     };
     /** RunsPage */
     RunsPage: {
@@ -8259,6 +8576,37 @@ export interface operations {
       };
     };
   };
+  get_base_dependencies_api_v1_knowledge_bases__base_id__dependencies_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        base_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DependencyLink"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   list_embedders_api_v1_knowledge_bases_embedders_get: {
     parameters: {
       query?: never;
@@ -8372,37 +8720,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["KnowledgeBaseResponse"];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  get_base_dependencies_api_v1_knowledge_bases__base_id__dependencies_get: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        base_id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["DependencyLink"][];
         };
       };
       /** @description Validation Error */
@@ -9653,6 +9970,7 @@ export interface operations {
   get_summary_api_v1_metrics_summary_get: {
     parameters: {
       query?: {
+        agent_id?: string | null;
         period?: string;
         start?: string | null;
         end?: string | null;
@@ -9686,6 +10004,7 @@ export interface operations {
   get_by_agent_api_v1_metrics_by_agent_get: {
     parameters: {
       query?: {
+        agent_id?: string | null;
         period?: string;
         start?: string | null;
         end?: string | null;
@@ -9719,10 +10038,10 @@ export interface operations {
   get_timeseries_api_v1_metrics_timeseries_get: {
     parameters: {
       query?: {
+        agent_id?: string | null;
         period?: string;
         start?: string | null;
         end?: string | null;
-        agent_id?: string | null;
       };
       header?: never;
       path?: never;
@@ -9753,7 +10072,10 @@ export interface operations {
   get_reconciliation_api_v1_metrics_reconciliation_get: {
     parameters: {
       query?: {
-        days?: number;
+        days?: number | null;
+        period?: string;
+        start?: string | null;
+        end?: string | null;
       };
       header?: never;
       path?: never;
@@ -9777,6 +10099,189 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  compare_periods_api_v1_metrics_comparison_get: {
+    parameters: {
+      query?: {
+        agent_id?: string | null;
+        period?: string;
+        start?: string | null;
+        end?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PeriodComparison"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  day_runs_api_v1_metrics_day_runs_get: {
+    parameters: {
+      query: {
+        day: string;
+        page?: number;
+        agent_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DayRuns"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  analytics_costs_api_v1_metrics_costs_get: {
+    parameters: {
+      query?: {
+        period?: string;
+        start?: string | null;
+        end?: string | null;
+        source?: ("runs" | "evals" | "embeddings") | null;
+        kind?: ("agent" | "team" | "workflow") | null;
+        name?: string | null;
+        model?: string | null;
+        version?: number | null;
+        agent_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AnalyticsCostRow"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  export_costs_api_v1_metrics_costs_export_get: {
+    parameters: {
+      query?: {
+        period?: string;
+        start?: string | null;
+        end?: string | null;
+        source?: ("runs" | "evals" | "embeddings") | null;
+        kind?: ("agent" | "team" | "workflow") | null;
+        name?: string | null;
+        model?: string | null;
+        version?: number | null;
+        agent_id?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  failed_runs_api_v1_operations_failed_runs_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FailedRun"][];
+        };
+      };
+    };
+  };
+  failed_syncs_api_v1_operations_failed_syncs_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FailedSync"][];
         };
       };
     };
@@ -9822,6 +10327,7 @@ export interface operations {
         status?: string | null;
         since?: string | null;
         until?: string | null;
+        record_id?: string | null;
       };
       header?: never;
       path: {

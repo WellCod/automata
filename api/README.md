@@ -160,7 +160,7 @@ O rollup agrega tokens e custo por `(agent_config_id, period)`. Campos: `run_cou
 
 ## Scopes JWT
 
-Autenticação por JWT assimétrico RS256. O backend emite o token (via `app.auth.issue_token`), o AgentOS verifica usando a chave pública de `JWT_PUBLIC_KEY`, configurada no `Authorization` de `agno.os.authz` (o `AuthorizationConfig` solto foi descontinuado na v3). O token leva `kid` no cabeçalho (16 hexadecimais do SHA-256 da chave pública). Durante a troca do par, `JWT_PREVIOUS_PUBLIC_KEY` faz a API, o `/mcp`, as rotas de `/api/v1/auth` e o proxy do painel aceitarem também os tokens da chave anterior até vencerem (ADR-0026). Todos passam por `app.auth.decode_token`. Os scopes vêm do token, sem papéis gerenciados pelo Agno. `AgentOS(user_isolation=True)` ativo: cada usuário só enxerga suas próprias sessões e memórias.
+Autenticação por JWT assimétrico RS256. O backend emite o token (via `app.auth.issue_token`), o AgentOS verifica usando a chave pública de `JWT_PUBLIC_KEY`, configurada no `Authorization` de `agno.os.authz` (o `AuthorizationConfig` solto foi descontinuado na v3). O token leva `kid` no cabeçalho (16 hexadecimais do SHA-256 da chave pública). Durante a troca do par, `JWT_PREVIOUS_PUBLIC_KEY` faz a API, o `/mcp` em modo legado, as rotas de `/api/v1/auth` e o proxy do painel aceitarem também os tokens da chave anterior até vencerem (ADR-0026). Todos passam por `app.auth.decode_token`. Os scopes vêm do token, sem papéis gerenciados pelo Agno. `AgentOS(user_isolation=True)` ativo: cada usuário só enxerga suas próprias sessões e memórias.
 
 | Scope | Descrição |
 |---|---|
@@ -287,6 +287,12 @@ Todo token emitido leva um `jti`. `POST /api/v1/auth/logout` (com o bearer da se
 
 `Strict-Transport-Security` vai em toda resposta servida por HTTPS. Atrás de um proxy que termina o TLS, a conexão chega em HTTP; nesse caso vale o `X-Forwarded-Proto: https`, aceito só quando o peer está em `TRUSTED_PROXIES` (mesma regra do `X-Forwarded-For`, em `app/proxy.py`).
 
+## OAuth no servidor MCP
+
+Em modo OAuth, `app/mcp_auth.py` valida access tokens RS256 com as chaves públicas JWKS do provedor. A audiência deve ser exclusivamente a URL canônica do `/mcp`, com validade máxima de cinco minutos por padrão. A descoberta publica o emissor em `/.well-known/oauth-protected-resource/mcp` e o desafio `WWW-Authenticate` aponta para essa rota.
+
+O escopo `mcp:access` permite conectar. Os escopos usados pela autorização das ferramentas vêm de `MCP_OAUTH_CLIENT_SCOPES`, indexados por `client_id` e limitados a recursos específicos. Em modo OAuth, só o provedor configurado pode emitir credenciais para o MCP. O teste `tests/test_mcp_oauth.py` exercita o protocolo com um provedor de loopback, PostgreSQL descartável e dados fictícios. [Configuração do provedor e dos clientes](../docs/api-integracao.md#configurar-oauth-no-servidor-mcp).
+
 ## Servidores MCP externos
 
 Cadastro dos servidores MCP que os agentes consomem (ADR-0010). Não é versionado: alterar URL ou credencial vale na hora para todo agente que usa o servidor.
@@ -358,7 +364,7 @@ ADR-0044, `app/channels/`, migration 0058. Um canal liga um agente ou time publi
 
 Tokens para sistemas externos e assistentes de IA chamarem agentes e times via REST ou `/mcp` (ADR-0009). Só owner emite, lista e revoga.
 
-- `POST /api/v1/integrations` recebe `{name, agent_ids, team_ids, eval_ids, expires_in_days}` (até 90 dias) e devolve o token **uma vez só**, junto com o `mcp_url` (`PUBLIC_BASE_URL` + `/mcp`).
+- `POST /api/v1/integrations` recebe `{name, agent_ids, team_ids, eval_ids, expires_in_days}` (até 90 dias) e devolve o token **uma vez só**, junto com o `mcp_url` no modo legado (`PUBLIC_BASE_URL` + `/mcp`). Em modo OAuth, `mcp_url` é nulo na emissão de tokens da API.
 - Todo token novo ganha um orçamento mensal com bloqueio de `DEFAULT_INTEGRATION_BUDGET_USD` (US$ 50; 0 não cria), editável na página de integrações. As rotas de run e o `/mcp` limitam `RUN_RATE_LIMIT_PER_MINUTE` (60) por minuto por quem chama, pelo `sub` do token, com 429 acima disso (LLM-05, `app/run_limit.py`).
 - O token carrega só `agents:<id>:read|run` e `teams:<id>:read|run` dos recursos liberados, com `sub = integration:<id>` e um `jti`. Ele lista e executa apenas esses recursos, e não acessa config, métricas nem sessões de outros. Os recursos precisam estar publicados.
 - `eval_ids` (ADR-0016, migration 0024): agentes e times cuja suíte de testes o token pode rodar e consultar, para o CI de quem consome o agente. O token ganha `evals:<id>:read` e `evals:<id>:run` só para esses, e não lê nem edita casos, não mexe no gate e não publica. Não exige versão publicada, porque a suíte pode rodar no rascunho; workflow não entra. Um token pode ter só `eval_ids`. A execução disparada por ele fica com `trigger: integration` e `started_by: integration:<id>`.

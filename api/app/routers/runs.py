@@ -129,6 +129,7 @@ def list_runs(
     ),
     since: datetime | None = Query(default=None),  # noqa: B008
     until: datetime | None = Query(default=None),  # noqa: B008
+    record_id: UUID | None = Query(default=None),  # noqa: B008
 ) -> RunsPage:
     """Execuções paginadas do config; quem não é owner vê o usuário mascarado."""
     config = ConfigRepository(session).get_config(config_id)
@@ -136,10 +137,20 @@ def list_runs(
         raise HTTPException(status_code=404, detail="Config não encontrada")
 
     run_repo = RunRepository(session)
-    runs, total = run_repo.list_by_config(
-        config_id, page=page, page_size=page_size, status=status, since=since, until=until
-    )
     everyone = sees_everyone(request)
+    user_id = None
+    if record_id is not None and not everyone:
+        user_id = getattr(request.state, "user_id", None) or ""
+    runs, total = run_repo.list_by_config(
+        config_id,
+        page=page,
+        page_size=page_size,
+        status=status,
+        since=since,
+        until=until,
+        record_id=record_id,
+        user_id=user_id,
+    )
     # consumo do workflow é o das etapas, gravado nos agentes e times que rodaram
     # por run_id: (etapas, tokens, custo)
     step_consumption: dict[str, tuple[int | None, int | None, float | None]] = {}

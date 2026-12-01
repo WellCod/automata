@@ -50,7 +50,7 @@ function formatDate(iso: string): string {
 
 function IssuedToken({ issued, onClose }: { issued: Issued; onClose: () => void }) {
   const [copied, setCopied] = useState<string | null>(null);
-  const snippet = mcpSnippet(issued.mcp_url, issued.token);
+  const snippet = issued.mcp_url ? mcpSnippet(issued.mcp_url, issued.token) : null;
 
   async function copy(label: string, text: string) {
     await navigator.clipboard.writeText(text);
@@ -69,22 +69,21 @@ function IssuedToken({ issued, onClose }: { issued: Issued; onClose: () => void 
       <code className="border-border bg-muted text-foreground block overflow-x-auto rounded border p-2 text-[12px] break-all">
         {issued.token}
       </code>
-      <p className="text-muted-foreground text-[13px]">
-        Configuração para clientes MCP (Claude Desktop, Cursor):
-      </p>
-      <pre className="border-border bg-muted text-foreground overflow-x-auto rounded border p-2 text-[12px]">
-        {snippet}
-      </pre>
-      {!issued.mcp_url && (
-        <p className="text-muted-foreground text-[11px]">
-          Defina PUBLIC_BASE_URL na API para o endereço do /mcp sair preenchido.
-        </p>
+      {snippet && (
+        <>
+          <p className="text-muted-foreground text-[13px]">Configuração para clientes MCP</p>
+          <pre className="border-border bg-muted text-foreground overflow-x-auto rounded border p-2 text-[12px]">
+            {snippet}
+          </pre>
+        </>
       )}
       <div className="flex flex-wrap items-center gap-2">
         <Button onClick={() => void copy("token", issued.token)} variant="strong">
           Copiar token
         </Button>
-        <Button onClick={() => void copy("config", snippet)}>Copiar configuração</Button>
+        {snippet && (
+          <Button onClick={() => void copy("config", snippet)}>Copiar configuração</Button>
+        )}
         <Button onClick={onClose} variant="muted">
           Já copiei
         </Button>
