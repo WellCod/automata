@@ -197,3 +197,45 @@ def test_rollback_da_0064_preserva_dados_e_otlp_desligado(
             assert not attach_otlp(settings)
         finally:
             engine.dispose()
+
+
+@pytest.mark.parametrize("target", ["0063", "0061"])
+def test_rollback_da_0064_bloqueia_lote_otlp_pendente(
+    target: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+
+    trace_id = "1" * 32
+    request = ExportTraceServiceRequest()
+    request.resource_spans.add().scope_spans.add().spans.add(
+        trace_id=bytes.fromhex(trace_id), span_id=b"fixture1", name="trace fictício"
+    )
+    payload = request.SerializeToString()
+    config = Config("alembic.ini")
+    snapshot = text("SELECT * FROM public.otlp_batch ORDER BY destination, batch_id")
+    with PostgresContainer("pgvector/pgvector:pg17") as pg:
+        url = pg.get_connection_url().replace("psycopg2", "psycopg")
+        monkeypatch.setenv("DATABASE_URL", url)
+        engine = create_engine(url)
+        try:
+            command.upgrade(config, "0064")
+            with engine.begin() as conn:
+                conn.execute(
+                    text("""
+                        INSERT INTO public.otlp_batch (destination, batch_id, payload, trace_ids)
+                        VALUES ('fixture', 'pendente', :payload, ARRAY[:trace_id])
+                    """),
+                    {"payload": payload, "trace_id": trace_id},
+                )
+                before = conn.execute(snapshot).one()
+
+            with pytest.raises(RuntimeError, match="Há lotes OTLP aguardando envio"):
+                command.downgrade(config, target)
+            with engine.connect() as conn:
+                assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0064"
+                assert conn.execute(snapshot).one() == before
+                assert (
+                    conn.scalar(text("SELECT to_regclass('public.otlp_erased_trace')")) is not None
+                )
+        finally:
+            engine.dispose()
