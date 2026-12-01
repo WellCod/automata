@@ -1,7 +1,8 @@
+import re
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field
+from pydantic import AnyHttpUrl, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -37,6 +38,12 @@ class Settings(BaseSettings):
     mcp_allowed_hosts: str = ""
     # URL pública da API, usada para montar o endereço do /mcp nas integrações
     public_base_url: str | None = None
+    # OAuth do servidor /mcp. Qualquer configuração do provedor ativa o modo exclusivo.
+    mcp_oauth_issuer: str = ""
+    mcp_oauth_jwks_url: str = ""
+    mcp_oauth_base_url: str = ""
+    mcp_oauth_client_scopes: dict[str, list[str]] = Field(default_factory=dict)
+    mcp_oauth_max_token_seconds: int = Field(default=300, ge=1, le=900)
     # prazo da resposta ao titular (LGPD, art. 19, II); o aviso sai 2 dias antes (ADR-0036)
     data_subject_deadline_days: int = 15
     # trilha de auditoria (ADR-0041)
@@ -95,6 +102,62 @@ class Settings(BaseSettings):
     voyage_api_key: str | None = Field(default=None, repr=False)
     knowledge_max_upload_mb: int = 20
     knowledge_allowed_extensions: str = "pdf,docx,md,txt,csv,json"
+
+    @model_validator(mode="after")
+    def validate_mcp_oauth(self) -> Self:
+        if not self.mcp_oauth_enabled:
+            return self
+        for name, value in (
+            ("MCP_OAUTH_ISSUER", self.mcp_oauth_issuer),
+            ("MCP_OAUTH_JWKS_URL", self.mcp_oauth_jwks_url),
+            ("MCP_OAUTH_BASE_URL", self.mcp_oauth_base_url),
+        ):
+            if not value:
+                raise ValueError(f"{name} é obrigatório para OAuth no MCP")
+            try:
+                url = AnyHttpUrl(value)
+            except ValueError:
+                raise ValueError(f"{name} deve ser uma URL válida") from None
+            local_http = self.docs_enabled and url.host in ("127.0.0.1", "[::1]")
+            if (
+                (url.scheme != "https" and not local_http)
+                or url.username is not None
+                or url.password is not None
+                or url.query is not None
+                or url.fragment is not None
+                or value != value.strip()
+            ):
+                raise ValueError(
+                    f"{name} deve usar HTTPS e não conter credenciais, query ou fragmento"
+                )
+            if name == "MCP_OAUTH_BASE_URL":
+                if url.path not in (None, "/"):
+                    raise ValueError(
+                        "MCP_OAUTH_BASE_URL deve conter somente a origem pública do MCP"
+                    )
+                self.mcp_oauth_base_url = str(url).rstrip("/")
+
+        for client, scopes in self.mcp_oauth_client_scopes.items():
+            if not client.strip() or len(client) > 256:
+                raise ValueError("MCP_OAUTH_CLIENT_SCOPES contém client_id inválido")
+            for scope in scopes:
+                if not re.fullmatch(
+                    r"(agents|teams|workflows):[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:(read|run)",
+                    scope,
+                ):
+                    raise ValueError(
+                        "MCP_OAUTH_CLIENT_SCOPES exige escopos de recursos específicos"
+                    )
+        return self
+
+    @property
+    def mcp_oauth_enabled(self) -> bool:
+        return bool(
+            self.mcp_oauth_issuer
+            or self.mcp_oauth_jwks_url
+            or self.mcp_oauth_base_url
+            or self.mcp_oauth_client_scopes
+        )
 
     @property
     def knowledge_extensions(self) -> frozenset[str]:
