@@ -1,41 +1,138 @@
 "use client";
 
-import { ReconciliationPanel } from "@/components/reconciliation-panel";
-import { formatDuration, formatTotalUsd } from "@/lib/format";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import client from "@/lib/api/client";
-import type { components } from "@/lib/api/schema.d.ts";
-import { MetricsCharts } from "@/components/metrics-charts";
+import Link from "next/link";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { AnalyticsCosts, ComparePeriods, DayFailures } from "@/components/analytics-panels";
+import { MetricsCharts, type SeriesRange } from "@/components/metrics-charts";
+import { ReconciliationPanel } from "@/components/reconciliation-panel";
 import { Button } from "@/components/ui/button";
+import {
+  costLabel,
+  coverageLabel,
+  dateLabel,
+  inputClass,
+  numberLabel,
+  rateLabel,
+  resourceKinds,
+} from "@/lib/analytics-format";
+import client from "@/lib/api/client";
+import { formatDuration, formatTotalUsd } from "@/lib/format";
 import { blockedHint } from "@/lib/guardrail-labels";
+import { resourceLink, setWorkspaceParam, useWorkspaceParam } from "@/lib/workspace-url";
 
-type GlobalMetricsSummary = components["schemas"]["GlobalMetricsSummary"];
-type AgentBreakdownItem = components["schemas"]["AgentBreakdownItem"];
+const PERIODS = ["7d", "30d", "90d"] as const;
+const DAY = 86_400_000;
 
-const PERIODS = [
-  { value: "7d", label: "7 dias" },
-  { value: "30d", label: "30 dias" },
-  { value: "90d", label: "90 dias" },
-] as const;
-
-type Period = (typeof PERIODS)[number]["value"];
-
-// pt-BR, como o custo: "18,1 mi" e "3,7%" (Fase 44)
-const COMPACT = new Intl.NumberFormat("pt-BR", { notation: "compact", maximumFractionDigits: 1 });
-const PERCENT = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
-
-function formatTokens(n: number): string {
-  return COMPACT.format(n);
+function dateValue(value: string) {
+  const time = Date.parse(value + "T00:00:00Z");
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(time) &&
+    new Date(time).toISOString().slice(0, 10) === value
+    ? time
+    : NaN;
 }
 
-function formatRate(rate: number): string {
-  return PERCENT.format(rate);
+function validRange(start: string, end: string, today: string) {
+  const count = (dateValue(end) - dateValue(start)) / DAY + 1;
+  return count >= 1 && count <= 366 && end <= today && start >= "0001-01-01";
+}
+
+function DateSelector({ token, today }: { token: string; today: string }) {
+  const [first, last] = token.includes("..") ? token.split("..") : ["", ""];
+  const [start, setStart] = useState(first);
+  const [end, setEnd] = useState(last);
+  const [showError, setShowError] = useState(false);
+
+  function apply(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!validRange(start, end, today)) {
+      setShowError(true);
+      return;
+    }
+    setShowError(false);
+    setWorkspaceParam("periodo", start + ".." + end);
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div aria-label="Períodos rápidos" role="group" className="flex flex-wrap gap-2">
+        {PERIODS.map((period) => (
+          <Button
+            key={period}
+            size="sm"
+            variant={period === token ? "accent" : "muted"}
+            aria-pressed={period === token}
+            onClick={() => {
+              setStart("");
+              setEnd("");
+              setShowError(false);
+              setWorkspaceParam("periodo", period === "30d" ? null : period);
+            }}
+          >
+            {period.slice(0, -1)} dias
+          </Button>
+        ))}
+      </div>
+      <form onSubmit={apply} noValidate className="flex flex-wrap items-end gap-2">
+        <label className="flex min-w-0 flex-col gap-1 text-sm">
+          Data inicial
+          <input
+            type="date"
+            className={inputClass}
+            value={start}
+            max={end || today}
+            onChange={(event) => {
+              setStart(event.target.value);
+              setShowError(false);
+            }}
+          />
+        </label>
+        <label className="flex min-w-0 flex-col gap-1 text-sm">
+          Data final
+          <input
+            type="date"
+            className={inputClass}
+            value={end}
+            min={start || undefined}
+            max={today}
+            onChange={(event) => {
+              setEnd(event.target.value);
+              setShowError(false);
+            }}
+          />
+        </label>
+        <Button type="submit" size="sm" variant="muted" className="min-h-9">
+          Aplicar datas
+        </Button>
+        {showError && (
+          <p role="alert" className="text-destructive basis-full text-sm">
+            Informe um intervalo de 1 a 366 dias, até hoje (UTC).
+          </p>
+        )}
+      </form>
+    </div>
+  );
+}
+
+function SummaryCard({ label, value, hint }: { label: string; value: string; hint: ReactNode }) {
+  return (
+    <div className="border-border bg-card min-w-0 rounded-lg border p-3 sm:p-4">
+      <dt className="text-muted-foreground text-sm">{label}</dt>
+      <dd className="text-foreground mt-1 text-xl font-semibold wrap-break-word tabular-nums sm:text-2xl">
+        {value}
+      </dd>
+      <dd className="text-muted-foreground mt-1 text-xs">{hint}</dd>
+    </div>
+  );
 }
 
 function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
-    <div className="border-destructive/30 text-destructive flex items-center justify-between gap-3 rounded border px-4 py-3 text-[13px]">
+    <div
+      role="alert"
+      className="border-border text-destructive flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm"
+    >
       <span>{message}</span>
       <Button onClick={onRetry} size="sm">
         Tentar de novo
@@ -44,282 +141,208 @@ function LoadError({ message, onRetry }: { message: string; onRetry: () => void 
   );
 }
 
-function SummaryCard({ label, value, hint }: { label: string; value: string; hint?: string }) {
-  return (
-    <div className="border-border bg-card flex flex-col gap-1 rounded border px-4 py-3">
-      <span className="text-muted-foreground text-[11px] font-medium">{label}</span>
-      <span className="text-foreground text-[22px] leading-tight font-semibold">{value}</span>
-      {hint && <span className="text-muted-foreground text-[11px]">{hint}</span>}
-    </div>
-  );
-}
-
-interface DateRange {
-  start: string;
-  end: string;
-}
-
-interface FilterState {
-  period: Period;
-  custom: DateRange | null;
-}
-
-function PeriodSelector({
-  filter,
-  onChange,
-}: {
-  filter: FilterState;
-  onChange: (f: FilterState) => void;
-}) {
-  function handlePeriod(p: Period) {
-    onChange({ period: p, custom: null });
-  }
-
-  function handleDateChange(field: "start" | "end", value: string) {
-    const current = filter.custom ?? { start: "", end: "" };
-    onChange({ period: filter.period, custom: { ...current, [field]: value } });
-  }
-
-  const isCustomActive = filter.custom !== null && filter.custom.start !== "";
-
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="flex gap-1">
-        {PERIODS.map((period) => (
-          <Button
-            key={period.value}
-            size="sm"
-            variant={!isCustomActive && filter.period === period.value ? "accent" : "muted"}
-            aria-pressed={!isCustomActive && filter.period === period.value}
-            onClick={() => handlePeriod(period.value)}
-          >
-            {period.label}
-          </Button>
-        ))}
-      </div>
-
-      <span className="text-muted-foreground text-[11px]">ou</span>
-
-      <div className="flex items-center gap-1">
-        <input
-          type="date"
-          aria-label="Data inicial"
-          value={filter.custom?.start ?? ""}
-          onChange={(e) => handleDateChange("start", e.target.value)}
-          className={`border-border bg-background text-foreground rounded border px-2 py-1 text-[12px] ${
-            isCustomActive ? "border-accent" : ""
-          }`}
-        />
-        <span className="text-muted-foreground text-[11px]">até</span>
-        <input
-          type="date"
-          aria-label="Data final"
-          value={filter.custom?.end ?? ""}
-          onChange={(e) => handleDateChange("end", e.target.value)}
-          min={filter.custom?.start ?? undefined}
-          className={`border-border bg-background text-foreground rounded border px-2 py-1 text-[12px] ${
-            isCustomActive ? "border-accent" : ""
-          }`}
-        />
-        {isCustomActive && (
-          <button
-            type="button"
-            onClick={() => onChange({ period: filter.period, custom: null })}
-            className="text-muted-foreground hover:text-foreground text-[11px]"
-          >
-            ×
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// rótulo do período escolhido, para o título do uso por agente
-function periodLabel(filter: FilterState): string {
-  if (filter.custom && filter.custom.start) {
-    if (filter.custom.end) return `${filter.custom.start} → ${filter.custom.end}`;
-    return `desde ${filter.custom.start}`;
-  }
-  return PERIODS.find((period) => period.value === filter.period)?.label ?? filter.period;
-}
-
 export default function AnalyticsPage() {
-  const [filter, setFilter] = useState<FilterState>({ period: "30d", custom: null });
-
-  const queryKey = JSON.stringify(filter);
-
-  const isCustom = filter.custom !== null && filter.custom.start !== "";
-  const summaryQuery = isCustom
-    ? { start: filter.custom!.start, end: filter.custom!.end || undefined }
-    : { period: filter.period };
-  const byAgentQuery = summaryQuery;
-
-  const {
-    data: summary,
-    isPending: summaryPending,
-    isError: summaryError,
-    refetch: refetchSummary,
-  } = useQuery<GlobalMetricsSummary>({
-    queryKey: ["analytics:summary", queryKey],
+  const today = new Date().toISOString().slice(0, 10);
+  const urlToken = useWorkspaceParam("periodo");
+  const [start, end] = urlToken?.split("..") ?? [];
+  const custom = Boolean(start && end && validRange(start, end, today));
+  const period = PERIODS.find((item) => item === urlToken) ?? "30d";
+  const range: SeriesRange = custom
+    ? { start, end }
+    : {
+        start: new Date(dateValue(today) - (Number(period.slice(0, -1)) - 1) * DAY)
+          .toISOString()
+          .slice(0, 10),
+        end: today,
+      };
+  const token = custom ? start + ".." + end : period;
+  const [failureDay, setFailureDay] = useState<string | null>(null);
+  const [showComparison, setShowComparison] = useState(false);
+  const summary = useQuery({
+    queryKey: ["analytics:summary", range],
     queryFn: async () => {
-      const result = await client.GET("/api/v1/metrics/summary", {
-        params: { query: summaryQuery },
-      });
-      if (result.error) throw new Error("Falha ao carregar sumário");
-      return result.data!;
+      const result = await client.GET("/api/v1/metrics/summary", { params: { query: range } });
+      if (!result.data) throw new Error("Falha ao carregar resumo");
+      return result.data;
     },
   });
-
-  const {
-    data: breakdown,
-    isPending: breakdownPending,
-    isError: breakdownError,
-    refetch: refetchBreakdown,
-  } = useQuery<AgentBreakdownItem[]>({
-    queryKey: ["analytics:by-agent", queryKey],
+  const breakdown = useQuery({
+    queryKey: ["analytics:by-agent", range],
     queryFn: async () => {
-      const result = await client.GET("/api/v1/metrics/by-agent", {
-        params: { query: byAgentQuery },
-      });
-      if (result.error) throw new Error("Falha ao carregar breakdown");
-      return result.data!;
+      const result = await client.GET("/api/v1/metrics/by-agent", { params: { query: range } });
+      if (!result.data) throw new Error("Falha ao carregar uso por recurso");
+      return result.data;
     },
   });
+  const data = summary.data;
+  const selectedLabel = dateLabel(range.start) + " a " + dateLabel(range.end) + " · UTC";
 
   return (
-    <div className="w-full px-6 py-6">
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-foreground text-[18px] font-semibold">Analytics</h1>
-        <div className="flex flex-wrap items-center gap-2">
-          <PeriodSelector filter={filter} onChange={setFilter} />
-          {/* consumo do mês corrente para o financeiro (COM-06); a rota do BFF baixa o CSV */}
-          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- download pela rota do BFF, não navegação */}
-          <a
-            href="/api/api/v1/usage/export"
-            className="border-border text-muted-foreground hover:text-foreground inline-flex h-7 items-center rounded border px-3 text-[12px]"
-          >
-            Exportar consumo do mês (CSV)
-          </a>
+    <main className="mx-auto flex w-full max-w-screen-2xl flex-col gap-6 px-4 py-5 sm:px-6">
+      <header className="border-border flex flex-col gap-4 border-b pb-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Analytics</h1>
+          <p className="text-muted-foreground mt-1 text-sm">{selectedLabel}</p>
         </div>
-      </div>
+        <DateSelector key={token} token={token} today={today} />
+      </header>
 
-      {summaryPending ? (
-        <p className="text-muted-foreground text-[13px]">Carregando…</p>
-      ) : summaryError ? (
-        <div className="mb-8">
-          <LoadError
-            message="Erro ao carregar o resumo do período."
-            onRetry={() => void refetchSummary()}
-          />
-        </div>
+      {summary.isPending ? (
+        <p className="text-muted-foreground text-sm" role="status">
+          Carregando…
+        </p>
+      ) : summary.isError || !data ? (
+        <LoadError
+          message="Erro ao carregar o resumo do período."
+          onRetry={() => void summary.refetch()}
+        />
       ) : (
-        <div className="mb-8 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
-          <SummaryCard
-            label="Conversas"
-            value={String(summary.total_runs)}
-            hint="total de interações com agentes"
-          />
-          <SummaryCard
-            label="Falhas"
-            value={formatRate(summary.error_rate)}
-            hint="percentual de respostas com erro"
-          />
-          <SummaryCard
-            label="Bloqueios"
-            value={String(summary.blocked_runs ?? 0)}
-            hint={blockedHint(summary.blocked_by ?? {})}
-          />
-          <SummaryCard
-            label="Tempo de resposta típico"
-            value={formatDuration(summary.p50_ms)}
-            hint="metade das respostas foi mais rápida"
-          />
-          <SummaryCard
-            label="Tempo de resposta no pico"
-            value={formatDuration(summary.p95_ms)}
-            hint="95% das respostas ficaram abaixo disso"
-          />
-          <SummaryCard
-            label="Tokens processados"
-            value={formatTokens(summary.total_tokens)}
-            hint="palavras consumidas pela IA"
-          />
-          <SummaryCard
-            label="Custo estimado"
-            value={formatTotalUsd(summary.total_cost)}
-            hint={
-              summary.embedding_tokens > 0
-                ? `modelos; + ${formatTotalUsd(summary.embedding_cost ?? null)} em embeddings (${formatTokens(summary.embedding_tokens)} tokens)`
-                : "baseado no consumo de tokens"
-            }
-          />
-        </div>
+        <section aria-label="Resumo do período" className="space-y-3">
+          <dl className="grid grid-cols-2 gap-2.5 xl:grid-cols-4">
+            <SummaryCard
+              label="Execuções"
+              value={numberLabel(data.total_runs)}
+              hint="Execuções principais"
+            />
+            <SummaryCard
+              label="Taxa de falha"
+              value={data.total_runs ? rateLabel(data.error_rate) : "—"}
+              hint="Erros sobre o total de execuções"
+            />
+            <SummaryCard
+              label="Duração p95"
+              value={formatDuration(data.p95_ms)}
+              hint={numberLabel(data.latency_samples ?? 0) + " durações registradas"}
+            />
+            <SummaryCard
+              label="Custo de execução"
+              value={
+                data.total_cost === null ? costLabel(null, data) : formatTotalUsd(data.total_cost)
+              }
+              hint={
+                data.unpriced_events
+                  ? (data.total_cost === null ? "" : "Custo parcial · ") + coverageLabel(data)
+                  : "Chamadas de modelo"
+              }
+            />
+          </dl>
+          <details className="border-border bg-card rounded-md border p-3 text-sm">
+            <summary className="cursor-pointer font-medium">Mais indicadores e custos</summary>
+            <dl className="mt-3 grid grid-cols-2 gap-3 xl:grid-cols-5">
+              {[
+                ["Bloqueios", numberLabel(data.blocked_runs ?? 0)],
+                ["Duração p50", formatDuration(data.p50_ms)],
+                ["Tokens de execução", numberLabel(data.total_tokens)],
+                ["Embeddings", costLabel(data.embedding_cost ?? null, data.embedding_coverage)],
+                ["Suítes de teste", costLabel(data.eval_cost ?? null, data.eval_coverage)],
+              ].map(([label, value]) => (
+                <div key={label}>
+                  <dt className="text-muted-foreground text-xs">{label}</dt>
+                  <dd className="mt-0.5 font-medium">{value}</dd>
+                </div>
+              ))}
+            </dl>
+            {!!data.blocked_runs && (
+              <p className="text-muted-foreground mt-3 text-xs">
+                {blockedHint(data.blocked_by ?? {})}
+              </p>
+            )}
+            <p className="text-muted-foreground mt-3 text-xs">
+              Tokens são unidades de entrada e saída processadas pelo modelo.
+            </p>
+          </details>
+          <Button
+            size="sm"
+            variant="muted"
+            aria-expanded={showComparison}
+            onClick={() => setShowComparison((value) => !value)}
+          >
+            {showComparison ? "Ocultar comparação" : "Comparar com período anterior"}
+          </Button>
+          {showComparison && <ComparePeriods range={range} />}
+        </section>
       )}
 
-      <div className="mb-8">
-        <MetricsCharts range={summaryQuery} />
-      </div>
+      <MetricsCharts range={range} onViewFailures={setFailureDay} />
+      {failureDay && (
+        <DayFailures key={failureDay} day={failureDay} onClose={() => setFailureDay(null)} />
+      )}
 
-      <ReconciliationPanel />
-
-      <div>
-        <h2 className="text-foreground mb-3 text-[13px] font-medium">
-          Uso por agente · {periodLabel(filter)}
+      <section aria-labelledby="uso-recursos" className="space-y-2">
+        <h2 className="text-base font-semibold" id="uso-recursos">
+          Uso por recurso
         </h2>
-
-        {breakdownPending ? (
-          <p className="text-muted-foreground text-[13px]">Carregando…</p>
-        ) : breakdownError ? (
+        {breakdown.isPending ? (
+          <p className="text-muted-foreground text-sm">Carregando…</p>
+        ) : breakdown.isError ? (
           <LoadError
-            message="Erro ao carregar o uso por agente."
-            onRetry={() => void refetchBreakdown()}
+            message="Erro ao carregar o uso por recurso."
+            onRetry={() => void breakdown.refetch()}
           />
-        ) : !breakdown || breakdown.length === 0 ? (
-          <p className="text-muted-foreground text-[13px]">Nenhum dado neste período.</p>
+        ) : !breakdown.data?.length ? (
+          <p className="text-muted-foreground text-sm">Nenhum dado neste período.</p>
         ) : (
-          <div className="border-border overflow-x-auto rounded border">
-            <table className="w-full text-[13px]">
-              <thead>
-                <tr className="border-border bg-card border-b">
-                  <th className="text-muted-foreground px-4 py-2 text-left font-medium">Agente</th>
-                  <th className="text-muted-foreground px-4 py-2 text-right font-medium">
-                    Conversas
-                  </th>
-                  <th className="text-muted-foreground px-4 py-2 text-right font-medium">Falhas</th>
-                  <th className="text-muted-foreground px-4 py-2 text-right font-medium">
-                    Bloqueios
-                  </th>
-                  <th className="text-muted-foreground px-4 py-2 text-right font-medium">Tokens</th>
-                  <th className="text-muted-foreground px-4 py-2 text-right font-medium">Custo</th>
+          <div
+            className="border-border overflow-x-auto rounded-lg border"
+            role="region"
+            aria-label="Tabela de uso por recurso"
+            tabIndex={0}
+          >
+            <table className="w-full text-sm">
+              <thead className="border-border bg-card text-muted-foreground border-b">
+                <tr>
+                  {["Recurso", "Execuções", "Etapas", "Falhas", "Bloqueios", "Tokens", "Custo"].map(
+                    (label) => (
+                      <th
+                        key={label}
+                        scope="col"
+                        className="px-3 py-2 text-right font-medium whitespace-nowrap first:text-left"
+                      >
+                        {label}
+                      </th>
+                    ),
+                  )}
                 </tr>
               </thead>
               <tbody>
-                {breakdown.map((row) => (
+                {breakdown.data.map((row) => (
                   <tr key={row.agent_config_id} className="border-border border-b last:border-0">
-                    <td className="text-foreground px-4 py-2 font-medium">{row.agent_name}</td>
-                    <td className="text-foreground px-4 py-2 text-right">{row.total_runs}</td>
-                    <td
-                      className={`px-4 py-2 text-right ${row.error_rate > 0.1 ? "text-destructive" : "text-foreground"}`}
-                    >
-                      {formatRate(row.error_rate)}
-                    </td>
-                    <td className="text-foreground px-4 py-2 text-right">
-                      {row.blocked_runs ?? 0}
-                    </td>
-                    <td className="text-foreground px-4 py-2 text-right">
-                      {formatTokens(row.total_tokens)}
-                    </td>
-                    <td className="text-foreground px-4 py-2 text-right">
-                      {formatTotalUsd(row.total_cost)}
-                    </td>
+                    <th scope="row" className="min-w-40 px-3 py-2 text-left font-medium">
+                      <Link
+                        href={resourceLink(row.kind ?? "agent", row.agent_config_id) + "?aba=runs"}
+                        className="text-accent hover:underline"
+                      >
+                        {row.agent_name}
+                      </Link>
+                      <span className="text-muted-foreground block text-xs">
+                        {resourceKinds[row.kind ?? "agent"]}
+                      </span>
+                    </th>
+                    {[
+                      numberLabel(row.total_runs),
+                      numberLabel(row.step_count ?? 0),
+                      row.total_runs ? rateLabel(row.error_rate) : "—",
+                      numberLabel(row.blocked_runs ?? 0),
+                      numberLabel(row.total_tokens),
+                      costLabel(row.total_cost, row),
+                    ].map((value, index) => (
+                      <td
+                        key={index}
+                        className="px-3 py-2 text-right whitespace-nowrap tabular-nums"
+                      >
+                        {value}
+                      </td>
+                    ))}
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-      </div>
-    </div>
+      </section>
+
+      <AnalyticsCosts range={range} />
+      <ReconciliationPanel range={range} />
+    </main>
   );
 }
