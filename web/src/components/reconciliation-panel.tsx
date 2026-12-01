@@ -2,17 +2,19 @@
 
 import { useQuery } from "@tanstack/react-query";
 import client from "@/lib/api/client";
+import type { SeriesRange } from "@/components/metrics-charts";
+import { costLabel } from "@/lib/analytics-format";
 import { formatTotalUsd } from "@/lib/format";
 
 const PROVIDER_LABELS: Record<string, string> = { anthropic: "Anthropic", openai: "OpenAI" };
 
 /** Custo informado pelo provedor e estimado pelo Automata, por dia (ADR-0037). */
-export function ReconciliationPanel() {
-  const { data } = useQuery({
-    queryKey: ["metrics", "reconciliation"],
+export function ReconciliationPanel({ range }: { range?: SeriesRange }) {
+  const { data, isError } = useQuery({
+    queryKey: ["metrics", "reconciliation", range],
     queryFn: async () => {
       const result = await client.GET("/api/v1/metrics/reconciliation", {
-        params: { query: { days: 14 } },
+        params: { query: range ?? { days: 14 } },
       });
       if (result.error) throw new Error("Falha ao carregar a conciliação");
       return result.data;
@@ -21,6 +23,12 @@ export function ReconciliationPanel() {
   // sem chave admin de nenhum provedor, a seção não aparece
   const providers = data?.providers ?? [];
   const reported = data?.rows ?? [];
+  if (isError)
+    return (
+      <p role="alert" className="text-destructive text-sm">
+        Não foi possível carregar a conciliação.
+      </p>
+    );
   if (!data || (providers.length === 0 && reported.length === 0)) return null;
   const rows = [...reported].reverse();
   return (
@@ -57,7 +65,9 @@ export function ReconciliationPanel() {
                 return (
                   <tr key={`${row.provider}-${row.day}`} className="border-border border-t">
                     <td className="py-1.5 pr-3">
-                      {new Date(`${row.day}T12:00:00Z`).toLocaleDateString("pt-BR")}
+                      {new Date(`${row.day}T12:00:00Z`).toLocaleDateString("pt-BR", {
+                        timeZone: "UTC",
+                      })}
                       {!row.closed && (
                         <span className="text-muted-foreground block text-[11px]">em aberto</span>
                       )}
@@ -65,7 +75,7 @@ export function ReconciliationPanel() {
                     <td className="py-1.5 pr-3">{PROVIDER_LABELS[row.provider] ?? row.provider}</td>
                     <td className="py-1.5 pr-3 tabular-nums">{formatTotalUsd(row.reported_usd)}</td>
                     <td className="py-1.5 pr-3 tabular-nums">
-                      {formatTotalUsd(row.estimated_usd)}
+                      {costLabel(row.estimated_usd, row)}
                     </td>
                     <td
                       className={`py-1.5 tabular-nums ${off ? "text-destructive font-medium" : ""}`}

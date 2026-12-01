@@ -1936,10 +1936,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /**
-     * Get Summary
-     * @description Totais da instância no período: runs, latência, bloqueios e custo por origem.
-     */
+    /** Get Summary */
     get: operations["get_summary_api_v1_metrics_summary_get"];
     put?: never;
     post?: never;
@@ -1958,7 +1955,7 @@ export interface paths {
     };
     /**
      * Get By Agent
-     * @description Runs e custo por agente no período, do que mais rodou para o que menos rodou.
+     * @description Execuções principais, etapas e custo de modelos por recurso.
      */
     get: operations["get_by_agent_api_v1_metrics_by_agent_get"];
     put?: never;
@@ -1976,10 +1973,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /**
-     * Get Timeseries
-     * @description Série diária da instância ou de um agente, com no máximo um ano de dias.
-     */
+    /** Get Timeseries */
     get: operations["get_timeseries_api_v1_metrics_timeseries_get"];
     put?: never;
     post?: never;
@@ -1996,11 +1990,88 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /**
-     * Get Reconciliation
-     * @description Custo informado pelo provedor e estimado pelo Automata, por dia (ADR-0037).
-     */
+    /** Get Reconciliation */
     get: operations["get_reconciliation_api_v1_metrics_reconciliation_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/metrics/comparison": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Compare Periods
+     * @description Compara janelas adjacentes de mesma duração, com o mesmo corte intradiário.
+     */
+    get: operations["compare_periods_api_v1_metrics_comparison_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/metrics/day-runs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Day Runs
+     * @description Falhas de execução da data. Fora do owner, só aparecem as próprias.
+     */
+    get: operations["day_runs_api_v1_metrics_day_runs_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/metrics/costs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Analytics Costs
+     * @description Consumo e cobertura de preço por origem, recurso, modelo e versão.
+     */
+    get: operations["analytics_costs_api_v1_metrics_costs_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/metrics/costs/export": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Export Costs
+     * @description Exporta os filtros de custo da tela, sem identidade de usuários.
+     */
+    get: operations["export_costs_api_v1_metrics_costs_export_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -2521,12 +2592,32 @@ export interface components {
     /** AgentBreakdownItem */
     AgentBreakdownItem: {
       /**
+       * Cost Events
+       * @default 0
+       */
+      cost_events: number;
+      /**
+       * Unpriced Events
+       * @default 0
+       */
+      unpriced_events: number;
+      /**
        * Agent Config Id
        * Format: uuid
        */
       agent_config_id: string;
       /** Agent Name */
       agent_name: string;
+      /**
+       * Kind
+       * @default agent
+       */
+      kind: string;
+      /**
+       * Step Count
+       * @default 0
+       */
+      step_count: number;
       /** Total Runs */
       total_runs: number;
       /** Error Rate */
@@ -2894,6 +2985,38 @@ export interface components {
       status: string;
       /** Delivered */
       delivered: boolean;
+    };
+    /** AnalyticsCostRow */
+    AnalyticsCostRow: {
+      /**
+       * Cost Events
+       * @default 0
+       */
+      cost_events: number;
+      /**
+       * Unpriced Events
+       * @default 0
+       */
+      unpriced_events: number;
+      /**
+       * Source
+       * @enum {string}
+       */
+      source: "runs" | "evals" | "embeddings";
+      /** Config Id */
+      config_id: string | null;
+      /** Name */
+      name: string | null;
+      /** Kind */
+      kind: ("agent" | "team" | "workflow") | null;
+      /** Model */
+      model: string;
+      /** Version */
+      version: number | null;
+      /** Tokens */
+      tokens: number;
+      /** Total Cost */
+      total_cost: number | null;
     };
     /** ApprovalItem */
     ApprovalItem: {
@@ -3646,6 +3769,19 @@ export interface components {
        */
       last_message_at: string;
     };
+    /** CostCoverage */
+    CostCoverage: {
+      /**
+       * Cost Events
+       * @default 0
+       */
+      cost_events: number;
+      /**
+       * Unpriced Events
+       * @default 0
+       */
+      unpriced_events: number;
+    };
     /** CreateConfigInput */
     CreateConfigInput: {
       /** Name */
@@ -3729,6 +3865,16 @@ export interface components {
     /** DailyMetricsPoint */
     DailyMetricsPoint: {
       /**
+       * Cost Events
+       * @default 0
+       */
+      cost_events: number;
+      /**
+       * Unpriced Events
+       * @default 0
+       */
+      unpriced_events: number;
+      /**
        * Date
        * Format: date
        */
@@ -3737,6 +3883,11 @@ export interface components {
       total_runs: number;
       /** Error Count */
       error_count: number;
+      /**
+       * Success Count
+       * @default 0
+       */
+      success_count: number;
       /**
        * Blocked Count
        * @default 0
@@ -3787,6 +3938,35 @@ export interface components {
       created_at: string;
       /** Finished At */
       finished_at: string | null;
+    };
+    /** DayRun */
+    DayRun: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Config Id
+       * Format: uuid
+       */
+      config_id: string;
+      /** Name */
+      name: string;
+      /** Kind */
+      kind: string;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+    };
+    /** DayRuns */
+    DayRuns: {
+      /** Items */
+      items: components["schemas"]["DayRun"][];
+      /** Total */
+      total: number;
     };
     /** DependencyLink */
     DependencyLink: {
@@ -4274,6 +4454,16 @@ export interface components {
     };
     /** GlobalMetricsSummary */
     GlobalMetricsSummary: {
+      /**
+       * Cost Events
+       * @default 0
+       */
+      cost_events: number;
+      /**
+       * Unpriced Events
+       * @default 0
+       */
+      unpriced_events: number;
       /** Total Runs */
       total_runs: number;
       /** Error Rate */
@@ -4314,6 +4504,35 @@ export interface components {
       eval_cost?: number | null;
       /** Period Days */
       period_days: number;
+      /**
+       * Start
+       * Format: date
+       */
+      start: string;
+      /**
+       * End
+       * Format: date
+       */
+      end: string;
+      /**
+       * Latency Samples
+       * @default 0
+       */
+      latency_samples: number;
+      /**
+       * @default {
+       *       "cost_events": 0,
+       *       "unpriced_events": 0
+       *     }
+       */
+      embedding_coverage: components["schemas"]["CostCoverage"];
+      /**
+       * @default {
+       *       "cost_events": 0,
+       *       "unpriced_events": 0
+       *     }
+       */
+      eval_coverage: components["schemas"]["CostCoverage"];
     };
     /**
      * GuardrailSettings
@@ -5056,6 +5275,13 @@ export interface components {
         [key: string]: unknown;
       };
     };
+    /** PeriodComparison */
+    PeriodComparison: {
+      current: components["schemas"]["GlobalMetricsSummary"];
+      previous: components["schemas"]["GlobalMetricsSummary"];
+      /** Partial Day */
+      partial_day: boolean;
+    };
     /** PiiRule */
     PiiRule: {
       /**
@@ -5128,6 +5354,16 @@ export interface components {
     };
     /** ReconciliationRow */
     ReconciliationRow: {
+      /**
+       * Cost Events
+       * @default 0
+       */
+      cost_events: number;
+      /**
+       * Unpriced Events
+       * @default 0
+       */
+      unpriced_events: number;
       /** Provider */
       provider: string;
       /**
@@ -5138,9 +5374,9 @@ export interface components {
       /** Reported Usd */
       reported_usd: number;
       /** Estimated Usd */
-      estimated_usd: number;
+      estimated_usd: number | null;
       /** Diff Usd */
-      diff_usd: number;
+      diff_usd: number | null;
       /** Diff Percent */
       diff_percent: number | null;
       /** Closed */
@@ -9800,10 +10036,10 @@ export interface operations {
   get_timeseries_api_v1_metrics_timeseries_get: {
     parameters: {
       query?: {
+        agent_id?: string | null;
         period?: string;
         start?: string | null;
         end?: string | null;
-        agent_id?: string | null;
       };
       header?: never;
       path?: never;
@@ -9834,7 +10070,10 @@ export interface operations {
   get_reconciliation_api_v1_metrics_reconciliation_get: {
     parameters: {
       query?: {
-        days?: number;
+        days?: number | null;
+        period?: string;
+        start?: string | null;
+        end?: string | null;
       };
       header?: never;
       path?: never;
@@ -9850,6 +10089,145 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["Reconciliation"];
         };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  compare_periods_api_v1_metrics_comparison_get: {
+    parameters: {
+      query?: {
+        period?: string;
+        start?: string | null;
+        end?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PeriodComparison"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  day_runs_api_v1_metrics_day_runs_get: {
+    parameters: {
+      query: {
+        day: string;
+        page?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DayRuns"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  analytics_costs_api_v1_metrics_costs_get: {
+    parameters: {
+      query?: {
+        period?: string;
+        start?: string | null;
+        end?: string | null;
+        source?: ("runs" | "evals" | "embeddings") | null;
+        kind?: ("agent" | "team" | "workflow") | null;
+        name?: string | null;
+        model?: string | null;
+        version?: number | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AnalyticsCostRow"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  export_costs_api_v1_metrics_costs_export_get: {
+    parameters: {
+      query?: {
+        period?: string;
+        start?: string | null;
+        end?: string | null;
+        source?: ("runs" | "evals" | "embeddings") | null;
+        kind?: ("agent" | "team" | "workflow") | null;
+        name?: string | null;
+        model?: string | null;
+        version?: number | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description Validation Error */
       422: {

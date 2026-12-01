@@ -15,6 +15,8 @@ class UsageSummary:
 
     total_tokens: int
     total_cost: float | None
+    cost_events: int = 0
+    unpriced_events: int = 0
 
 
 @dataclass
@@ -22,6 +24,8 @@ class AgentUsageSummary:
     agent_config_id: UUID
     total_tokens: int
     total_cost: float | None
+    cost_events: int = 0
+    unpriced_events: int = 0
 
 
 @dataclass
@@ -29,6 +33,8 @@ class DailyUsage:
     day: date
     total_tokens: int
     total_cost: float | None
+    cost_events: int = 0
+    unpriced_events: int = 0
 
 
 @dataclass
@@ -95,11 +101,13 @@ class UsageRepository:
             since = datetime.now(UTC) - timedelta(days=period_days)
         where_clauses = [UsageEvent.created_at >= since, UsageEvent.eval_run_id.is_(None)]
         if until is not None:
-            where_clauses.append(UsageEvent.created_at <= until)
+            where_clauses.append(UsageEvent.created_at < until)
         row = self._session.execute(
             select(
                 func.sum(UsageEvent.total_tokens).label("tokens"),
                 func.sum(UsageEvent.cost).label("cost"),
+                func.count().label("events"),
+                func.count().filter(UsageEvent.cost.is_(None)).label("unpriced"),
             ).where(*where_clauses)
         ).one()
         # a soma de coluna numeric volta como Decimal; o resumo expõe float
@@ -107,21 +115,25 @@ class UsageRepository:
         return UsageSummary(
             total_tokens=int(row.tokens or 0),
             total_cost=cost,
+            cost_events=row.events,
+            unpriced_events=row.unpriced,
         )
 
     def eval_summary(self, *, since: datetime, until: datetime | None = None) -> UsageSummary:
         """Consumo das suítes de teste (ADR-0015), fora do total das conversas."""
         where_clauses = [UsageEvent.created_at >= since, UsageEvent.eval_run_id.is_not(None)]
         if until is not None:
-            where_clauses.append(UsageEvent.created_at <= until)
+            where_clauses.append(UsageEvent.created_at < until)
         row = self._session.execute(
             select(
                 func.sum(UsageEvent.total_tokens).label("tokens"),
                 func.sum(UsageEvent.cost).label("cost"),
+                func.count().label("events"),
+                func.count().filter(UsageEvent.cost.is_(None)).label("unpriced"),
             ).where(*where_clauses)
         ).one()
         cost = float(row.cost) if isinstance(row.cost, Decimal) else row.cost
-        return UsageSummary(total_tokens=int(row.tokens or 0), total_cost=cost)
+        return UsageSummary(int(row.tokens or 0), cost, row.events, row.unpriced)
 
     def usage_by_agent(
         self,
@@ -135,12 +147,14 @@ class UsageRepository:
             since = datetime.now(UTC) - timedelta(days=period_days)
         where_clauses = [UsageEvent.created_at >= since, UsageEvent.eval_run_id.is_(None)]
         if until is not None:
-            where_clauses.append(UsageEvent.created_at <= until)
+            where_clauses.append(UsageEvent.created_at < until)
         rows = self._session.execute(
             select(
                 UsageEvent.agent_config_id,
                 func.sum(UsageEvent.total_tokens).label("tokens"),
                 func.sum(UsageEvent.cost).label("cost"),
+                func.count().label("events"),
+                func.count().filter(UsageEvent.cost.is_(None)).label("unpriced"),
             )
             .where(*where_clauses)
             .group_by(UsageEvent.agent_config_id)
@@ -150,6 +164,8 @@ class UsageRepository:
                 agent_config_id=row.agent_config_id,
                 total_tokens=int(row.tokens or 0),
                 total_cost=float(row.cost) if isinstance(row.cost, Decimal) else row.cost,
+                cost_events=row.events,
+                unpriced_events=row.unpriced,
             )
             for row in rows
         ]
@@ -165,7 +181,7 @@ class UsageRepository:
         day = cast(func.timezone("UTC", UsageEvent.created_at), Date).label("day")
         where_clauses = [UsageEvent.created_at >= since, UsageEvent.eval_run_id.is_(None)]
         if until is not None:
-            where_clauses.append(UsageEvent.created_at <= until)
+            where_clauses.append(UsageEvent.created_at < until)
         if agent_config_id is not None:
             where_clauses.append(UsageEvent.agent_config_id == agent_config_id)
         rows = self._session.execute(
@@ -173,6 +189,8 @@ class UsageRepository:
                 day,
                 func.sum(UsageEvent.total_tokens).label("tokens"),
                 func.sum(UsageEvent.cost).label("cost"),
+                func.count().label("events"),
+                func.count().filter(UsageEvent.cost.is_(None)).label("unpriced"),
             )
             .where(*where_clauses)
             .group_by(day)
@@ -183,6 +201,8 @@ class UsageRepository:
                 day=row.day,
                 total_tokens=int(row.tokens or 0),
                 total_cost=float(row.cost) if isinstance(row.cost, Decimal) else row.cost,
+                cost_events=row.events,
+                unpriced_events=row.unpriced,
             )
             for row in rows
         ]

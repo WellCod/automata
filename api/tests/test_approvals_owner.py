@@ -303,6 +303,13 @@ def test_caixa_de_entrada_respeita_dono_e_nao_expoe_erro(client: TestClient) -> 
     }
     assert client.get(endpoint, headers=_h("ana", [Scope.METRICS_READ])).status_code == 403
 
+    day_route = "/api/v1/metrics/day-runs"
+    day_params = {"day": datetime.now(UTC).date().isoformat()}
+    daily = client.get(day_route, params=day_params, headers=viewer).json()
+    assert daily["total"] == 1 and [item["id"] for item in daily["items"]] == [str(ana)]
+    assert set(daily["items"][0]) == {"id", "config_id", "name", "kind", "created_at"}
+    assert client.get(day_route, params=day_params, headers=owner).json()["total"] == 2
+
     runs = f"/api/v1/configs/{config_id}/runs"
     assert client.get(runs, params={"record_id": bruno}, headers=viewer).json()["items"] == []
     matching = client.get(runs, params={"record_id": ana}, headers=viewer).json()["items"]
