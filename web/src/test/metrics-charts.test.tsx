@@ -36,7 +36,7 @@ describe("MetricsCharts", () => {
     } as never);
     render(<MetricsCharts range={{ period: "7d" }} agentId="abc" />, { wrapper });
 
-    expect(await screen.findByText("Conversas por dia")).toBeInTheDocument();
+    expect(await screen.findByText("Execuções por dia")).toBeInTheDocument();
     expect(screen.getByText("Tempo de resposta")).toBeInTheDocument();
     expect(screen.getByText("Custo estimado por dia")).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "14/10" })).toBeInTheDocument();

@@ -16,6 +16,7 @@ import { ReviewHistory } from "@/components/review-history";
 import { RunTrace } from "@/components/run-trace";
 import { Button } from "@/components/ui/button";
 import client from "@/lib/api/client";
+import { setWorkspaceParam, useWorkspaceParam } from "@/lib/workspace-url";
 import { blockLabel, screenedText, stopLabel } from "@/lib/guardrail-labels";
 import type { components } from "@/lib/api/schema.d.ts";
 
@@ -78,14 +79,16 @@ export function workflowUsage(run: AgentRunResponse): string {
 function RunItem({
   run,
   onMakeCase,
+  initiallyOpen = false,
 }: {
   run: AgentRunResponse;
+  initiallyOpen?: boolean;
   onMakeCase?: (runId: string) => void;
 }) {
   const icon = STATUS_ICON[run.status] ?? (
     <Activity className="text-muted-foreground h-3.5 w-3.5 shrink-0" />
   );
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen && Boolean(run.run_id));
   return (
     <li className="border-border bg-card flex flex-col gap-1 rounded border px-3 py-2">
       <button
@@ -179,8 +182,13 @@ export function RunsPanel({ agentId, onMakeCase }: Props) {
   const [status, setStatus] = useState<RunStatus>("");
   const [days, setDays] = useState<keyof typeof PERIODS>("");
   const [page, setPage] = useState(1);
+  const requested = useWorkspaceParam("execucao");
+  const recordId =
+    requested && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(requested)
+      ? requested
+      : undefined;
   const { data, isPending, isError } = useQuery({
-    queryKey: ["runs", agentId, status, days, page],
+    queryKey: ["runs", agentId, status, days, page, recordId],
     queryFn: async () => {
       const since = days
         ? new Date(Date.now() - Number(days) * 86_400_000).toISOString()
@@ -188,7 +196,9 @@ export function RunsPanel({ agentId, onMakeCase }: Props) {
       const result = await client.GET("/api/v1/configs/{config_id}/runs", {
         params: {
           path: { config_id: agentId },
-          query: { page, page_size: PAGE_SIZE, status: status || undefined, since },
+          query: recordId
+            ? { record_id: recordId }
+            : { page, page_size: PAGE_SIZE, status: status || undefined, since },
         },
       });
       if (result.error) throw new Error("Falha ao carregar execuções");
@@ -197,7 +207,16 @@ export function RunsPanel({ agentId, onMakeCase }: Props) {
     refetchInterval: 5_000,
   });
 
-  const filters = (
+  const filters = recordId ? (
+    <Button
+      size="sm"
+      variant="muted"
+      className="self-start"
+      onClick={() => setWorkspaceParam("execucao", null)}
+    >
+      Ver todas as execuções
+    </Button>
+  ) : (
     <div className="flex flex-wrap gap-2">
       <select
         aria-label="Filtrar por status"
@@ -241,7 +260,11 @@ export function RunsPanel({ agentId, onMakeCase }: Props) {
       <div className="flex flex-col gap-3">
         {filters}
         <p className="text-muted-foreground text-[13px]">
-          {status || days ? "Nenhuma execução com esse filtro." : "Nenhuma execução registrada."}
+          {recordId
+            ? "Execução indisponível."
+            : status || days
+              ? "Nenhuma execução com esse filtro."
+              : "Nenhuma execução registrada."}
         </p>
       </div>
     );
@@ -255,7 +278,12 @@ export function RunsPanel({ agentId, onMakeCase }: Props) {
       </p>
       <ul className="flex flex-col gap-1">
         {data.items.map((run) => (
-          <RunItem key={run.id} run={run} onMakeCase={onMakeCase} />
+          <RunItem
+            key={run.id + (recordId ? "-direta" : "")}
+            run={run}
+            onMakeCase={onMakeCase}
+            initiallyOpen={Boolean(recordId)}
+          />
         ))}
       </ul>
       {pages > 1 && (

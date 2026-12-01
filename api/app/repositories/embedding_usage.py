@@ -17,6 +17,8 @@ class EmbeddingTotals:
 
     tokens: int
     cost: float | None
+    cost_events: int = 0
+    unpriced_events: int = 0
 
 
 def _float(value: object) -> float | None:
@@ -76,18 +78,24 @@ class EmbeddingUsageRepository:
             if row.base_id is not None
         }
 
-    def summary(self, *, since: datetime, until: datetime | None = None) -> EmbeddingTotals:
+    def summary(
+        self, *, since: datetime, until: datetime | None = None, agent_config_id: UUID | None = None
+    ) -> EmbeddingTotals:
         """Consumo de embedding da instância no período, ingestão e busca juntas."""
         where = [EmbeddingUsage.created_at >= since]
+        if agent_config_id is not None:
+            where.append(EmbeddingUsage.agent_config_id == agent_config_id)
         if until is not None:
-            where.append(EmbeddingUsage.created_at <= until)
+            where.append(EmbeddingUsage.created_at < until)
         row = self._session.execute(
             select(
                 func.sum(EmbeddingUsage.tokens).label("tokens"),
                 func.sum(EmbeddingUsage.cost).label("cost"),
+                func.count().label("events"),
+                func.count().filter(EmbeddingUsage.cost.is_(None)).label("unpriced"),
             ).where(*where)
         ).one()
-        return EmbeddingTotals(int(row.tokens or 0), _float(row.cost))
+        return EmbeddingTotals(int(row.tokens or 0), _float(row.cost), row.events, row.unpriced)
 
     def by_agent(self, *, period: str, agent_config_id: UUID | None) -> dict[UUID, EmbeddingTotals]:
         """Consumo das buscas feitas por agentes no mês; a ingestão não tem agente."""

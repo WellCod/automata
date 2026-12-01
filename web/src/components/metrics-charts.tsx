@@ -1,5 +1,6 @@
 "use client";
 
+import { costLabel } from "@/lib/analytics-format";
 import { formatDuration } from "@/lib/format";
 import { useQuery } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
@@ -19,11 +20,12 @@ import type { components } from "@/lib/api/schema.d.ts";
 
 type DailyMetricsPoint = components["schemas"]["DailyMetricsPoint"];
 
-export type SeriesRange = { period: string } | { start: string; end?: string };
+export type SeriesRange = { period: string } | { start: string; end: string };
 
 interface Props {
   range: SeriesRange;
   agentId?: string;
+  onViewFailures?: (day: string) => void;
 }
 
 // Cores validadas para o fundo do card (#141414): ver DESIGN.md, seção Gráficos
@@ -31,6 +33,7 @@ const runsConfig = {
   blocked: { label: "Bloqueado", color: "var(--chart-blocked)" },
   success: { label: "Sucesso", color: "var(--chart-1)" },
   errors: { label: "Erro", color: "var(--chart-error)" },
+  other: { label: "Outros estados", color: "var(--muted-foreground)" },
 } satisfies ChartConfig;
 
 const latencyConfig = {
@@ -47,19 +50,11 @@ function dayLabel(iso: string): string {
   return `${d}/${m}`;
 }
 
-function formatUsd(v: number): string {
-  return v.toLocaleString("pt-BR", {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 4,
-  });
-}
-
 const axisProps = {
   tickLine: false,
   axisLine: false,
   tickMargin: 6,
-  fontSize: 11,
+  tick: { fill: "var(--muted-foreground)", fontSize: 11 },
 } as const;
 
 function ChartFrame({
@@ -82,7 +77,13 @@ function ChartFrame({
   );
 }
 
-function SeriesTable({ points }: { points: DailyMetricsPoint[] }) {
+function SeriesTable({
+  points,
+  onViewFailures,
+}: {
+  points: DailyMetricsPoint[];
+  onViewFailures?: (day: string) => void;
+}) {
   return (
     <details className="text-[13px]">
       <summary className="text-muted-foreground hover:text-foreground cursor-pointer text-[11px]">
@@ -92,16 +93,24 @@ function SeriesTable({ points }: { points: DailyMetricsPoint[] }) {
         <table className="w-full">
           <thead>
             <tr className="border-border bg-card border-b">
-              {["Dia", "Conversas", "Erros", "Bloqueios", "p50", "p95", "Tokens", "Custo"].map(
-                (heading) => (
-                  <th
-                    key={heading}
-                    className="text-muted-foreground px-3 py-1.5 text-right font-medium first:text-left"
-                  >
-                    {heading}
-                  </th>
-                ),
-              )}
+              {[
+                "Dia",
+                "Execuções",
+                "Sucessos",
+                "Erros",
+                "Bloqueios",
+                "p50",
+                "p95",
+                "Tokens",
+                "Custo",
+              ].map((heading) => (
+                <th
+                  key={heading}
+                  className="text-muted-foreground px-3 py-1.5 text-right font-medium first:text-left"
+                >
+                  {heading}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -109,7 +118,21 @@ function SeriesTable({ points }: { points: DailyMetricsPoint[] }) {
               <tr key={point.date} className="border-border border-b last:border-0">
                 <td className="text-foreground px-3 py-1 text-left">{dayLabel(point.date)}</td>
                 <td className="text-foreground px-3 py-1 text-right">{point.total_runs}</td>
-                <td className="text-foreground px-3 py-1 text-right">{point.error_count}</td>
+                <td className="text-foreground px-3 py-1 text-right">{point.success_count ?? 0}</td>
+                <td className="text-foreground px-3 py-1 text-right">
+                  {onViewFailures && point.error_count > 0 ? (
+                    <button
+                      type="button"
+                      aria-label={"Ver falhas de " + dayLabel(point.date)}
+                      onClick={() => onViewFailures(point.date)}
+                      className="text-accent focus-visible:ring-ring rounded px-1 underline focus-visible:ring-2 focus-visible:outline-none"
+                    >
+                      {point.error_count}
+                    </button>
+                  ) : (
+                    point.error_count
+                  )}
+                </td>
                 <td className="text-foreground px-3 py-1 text-right">{point.blocked_count ?? 0}</td>
                 <td className="text-foreground px-3 py-1 text-right">
                   {point.p50_ms === null ? "—" : formatDuration(point.p50_ms)}
@@ -119,7 +142,7 @@ function SeriesTable({ points }: { points: DailyMetricsPoint[] }) {
                 </td>
                 <td className="text-foreground px-3 py-1 text-right">{point.total_tokens}</td>
                 <td className="text-foreground px-3 py-1 text-right">
-                  {point.total_cost === null ? "—" : formatUsd(point.total_cost)}
+                  {costLabel(point.total_cost, point)}
                 </td>
               </tr>
             ))}
@@ -130,7 +153,7 @@ function SeriesTable({ points }: { points: DailyMetricsPoint[] }) {
   );
 }
 
-export function MetricsCharts({ range, agentId }: Props) {
+export function MetricsCharts({ range, agentId, onViewFailures }: Props) {
   const query = { ...range, agent_id: agentId };
   const { data, isPending, isError, refetch } = useQuery<DailyMetricsPoint[]>({
     queryKey: ["metrics:timeseries", query],
@@ -165,24 +188,37 @@ export function MetricsCharts({ range, agentId }: Props) {
     );
   }
 
-  if (!data.some((point) => point.total_runs > 0 || point.total_tokens > 0)) {
+  if (
+    !data.some(
+      (point) => point.total_runs > 0 || point.total_tokens > 0 || (point.cost_events ?? 0) > 0,
+    )
+  ) {
     return <p className="text-muted-foreground text-[13px]">Nenhuma execução no período.</p>;
   }
 
   const rows = data.map((point) => ({
     date: point.date,
-    success: point.total_runs - point.error_count - (point.blocked_count ?? 0),
+    success: point.success_count ?? 0,
+    other: Math.max(
+      0,
+      point.total_runs -
+        (point.success_count ?? 0) -
+        point.error_count -
+        (point.blocked_count ?? 0),
+    ),
     blocked: point.blocked_count ?? 0,
     errors: point.error_count,
     p50: point.p50_ms,
     p95: point.p95_ms,
-    cost: point.total_cost ?? 0,
+    cost: point.total_cost,
+    cost_events: point.cost_events,
+    unpriced_events: point.unpriced_events,
   }));
 
   return (
     <div className="@container flex flex-col gap-2">
       <div className="grid grid-cols-1 gap-3 @5xl:grid-cols-3">
-        <ChartFrame title="Conversas por dia">
+        <ChartFrame title="Execuções por dia">
           <ChartContainer config={runsConfig} className="aspect-auto h-48 w-full">
             <BarChart data={rows} barCategoryGap={2}>
               <CartesianGrid vertical={false} />
@@ -208,6 +244,22 @@ export function MetricsCharts({ range, agentId }: Props) {
                 fill="var(--color-success)"
               />
               <Bar
+                isAnimationActive={false}
+                dataKey="other"
+                stackId="runs"
+                fill="var(--color-other)"
+              />
+              <Bar
+                className={onViewFailures ? "cursor-pointer" : undefined}
+                onClick={
+                  onViewFailures
+                    ? (entry) => {
+                        if (typeof entry.payload?.date === "string" && entry.payload.errors > 0) {
+                          onViewFailures(entry.payload.date);
+                        }
+                      }
+                    : undefined
+                }
                 isAnimationActive={false}
                 dataKey="errors"
                 stackId="runs"
@@ -235,7 +287,7 @@ export function MetricsCharts({ range, agentId }: Props) {
             <LineChart data={rows}>
               <CartesianGrid vertical={false} />
               <XAxis dataKey="date" tickFormatter={dayLabel} minTickGap={16} {...axisProps} />
-              <YAxis width={52} tickFormatter={(v: number) => formatDuration(v)} {...axisProps} />
+              <YAxis width={63} tickFormatter={(v: number) => formatDuration(v)} {...axisProps} />
               <ChartTooltip
                 content={
                   <ChartTooltipContent
@@ -259,16 +311,14 @@ export function MetricsCharts({ range, agentId }: Props) {
                 dataKey="p50"
                 stroke="var(--color-p50)"
                 strokeWidth={2}
-                dot={false}
-                connectNulls
+                dot={{ r: 2 }}
               />
               <Line
                 isAnimationActive={false}
                 dataKey="p95"
                 stroke="var(--color-p95)"
                 strokeWidth={2}
-                dot={false}
-                connectNulls
+                dot={{ r: 2 }}
               />
             </LineChart>
           </ChartContainer>
@@ -279,16 +329,17 @@ export function MetricsCharts({ range, agentId }: Props) {
             <BarChart data={rows} barCategoryGap={2}>
               <CartesianGrid vertical={false} />
               <XAxis dataKey="date" tickFormatter={dayLabel} minTickGap={16} {...axisProps} />
-              <YAxis width={48} tickFormatter={(v: number) => `$${v}`} {...axisProps} />
+              <YAxis width={61} tickFormatter={(v: number) => `$${v}`} {...axisProps} />
               <ChartTooltip
+                filterNull={false}
                 cursor={false}
                 content={
                   <ChartTooltipContent
                     hideIndicator
                     labelFormatter={(label) => dayLabel(String(label))}
-                    formatter={(value) => (
+                    formatter={(value, _name, item) => (
                       <span className="text-foreground font-medium">
-                        {formatUsd(Number(value))}
+                        {costLabel(value == null ? null : Number(value), item.payload)}
                       </span>
                     )}
                   />
@@ -304,7 +355,17 @@ export function MetricsCharts({ range, agentId }: Props) {
           </ChartContainer>
         </ChartFrame>
       </div>
-      <SeriesTable points={data} />
+      {data.some((point) => (point.unpriced_events ?? 0) > 0) && (
+        <p className="text-muted-foreground text-xs">
+          Há custos parciais ou desconhecidos. Consulte a tabela diária.
+        </p>
+      )}
+      {onViewFailures && (
+        <p className="text-muted-foreground text-xs">
+          Selecione uma barra de erros ou abra a tabela para consultar as falhas do dia.
+        </p>
+      )}
+      <SeriesTable points={data} onViewFailures={onViewFailures} />
     </div>
   );
 }

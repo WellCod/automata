@@ -254,3 +254,105 @@ def test_aprovacao_mostra_o_email_de_quem_pediu(client: TestClient) -> None:
     items = {i["run_id"]: i for i in client.get("/api/v1/approvals", headers=owner).json()}
     assert items["run-dora"]["requested_by"] == "dora@exemplo.com"
     assert items["run-token"]["requested_by"] == "integration:abc"
+
+
+def test_caixa_de_entrada_respeita_dono_e_nao_expoe_erro(client: TestClient) -> None:
+    from datetime import UTC, datetime, timedelta
+    from uuid import uuid4
+
+    from app.authz import Scope
+    from app.db import get_engine
+    from app.models.run import AgentRun
+    from app.schemas.user import ROLE_SCOPES, UserRole
+
+    owner = _h("owner", ["agent_os:admin"])
+    config = client.post(
+        "/api/v1/configs",
+        headers=owner,
+        json={"name": "Operação de teste", "description": "Teste local"},
+    )
+    config.raise_for_status()
+    config_id = config.json()["id"]
+    ana, bruno, old = uuid4(), uuid4(), uuid4()
+    with Session(get_engine()) as session:
+        session.add_all(
+            [
+                AgentRun(
+                    id=record,
+                    agent_config_id=config_id,
+                    user_id=user,
+                    status="error",
+                    error="mensagem interna fictícia",
+                    created_at=datetime.now(UTC) - timedelta(days=age),
+                )
+                for record, user, age in ((ana, "ana", 0), (bruno, "bruno", 0), (old, "ana", 8))
+            ]
+        )
+        session.commit()
+
+    endpoint = "/api/v1/operations/failed-runs"
+    viewer = _h("ana", ROLE_SCOPES[UserRole.viewer])
+    mine = client.get(endpoint, headers=viewer)
+    assert mine.status_code == 200
+    result = mine.json()
+    assert [item["id"] for item in result] == [str(ana)]
+    assert set(result[0]) == {"id", "config_id", "name", "kind", "created_at"}
+    assert {item["id"] for item in client.get(endpoint, headers=owner).json()} == {
+        str(ana),
+        str(bruno),
+    }
+    assert client.get(endpoint, headers=_h("ana", [Scope.METRICS_READ])).status_code == 403
+
+    day_route = "/api/v1/metrics/day-runs"
+    day_params = {"day": datetime.now(UTC).date().isoformat()}
+    daily = client.get(day_route, params=day_params, headers=viewer).json()
+    assert daily["total"] == 1 and [item["id"] for item in daily["items"]] == [str(ana)]
+    assert set(daily["items"][0]) == {"id", "config_id", "name", "kind", "created_at"}
+    assert client.get(day_route, params=day_params, headers=owner).json()["total"] == 2
+
+    runs = f"/api/v1/configs/{config_id}/runs"
+    assert client.get(runs, params={"record_id": bruno}, headers=viewer).json()["items"] == []
+    matching = client.get(runs, params={"record_id": ana}, headers=viewer).json()["items"]
+    assert [item["id"] for item in matching] == [str(ana)]
+
+
+def test_resumo_de_conectores_omite_configuracao_e_segredos(client: TestClient) -> None:
+    from app.authz import Scope
+    from app.db import get_engine
+    from app.models.knowledge_base import KnowledgeBase
+    from app.models.knowledge_connector import KnowledgeConnector
+
+    with Session(get_engine()) as session:
+        base = KnowledgeBase(
+            name="Base de teste",
+            slug="base_teste_operacao",
+            embedder="openai",
+            embedder_model="text-embedding-3-small",
+            dimensions=1536,
+            vector_table="base_teste_operacao",
+            updated_by="owner",
+        )
+        session.add(base)
+        session.flush()
+        for status in ("failed", "ok"):
+            session.add(
+                KnowledgeConnector(
+                    base_id=base.id,
+                    kind="github",
+                    name=f"Conector {status}",
+                    settings={"repository": "exemplo/fixture"},
+                    last_status=status,
+                    last_message="diagnóstico fictício reservado",
+                    secret_encrypted="credencial fictícia reservada",
+                    created_by="owner",
+                )
+            )
+        session.commit()
+
+    endpoint = "/api/v1/operations/failed-syncs"
+    response = client.get(endpoint, headers=_h("ana", [Scope.KNOWLEDGE_READ]))
+    assert response.status_code == 200
+    result = response.json()
+    assert [item["name"] for item in result] == ["Conector failed"]
+    assert set(result[0]) == {"id", "base_id", "base_name", "name", "last_sync_at"}
+    assert client.get(endpoint, headers=_h("ana", [Scope.METRICS_READ])).status_code == 403

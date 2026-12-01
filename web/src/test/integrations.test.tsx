@@ -109,5 +109,8 @@ describe("integrações", () => {
     expect(vi.mocked(client.POST).mock.calls.at(-1)![1]).toMatchObject({
       body: { agent_ids: [], team_ids: [], eval_ids: ["a1"] },
     });
+    const dialog = await screen.findByRole("alertdialog", { name: /token emitido/i });
+    expect(within(dialog).getByRole("button", { name: "Copiar token" })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Copiar configuração" })).toBeNull();
   });
 });

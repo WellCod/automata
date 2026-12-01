@@ -67,6 +67,11 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    conn = op.get_bind()
+    # Impede a entrada de novos lotes entre a conferência e a alteração do schema.
+    conn.execute(sa.text("LOCK TABLE otlp_batch IN ACCESS EXCLUSIVE MODE"))
+    if conn.scalar(sa.text("SELECT 1 FROM otlp_batch WHERE payload IS NOT NULL LIMIT 1")):
+        raise RuntimeError("Há lotes OTLP aguardando envio")
     op.drop_index("ix_otlp_batch_trace_ids", table_name="otlp_batch")
     op.drop_column("otlp_batch", "trace_ids")
     op.drop_table("otlp_erased_trace")

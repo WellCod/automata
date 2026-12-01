@@ -9,7 +9,6 @@ from agno.agent import Agent
 from agno.agent.factory import AgentFactory
 from agno.agent.protocol import AgentProtocol
 from agno.agent.remote import RemoteAgent
-from agno.os import AgentOS
 from agno.os.authz import Authorization
 from agno.os.config import MCPConfig
 from agno.team import RemoteTeam, Team
@@ -35,7 +34,7 @@ from app.evals.scheduler import run_forever as run_scheduled_evals
 from app.integrations import RevocationMiddleware, RevokedTokens
 from app.knowledge.ingest import fail_stale
 from app.logging_config import configure_logging, request_id_var
-from app.mcp_auth import JWTMCPAuth
+from app.mcp_auth import JWTMCPAuth, MCPAgentOS, OAuthMCPAuth, OAuthMCPMiddleware
 from app.proxy import is_https
 from app.rate_limit import make_rate_limiter
 from app.routers import PROTECTED_ROUTERS
@@ -176,6 +175,9 @@ def create_app(
 ) -> FastAPI:
     """App externo com as rotas públicas e o AgentOS, com as rotas protegidas, montado em `/`."""
     settings = get_settings()
+    if settings.mcp_oauth_enabled and enable_mcp_server and not enable_auth:
+        raise ValueError("OAuth no MCP exige autenticação ativa")
+    oauth_mcp = OAuthMCPAuth(settings) if settings.mcp_oauth_enabled and enable_mcp_server else None
     configure_logging(settings.log_level)
     # o engine da API: um pool só para o Automata e o Agno, dentro do DB_POOL_SIZE (OPS-09)
     agno_db = PrivacyPostgresDb(db_engine=get_engine())
@@ -219,9 +221,9 @@ def create_app(
     revoked = RevokedTokens()
     base.state.revoked_tokens = revoked
 
-    mcp_auth = JWTMCPAuth() if enable_auth and enable_mcp_server else None
+    mcp_auth = oauth_mcp or (JWTMCPAuth() if enable_auth and enable_mcp_server else None)
 
-    protected = AgentOS(
+    protected = MCPAgentOS(
         id="automata",
         db=agno_db,
         agents=factories,
@@ -262,6 +264,8 @@ def create_app(
     outer.add_middleware(RuntimePrivacyMiddleware)
     if enable_auth:
         outer.add_middleware(RevocationMiddleware, revoked=revoked)
+    if oauth_mcp is not None:
+        outer.add_middleware(OAuthMCPMiddleware, verifier=oauth_mcp)
     # dentro do RequestID, para a trilha levar o mesmo request_id do log (ADR-0041)
     outer.add_middleware(AuditMiddleware)
     outer.add_middleware(SecurityHeadersMiddleware)

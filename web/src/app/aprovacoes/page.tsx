@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { decideWorkflowStep, type StepDecision, usePendingApprovals } from "@/lib/api/approvals";
+import { setWorkspaceParam, useWorkspaceParam } from "@/lib/workspace-url";
 import type { components } from "@/lib/api/schema.d.ts";
 import { ReviewHistory } from "@/components/review-history";
 import { StepReviewActions } from "@/components/step-review-actions";
@@ -180,6 +181,8 @@ function ApprovalCard({ item }: { item: ApprovalItem }) {
 
 export default function ApprovalsPage() {
   const { data, isPending, isError } = usePendingApprovals();
+  const selected = useWorkspaceParam("pendencia");
+  const items = selected ? data?.filter((item) => item.run_id === selected) : data;
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -198,15 +201,27 @@ export default function ApprovalsPage() {
             Não foi possível carregar as aprovações.
           </p>
         )}
-        {data && data.length === 0 && (
+        {selected && (
+          <Button
+            size="sm"
+            variant="muted"
+            className="self-start"
+            onClick={() => setWorkspaceParam("pendencia", null)}
+          >
+            Ver todas as aprovações
+          </Button>
+        )}
+        {items && items.length === 0 && (
           <div className="border-border flex flex-col items-center gap-2 rounded border border-dashed px-6 py-10 text-center">
             <ShieldCheck className="text-accent h-5 w-5" aria-hidden />
-            <p className="text-foreground text-sm">Nada aguardando decisão</p>
+            <p className="text-foreground text-sm">
+              {selected ? "Esta aprovação não está mais pendente." : "Nada aguardando decisão"}
+            </p>
           </div>
         )}
-        {data && data.length > 0 && (
+        {items && items.length > 0 && (
           <ul className="flex flex-col gap-3" aria-live="polite">
-            {data.map((item) =>
+            {items.map((item) =>
               item.kind === "workflow" ? (
                 <WorkflowApprovalCard key={item.run_id} item={item} />
               ) : (
