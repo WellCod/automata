@@ -141,6 +141,83 @@ function LoadError({ message, onRetry }: { message: string; onRetry: () => void 
   );
 }
 
+const GROUPS = [
+  { kind: "agent", label: "Agentes" },
+  { kind: "team", label: "Times" },
+  { kind: "workflow", label: "Workflows" },
+] as const;
+
+function ResourceSelector({
+  value,
+  onChange,
+}: {
+  value: string | undefined;
+  onChange: (id: string | null) => void;
+}) {
+  const catalog = useQuery({
+    queryKey: ["analytics:catalog"],
+    staleTime: 30_000,
+    queryFn: async ({ signal }) => {
+      const options = new Map<string, { id: string; name: string; kind: string }>();
+      const pageSize = 100;
+      for (let page = 1; ; page++) {
+        const result = await client.GET("/api/v1/configs", {
+          params: { query: { page, page_size: pageSize } },
+          signal,
+        });
+        if (!result.data?.items) throw new Error("Falha ao carregar recursos");
+        for (const item of result.data.items) options.set(item.id, item);
+        if (!result.data.items.length || page * pageSize >= result.data.total) break;
+      }
+      return [...options.values()].sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+    },
+  });
+  return (
+    <div className="min-w-0 sm:w-64">
+      <label className="flex flex-col gap-1 text-sm">
+        Recurso
+        <select
+          className={inputClass + " w-full"}
+          value={value ?? ""}
+          onChange={(event) => onChange(event.target.value || null)}
+        >
+          <option value="">Todos os recursos</option>
+          {value && !catalog.data?.some((item) => item.id === value) && (
+            <option value={value}>
+              {catalog.isPending ? "Carregando seleção…" : "Recurso indisponível"}
+            </option>
+          )}
+          {GROUPS.map(({ kind, label }) => {
+            const options = catalog.data?.filter((item) => item.kind === kind);
+            return options?.length ? (
+              <optgroup key={kind} label={label}>
+                {options.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </optgroup>
+            ) : null;
+          })}
+        </select>
+      </label>
+      {catalog.isPending && (
+        <p role="status" className="text-muted-foreground mt-1 text-xs">
+          Carregando recursos…
+        </p>
+      )}
+      {catalog.isError && (
+        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-muted-foreground">Recursos indisponíveis.</span>
+          <Button variant="ghost" size="xs" onClick={() => void catalog.refetch()}>
+            Tentar novamente
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function AnalyticsPage() {
   const today = new Date().toISOString().slice(0, 10);
   const urlToken = useWorkspaceParam("periodo");
@@ -158,18 +235,28 @@ export default function AnalyticsPage() {
   const token = custom ? start + ".." + end : period;
   const [failureDay, setFailureDay] = useState<string | null>(null);
   const [showComparison, setShowComparison] = useState(false);
+  const resourceParam = useWorkspaceParam("recurso");
+  const agentId =
+    resourceParam && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(resourceParam)
+      ? resourceParam
+      : undefined;
+  const scopedQuery = { ...range, agent_id: agentId };
   const summary = useQuery({
-    queryKey: ["analytics:summary", range],
+    queryKey: ["analytics:summary", scopedQuery],
     queryFn: async () => {
-      const result = await client.GET("/api/v1/metrics/summary", { params: { query: range } });
+      const result = await client.GET("/api/v1/metrics/summary", {
+        params: { query: scopedQuery },
+      });
       if (!result.data) throw new Error("Falha ao carregar resumo");
       return result.data;
     },
   });
   const breakdown = useQuery({
-    queryKey: ["analytics:by-agent", range],
+    queryKey: ["analytics:by-agent", scopedQuery],
     queryFn: async () => {
-      const result = await client.GET("/api/v1/metrics/by-agent", { params: { query: range } });
+      const result = await client.GET("/api/v1/metrics/by-agent", {
+        params: { query: scopedQuery },
+      });
       if (!result.data) throw new Error("Falha ao carregar uso por recurso");
       return result.data;
     },
@@ -184,7 +271,16 @@ export default function AnalyticsPage() {
           <h1 className="text-2xl font-semibold tracking-tight">Analytics</h1>
           <p className="text-muted-foreground mt-1 text-sm">{selectedLabel}</p>
         </div>
-        <DateSelector key={token} token={token} today={today} />
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <DateSelector key={token} token={token} today={today} />
+          <ResourceSelector
+            value={agentId}
+            onChange={(id) => {
+              setFailureDay(null);
+              setWorkspaceParam("recurso", id);
+            }}
+          />
+        </div>
       </header>
 
       {summary.isPending ? (
@@ -202,7 +298,7 @@ export default function AnalyticsPage() {
             <SummaryCard
               label="Execuções"
               value={numberLabel(data.total_runs)}
-              hint="Execuções principais"
+              hint={agentId ? "Execuções do recurso" : "Execuções principais"}
             />
             <SummaryCard
               label="Taxa de falha"
@@ -259,13 +355,18 @@ export default function AnalyticsPage() {
           >
             {showComparison ? "Ocultar comparação" : "Comparar com período anterior"}
           </Button>
-          {showComparison && <ComparePeriods range={range} />}
+          {showComparison && <ComparePeriods range={range} agentId={agentId} />}
         </section>
       )}
 
-      <MetricsCharts range={range} onViewFailures={setFailureDay} />
+      <MetricsCharts range={range} agentId={agentId} onViewFailures={setFailureDay} />
       {failureDay && (
-        <DayFailures key={failureDay} day={failureDay} onClose={() => setFailureDay(null)} />
+        <DayFailures
+          key={failureDay + agentId}
+          day={failureDay}
+          agentId={agentId}
+          onClose={() => setFailureDay(null)}
+        />
       )}
 
       <section aria-labelledby="uso-recursos" className="space-y-2">
@@ -341,7 +442,7 @@ export default function AnalyticsPage() {
         )}
       </section>
 
-      <AnalyticsCosts range={range} />
+      <AnalyticsCosts range={range} agentId={agentId} />
       <ReconciliationPanel range={range} />
     </main>
   );

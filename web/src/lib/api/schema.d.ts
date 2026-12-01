@@ -9970,6 +9970,7 @@ export interface operations {
   get_summary_api_v1_metrics_summary_get: {
     parameters: {
       query?: {
+        agent_id?: string | null;
         period?: string;
         start?: string | null;
         end?: string | null;
@@ -10003,6 +10004,7 @@ export interface operations {
   get_by_agent_api_v1_metrics_by_agent_get: {
     parameters: {
       query?: {
+        agent_id?: string | null;
         period?: string;
         start?: string | null;
         end?: string | null;
@@ -10104,6 +10106,7 @@ export interface operations {
   compare_periods_api_v1_metrics_comparison_get: {
     parameters: {
       query?: {
+        agent_id?: string | null;
         period?: string;
         start?: string | null;
         end?: string | null;
@@ -10139,6 +10142,7 @@ export interface operations {
       query: {
         day: string;
         page?: number;
+        agent_id?: string | null;
       };
       header?: never;
       path?: never;
@@ -10177,6 +10181,7 @@ export interface operations {
         name?: string | null;
         model?: string | null;
         version?: number | null;
+        agent_id?: string | null;
       };
       header?: never;
       path?: never;
@@ -10215,6 +10220,7 @@ export interface operations {
         name?: string | null;
         model?: string | null;
         version?: number | null;
+        agent_id?: string | null;
       };
       header?: never;
       path?: never;
