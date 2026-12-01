@@ -1,5 +1,7 @@
 "use client";
 
+import { useWorkspaceTab } from "@/lib/workspace-url";
+
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, FileText, FolderSync, Network, Search, Settings2, Upload } from "lucide-react";
 import Link from "next/link";
@@ -736,7 +738,12 @@ function Settings({ base }: { base: KnowledgeBase }) {
   );
 }
 
+const BASE_TABS = ["documentos", "dependencias", "conectores", "busca", "config"].map((id) => ({
+  id,
+}));
+
 export default function KnowledgeBasePage() {
+  const [tab, setTab] = useWorkspaceTab(BASE_TABS, "documentos");
   const { id } = useParams<{ id: string }>();
   const { data: base, isPending, isError } = useKnowledgeBase(id);
 
@@ -762,7 +769,7 @@ export default function KnowledgeBasePage() {
           </p>
         )}
         {base && (
-          <Tabs defaultValue="documentos">
+          <Tabs value={tab} onValueChange={setTab}>
             <TabsList className="overflow-x-auto">
               <TabsTrigger value="documentos">
                 <FileText />

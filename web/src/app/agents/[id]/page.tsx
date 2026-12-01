@@ -1,5 +1,7 @@
 "use client";
 
+import { useWorkspaceTab } from "@/lib/workspace-url";
+
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -140,8 +142,6 @@ const PAGE_TABS = [
   { id: "memoria" as const, label: "Memória", icon: Brain },
 ];
 
-type PageTab = (typeof PAGE_TABS)[number]["id"];
-
 const inputCls =
   "w-full rounded border border-border bg-[var(--input)] px-3 py-1.5 text-[13px] text-foreground placeholder:text-muted-foreground transition-colors focus:border-accent focus:outline-none";
 const textareaCls = `${inputCls} min-h-24 resize-y`;
@@ -166,7 +166,7 @@ const ADVANCED_FIELDS = ["guardrails", "conversation", "memory", "run", "output_
 export default function AgentEditPage() {
   const { id } = useParams<{ id: string }>();
   const { data: floor } = useGuardrailFloor(id);
-  const [tab, setTab] = useState<PageTab>("config");
+  const [tab, setTab] = useWorkspaceTab(PAGE_TABS, "config");
   // run escolhido em "Virar caso de teste": a aba Testes abre o caso preenchido
   const [caseFromRun, setCaseFromRun] = useState<string | null>(null);
   // recusa da API abre as seções avançadas, onde ficam as regras que ela valida
@@ -398,11 +398,7 @@ export default function AgentEditPage() {
       </header>
 
       <div className="flex flex-1 flex-col xl:flex-row">
-        <Tabs
-          value={tab}
-          onValueChange={(value) => setTab(value as PageTab)}
-          className="min-w-0 flex-1 px-4 pt-2 pb-6 md:px-8"
-        >
+        <Tabs value={tab} onValueChange={setTab} className="min-w-0 flex-1 px-4 pt-2 pb-6 md:px-8">
           <TabsList className="overflow-x-auto">
             {PAGE_TABS.map(({ id: tid, label, icon: Icon }) => (
               <TabsTrigger key={tid} value={tid}>

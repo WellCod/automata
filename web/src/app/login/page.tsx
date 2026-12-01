@@ -1,7 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
@@ -43,6 +43,7 @@ export default function LoginPage() {
 
 function LoginForm() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const instance = useInstance();
   // erro do retorno do provedor vem na URL (ADR-0042)
   // erro do retorno do provedor vem como código; texto livre na URL não aparece (Fase 49)
@@ -78,6 +79,7 @@ function LoginForm() {
         );
         return;
       }
+      queryClient.clear();
       const body = (await response.json().catch(() => ({}))) as { must_change_password?: boolean };
       if (body.must_change_password) {
         router.push("/trocar-senha?obrigatoria=1");

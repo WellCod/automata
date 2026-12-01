@@ -1,5 +1,7 @@
 "use client";
 
+import { useWorkspaceTab } from "@/lib/workspace-url";
+
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -136,7 +138,6 @@ const PANEL_TABS = [
   { id: "suite" as const, label: "Suíte", icon: ListChecks },
   { id: "memoria" as const, label: "Memórias", icon: Brain },
 ];
-type PanelId = (typeof PANEL_TABS)[number]["id"];
 
 const EMPTY_CAPS = { extended_thinking: false, structured_output: false, vision: false };
 const inputCls =
@@ -151,7 +152,7 @@ export default function TeamEditPage() {
   const { data: floor } = useGuardrailFloor(id);
   const fieldId = useId();
   const queryClient = useQueryClient();
-  const [activePanel, setActivePanel] = useState<PanelId>("teste");
+  const [activePanel, setActivePanel] = useWorkspaceTab(PANEL_TABS, "teste");
   const [caseFromRun, setCaseFromRun] = useState<string | null>(null);
   const { data: agents } = usePublishedAgents();
   const memberNames = useMemo(

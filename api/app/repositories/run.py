@@ -269,11 +269,17 @@ class RunRepository:
         status: str | None = None,
         since: datetime | None = None,
         until: datetime | None = None,
+        record_id: UUID | None = None,
+        user_id: str | None = None,
     ) -> tuple[list[AgentRun], int]:
         """Página de runs do config, mais recentes primeiro, com o total para a paginação."""
         base = select(AgentRun).where(
             AgentRun.agent_config_id == config_id, AgentRun.eval_run_id.is_(None)
         )
+        if record_id is not None:
+            base = base.where(AgentRun.id == record_id)
+        if user_id is not None:
+            base = base.where(AgentRun.user_id == user_id)
         if status:
             base = base.where(AgentRun.status == status)
         if since is not None:

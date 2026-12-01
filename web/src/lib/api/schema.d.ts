@@ -1234,6 +1234,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/knowledge-bases/{base_id}/dependencies": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Base Dependencies
+     * @description Agentes com a base vinculada na versão ativa, no rascunho ou no canário.
+     */
+    get: operations["get_base_dependencies_api_v1_knowledge_bases__base_id__dependencies_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/knowledge-bases/embedders": {
     parameters: {
       query?: never;
@@ -1335,26 +1355,6 @@ export interface paths {
      * @description Remove a base; recusa com 409 enquanto algum agente ou time usa ela.
      */
     delete: operations["delete_base_api_v1_knowledge_bases__base_id__delete"];
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/knowledge-bases/{base_id}/dependencies": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Get Base Dependencies
-     * @description Agentes com a base vinculada na versão ativa, no rascunho ou no canário.
-     */
-    get: operations["get_base_dependencies_api_v1_knowledge_bases__base_id__dependencies_get"];
-    put?: never;
-    post?: never;
-    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -2009,6 +2009,46 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/operations/failed-runs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Failed Runs
+     * @description Erros recentes de execuções reais. Quem não é owner vê somente as próprias.
+     */
+    get: operations["failed_runs_api_v1_operations_failed_runs_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/operations/failed-syncs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Failed Syncs
+     * @description Conectores cuja sincronização mais recente falhou.
+     */
+    get: operations["failed_syncs_api_v1_operations_failed_syncs_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/configs/{config_id}/metrics": {
     parameters: {
       query?: never;
@@ -2538,32 +2578,6 @@ export interface components {
       /** Page Size */
       page_size: number;
     };
-    /** AgentDependencies */
-    AgentDependencies: {
-      /** Teams */
-      teams: components["schemas"]["DependencyLink"][];
-      /** Workflows */
-      workflows: components["schemas"]["DependencyLink"][];
-    };
-    /** DependencyLink */
-    DependencyLink: {
-      /**
-       * Id
-       * Format: uuid
-       */
-      id: string;
-      /** Name */
-      name: string;
-      /** Versions */
-      versions?: ("current" | "draft" | "canary")[];
-      /**
-       * Direct
-       * @default true
-       */
-      direct: boolean;
-      /** Via Teams */
-      via_teams?: string[];
-    };
     /** AgentConfigResponse */
     AgentConfigResponse: {
       /**
@@ -2629,6 +2643,13 @@ export interface components {
        * Format: date-time
        */
       created_at: string;
+    };
+    /** AgentDependencies */
+    AgentDependencies: {
+      /** Teams */
+      teams: components["schemas"]["DependencyLink"][];
+      /** Workflows */
+      workflows: components["schemas"]["DependencyLink"][];
     };
     /** AgentMetricsResponse */
     AgentMetricsResponse: {
@@ -3767,6 +3788,25 @@ export interface components {
       /** Finished At */
       finished_at: string | null;
     };
+    /** DependencyLink */
+    DependencyLink: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Name */
+      name: string;
+      /** Versions */
+      versions?: ("current" | "draft" | "canary")[];
+      /**
+       * Direct
+       * @default true
+       */
+      direct: boolean;
+      /** Via Teams */
+      via_teams?: string[];
+    };
     /** DraftInput */
     DraftInput: {
       /** Name */
@@ -4182,6 +4222,47 @@ export interface components {
       previous_run_id: string | null;
       /** Regressions */
       regressions: number;
+    };
+    /** FailedRun */
+    FailedRun: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Config Id
+       * Format: uuid
+       */
+      config_id: string;
+      /** Name */
+      name: string;
+      /** Kind */
+      kind: string;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+    };
+    /** FailedSync */
+    FailedSync: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Base Id
+       * Format: uuid
+       */
+      base_id: string;
+      /** Base Name */
+      base_name: string;
+      /** Name */
+      name: string;
+      /** Last Sync At */
+      last_sync_at: string | null;
     };
     /** ForgotPasswordInput */
     ForgotPasswordInput: {
@@ -4911,7 +4992,7 @@ export interface components {
     };
     /**
      * OutputRule
-     * @description Validação da resposta. No stream o texto já saiu quando ela roda (ADR-0013).
+     * @description Validação da resposta antes de o HTTP publicar o texto final.
      */
     OutputRule: {
       /**
@@ -4987,6 +5068,16 @@ export interface components {
       types?: ("cpf" | "cnpj" | "cartao" | "email" | "telefone")[];
       /** Custom */
       custom?: components["schemas"]["CustomPiiPattern"][];
+    };
+    /** PublishInput */
+    PublishInput: {
+      /**
+       * Draft Version Id
+       * Format: uuid
+       */
+      draft_version_id: string;
+      /** Current Version Id */
+      current_version_id: string | null;
     };
     /** QueueJob */
     QueueJob: {
@@ -5148,16 +5239,6 @@ export interface components {
       /** After */
       after?: string | null;
     };
-    /** PublishInput */
-    PublishInput: {
-      /**
-       * Draft Version Id
-       * Format: uuid
-       */
-      draft_version_id: string;
-      /** Current Version Id */
-      current_version_id: string | null;
-    };
     /** RollbackInput */
     RollbackInput: {
       /**
@@ -5214,6 +5295,15 @@ export interface components {
       rule: components["schemas"]["WorkflowRule"];
       step: components["schemas"]["StepNode"];
     };
+    /** RunComparisonMetrics */
+    RunComparisonMetrics: {
+      /** Duration Ms */
+      duration_ms: number | null;
+      /** Cost */
+      cost: number | null;
+      /** Status */
+      status: string;
+    };
     /**
      * RunControls
      * @description Controle do run (ADR-0027). Padrão vazio: nenhum agente publicado muda sem versão nova.
@@ -5253,15 +5343,6 @@ export interface components {
       error_count: number;
       /** Tree */
       tree: components["schemas"]["TraceSpan"][];
-    };
-    /** RunComparisonMetrics */
-    RunComparisonMetrics: {
-      /** Duration Ms */
-      duration_ms: number | null;
-      /** Cost */
-      cost: number | null;
-      /** Status */
-      status: string;
     };
     /** RunsPage */
     RunsPage: {
@@ -8259,6 +8340,37 @@ export interface operations {
       };
     };
   };
+  get_base_dependencies_api_v1_knowledge_bases__base_id__dependencies_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        base_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DependencyLink"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   list_embedders_api_v1_knowledge_bases_embedders_get: {
     parameters: {
       query?: never;
@@ -8372,37 +8484,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["KnowledgeBaseResponse"];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  get_base_dependencies_api_v1_knowledge_bases__base_id__dependencies_get: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        base_id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["DependencyLink"][];
         };
       };
       /** @description Validation Error */
@@ -9781,6 +9862,46 @@ export interface operations {
       };
     };
   };
+  failed_runs_api_v1_operations_failed_runs_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FailedRun"][];
+        };
+      };
+    };
+  };
+  failed_syncs_api_v1_operations_failed_syncs_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FailedSync"][];
+        };
+      };
+    };
+  };
   get_metrics_api_v1_configs__config_id__metrics_get: {
     parameters: {
       query?: {
@@ -9822,6 +9943,7 @@ export interface operations {
         status?: string | null;
         since?: string | null;
         until?: string | null;
+        record_id?: string | null;
       };
       header?: never;
       path: {

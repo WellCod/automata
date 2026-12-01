@@ -120,7 +120,22 @@ describe("KnowledgeBasesPage", () => {
 
 describe("KnowledgeBasePage", () => {
   beforeEach(() => {
+    window.history.replaceState(null, "", "/");
     vi.clearAllMocks();
+  });
+
+  it("abre a aba indicada na URL e atualiza o link ao trocar de aba", async () => {
+    window.history.replaceState(null, "", "/?aba=busca&origem=teste");
+    mockGet([]);
+    render(<KnowledgeBasePage />, { wrapper });
+
+    expect(await screen.findByRole("tab", { name: /busca de teste/i })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await userEvent.click(screen.getByRole("tab", { name: "Documentos" }));
+    expect(new URLSearchParams(window.location.search).get("aba")).toBeNull();
+    expect(new URLSearchParams(window.location.search).get("origem")).toBe("teste");
   });
 
   it("mostra documentos com estado e motivo da falha", async () => {
