@@ -360,6 +360,7 @@ class RunRepository:
         since: datetime | None = None,
         until: datetime | None = None,
         period_days: int = 30,
+        config_id: UUID | None = None,
     ) -> list[AgentRunSummary]:
         """Contagens por config no período, do que mais rodou ao que menos rodou."""
         if since is None:
@@ -367,6 +368,8 @@ class RunRepository:
         where_clauses = [AgentRun.created_at >= since, AgentRun.eval_run_id.is_(None)]
         if until is not None:
             where_clauses.append(AgentRun.created_at < until)
+        if config_id is not None:
+            where_clauses.append(AgentRun.agent_config_id == config_id)
         rows = self._session.execute(
             select(
                 AgentRun.agent_config_id,
@@ -400,15 +403,19 @@ class RunRepository:
         since: datetime | None = None,
         until: datetime | None = None,
         period_days: int = 30,
+        config_id: UUID | None = None,
     ) -> RunMetrics:
-        """Métricas das execuções principais; sem `since`, os últimos `period_days` dias."""
+        """Métricas da instância ou de um recurso; sem `since`, os últimos `period_days` dias."""
         if since is None:
             since = datetime.now(UTC) - timedelta(days=period_days)
         where_clauses = [AgentRun.created_at >= since, AgentRun.eval_run_id.is_(None)]
         if until is not None:
             where_clauses.append(AgentRun.created_at < until)
 
-        where_clauses.append(AgentRun.parent_run_id.is_(None))
+        if config_id is None:
+            where_clauses.append(AgentRun.parent_run_id.is_(None))
+        else:
+            where_clauses.append(AgentRun.agent_config_id == config_id)
         stats = self._session.execute(
             select(
                 func.count(AgentRun.id).label("total"),

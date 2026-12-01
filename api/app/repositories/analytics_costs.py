@@ -23,6 +23,7 @@ class CostFilters:
     name: str | None = None
     model: str | None = None
     version: int | None = None
+    agent_id: UUID | None = None
 
 
 def cost_rows(session: Session, window: AnalyticsRange, filters: CostFilters) -> list[RowMapping]:
@@ -44,10 +45,15 @@ def cost_rows(session: Session, window: AnalyticsRange, filters: CostFilters) ->
     workflow_config: ColumnElement[UUID] = config_id
     workflow_version: ColumnElement[int | None] = version
     parent_query = None
-    if filters.kind == "workflow":
+    selected_kind = (
+        session.scalar(select(AgentConfig.kind).where(AgentConfig.id == filters.agent_id))
+        if filters.agent_id is not None
+        else None
+    )
+    if filters.kind == "workflow" or selected_kind == "workflow":
         # No recorte de workflows, as chamadas das etapas pertencem ao fluxo pai.
         parent = aliased(AgentRun)
-        parent_query = (
+        parent_select = (
             select(parent.agent_config_id, parent.version_id)
             .select_from(AgentRun)
             .join(parent, parent.run_id == AgentRun.parent_run_id)
@@ -60,8 +66,10 @@ def cost_rows(session: Session, window: AnalyticsRange, filters: CostFilters) ->
             .order_by(parent.created_at.desc(), parent.id, AgentRun.id)
             .limit(1)
             .correlate(UsageEvent)
-            .lateral("parent_workflow")
         )
+        if filters.agent_id is not None:
+            parent_select = parent_select.where(parent.agent_config_id == filters.agent_id)
+        parent_query = parent_select.lateral("parent_workflow")
         workflow_config = func.coalesce(parent_query.c.agent_config_id, config_id)
         workflow_version = case(
             (
@@ -128,6 +136,8 @@ def cost_rows(session: Session, window: AnalyticsRange, filters: CostFilters) ->
         .group_by(*dimensions)
         .order_by(total_cost.desc().nulls_last(), *dimensions)
     )
+    if filters.agent_id is not None:
+        query = query.where(events.c.config_id == filters.agent_id)
     if filters.kind:
         query = query.where(AgentConfig.kind == filters.kind)
     if filters.name:

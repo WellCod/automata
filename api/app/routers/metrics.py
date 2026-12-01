@@ -119,25 +119,51 @@ _parse_period = parse_period
 
 
 @router.get("/summary", response_model=GlobalMetricsSummary)
-def get_summary(session: SessionDep, window: RangeDep) -> GlobalMetricsSummary:
-    return summarize(session, window)
+def get_summary(
+    session: SessionDep, window: RangeDep, agent_id: UUID | None = None
+) -> GlobalMetricsSummary:
+    return summarize(session, window, agent_id=agent_id)
+
+
+def _is_workflow(session: SessionDep, agent_id: UUID | None) -> bool:
+    if agent_id is None:
+        return False
+    kind = session.scalar(select(AgentConfig.kind).where(AgentConfig.id == agent_id))
+    return kind == "workflow"
 
 
 def summarize(
-    session: SessionDep, window: AnalyticsRange, cutoff: datetime | None = None
+    session: SessionDep,
+    window: AnalyticsRange,
+    cutoff: datetime | None = None,
+    *,
+    agent_id: UUID | None = None,
 ) -> GlobalMetricsSummary:
     since, until, days = window.since, cutoff or window.until, window.days
     runs = RunRepository(session)
-    metrics = runs.metrics_global(since=since, until=until, period_days=days)
+    metrics = runs.metrics_global(since=since, until=until, period_days=days, config_id=agent_id)
     usage_repo = UsageRepository(session)
-    usage = usage_repo.usage_summary(since=since, until=until, period_days=days)
-    embeddings = EmbeddingUsageRepository(session).summary(since=since, until=until)
-    evals = usage_repo.eval_summary(since=since, until=until)
+    include_steps = _is_workflow(session, agent_id)
+    usage = usage_repo.usage_summary(
+        since=since,
+        until=until,
+        period_days=days,
+        agent_config_id=agent_id,
+        include_workflow_steps=include_steps,
+    )
+    embeddings = EmbeddingUsageRepository(session).summary(
+        since=since, until=until, agent_config_id=agent_id
+    )
+    evals = usage_repo.eval_summary(
+        since=since, until=until, agent_config_id=agent_id, include_workflow_steps=include_steps
+    )
     return GlobalMetricsSummary(
         total_runs=metrics.total_runs,
         error_rate=metrics.error_rate,
         blocked_runs=metrics.blocked_runs,
-        blocked_by=runs.blocked_by_rule(since=since, until=until, top_level=True),
+        blocked_by=runs.blocked_by_rule(
+            since=since, until=until, config_id=agent_id, top_level=agent_id is None
+        ),
         p50_ms=metrics.p50_ms,
         p95_ms=metrics.p95_ms,
         latency_samples=metrics.latency_samples,
@@ -162,17 +188,38 @@ def summarize(
 
 
 @router.get("/by-agent", response_model=list[AgentBreakdownItem])
-def get_by_agent(session: SessionDep, window: RangeDep) -> list[AgentBreakdownItem]:
+def get_by_agent(
+    session: SessionDep, window: RangeDep, agent_id: UUID | None = None
+) -> list[AgentBreakdownItem]:
     """Execuções principais, etapas e custo de modelos por recurso."""
     since, until = window.since, window.until
     runs = {
         row.agent_config_id: row
-        for row in RunRepository(session).runs_by_agent(since=since, until=until)
+        for row in RunRepository(session).runs_by_agent(
+            since=since, until=until, config_id=agent_id
+        )
     }
-    usages = {
-        row.agent_config_id: row
-        for row in UsageRepository(session).usage_by_agent(since=since, until=until)
-    }
+    usage_repo = UsageRepository(session)
+    if agent_id is None:
+        usages = {
+            row.agent_config_id: row for row in usage_repo.usage_by_agent(since=since, until=until)
+        }
+    else:
+        scoped_usage = usage_repo.usage_summary(
+            since=since,
+            until=until,
+            agent_config_id=agent_id,
+            include_workflow_steps=_is_workflow(session, agent_id),
+        )
+        usages = {}
+        if scoped_usage.cost_events:
+            usages[agent_id] = AgentUsageSummary(
+                agent_config_id=agent_id,
+                total_tokens=scoped_usage.total_tokens,
+                total_cost=scoped_usage.total_cost,
+                cost_events=scoped_usage.cost_events,
+                unpriced_events=scoped_usage.unpriced_events,
+            )
     all_ids = runs.keys() | usages.keys()
     configs = {
         item.id: item
@@ -218,7 +265,10 @@ def get_timeseries(
         since=window.since, until=window.until, config_id=agent_id, top_level=agent_id is None
     )
     usage = UsageRepository(session).daily(
-        since=window.since, until=window.until, agent_config_id=agent_id
+        since=window.since,
+        until=window.until,
+        agent_config_id=agent_id,
+        include_workflow_steps=_is_workflow(session, agent_id),
     )
     return build_series(window.start, window.end, runs, usage)
 
@@ -266,15 +316,20 @@ class PeriodComparison(BaseModel):
 
 
 @router.get("/comparison", response_model=PeriodComparison)
-def compare_periods(session: SessionDep, window: RangeDep) -> PeriodComparison:
+def compare_periods(
+    session: SessionDep, window: RangeDep, agent_id: UUID | None = None
+) -> PeriodComparison:
     """Compara janelas adjacentes de mesma duração, com o mesmo corte intradiário."""
     previous = window.previous()
     now = datetime.now(UTC)
     partial = window.end == now.date()
     return PeriodComparison(
-        current=summarize(session, window, now if partial else None),
+        current=summarize(session, window, now if partial else None, agent_id=agent_id),
         previous=summarize(
-            session, previous, now - timedelta(days=window.days) if partial else None
+            session,
+            previous,
+            now - timedelta(days=window.days) if partial else None,
+            agent_id=agent_id,
         ),
         partial_day=partial,
     )
@@ -303,6 +358,7 @@ def day_runs(
     request: Request,
     day: date,
     page: int = Query(default=1, ge=1, le=1000000),
+    agent_id: UUID | None = None,
 ) -> DayRuns:
     """Falhas de execução da data. Fora do owner, só aparecem as próprias."""
     window = analytics_range(start=day, end=day)
@@ -310,8 +366,12 @@ def day_runs(
         AgentRun.created_at >= window.since,
         AgentRun.created_at < window.until,
         AgentRun.status == "error",
-        AgentRun.parent_run_id.is_(None),
         AgentRun.eval_run_id.is_(None),
+        (
+            AgentRun.parent_run_id.is_(None)
+            if agent_id is None
+            else AgentRun.agent_config_id == agent_id
+        ),
     ]
     if not sees_everyone(request):
         match.append(AgentRun.user_id == (getattr(request.state, "user_id", None) or ""))
@@ -352,8 +412,9 @@ def cost_filters(
     name: Annotated[str | None, Query(max_length=120)] = None,
     model: Annotated[str | None, Query(max_length=120)] = None,
     version: Annotated[int | None, Query(ge=1, le=2147483647)] = None,
+    agent_id: UUID | None = None,
 ) -> CostFilters:
-    return CostFilters(source, kind, name, model, version)
+    return CostFilters(source, kind, name, model, version, agent_id)
 
 
 CostFiltersDep = Annotated[CostFilters, Depends(cost_filters)]

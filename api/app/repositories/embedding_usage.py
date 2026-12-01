@@ -78,9 +78,13 @@ class EmbeddingUsageRepository:
             if row.base_id is not None
         }
 
-    def summary(self, *, since: datetime, until: datetime | None = None) -> EmbeddingTotals:
+    def summary(
+        self, *, since: datetime, until: datetime | None = None, agent_config_id: UUID | None = None
+    ) -> EmbeddingTotals:
         """Consumo de embedding da instância no período, ingestão e busca juntas."""
         where = [EmbeddingUsage.created_at >= since]
+        if agent_config_id is not None:
+            where.append(EmbeddingUsage.agent_config_id == agent_config_id)
         if until is not None:
             where.append(EmbeddingUsage.created_at < until)
         row = self._session.execute(

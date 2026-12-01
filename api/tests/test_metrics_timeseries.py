@@ -295,3 +295,112 @@ def test_custo_de_workflow_agrupa_as_etapas_por_versao_do_pai(session: Session) 
     assert (row.config_id, row.version, row.cost_events) == (workflow_id, version.version_number, 1)
     (direct,) = analytics_costs(session, window, CostFilters())
     assert direct.config_id == agent and direct.cost_events == 1
+
+
+def test_filtro_de_recurso_alinha_resumo_serie_e_comparacao(session: Session) -> None:
+    import csv
+    import io
+
+    from app.analytics_range import AnalyticsRange
+    from app.models.config import AgentConfig
+    from app.models.embedding_usage import EmbeddingUsage
+    from app.repositories.analytics_costs import CostFilters
+    from app.routers.metrics import (
+        analytics_costs,
+        compare_periods,
+        export_costs,
+        get_by_agent,
+        get_summary,
+        get_timeseries,
+    )
+
+    agent = _agent(session, "agente-analytics")
+    team = _agent(session, "time-analytics")
+    workflow = _agent(session, "workflow-analytics")
+    for config_id, kind in ((team, "team"), (workflow, "workflow")):
+        config = session.get(AgentConfig, config_id)
+        assert config is not None
+        config.kind = kind
+    day = date(2026, 3, 12)
+    at = datetime(2026, 3, 12, 15, tzinfo=UTC)
+    runs = RunRepository(session)
+    usage = UsageRepository(session)
+    for config_id, run_id, parent, tokens, cost in (
+        (workflow, "raiz", None, 0, None),
+        (agent, "etapa", "raiz", 100, 0.01),
+        (agent, "independente", None, 30, None),
+        (team, "time", None, 300, 0.03),
+    ):
+        run = runs.record(
+            agent_config_id=config_id,
+            user_id="fixture",
+            status="success",
+            run_id=run_id,
+            parent_run_id=parent,
+        )
+        run.created_at = at
+        if tokens:
+            event = usage.record_event(
+                agent_config_id=config_id,
+                user_id="fixture",
+                run_id=run_id,
+                model_id="gpt-4o",
+                input_tokens=tokens,
+                output_tokens=0,
+                total_tokens=tokens,
+                cost=cost,
+            )
+            event.created_at = at
+    _run(session, team, at - timedelta(days=1))
+    _usage(session, team, at - timedelta(days=1), 50, 0.005)
+    for config_id, tokens in ((agent, 10), (team, 20)):
+        session.add(
+            EmbeddingUsage(
+                agent_config_id=config_id,
+                kind="search",
+                model="fixture-embedding",
+                period="202603",
+                tokens=tokens,
+                cost=0.001,
+                created_at=at,
+            )
+        )
+    session.flush()
+
+    window = AnalyticsRange(day, day)
+    for config_id, run_count, tokens, unpriced, embedding_tokens in (
+        (agent, 2, 130, 1, 10),
+        (team, 1, 300, 0, 20),
+        (workflow, 1, 100, 0, 0),
+    ):
+        summary = get_summary(session, window, agent_id=config_id)
+        (point,) = get_timeseries(session, window, agent_id=config_id)
+        comparison = compare_periods(session, window, agent_id=config_id)
+        assert summary.total_runs == point.total_runs == comparison.current.total_runs == run_count
+        assert (
+            summary.total_tokens == point.total_tokens == comparison.current.total_tokens == tokens
+        )
+        assert summary.unpriced_events == point.unpriced_events == unpriced
+        assert summary.embedding_tokens == embedding_tokens
+        assert comparison.previous.total_runs == (1 if config_id == team else 0)
+        assert comparison.previous.total_tokens == (50 if config_id == team else 0)
+
+        (breakdown,) = get_by_agent(session, window, agent_id=config_id)
+        assert breakdown.agent_config_id == config_id and breakdown.total_tokens == tokens
+        assert breakdown.unpriced_events == unpriced
+        assert breakdown.total_runs + breakdown.step_count == run_count
+
+        filters = CostFilters(source="runs", model="gpt", agent_id=config_id)
+        (cost,) = analytics_costs(session, window, filters)
+        assert cost.config_id == config_id and cost.tokens == tokens
+        assert cost.unpriced_events == unpriced
+
+        csv_body = bytes(export_costs(session, window, filters).body).decode("utf-8-sig")
+        (row,) = csv.DictReader(io.StringIO(csv_body), delimiter=";")
+        assert row["recurso"] == breakdown.agent_name
+        assert int(row["tokens"]) == cost.tokens
+        assert int(row["eventos_sem_preco"]) == cost.unpriced_events
+
+    aggregate = get_summary(session, window)
+    assert aggregate.total_runs == 3
+    assert aggregate.total_tokens == 430
