@@ -9,6 +9,7 @@ O relatório é da organização inteira: só bate se a chave for exclusiva da i
 import logging
 import os
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from time import monotonic
@@ -164,57 +165,91 @@ def refresh(now: datetime, client: httpx.Client | None = None) -> dict[str, int]
     return stored
 
 
-def estimated(session: Session, start: date, end: date) -> dict[tuple[str, date], float]:
+@dataclass
+class EstimatedCost:
+    known: float | None = None
+    events: int = 0
+    unpriced: int = 0
+
+
+def estimated(session: Session, start: date, end: date) -> dict[tuple[str, date], EstimatedCost]:
     """Custo estimado pelo Automata por provedor e dia: runs, consumo lateral e embeddings."""
-    estimated_by_day: dict[tuple[str, date], float] = {}
+    estimated_by_day: dict[tuple[str, date], EstimatedCost] = {}
     # filtro pelo intervalo em created_at: com date() no WHERE o índice não servia (Fase 44)
     since = datetime.combine(start, time.min, tzinfo=UTC)
     until = datetime.combine(end, time.min, tzinfo=UTC)
     day = func.date(func.timezone("UTC", UsageEvent.created_at))
     rows: list[Any] = list(
         session.execute(
-            select(UsageEvent.model_id, day, func.sum(UsageEvent.cost))
+            select(
+                UsageEvent.model_id,
+                day,
+                func.sum(UsageEvent.cost),
+                func.count(),
+                func.count().filter(UsageEvent.cost.is_(None)),
+            )
             .where(UsageEvent.created_at >= since, UsageEvent.created_at < until)
             .group_by(UsageEvent.model_id, day)
         ).all()
     )
     embedding_day = func.date(func.timezone("UTC", EmbeddingUsage.created_at))
     rows += session.execute(
-        select(EmbeddingUsage.model, embedding_day, func.sum(EmbeddingUsage.cost))
+        select(
+            EmbeddingUsage.model,
+            embedding_day,
+            func.sum(EmbeddingUsage.cost),
+            func.count(),
+            func.count().filter(EmbeddingUsage.cost.is_(None)),
+        )
         .where(EmbeddingUsage.created_at >= since, EmbeddingUsage.created_at < until)
         .group_by(EmbeddingUsage.model, embedding_day)
     ).all()
-    for model_id, usage_day, cost in rows:
+    for model_id, usage_day, cost, events, unpriced in rows:
         provider = provider_of(model_id)
-        if provider is None or cost is None:
+        if provider is None:
             continue
-        key = (provider, usage_day)
-        estimated_by_day[key] = estimated_by_day.get(key, 0.0) + float(cost)
+        totals = estimated_by_day.setdefault((provider, usage_day), EstimatedCost())
+        totals.events += events
+        totals.unpriced += unpriced
+        if cost is not None:
+            totals.known = (totals.known or 0.0) + float(cost)
     return estimated_by_day
 
 
 def report(session: Session, days: int, today: date) -> list[dict[str, Any]]:
     """Comparação diária, por provedor, entre o custo informado e o estimado pelo Automata."""
     start = today - timedelta(days=days - 1)
-    end = today + timedelta(days=1)
+    return report_range(session, start, today + timedelta(days=1), today)
+
+
+def report_range(session: Session, start: date, end: date, today: date) -> list[dict[str, Any]]:
     reported = session.scalars(
         select(ProviderCost).where(ProviderCost.day >= start, ProviderCost.day < end)
     ).all()
     estimated_by_day = estimated(session, start, end)
     rows = []
     for item in sorted(reported, key=lambda cost_row: (cost_row.day, cost_row.provider)):
-        our_estimate = estimated_by_day.get((item.provider, item.day), 0.0)
+        coverage = estimated_by_day.get((item.provider, item.day), EstimatedCost(known=0.0))
+        our_estimate = coverage.known
         provider_reported = float(item.reported_usd)
-        difference = provider_reported - our_estimate
+        difference = (
+            provider_reported - our_estimate
+            if our_estimate is not None and not coverage.unpriced
+            else None
+        )
         rows.append(
             {
                 "provider": item.provider,
                 "day": item.day,
                 "reported_usd": round(provider_reported, 4),
-                "estimated_usd": round(our_estimate, 4),
-                "diff_usd": round(difference, 4),
+                "estimated_usd": round(our_estimate, 4) if our_estimate is not None else None,
+                "cost_events": coverage.events,
+                "unpriced_events": coverage.unpriced,
+                "diff_usd": round(difference, 4) if difference is not None else None,
                 "diff_percent": (
-                    round(difference / provider_reported * 100, 1) if provider_reported else None
+                    round(difference / provider_reported * 100, 1)
+                    if provider_reported and difference is not None
+                    else None
                 ),
                 # o dia corrente ainda recebe custo do provedor
                 "closed": item.day < today,
