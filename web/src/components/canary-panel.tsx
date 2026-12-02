@@ -93,13 +93,21 @@ function McpCheckFeedback({
   check,
   enabled,
   error,
+  onRecovered,
 }: {
   check: ReturnType<typeof useVersionMcpCheck>;
   enabled: boolean;
   error: Error | null;
+  onRecovered: () => void;
 }) {
   const issues = enabled ? (check.data?.issues ?? []) : [];
   const checkError = enabled ? check.error : null;
+  const message = checkError?.message ?? (issues.length === 0 ? error?.message : undefined);
+
+  async function recheck() {
+    const result = await check.refetch({ cancelRefetch: false });
+    if (result.isSuccess && result.data.issues.length === 0) onRecovered();
+  }
 
   return (
     <>
@@ -108,23 +116,29 @@ function McpCheckFeedback({
           Verificando ferramentas MCP…
         </p>
       )}
-      {issues.length > 0 && (
-        <div
-          role="alert"
-          className="border-border bg-card text-foreground rounded border px-3 py-2 text-[12px]"
-        >
-          <p className="font-medium">Esta versão tem permissões MCP indisponíveis.</p>
-          <ul className="mt-1 list-disc space-y-1 pl-4">
-            {issues.map((issue) => (
-              <li key={issue}>{issue}</li>
-            ))}
-          </ul>
+      {(issues.length > 0 || message) && (
+        <div className="border-border bg-card text-foreground flex flex-col gap-2 rounded border px-3 py-2 text-[12px]">
+          <div role="alert">
+            {issues.length > 0 && (
+              <>
+                <p className="font-medium">Esta versão tem permissões MCP indisponíveis.</p>
+                <ul className="mt-1 list-disc space-y-1 pl-4">
+                  {issues.map((issue) => (
+                    <li key={issue}>{issue}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {message && <p className="text-destructive">{message}</p>}
+          </div>
+          {enabled && (
+            <div>
+              <Button type="button" size="xs" disabled={check.isFetching} onClick={recheck}>
+                Verificar novamente
+              </Button>
+            </div>
+          )}
         </div>
-      )}
-      {(checkError || (error && issues.length === 0)) && (
-        <p role="alert" className="text-destructive text-[12px]">
-          {(checkError ?? error)?.message}
-        </p>
       )}
     </>
   );
@@ -318,7 +332,12 @@ export function CanaryPanel({
         </form>
 
         {!promoting && (
-          <McpCheckFeedback check={mcpCheck} enabled={increasing} error={change.error} />
+          <McpCheckFeedback
+            check={mcpCheck}
+            enabled={increasing}
+            error={change.error}
+            onRecovered={change.reset}
+          />
         )}
 
         {confirming && (
@@ -328,7 +347,14 @@ export function CanaryPanel({
                 ? `Promover v${canary.version_number}? Ela passa a responder em todas as conversas.`
                 : "Desligar o canário? Todas as conversas voltam para a vigente."}
             </p>
-            {promoting && <McpCheckFeedback check={mcpCheck} enabled error={finish.error} />}
+            {promoting && (
+              <McpCheckFeedback
+                check={mcpCheck}
+                enabled
+                error={finish.error}
+                onRecovered={finish.reset}
+              />
+            )}
             <div className="flex justify-end gap-2">
               <Button size="sm" onClick={() => setConfirming(null)} disabled={finish.isPending}>
                 Cancelar
@@ -404,7 +430,12 @@ export function CanaryPanel({
           {start.isPending ? "Ligando…" : "Ligar canário"}
         </Button>
       </form>
-      <McpCheckFeedback check={mcpCheck} enabled={!!checkVersionId} error={start.error} />
+      <McpCheckFeedback
+        check={mcpCheck}
+        enabled={!!checkVersionId}
+        error={start.error}
+        onRecovered={start.reset}
+      />
       {blocked && (
         <p className="text-destructive text-[11px]">
           O rascunho precisa da suíte verde para virar canário, como na publicação.
