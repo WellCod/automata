@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from queue import Queue
 from threading import Thread
+from typing import Literal
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
@@ -24,6 +25,13 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.auth import OAuthClientMetadata
 from mcp.shared.exceptions import MCPError
 from pydantic import AnyUrl
+
+if __package__:
+    from .menu_keys import PROMPT, read_macos_menu, read_windows_menu
+else:
+    from menu_keys import PROMPT, read_macos_menu, read_windows_menu
+
+_MENU_PLATFORM = sys.platform
 
 ISSUER = os.environ.get("DEMO_OAUTH_ISSUER_URL", "http://127.0.0.1:9015")
 RESOURCE = os.environ.get("DEMO_OAUTH_MCP_URL", "http://127.0.0.1:8015/mcp")
@@ -193,18 +201,107 @@ async def edit_saved_message(draft: str) -> str:
     return edited or draft
 
 
+async def confirm_draft_deletion() -> bool:
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        try:
+            from prompt_toolkit import PromptSession
+            from prompt_toolkit.key_binding import KeyBindings
+        except ImportError:
+            pass
+        else:
+            keys = KeyBindings()
+
+            @keys.add("escape", eager=True)
+            @keys.add("enter")
+            @keys.add("c")
+            @keys.add("C")
+            def cancel(event):
+                event.app.exit(result="")
+
+            @keys.add("a")
+            @keys.add("A")
+            def confirm(event):
+                event.app.exit(result="a")
+
+            answer = await PromptSession().prompt_async(
+                "Apagar este rascunho? [A] Confirmar  [Esc, C ou Enter] Cancelar: ",
+                key_bindings=keys,
+            )
+            return answer == "a"
+
+    answer = await asyncio.to_thread(
+        input, "Apagar este rascunho? [A] Confirmar  [C ou Enter] Cancelar: "
+    )
+    return answer.strip().lower() == "a"
+
+
+async def draft_action() -> Literal["edit", "delete", "back"]:
+    while True:
+        answer = await asyncio.to_thread(
+            input, "[Enter] Editar rascunho  [A] Apagar rascunho  [V] Voltar: "
+        )
+        match answer.strip().lower():
+            case "":
+                return "edit"
+            case "v":
+                return "back"
+            case "a":
+                if await confirm_draft_deletion():
+                    return "delete"
+                print("Exclusão cancelada. O rascunho foi mantido.", flush=True)
+            case _:
+                print("Escolha uma das opções exibidas.", flush=True)
+
+
+async def read_agent_selection(can_undo: bool, can_redo: bool) -> str:
+    if sys.stdin.isatty() and sys.stdout.isatty() and (can_undo or can_redo):
+        reader = {"win32": read_windows_menu, "darwin": read_macos_menu}.get(_MENU_PLATFORM)
+        if reader is not None:
+            selection = await asyncio.to_thread(reader, can_undo, can_redo)
+            if selection is not None:
+                return selection.strip().lower()
+    return (await asyncio.to_thread(input, PROMPT)).strip().lower()
+
+
 async def run_interactive_tools(session: ClientSession, agents: list[dict[str, str]]) -> None:
     options = {str(index): agent for index, agent in enumerate(agents[:2], start=1)}
     drafts: dict[str, str] = {}
+    deleted_draft: tuple[str, str] | None = None
+    redo_agent_id: str | None = None
     while True:
         print("\nEscolha um agente para enviar uma chamada:", flush=True)
         for key, agent in options.items():
             saved = " (rascunho salvo)" if agent["id"] in drafts else ""
             print(f"[{key}] {agent['name']}{saved}")
+        if deleted_draft is not None:
+            print("[D] Desfazer exclusão do rascunho")
+        if redo_agent_id is not None:
+            print("[R] Refazer exclusão do rascunho")
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            modifier = {"win32": "Ctrl", "darwin": "Cmd"}.get(_MENU_PLATFORM)
+            if modifier and deleted_draft is not None:
+                print(f"Atalho: {modifier}+Z para desfazer.")
+            if modifier and redo_agent_id is not None:
+                redo_shortcuts = "Ctrl+Shift+Z ou Ctrl+Y" if modifier == "Ctrl" else "Cmd+Shift+Z"
+                print(f"Atalho: {redo_shortcuts} para refazer.")
         try:
-            selection = (await asyncio.to_thread(input, "[S] Sair: ")).strip().lower()
+            selection = await read_agent_selection(
+                deleted_draft is not None, redo_agent_id is not None
+            )
             if selection == "s":
                 return
+            if selection == "d" and deleted_draft is not None:
+                restored_id, restored_message = deleted_draft
+                drafts[restored_id] = restored_message
+                deleted_draft = None
+                redo_agent_id = restored_id
+                print("Rascunho recuperado.", flush=True)
+                continue
+            if selection == "r" and redo_agent_id is not None:
+                deleted_draft = (redo_agent_id, drafts.pop(redo_agent_id))
+                redo_agent_id = None
+                print("Exclusão refeita. A sessão continua aberta.", flush=True)
+                continue
             if selection not in options:
                 print("Escolha um dos agentes da lista.", flush=True)
                 continue
@@ -217,11 +314,21 @@ async def run_interactive_tools(session: ClientSession, agents: list[dict[str, s
                 ).strip()
                 message = message or "Responda com um exemplo fictício breve."
             else:
+                action = await draft_action()
+                if action == "delete":
+                    deleted_draft = (agent_id, drafts.pop(agent_id))
+                    redo_agent_id = None
+                    print("Rascunho apagado. A sessão continua aberta.", flush=True)
+                    continue
+                if action == "back":
+                    continue
                 message = (await edit_saved_message(draft)).strip()
                 if not message:
                     print("Escreva uma mensagem para enviar o rascunho.", flush=True)
                     continue
                 drafts[agent_id] = message
+                if redo_agent_id == agent_id and message != draft:
+                    redo_agent_id = None
         except EOFError, KeyboardInterrupt:
             return
         try:
@@ -231,6 +338,8 @@ async def run_interactive_tools(session: ClientSession, agents: list[dict[str, s
             )
         except ConsentCallAbandoned:
             drafts[agent_id] = message
+            if deleted_draft is not None and deleted_draft[0] == agent_id:
+                deleted_draft = None
             print("Chamada descartada. Mensagem salva como rascunho neste agente.", flush=True)
             continue
 
@@ -238,6 +347,8 @@ async def run_interactive_tools(session: ClientSession, agents: list[dict[str, s
             print(f"{agent['name']}: chamada recusada.", flush=True)
         else:
             drafts.pop(agent_id, None)
+            if redo_agent_id == agent_id:
+                redo_agent_id = None
             print(f"{agent['name']}: execução concluída.", flush=True)
         for part in result.content:
             if part.type == "text":
