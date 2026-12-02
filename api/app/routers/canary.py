@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.agents.canary import MAX_PERCENT
 from app.audit import note
@@ -22,7 +23,7 @@ from app.models.usage import UsageEvent
 from app.repositories.config import ConfigRepository
 from app.repositories.knowledge_base import KnowledgeBaseRepository
 from app.repositories.mcp_server import McpServerRepository
-from app.schemas.config import ConfigPayloadStatus
+from app.schemas.config import ConfigPayload, ConfigPayloadStatus
 from app.services.config import ConfigService, stop_canary
 
 logger = logging.getLogger(__name__)
@@ -74,7 +75,7 @@ def _config_or_404(session: Session, config_id: UUID, lock: bool = False) -> Age
     # escrita trava a linha: dois inícios simultâneos publicariam duas versões, e promover
     # junto com publicar deixaria canário sobre a vigente nova (Fase 49)
     config = (
-        session.get(AgentConfig, config_id, with_for_update=True)
+        session.get(AgentConfig, config_id, with_for_update=True, populate_existing=True)
         if lock
         else ConfigRepository(session).get_config(config_id)
     )
@@ -161,16 +162,55 @@ def get_canary(config_id: UUID, session: SessionDep) -> CanaryState:
     return _state(session, _config_or_404(session, config_id))
 
 
-@router.post("", response_model=CanaryState, status_code=201, dependencies=_PUBLISH)
-def start_canary(
-    config_id: UUID, body: CanaryStart, session: SessionDep, request: Request
-) -> CanaryState:
-    """Liga o canário com uma versão publicada ou com o rascunho publicado na hora."""
-    config = _config_or_404(session, config_id, lock=True)
+def _ensure_canary_can_start(config: AgentConfig) -> None:
     if config.canary_version_id is not None:
         raise HTTPException(status_code=409, detail="Já há um canário; promova ou desligue antes")
     if config.current_version_id is None:
         raise HTTPException(status_code=409, detail="Publique uma primeira versão antes")
+
+
+def _published_candidate(
+    config: AgentConfig, repository: ConfigRepository, version_id: UUID
+) -> AgentConfigVersion:
+    version = repository.get_version(version_id)
+    if (
+        version is None
+        or version.config_id != config.id
+        or version.status != ConfigPayloadStatus.published
+    ):
+        raise HTTPException(status_code=422, detail="Versão publicada deste config não encontrada")
+    if version.id == config.current_version_id:
+        raise HTTPException(status_code=422, detail="Essa já é a versão vigente")
+    return version
+
+
+def _published_payload(session: Session, config_id: UUID, version_id: UUID) -> ConfigPayload:
+    config = _config_or_404(session, config_id)
+    _ensure_canary_can_start(config)
+    version = _published_candidate(config, ConfigRepository(session), version_id)
+    return ConfigPayload.model_validate(version.payload)
+
+
+@router.post("", response_model=CanaryState, status_code=201, dependencies=_PUBLISH)
+async def start_canary(
+    config_id: UUID, body: CanaryStart, session: SessionDep, request: Request
+) -> CanaryState:
+    """Liga o canário com uma versão publicada ou com o rascunho publicado na hora."""
+    if body.version_id is not None:
+        # Consulta o MCP antes de travar a configuração. A versão publicada é imutável.
+        payload = await run_in_threadpool(_published_payload, session, config_id, body.version_id)
+        service = ConfigService(ConfigRepository(session), McpServerRepository(session))
+        issues = await service.version_mcp_issues(payload)
+        if issues:
+            raise HTTPException(status_code=409, detail=" ".join(issues))
+    return await run_in_threadpool(_activate_canary, config_id, body, session, request)
+
+
+def _activate_canary(
+    config_id: UUID, body: CanaryStart, session: Session, request: Request
+) -> CanaryState:
+    config = _config_or_404(session, config_id, lock=True)
+    _ensure_canary_can_start(config)
     config_repo = ConfigRepository(session)
     if body.version_id is None:
         # mesmo gate da publicação: o canário recebe conversa de verdade
@@ -188,18 +228,7 @@ def start_canary(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     else:
-        chosen_version = config_repo.get_version(body.version_id)
-        if (
-            chosen_version is None
-            or chosen_version.config_id != config_id
-            or chosen_version.status != ConfigPayloadStatus.published
-        ):
-            raise HTTPException(
-                status_code=422, detail="Versão publicada deste config não encontrada"
-            )
-        if chosen_version.id == config.current_version_id:
-            raise HTTPException(status_code=422, detail="Essa já é a versão vigente")
-        version = chosen_version
+        version = _published_candidate(config, config_repo, body.version_id)
     config.canary_version_id = version.id
     config.canary_percent = body.percent
     config.canary_started_at = datetime.now(UTC)

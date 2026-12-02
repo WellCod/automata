@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/status-badge";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
+import { useVersionMcpCheck } from "@/lib/api/version-mcp-check";
 import { useEvalCases, useEvalSettings, useStartEvalRun } from "@/lib/api/evals";
 import { useMe } from "@/lib/api/users";
 import type { components } from "@/lib/api/schema.d.ts";
@@ -47,7 +48,7 @@ function OwnerHistory({ configId }: { configId: string }) {
 }
 
 type PublishInput = components["schemas"]["PublishInput"];
-type Rollback = { versionId: string; versionNumber: number };
+type Rollback = { versionId: string; versionNumber: number; needsMcpCheck: boolean };
 
 const STATUS_LABELS: Record<string, string> = {
   draft: "Rascunho",
@@ -187,17 +188,22 @@ export function VersionsPanel({
     },
   });
 
+  const rollbackCheck = useVersionMcpCheck(
+    agentId,
+    rollback?.needsMcpCheck ? rollback.versionId : undefined,
+  );
+
   const rollbackMutation = useMutation({
     mutationFn: async (versionId: string) => {
       const result = await client.POST("/api/v1/configs/{config_id}/rollback", {
         params: { path: { config_id: agentId } },
         body: { version_id: versionId },
       });
-      if (result.error) throw new Error("Falha ao reverter");
+      if (result.error) throw new Error(apiErrorMessage(result.error, "Falha ao reverter."));
       return result.data!;
     },
-    onError: () => toast.error("Erro ao reverter. Tente novamente."),
     onSuccess: (version) => {
+      setRollback(null);
       toast.success(`v${version.version_number} ativa de novo`);
       void queryClient.invalidateQueries({ queryKey: ["versions", agentId] });
       void queryClient.invalidateQueries({ queryKey: ["config", agentId] });
@@ -213,6 +219,14 @@ export function VersionsPanel({
       : versions?.find((version) => version.id === draftVersionId);
   const current = versions?.find((version) => version.id === currentVersionId);
   const busy = publishMutation.isPending || rollbackMutation.isPending;
+  const rollbackIssues = rollbackCheck.data?.issues ?? [];
+  const checkingRollback = rollback?.needsMcpCheck === true && rollbackCheck.isFetching;
+  const rollbackError = rollbackMutation.error ?? rollbackCheck.error;
+  const rollbackBlocked =
+    rollbackMutation.isPending ||
+    rollbackError !== null ||
+    (rollback?.needsMcpCheck === true &&
+      (checkingRollback || !rollbackCheck.isSuccess || rollbackIssues.length > 0));
   const previewDraft = versions?.find((version) => version.id === preview?.draft_version_id);
   const previewCurrent = versions?.find((version) => version.id === preview?.current_version_id);
   const stale =
@@ -314,19 +328,44 @@ export function VersionsPanel({
               O canário em andamento é desligado.
             </p>
           )}
-          <div className="flex justify-end gap-2">
-            <Button size="sm" onClick={() => setRollback(null)}>
+          {checkingRollback && (
+            <p className="text-muted-foreground text-xs" role="status">
+              Verificando ferramentas MCP…
+            </p>
+          )}
+          {rollbackError && (
+            <p className="text-destructive text-xs wrap-anywhere" role="alert">
+              {rollbackError.message}
+            </p>
+          )}
+          {rollbackIssues.length > 0 && !checkingRollback && !rollbackError && (
+            <div
+              className="text-foreground border-border rounded border px-3 py-2 text-xs"
+              role="alert"
+            >
+              <p className="font-medium">Esta versão tem permissões MCP indisponíveis.</p>
+              <ul className="text-muted-foreground mt-1 list-disc pl-4 wrap-anywhere">
+                {rollbackIssues.map((issue) => (
+                  <li key={issue}>{issue}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              size="sm"
+              disabled={rollbackMutation.isPending}
+              onClick={() => setRollback(null)}
+            >
               Cancelar
             </Button>
             <Button
               variant="accent"
               size="sm"
-              onClick={() => {
-                rollbackMutation.mutate(rollback.versionId);
-                setRollback(null);
-              }}
+              disabled={rollbackBlocked}
+              onClick={() => rollbackMutation.mutate(rollback.versionId)}
             >
-              Confirmar reversão
+              {rollbackMutation.isPending ? "Revertendo…" : "Confirmar reversão"}
             </Button>
           </div>
         </div>
@@ -388,12 +427,17 @@ export function VersionsPanel({
                       version.id !== canaryVersionId && (
                         <Button
                           size="xs"
-                          onClick={() =>
+                          onClick={() => {
+                            rollbackMutation.reset();
                             setRollback({
                               versionId: version.id,
                               versionNumber: version.version_number,
-                            })
-                          }
+                              needsMcpCheck:
+                                version.payload.mcp_servers?.some(
+                                  (binding) => (binding.tools?.length ?? 0) > 0,
+                                ) ?? false,
+                            });
+                          }}
                           disabled={busy || rollback !== null}
                         >
                           Reverter

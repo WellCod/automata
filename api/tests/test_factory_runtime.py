@@ -351,6 +351,74 @@ def test_rascunho_recusa_tool_ou_servidor_inexistente(
         assert config["payload"]["mcp_servers"][0]["require_confirmation"] == ["buscar_cliente"]
 
 
+def test_rollback_e_canario_bloqueiam_tool_removida_mesmo_com_catalogo_antigo(
+    db_url: str, mcp_url: str, mcp_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from app.schemas.mcp_server import McpToolInfo
+    from app.services import config as config_service
+
+    with TestClient(_app_with_model(monkeypatch, ReplayModelForTest())) as client:
+        agent_id, server_id = _agent_with_server(
+            client,
+            mcp_url,
+            "crm_rollback",
+            ["buscar_cliente", "cancelar_assinatura"],
+        )
+        url = f"/api/v1/configs/{agent_id}"
+        old = client.get(url).raise_for_status().json()["current_version"]["id"]
+        client.put(
+            f"{url}/draft",
+            json={
+                "name": "Agente de reversão",
+                "description": "CRM fictício",
+                "payload": {
+                    "model_id": "claude-haiku-4-5",
+                    "mcp_servers": [{"server_id": server_id, "tools": ["buscar_cliente"]}],
+                },
+            },
+        ).raise_for_status()
+        current = client.post(f"{url}/publish").raise_for_status().json()["id"]
+        check_url = f"{url}/versions/{old}/mcp-check"
+        available = ["buscar_cliente", "cancelar_assinatura"]
+
+        async def live_catalog(_server: object) -> list[McpToolInfo]:
+            return [McpToolInfo(name=name, input_schema={}) for name in available]
+
+        monkeypatch.setattr(config_service, "discover_tools", live_catalog)
+        assert client.get(check_url).raise_for_status().json() == {"issues": []}
+        available.remove("cancelar_assinatura")
+
+        refused = client.post(f"{url}/rollback", json={"version_id": old})
+        assert refused.status_code == 409
+        assert "cancelar_assinatura" in refused.json()["detail"]
+        assert "buscar_cliente" not in refused.json()["detail"]
+        assert client.get(check_url).raise_for_status().json()["issues"] == [
+            refused.json()["detail"]
+        ]
+        canary_url = f"{url}/canary"
+        canary_input = {"version_id": old, "percent": 10}
+        before = client.get(canary_url).raise_for_status().json()
+        assert before["active"] is False
+        refused_canary = client.post(canary_url, json=canary_input)
+        assert refused_canary.status_code == 409
+        assert refused_canary.json() == refused.json()
+        assert client.get(canary_url).raise_for_status().json() == before
+        detail = client.get(url).raise_for_status().json()
+        assert detail["current_version"]["id"] == current
+        assert detail["draft_version"] is None
+
+        available.append("cancelar_assinatura")
+        started = client.post(canary_url, json=canary_input).raise_for_status().json()
+        assert started["canary"]["version_id"] == old
+        assert started["current"]["version_id"] == current
+        assert (
+            client.post(f"{url}/rollback", json={"version_id": old}).raise_for_status().json()["id"]
+            == old
+        )
+
+
 def test_payload_v1_gravado_continua_legivel() -> None:
     payload = ConfigPayload.model_validate(
         {"schema_version": 1, "model_id": "gpt-4o", "tools": ["web_search"]}
