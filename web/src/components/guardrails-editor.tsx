@@ -124,6 +124,7 @@ export const DEFAULT_GUARDRAILS: Guardrails = {
 // mesmo no primeiro rascunho quando a seção não vem
 export const SAFE_NEW_GUARDRAILS: Guardrails = {
   ...DEFAULT_GUARDRAILS,
+  prompt_injection: true,
   max_input_chars: 20000,
   tool_results: { terms: true, classifier: false },
 };
@@ -454,12 +455,14 @@ export function GuardrailsEditor({
   value,
   onChange,
   floor,
+  externalResources = false,
   instance = false,
 }: {
   value: Guardrails;
   onChange: (guardrails: Guardrails) => void;
   /** piso da instância que este agente herda; o editor só mostra */
   floor?: Guardrails | null;
+  externalResources?: boolean;
   /** editando o próprio piso: muda o texto de quando passa a valer */
   instance?: boolean;
 }) {
@@ -470,6 +473,9 @@ export function GuardrailsEditor({
   const output = current.output!;
   const setGuardrails = (patch: Partial<Guardrails>) => onChange({ ...current, ...patch });
   const problems = guardrailProblems(current);
+  const injectionEnabled = externalResources || current.prompt_injection;
+  const toolResults =
+    current.tool_results ?? (externalResources ? { terms: true, classifier: false } : null);
 
   return (
     <fieldset className="border-border flex flex-col gap-4 rounded border px-4 pt-3 pb-4">
@@ -479,6 +485,13 @@ export function GuardrailsEditor({
           ? "Mínimo que todo agente e time segue. O agente só pode endurecer estas regras, e a mudança vale no próximo run, sem publicar os agentes de novo. A mensagem de bloqueio é sempre a do agente."
           : "Regras checadas antes de a mensagem chegar ao modelo: bloquear não gasta token. Valem a partir da próxima publicação, como as instruções."}
       </p>
+      {externalResources && (
+        <p className={hintCls}>
+          Com bases ou servidores MCP vinculados, o bloqueio de injeção e a inspeção de resultados
+          por termos ficam ativos. Se um classificador estiver configurado, a falha dele bloqueia o
+          conteúdo que deveria verificar.
+        </p>
+      )}
       {inherited.length > 0 && (
         <div
           role="note"
@@ -534,12 +547,13 @@ export function GuardrailsEditor({
         <input
           type="checkbox"
           className={checkCls}
-          checked={current.prompt_injection}
+          checked={injectionEnabled}
+          disabled={externalResources}
           onChange={(e) => setGuardrails({ prompt_injection: e.target.checked })}
         />
         Bloquear tentativa de injeção de prompt (português e inglês)
       </label>
-      {current.prompt_injection && (
+      {injectionEnabled && (
         <TermsField
           id={`${id}-inj`}
           label="Termos extras de injeção"
@@ -630,7 +644,8 @@ export function GuardrailsEditor({
           <input
             type="checkbox"
             className={checkCls}
-            checked={current.tool_results != null}
+            checked={toolResults != null}
+            disabled={externalResources}
             onChange={(e) =>
               setGuardrails({
                 tool_results: e.target.checked ? { terms: true, classifier: false } : null,
@@ -639,16 +654,17 @@ export function GuardrailsEditor({
           />
           Examinar o que as tools devolvem antes de o modelo ler
         </label>
-        {current.tool_results && (
+        {toolResults && (
           <div className="flex flex-col gap-1 pl-6">
             <label className="text-foreground flex items-center gap-1.5 text-[13px]">
               <input
                 type="checkbox"
                 className={checkCls}
-                checked={current.tool_results.terms ?? true}
+                checked={externalResources || (toolResults.terms ?? true)}
+                disabled={externalResources}
                 onChange={(e) =>
                   setGuardrails({
-                    tool_results: { ...current.tool_results!, terms: e.target.checked },
+                    tool_results: { ...toolResults, terms: e.target.checked },
                   })
                 }
               />
@@ -659,10 +675,10 @@ export function GuardrailsEditor({
                 type="checkbox"
                 className={checkCls}
                 disabled={!current.classifier}
-                checked={current.tool_results.classifier ?? false}
+                checked={toolResults.classifier ?? false}
                 onChange={(e) =>
                   setGuardrails({
-                    tool_results: { ...current.tool_results!, classifier: e.target.checked },
+                    tool_results: { ...toolResults, classifier: e.target.checked },
                   })
                 }
               />

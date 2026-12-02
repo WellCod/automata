@@ -29,8 +29,8 @@ from app.budget import BudgetGuardrail, hard_limit
 from app.caller_budget import CallerBudgetGuardrail
 from app.db import get_engine
 from app.guardrails.input import BlockLog, input_guardrails
-from app.guardrails.instance import effective
 from app.guardrails.instance import floor as instance_floor
+from app.guardrails.instance import for_payload
 from app.guardrails.output import output_guardrail
 from app.guardrails.tool_args import argument_guard
 from app.guardrails.tool_results import tool_screen
@@ -127,7 +127,7 @@ def load_version(
 
         payload = ConfigPayload.model_validate(version.payload)
         # piso da instância (ADR-0034): vale no próximo run, sem publicar de novo
-        payload.guardrails = effective(instance_floor(), payload.guardrails)
+        payload.guardrails = for_payload(instance_floor(), payload)
         bases_with_limits = _bases_for(session, payload)
         return ResolvedVersion(
             name=config.name,
@@ -163,14 +163,19 @@ def _bases_for(session: Session, payload: ConfigPayload) -> list[tuple[Knowledge
 
 def _mcp_tools_for(session: Session, payload: ConfigPayload) -> list[MCPTools]:
     """Um MCPTools por servidor vinculado. A conexão acontece no run (TrackedAgent)."""
-    linked_ids = [binding.server_id for binding in payload.mcp_servers]
+    bindings = [binding for binding in payload.mcp_servers if binding.tools]
+    linked_ids = [binding.server_id for binding in bindings]
+    if not linked_ids:
+        return []
     servers = McpServerRepository(session).get_many(linked_ids)
     by_id = {server.id: server for server in servers}
     result: list[MCPTools] = []
-    for binding in payload.mcp_servers:
+    for binding in bindings:
         server = by_id.get(binding.server_id)
         if server is None:
             raise FactoryValidationError(f"servidor MCP {binding.server_id} não existe mais")
+        if server.tools_snapshot is None:
+            continue
         try:
             result.append(
                 build_mcp_tools(

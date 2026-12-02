@@ -44,10 +44,10 @@ function ServerBinding({
   const baseId = useId();
   const tools = server.tools ?? [];
   const enabled = binding !== undefined;
-  const allTools = binding?.tools === null;
+  const needsReview = binding?.tools === null;
   const selected = new Set(binding?.tools ?? []);
-  const confirm = new Set(binding?.require_confirmation ?? []);
-  const liberadas = allTools ? tools.map((tool) => tool.name) : [...selected];
+  const confirm = new Set(binding?.tools ? binding.require_confirmation : []);
+  const missing = [...selected].filter((name) => !tools.some((tool) => tool.name === name));
 
   function update(patch: Partial<McpBinding>) {
     if (!binding) return;
@@ -56,13 +56,15 @@ function ServerBinding({
 
   function toggleTool(name: string, checked: boolean) {
     const next = new Set(selected);
-    if (checked) next.add(name);
-    else next.delete(name);
-    update({
-      tools: [...next],
-      // confirmação só vale para tool liberada
-      require_confirmation: binding!.require_confirmation.filter((toolName) => next.has(toolName)),
-    });
+    const confirmations = new Set(confirm);
+    if (checked) {
+      next.add(name);
+      confirmations.add(name);
+    } else {
+      next.delete(name);
+      confirmations.delete(name);
+    }
+    update({ tools: [...next], require_confirmation: [...confirmations] });
   }
 
   function toggleConfirm(name: string, checked: boolean) {
@@ -83,10 +85,9 @@ function ServerBinding({
             onChange={(e) =>
               onChange(
                 e.target.checked
-                  ? // com as tools conhecidas, nenhuma vem marcada: o owner escolhe (LLM-06)
-                    {
+                  ? {
                       server_id: server.id,
-                      tools: server.tools === null ? null : [],
+                      tools: [],
                       require_confirmation: [],
                     }
                   : undefined,
@@ -104,7 +105,7 @@ function ServerBinding({
         <div className="flex flex-col gap-2 pl-6">
           {server.tools === null ? (
             <p className={hintCls}>
-              Tools ainda não descobertas: o agente usa todas as do servidor.{" "}
+              Nenhuma ferramenta liberada até descobrir o catálogo.{" "}
               <Link href="/mcp" className="text-accent underline-offset-2 hover:underline">
                 Testar conexão
               </Link>{" "}
@@ -112,41 +113,32 @@ function ServerBinding({
             </p>
           ) : (
             <>
-              <fieldset className="flex gap-4">
-                <legend className="sr-only">Quais tools de {server.name}</legend>
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="radio"
-                    name={`${baseId}-mode`}
-                    checked={allTools}
-                    onChange={() => update({ tools: null })}
-                  />
-                  <span className={labelCls}>Todas</span>
-                </label>
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="radio"
-                    name={`${baseId}-mode`}
-                    checked={!allTools}
-                    onChange={() =>
-                      update({
-                        tools: tools.map((tool) => tool.name),
-                      })
-                    }
-                  />
-                  <span className={labelCls}>Escolher</span>
-                </label>
-              </fieldset>
-
-              {!allTools && liberadas.length === 0 && (
+              {needsReview && (
                 <p className="text-[11px] text-amber-700 dark:text-amber-400">
-                  Marque as tools que o agente pode chamar. Libere só o necessário e peça
-                  confirmação nas que enviam ou alteram algo.
+                  O vínculo antigo está sem permissões. Selecione as ferramentas que o agente pode
+                  usar ou desvincule o servidor.
                 </p>
+              )}
+              {!needsReview && selected.size === 0 && (
+                <p className={hintCls}>Marque as ferramentas que o agente pode chamar.</p>
+              )}
+              {missing.length > 0 && (
+                <button
+                  type="button"
+                  className="text-accent w-fit text-left text-xs hover:underline"
+                  onClick={() =>
+                    update({
+                      tools: [...selected].filter((name) => !missing.includes(name)),
+                      require_confirmation: [...confirm].filter((name) => !missing.includes(name)),
+                    })
+                  }
+                >
+                  Remover permissões indisponíveis ({missing.length})
+                </button>
               )}
               <ul className="flex flex-col gap-1.5" aria-label={`Tools de ${server.name}`}>
                 {tools.map((tool) => {
-                  const liberada = liberadas.includes(tool.name);
+                  const liberada = selected.has(tool.name);
                   return (
                     <li key={tool.name} className="flex items-start justify-between gap-3">
                       <label className="flex min-w-0 items-start gap-2">
@@ -154,7 +146,6 @@ function ServerBinding({
                           type="checkbox"
                           className="mt-0.5"
                           checked={liberada}
-                          disabled={allTools}
                           onChange={(e) => toggleTool(tool.name, e.target.checked)}
                           aria-label={`Liberar ${tool.name}`}
                         />
@@ -179,6 +170,11 @@ function ServerBinding({
                   );
                 })}
               </ul>
+              {selected.size > 0 && (
+                <p className={hintCls}>
+                  Mantenha a confirmação para ferramentas que enviam dados ou alteram informações.
+                </p>
+              )}
             </>
           )}
         </div>

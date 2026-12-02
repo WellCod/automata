@@ -8,8 +8,8 @@ from app.audit import note
 from app.authz import Scope, require_scopes
 from app.db import SessionDep
 from app.evals.gate import draft_verdict
-from app.guardrails.instance import effective
 from app.guardrails.instance import floor as instance_floor
+from app.guardrails.instance import for_payload
 from app.models.config import AgentConfig, AgentConfigVersion
 from app.repositories.config import ConfigRepository
 from app.repositories.knowledge_base import KnowledgeBaseRepository
@@ -165,10 +165,10 @@ def get_effective_guardrails(
     version = config_repo.get_version(version_id) if version_id else None
     if version is None:
         raise HTTPException(status_code=404, detail="Versão não encontrada")
-    own = ConfigPayload.model_validate(version.payload).guardrails
+    payload = ConfigPayload.model_validate(version.payload)
     floor_settings = instance_floor()
     return EffectiveGuardrails(
-        own=own, floor=floor_settings, effective=effective(floor_settings, own)
+        own=payload.guardrails, floor=floor_settings, effective=for_payload(floor_settings, payload)
     )
 
 

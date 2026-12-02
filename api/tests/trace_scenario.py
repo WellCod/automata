@@ -80,7 +80,13 @@ def run_scenario() -> dict[str, Any]:
                 "consulta",
                 {
                     "model_id": "claude-haiku-4-5",
-                    "mcp_servers": [{"server_id": server["id"], "tools": ["buscar_cliente"]}],
+                    "mcp_servers": [
+                        {
+                            "server_id": server["id"],
+                            "tools": ["buscar_cliente"],
+                            "require_confirmation": [],
+                        }
+                    ],
                 },
             )
             model.member_id = membro

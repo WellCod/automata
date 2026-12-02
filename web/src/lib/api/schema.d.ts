@@ -5604,7 +5604,7 @@ export interface components {
     };
     /**
      * ScreenedTool
-     * @description Resultado de tool retirado (ADR-0030); o trecho fica só no banco.
+     * @description Diagnóstico público da filtragem, sem termos ou trechos históricos.
      */
     ScreenedTool: {
       /** Tool */

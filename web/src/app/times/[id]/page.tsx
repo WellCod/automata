@@ -193,7 +193,10 @@ export default function TeamEditPage() {
     },
   });
   const mode = useWatch({ control: form.control, name: "team.mode" });
-  const capabilities = useWatch({ control: form.control, name: "capabilities" });
+  const [capabilities, mcpServers, knowledge, modelId] = useWatch({
+    control: form.control,
+    name: ["capabilities", "mcp_servers", "knowledge", "model_id"],
+  });
 
   const { reset } = form;
   useEffect(() => {
@@ -464,7 +467,12 @@ export default function TeamEditPage() {
               name="guardrails"
               control={form.control}
               render={({ field }) => (
-                <GuardrailsEditor value={field.value} onChange={field.onChange} floor={floor} />
+                <GuardrailsEditor
+                  externalResources={mcpServers.length > 0 || knowledge.length > 0}
+                  value={field.value}
+                  onChange={field.onChange}
+                  floor={floor}
+                />
               )}
             />
 
@@ -483,7 +491,7 @@ export default function TeamEditPage() {
                 <RunControlsEditor
                   value={field.value}
                   onChange={field.onChange}
-                  modelId={form.watch("model_id")}
+                  modelId={modelId}
                   capabilities={capabilities}
                 />
               )}

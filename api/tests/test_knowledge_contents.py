@@ -7,6 +7,7 @@ from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import pytest
@@ -227,7 +228,7 @@ def test_remover_base_remove_conteudos(client: TestClient) -> None:
 
 class _Site(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
-        if self.path == "/manual":
+        if urlsplit(self.path).path in {"/manual", "/manual/referencia-interna-ficticia"}:
             body = b"<html><script>x()</script><body><h1>Manual</h1><p>Senha expira em 90 dias.</p>"
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -271,6 +272,31 @@ def test_url_html_vira_texto_sem_script(client: TestClient, base_id: str, site: 
     docs = vector_db_for(_base(base_id)).search("senha expira", limit=1)
     assert "90 dias" in docs[0].content
     assert "x()" not in docs[0].content
+
+
+def test_url_privada_so_e_usada_para_baixar(client: TestClient, base_id: str, site: str) -> None:
+    url = f"{site}/manual/referencia-interna-ficticia?assinatura=apenas-exemplo"
+    content = _add_url(client, base_id, url)
+    assert content["status"] == "completed"
+    assert content["source"] == content["name"] == site
+    with Session(get_engine()) as session:
+        row = session.get(KnowledgeContent, UUID(content["id"]))
+        assert row is not None and row.source == url
+        row.name = url
+        row.status_message = f"{url} respondeu 404"
+        session.commit()
+    response = client.get(f"/api/v1/knowledge-bases/{base_id}/contents/{content['id']}")
+    assert response.raise_for_status().json()["name"] == site
+    assert "apenas-exemplo" not in response.text
+    assert "referencia-interna-ficticia" not in response.text
+
+    response = client.post(
+        f"/api/v1/knowledge-bases/{base_id}/search",
+        json={"query": "senha expira", "max_results": 1},
+    )
+    [hit] = response.raise_for_status().json()
+    assert hit["content_name"] == hit["source"] == site
+    assert "90 dias" in hit["text"]
 
 
 def test_redirect_para_rede_interna_e_barrado(client: TestClient, base_id: str, site: str) -> None:

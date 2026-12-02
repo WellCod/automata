@@ -142,7 +142,19 @@ def test_download_redige_diagnosticos_de_arquivo_antigo(
         old = {
             "user_id": BIA,
             "agno": {"spans": [{"attributes": {"input.value": f"CPF {cpf} {credential}"}}]},
-            "agent_runs": [{"pending_tools": [{"tool_args": {"api_key": credential, "cpf": cpf}}]}],
+            "agent_runs": [
+                {
+                    "pending_tools": [{"tool_args": {"api_key": credential, "cpf": cpf}}],
+                    "screened_tools": [
+                        {
+                            "tool": "consulta",
+                            "rule": "tool_injection_terms",
+                            "term": "marcador fictício",
+                            "excerpt": "trecho fictício antigo",
+                        }
+                    ],
+                }
+            ],
         }
         session.execute(
             update(DataSubjectRequest)
@@ -154,7 +166,11 @@ def test_download_redige_diagnosticos_de_arquivo_antigo(
     result.raise_for_status()
     downloaded = gzip.decompress(result.content).decode()
     assert credential not in downloaded and cpf not in downloaded
-    assert json.loads(downloaded)["user_id"] == BIA
+    decoded = json.loads(downloaded)
+    assert decoded["user_id"] == BIA
+    assert decoded["agent_runs"][0]["screened_tools"] == [
+        {"tool": "consulta", "rule": "tool_injection_terms"}
+    ]
 
 
 # --- exclusão ---

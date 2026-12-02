@@ -29,7 +29,7 @@ router = APIRouter(
 
 
 class ScreenedTool(BaseModel):
-    """Resultado de tool retirado (ADR-0030); o trecho fica só no banco."""
+    """Diagnóstico público da filtragem, sem termos ou trechos históricos."""
 
     tool: str
     rule: str
@@ -175,7 +175,10 @@ def list_runs(
                 else run.error,
                 blocked_by=run.blocked_by,
                 screened_tools=[
-                    ScreenedTool.model_validate(screened) for screened in run.screened_tools or []
+                    ScreenedTool(
+                        tool=redact_text(screened["tool"], personal=True), rule=screened["rule"]
+                    )
+                    for screened in run.screened_tools or []
                 ],
                 stop_reason=run.stop_reason,
                 steps=step_consumption.get(run.run_id or "", (None, None, None))[0],

@@ -225,6 +225,15 @@ def sanitized_export_archive(payload: bytes) -> bytes:
     data = json.loads(payload)
     if not isinstance(data, dict):
         raise ValueError("Exportação inválida")
+    runs = data.get("agent_runs")
+    if isinstance(runs, list):
+        for run in runs:
+            if isinstance(run, dict) and isinstance(run.get("screened_tools"), list):
+                run["screened_tools"] = [
+                    {key: value for key, value in screen.items() if key in {"tool", "rule", "at"}}
+                    for screen in run["screened_tools"]
+                    if isinstance(screen, dict)
+                ]
     safe = redact_data(data, omit=_EXPORT_OMIT, personal_fields=_EXPORT_DIAGNOSTICS)
     return gzip.compress(json.dumps(safe, ensure_ascii=False).encode())
 

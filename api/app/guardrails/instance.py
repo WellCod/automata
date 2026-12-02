@@ -13,6 +13,7 @@ from app.db import get_engine
 from app.models.instance_guardrails import InstanceGuardrails
 from app.schemas.config import (
     ClassifierRule,
+    ConfigPayload,
     GuardrailSettings,
     OutputClassifierRule,
     OutputRule,
@@ -124,5 +125,32 @@ def effective(base: GuardrailSettings | None, own: GuardrailSettings) -> Guardra
             "classifier": merge_classifier(base.classifier, own.classifier),
             "tool_results": _tool_results(base.tool_results, own.tool_results),
             "output": _output(base.output, own.output),
+        }
+    )
+
+
+def for_payload(base: GuardrailSettings | None, payload: ConfigPayload) -> GuardrailSettings:
+    """Piso de entrada e de resultados quando o agente recebe conteúdo de fontes externas."""
+    settings = effective(base, payload.guardrails)
+    if not (payload.mcp_servers or payload.knowledge):
+        return settings
+
+    screening = settings.tool_results or ToolResultScreening()
+    classifier = settings.classifier
+    output_classifier = settings.output.classifier
+    return settings.model_copy(
+        update={
+            "prompt_injection": True,
+            "tool_results": screening.model_copy(update={"terms": True}),
+            "classifier": classifier.model_copy(update={"on_failure": "block"})
+            if classifier
+            else None,
+            "output": settings.output.model_copy(
+                update={
+                    "classifier": output_classifier.model_copy(update={"on_failure": "block"})
+                    if output_classifier
+                    else None,
+                }
+            ),
         }
     )
