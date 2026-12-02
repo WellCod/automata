@@ -3,6 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CanaryPanel } from "@/components/canary-panel";
+import type { components } from "@/lib/api/schema.d.ts";
 
 vi.mock("@/lib/api/client", () => ({
   default: { GET: vi.fn(), POST: vi.fn(), PATCH: vi.fn(), DELETE: vi.fn() },
@@ -64,11 +65,22 @@ const active = {
   }),
 };
 
-function renderPanel() {
+function renderPanel(
+  options: {
+    choices?: components["schemas"]["AgentConfigVersionDetail"][];
+    current?: string;
+    draft?: string;
+  } = { draft: "v3" },
+) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <CanaryPanel configId={ID} versions={versions} currentVersionId="v2" draftVersionId="v3" />
+      <CanaryPanel
+        configId={ID}
+        versions={options.choices ?? versions}
+        currentVersionId={options.current ?? "v2"}
+        draftVersionId={options.draft}
+      />
     </QueryClientProvider>,
   );
 }
@@ -92,6 +104,53 @@ describe("CanaryPanel", () => {
         body: { percent: 20, version_id: null },
       }),
     );
+  });
+
+  const publishedChoices = [
+    version("v5", 5, "published"),
+    {
+      ...version("v3", 3, "published"),
+      payload: { ...payload, mcp_servers: [{ server_id: ID, tools: ["consultar_status"] }] },
+    },
+    version("v1", 1, "published"),
+  ];
+  const unavailable = "Ferramentas MCP indisponíveis em 'crm_ficticio': consultar_status.";
+
+  it("mostra a ferramenta ausente e bloqueia a liberação gradual da versão selecionada", async () => {
+    vi.mocked(client.GET).mockImplementation(
+      async (path: string) =>
+        (path.endsWith("/mcp-check")
+          ? { data: { issues: [unavailable] } }
+          : { data: inactive }) as never,
+    );
+    renderPanel({ choices: publishedChoices, current: "v5" });
+
+    expect(await screen.findByText(unavailable)).toBeInTheDocument();
+    const start = screen.getByRole("button", { name: "Ligar canário" });
+    expect(start).toBeDisabled();
+    await userEvent.click(start);
+    expect(client.POST).not.toHaveBeenCalled();
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Versão" }), "v1");
+    expect(screen.queryByText(unavailable)).not.toBeInTheDocument();
+    expect(start).toBeEnabled();
+  });
+
+  it("mostra na própria liberação uma falha detectada depois da checagem", async () => {
+    vi.mocked(client.GET).mockImplementation(
+      async (path: string) =>
+        (path.endsWith("/mcp-check") ? { data: { issues: [] } } : { data: inactive }) as never,
+    );
+    vi.mocked(client.POST).mockResolvedValue({ error: { detail: unavailable } } as never);
+    renderPanel({ choices: publishedChoices, current: "v5" });
+
+    const start = await screen.findByRole("button", { name: "Ligar canário" });
+    await waitFor(() => expect(start).toBeEnabled());
+    await userEvent.click(start);
+    expect(await screen.findByRole("alert")).toHaveTextContent(unavailable);
+    expect(client.POST).toHaveBeenCalledWith("/api/v1/configs/{config_id}/canary", {
+      params: { path: { config_id: ID } },
+      body: { percent: 10, version_id: "v3" },
+    });
   });
 
   it("mostra a comparação e promove depois de confirmar", async () => {

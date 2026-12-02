@@ -166,6 +166,45 @@ describe("VersionsPanel", () => {
     });
   });
 
+  it("identifica a ferramenta MCP ausente e bloqueia a confirmação", async () => {
+    const issue = "Ferramentas MCP indisponíveis em 'crm_ficticio': consultar_status.";
+    vi.mocked(client.GET).mockImplementation((async (path: string) => {
+      if (path.endsWith("/mcp-check")) return { data: { issues: [issue] } };
+      return {
+        data: [
+          ...mockVersions.slice(0, 2),
+          {
+            ...mockVersions[2],
+            payload: {
+              ...basePayload,
+              mcp_servers: [{ server_id: "crm", tools: ["consultar_status"] }],
+            },
+          },
+        ],
+      };
+    }) as never);
+
+    render(<VersionsPanel agentId={AGENT_ID} currentVersionId="v2" />, { wrapper });
+    await userEvent.click(await screen.findByRole("button", { name: /^Reverter$/ }));
+    const dialog = within(await screen.findByRole("alertdialog", { name: "Confirmar" }));
+    expect(await dialog.findByText(issue)).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Confirmar reversão" })).toBeDisabled();
+    expect(screen.getByText("Ativa")).toBeVisible();
+    expect(client.POST).not.toHaveBeenCalled();
+  });
+
+  it("mantém a confirmação aberta se o catálogo mudar antes do rollback", async () => {
+    vi.mocked(client.POST).mockResolvedValue({
+      error: { detail: "Ferramentas MCP indisponíveis em 'crm_ficticio': consultar_status." },
+    } as never);
+    render(<VersionsPanel agentId={AGENT_ID} currentVersionId="v2" />, { wrapper });
+    await userEvent.click(await screen.findByRole("button", { name: /^Reverter$/ }));
+    const dialog = within(await screen.findByRole("alertdialog", { name: "Confirmar" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Confirmar reversão" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("consultar_status");
+    expect(dialog.getByRole("button", { name: "Confirmar reversão" })).toBeDisabled();
+  });
+
   it("cancelar a confirmação não publica", async () => {
     render(<VersionsPanel agentId={AGENT_ID} currentVersionId="v2" />, { wrapper });
     await userEvent.click(await screen.findByRole("button", { name: "Prévia de publicação" }));

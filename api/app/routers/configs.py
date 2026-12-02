@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 from app.audit import note
 from app.authz import Scope, require_scopes
@@ -252,7 +253,7 @@ def publish_draft(
     if config is not None and config.require_passing_evals:
         verdict = draft_verdict(session, config)
         if not verdict.ok:
-            # rollback não passa por aqui: voltar para uma versão já publicada segue livre
+            # rollback valida o catálogo MCP, sem exigir a suíte verde de novo
             raise HTTPException(
                 status_code=409, detail=f"Publicação exige a suíte verde: {verdict.reason}"
             )
@@ -275,34 +276,70 @@ def publish_draft(
     return published_summary  # type: ignore[return-value]
 
 
+class VersionMcpCheck(BaseModel):
+    issues: list[str]
+
+
+async def _version_mcp_issues(
+    service: ConfigService, config_id: UUID, version_id: UUID
+) -> list[str]:
+    try:
+        version = await run_in_threadpool(service.rollback_target, config_id, version_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return await service.version_mcp_issues(ConfigPayload.model_validate(version.payload))
+
+
+@router.get(
+    "/{config_id}/versions/{version_id}/mcp-check",
+    response_model=VersionMcpCheck,
+    dependencies=[Depends(require_scopes(Scope.CONFIGS_PUBLISH))],
+)
+async def check_version_mcp(
+    config_id: UUID, version_id: UUID, session: SessionDep
+) -> VersionMcpCheck:
+    service = ConfigService(ConfigRepository(session), McpServerRepository(session))
+    return VersionMcpCheck(issues=await _version_mcp_issues(service, config_id, version_id))
+
+
 @router.post(
     "/{config_id}/rollback",
     response_model=AgentConfigVersionSummary,
     dependencies=[Depends(require_scopes(Scope.CONFIGS_PUBLISH))],
 )
-def rollback(
+async def rollback(
     config_id: UUID, body: RollbackInput, session: SessionDep, request: Request
 ) -> AgentConfigVersionSummary:
-    """Volta a vigente para uma versão já publicada, sem passar pelo gate da suíte."""
-    config_repo = ConfigRepository(session)
-    # trava a linha como na publicação, e guarda a vigente de antes para a trilha
-    locked_config = session.get(AgentConfig, config_id, with_for_update=True)
-    previous_version_id = locked_config.current_version_id if locked_config is not None else None
-    service = ConfigService(
-        config_repo, McpServerRepository(session), KnowledgeBaseRepository(session)
+    """Revalida o catálogo antes de voltar a vigente para uma versão já publicada."""
+    service = ConfigService(ConfigRepository(session), McpServerRepository(session))
+    issues = await _version_mcp_issues(service, config_id, body.version_id)
+    if issues:
+        raise HTTPException(status_code=409, detail=" ".join(issues))
+    return await run_in_threadpool(
+        _activate_rollback, service, config_id, body.version_id, session, request
     )
+
+
+def _activate_rollback(
+    service: ConfigService, config_id: UUID, version_id: UUID, session: SessionDep, request: Request
+) -> AgentConfigVersionSummary:
+    # trava a linha como na publicação, e guarda a vigente de antes para a trilha
+    locked_config = session.get(
+        AgentConfig, config_id, with_for_update=True, populate_existing=True
+    )
+    previous_version_id = locked_config.current_version_id if locked_config is not None else None
     try:
-        config = service.rollback(config_id=config_id, version_id=body.version_id)
+        config = service.rollback(config_id=config_id, version_id=version_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if config.current_version is None:
         raise HTTPException(status_code=500, detail="Estado inválido após rollback")
     current_summary = _to_version_summary(config.current_version)
     session.commit()
-    note(request, current_before=previous_version_id, current_after=body.version_id)
+    note(request, current_before=previous_version_id, current_after=version_id)
     logger.info(
         "config rolled back",
-        extra={"config_id": str(config_id), "version_id": str(body.version_id)},
+        extra={"config_id": str(config_id), "version_id": str(version_id)},
     )
     return current_summary  # type: ignore[return-value]
 

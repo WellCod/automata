@@ -463,6 +463,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/configs/{config_id}/versions/{version_id}/mcp-check": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Check Version Mcp */
+    get: operations["check_version_mcp_api_v1_configs__config_id__versions__version_id__mcp_check_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/configs/{config_id}/rollback": {
     parameters: {
       query?: never;
@@ -474,7 +491,7 @@ export interface paths {
     put?: never;
     /**
      * Rollback
-     * @description Volta a vigente para uma versão já publicada, sem passar pelo gate da suíte.
+     * @description Revalida o catálogo antes de voltar a vigente para uma versão já publicada.
      */
     post: operations["rollback_api_v1_configs__config_id__rollback_post"];
     delete?: never;
@@ -6010,6 +6027,11 @@ export interface components {
       /** Context */
       ctx?: Record<string, never>;
     };
+    /** VersionMcpCheck */
+    VersionMcpCheck: {
+      /** Issues */
+      issues: string[];
+    };
     /** VersionStats */
     VersionStats: {
       /**
@@ -7112,6 +7134,38 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AgentConfigVersionSummary"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  check_version_mcp_api_v1_configs__config_id__versions__version_id__mcp_check_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        config_id: string;
+        version_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["VersionMcpCheck"];
         };
       };
       /** @description Validation Error */

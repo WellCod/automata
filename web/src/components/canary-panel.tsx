@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
+import { useVersionMcpCheck } from "@/lib/api/version-mcp-check";
 import type { components } from "@/lib/api/schema.d.ts";
 import { formatDuration, formatTotalUsd } from "@/lib/format";
 
@@ -111,6 +112,15 @@ export function CanaryPanel({
   const [confirming, setConfirming] = useState<"promote" | "stop" | null>(null);
 
   const chosen = source || (draft ? DRAFT : (others[0]?.id ?? ""));
+  const candidate = others.find((version) => version.id === chosen);
+  const needsMcpCheck = candidate?.payload.mcp_servers?.some((binding) => !!binding.tools?.length);
+  const mcpCheck = useVersionMcpCheck(
+    configId,
+    !state?.active && needsMcpCheck ? candidate?.id : undefined,
+  );
+  const mcpIssues = mcpCheck.data?.issues ?? [];
+  const mcpBlocked =
+    needsMcpCheck && (mcpCheck.isFetching || !mcpCheck.isSuccess || mcpIssues.length > 0);
 
   function refresh() {
     void queryClient.invalidateQueries({ queryKey: ["canary", configId] });
@@ -130,7 +140,6 @@ export function CanaryPanel({
       if (result.error) throw new Error(apiErrorMessage(result.error, "Erro ao ligar o canário."));
       return result.data!;
     },
-    onError: (e) => toast.error(e.message),
     onSuccess: (canary) => {
       toast.success(`v${canary.canary?.version_number} em ${canary.percent}% das conversas`);
       setSource("");
@@ -265,6 +274,7 @@ export function CanaryPanel({
 
   if (!draft && others.length === 0) return null;
   const blocked = chosen === DRAFT && draftBlocked;
+  const startDisabled = start.isPending || blocked || mcpBlocked || !chosen;
 
   return (
     <section
@@ -280,12 +290,20 @@ export function CanaryPanel({
         className="flex flex-wrap items-center gap-2 text-[12px]"
         onSubmit={(e) => {
           e.preventDefault();
-          start.mutate();
+          if (!startDisabled) start.mutate();
         }}
       >
         <label className="text-muted-foreground flex items-center gap-1">
           Versão
-          <select value={chosen} onChange={(e) => setSource(e.target.value)} className={selectCls}>
+          <select
+            value={chosen}
+            onChange={(e) => {
+              setSource(e.target.value);
+              start.reset();
+            }}
+            disabled={start.isPending}
+            className={selectCls}
+          >
             {draft && <option value={DRAFT}>Rascunho (vira v{next})</option>}
             {others.map((version) => (
               <option key={version.id} value={version.id}>
@@ -306,10 +324,38 @@ export function CanaryPanel({
           />
           % das conversas
         </label>
-        <Button size="xs" variant="strong" type="submit" disabled={start.isPending || blocked}>
+        <Button size="xs" variant="strong" type="submit" disabled={startDisabled}>
           {start.isPending ? "Ligando…" : "Ligar canário"}
         </Button>
       </form>
+      {needsMcpCheck && mcpCheck.isFetching && (
+        <p role="status" className="text-muted-foreground text-[12px]">
+          Verificando ferramentas MCP…
+        </p>
+      )}
+      {needsMcpCheck && mcpIssues.length > 0 && (
+        <div
+          role="alert"
+          className="border-border bg-card text-foreground rounded border px-3 py-2 text-[12px]"
+        >
+          <p className="font-medium">Esta versão tem permissões MCP indisponíveis.</p>
+          <ul className="mt-1 list-disc space-y-1 pl-4">
+            {mcpIssues.map((issue) => (
+              <li key={issue}>{issue}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {needsMcpCheck && mcpCheck.isError && (
+        <p role="alert" className="text-destructive text-[12px]">
+          {mcpCheck.error.message}
+        </p>
+      )}
+      {start.isError && mcpIssues.length === 0 && (
+        <p role="alert" className="text-destructive text-[12px]">
+          {start.error.message}
+        </p>
+      )}
       {blocked && (
         <p className="text-destructive text-[11px]">
           O rascunho precisa da suíte verde para virar canário, como na publicação.

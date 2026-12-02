@@ -1,9 +1,13 @@
 from uuid import UUID
 
+from starlette.concurrency import run_in_threadpool
+
 from app.agents.capabilities import get_capabilities, validate_capabilities
 from app.agents.output_schema import schema_problems
 from app.guardrails.input import moderation_available
 from app.knowledge.embedders import demo_replay
+from app.mcp.client import McpUnavailable, discover_tools
+from app.mcp.egress import EgressDenied
 from app.models.config import AgentConfig, AgentConfigVersion
 from app.repositories.config import ConfigRepository
 from app.repositories.knowledge_base import KnowledgeBaseRepository
@@ -16,6 +20,7 @@ from app.schemas.config import (
     RunControls,
 )
 from app.schemas.workflow import step_nodes
+from app.secrets import SecretsKeyMissing
 
 
 def guardrail_errors(guardrails: GuardrailSettings) -> list[str]:
@@ -154,18 +159,59 @@ class ConfigService:
         Operação de ponteiro apenas — nenhum dado de versão é alterado.
         """
         config = self._get_or_raise(config_id)
-        version = self._repo.get_version(version_id)
+        self.rollback_target(config_id, version_id)
+        self._repo.set_current_version(config, version_id)
+        stop_canary(config)
+        return config
 
+    def rollback_target(self, config_id: UUID, version_id: UUID) -> AgentConfigVersion:
+        version = self._repo.get_version(version_id)
         if version is None:
             raise ValueError("Versão não encontrada")
         if version.config_id != config_id:
             raise ValueError("Versão não pertence a este agente")
         if version.status != ConfigPayloadStatus.published:
             raise ValueError("Rollback só é permitido para versão publicada")
+        return version
 
-        self._repo.set_current_version(config, version_id)
-        stop_canary(config)
-        return config
+    async def version_mcp_issues(self, payload: ConfigPayload) -> list[str]:
+        """Verifica apenas ferramentas que a versão pode usar, com o catálogo ao vivo."""
+        bindings = [binding for binding in payload.mcp_servers if binding.tools]
+        if not bindings:
+            return []
+        if self._servers is None:
+            raise RuntimeError("ConfigService sem McpServerRepository para validar mcp_servers")
+        servers = {
+            server.id: server
+            for server in await run_in_threadpool(
+                self._servers.get_many, [binding.server_id for binding in bindings]
+            )
+        }
+        issues = []
+        for binding in bindings:
+            names = sorted(binding.tools or [])
+            server = servers.get(binding.server_id)
+            if server is None:
+                issues.append(f"Servidor MCP removido. Ferramentas: {', '.join(names)}.")
+                continue
+            try:
+                available = {tool.name for tool in await discover_tools(server)}
+            except McpUnavailable, EgressDenied, SecretsKeyMissing:
+                issues.append(
+                    f"Não foi possível verificar o servidor MCP '{server.slug}'. "
+                    f"Ferramentas: {', '.join(names)}."
+                )
+                continue
+            missing = [name for name in names if name not in available]
+            if missing:
+                issues.append(
+                    f"Ferramentas MCP indisponíveis em '{server.slug}': {', '.join(missing)}."
+                )
+            elif server.tools_snapshot is None:
+                issues.append(
+                    f"Atualize o catálogo do servidor MCP '{server.slug}' antes de ativar a versão."
+                )
+        return issues
 
     def get_detail(self, config_id: UUID) -> tuple[AgentConfig, ConfigPayload | None]:
         """Config com o payload que o editor mostra: o rascunho, ou a vigente sem rascunho."""
