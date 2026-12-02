@@ -191,6 +191,13 @@ def _published_payload(session: Session, config_id: UUID, version_id: UUID) -> C
     return ConfigPayload.model_validate(version.payload)
 
 
+async def _require_compatible_mcp(session: Session, payload: ConfigPayload) -> None:
+    service = ConfigService(ConfigRepository(session), McpServerRepository(session))
+    issues = await service.version_mcp_issues(payload)
+    if issues:
+        raise HTTPException(status_code=409, detail=" ".join(issues))
+
+
 @router.post("", response_model=CanaryState, status_code=201, dependencies=_PUBLISH)
 async def start_canary(
     config_id: UUID, body: CanaryStart, session: SessionDep, request: Request
@@ -199,10 +206,7 @@ async def start_canary(
     if body.version_id is not None:
         # Consulta o MCP antes de travar a configuração. A versão publicada é imutável.
         payload = await run_in_threadpool(_published_payload, session, config_id, body.version_id)
-        service = ConfigService(ConfigRepository(session), McpServerRepository(session))
-        issues = await service.version_mcp_issues(payload)
-        if issues:
-            raise HTTPException(status_code=409, detail=" ".join(issues))
+        await _require_compatible_mcp(session, payload)
     return await run_in_threadpool(_activate_canary, config_id, body, session, request)
 
 
@@ -243,26 +247,105 @@ def _activate_canary(
     return _state(session, config)
 
 
-@router.patch("", response_model=CanaryState, dependencies=_PUBLISH)
-def change_percent(
-    config_id: UUID, body: CanaryPercent, session: SessionDep, request: Request
-) -> CanaryState:
-    config = _config_or_404(session, config_id, lock=True)
+def _active_canary(config: AgentConfig) -> UUID:
     if config.canary_version_id is None:
         raise HTTPException(status_code=409, detail="Não há canário ligado")
-    note(request, percent_before=config.canary_percent, percent_after=body.percent)
-    config.canary_percent = body.percent
+    return config.canary_version_id
+
+
+def _ensure_same_canary(config: AgentConfig, version_id: UUID, started_at: datetime | None) -> None:
+    if config.canary_version_id != version_id or config.canary_started_at != started_at:
+        raise HTTPException(
+            status_code=409, detail="O canário mudou durante a verificação. Confirme novamente."
+        )
+
+
+def _canary_payload(session: Session, config: AgentConfig, version_id: UUID) -> ConfigPayload:
+    version = _published_candidate(config, ConfigRepository(session), version_id)
+    return ConfigPayload.model_validate(version.payload)
+
+
+def _percentage_candidate(
+    session: Session, config_id: UUID, percent: int
+) -> tuple[UUID, datetime | None, ConfigPayload | None]:
+    config = _config_or_404(session, config_id)
+    version_id = _active_canary(config)
+    payload = (
+        _canary_payload(session, config, version_id)
+        if percent > (config.canary_percent or 0)
+        else None
+    )
+    return version_id, config.canary_started_at, payload
+
+
+@router.patch("", response_model=CanaryState, dependencies=_PUBLISH)
+async def change_percent(
+    config_id: UUID, body: CanaryPercent, session: SessionDep, request: Request
+) -> CanaryState:
+    version_id, started_at, payload = await run_in_threadpool(
+        _percentage_candidate, session, config_id, body.percent
+    )
+    if payload is not None:
+        await _require_compatible_mcp(session, payload)
+    return await run_in_threadpool(
+        _set_canary_percent,
+        session,
+        config_id,
+        version_id,
+        started_at,
+        body.percent,
+        payload is not None,
+        request,
+    )
+
+
+def _set_canary_percent(
+    session: Session,
+    config_id: UUID,
+    version_id: UUID,
+    started_at: datetime | None,
+    percent: int,
+    checked: bool,
+    request: Request,
+) -> CanaryState:
+    config = _config_or_404(session, config_id, lock=True)
+    _ensure_same_canary(config, version_id, started_at)
+    # Uma redução concorrente pode transformar este pedido em aumento.
+    if not checked and percent > (config.canary_percent or 0):
+        raise HTTPException(
+            status_code=409, detail="O percentual do canário mudou. Ajuste novamente."
+        )
+    note(request, percent_before=config.canary_percent, percent_after=percent)
+    config.canary_percent = percent
     session.commit()
     return _state(session, config)
 
 
+def _promotion_candidate(
+    session: Session, config_id: UUID
+) -> tuple[UUID, datetime | None, ConfigPayload]:
+    config = _config_or_404(session, config_id)
+    version_id = _active_canary(config)
+    return version_id, config.canary_started_at, _canary_payload(session, config, version_id)
+
+
 @router.post("/promote", response_model=CanaryState, dependencies=_PUBLISH)
-def promote(config_id: UUID, session: SessionDep, request: Request) -> CanaryState:
-    """Torna o canário a versão vigente e desliga o canário."""
+async def promote(config_id: UUID, session: SessionDep, request: Request) -> CanaryState:
+    """Revalida as ferramentas do canário antes de torná-lo vigente."""
+    version_id, started_at, payload = await run_in_threadpool(
+        _promotion_candidate, session, config_id
+    )
+    await _require_compatible_mcp(session, payload)
+    return await run_in_threadpool(
+        _promote_canary, session, config_id, version_id, started_at, request
+    )
+
+
+def _promote_canary(
+    session: Session, config_id: UUID, promoted: UUID, started_at: datetime | None, request: Request
+) -> CanaryState:
     config = _config_or_404(session, config_id, lock=True)
-    if config.canary_version_id is None:
-        raise HTTPException(status_code=409, detail="Não há canário ligado")
-    promoted = config.canary_version_id
+    _ensure_same_canary(config, promoted, started_at)
     note(request, current_before=config.current_version_id, current_after=promoted)
     ConfigRepository(session).set_current_version(config, promoted)
     stop_canary(config)
