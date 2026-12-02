@@ -4,6 +4,7 @@ on:
   push:
     branches: [master, main]
   pull_request:
+  workflow_dispatch:
 
 # só leitura do repositório; quem precisa de mais pede no próprio job
 permissions:
@@ -17,11 +18,15 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Examinar segredos nos commits do push ou PR
+      - name: Examinar segredos nos commits em validação
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          if [[ -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            BASE_SHA="$(git merge-base "refs/remotes/origin/$DEFAULT_BRANCH" "$GITHUB_SHA")"
+          fi
+          if [[ -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ && "$BASE_SHA" != "$GITHUB_SHA" ]]; then
             range="$BASE_SHA..$GITHUB_SHA"
           else
             range="-1 $GITHUB_SHA"
@@ -34,11 +39,16 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
-      api: ${{ steps.filter.outputs.api }}
-      web: ${{ steps.filter.outputs.web }}
+      api: ${{ steps.full.outputs.enabled || steps.filter.outputs.api }}
+      web: ${{ steps.full.outputs.enabled || steps.filter.outputs.web }}
     steps:
+      - id: full
+        if: github.event_name == 'workflow_dispatch'
+        run: echo 'enabled=true' >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name != 'workflow_dispatch'
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        if: github.event_name != 'workflow_dispatch'
         id: filter
         with:
           filters: |
@@ -223,10 +233,12 @@ jobs:
         run: docker compose logs --tail 200
 
   gate:
-    needs: [api, web, e2e, api-image, web-image, compose-smoke]
+    needs: [secrets, changes, api, web, e2e, api-image, web-image, compose-smoke]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: falha se algum job falhou ou foi cancelado
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        if: >-
+          contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') ||
+          (github.event_name == 'workflow_dispatch' && contains(needs.*.result, 'skipped'))
         run: exit 1
