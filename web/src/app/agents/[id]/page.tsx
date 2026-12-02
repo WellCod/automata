@@ -1,6 +1,6 @@
 "use client";
 
-import { useWorkspaceTab } from "@/lib/workspace-url";
+import { setWorkspaceParam, useWorkspaceParam, useWorkspaceTab } from "@/lib/workspace-url";
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -8,6 +8,7 @@ import {
   Brain,
   Activity,
   ArrowLeft,
+  ArrowRight,
   FlaskConical,
   History,
   ListChecks,
@@ -19,9 +20,10 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useGuardrailFloor } from "@/lib/api/guardrail-floor";
 import { useEffect, useRef, useState } from "react";
-import { Controller, useForm } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
+import { AgentPromptEditor } from "@/components/agent-prompt-editor";
 import { CostPanel } from "@/components/cost-panel";
 import { DependenciesPanel } from "@/components/dependencies-panel";
 import { EvalSuitePanel } from "@/components/eval-suite-panel";
@@ -62,16 +64,8 @@ import { RunsPanel } from "@/components/runs-panel";
 import { TestPanel } from "@/components/test-panel";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/status-badge";
-import {
-  Field,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from "@/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { AdvancedSection } from "@/components/advanced-section";
 import { VersionsPanel } from "@/components/versions-panel";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
@@ -91,7 +85,7 @@ const instructionSchema = z.object({
 
 const schema = z.object({
   name: z.string().min(1, "Nome obrigatório"),
-  description: z.string().optional(),
+  description: z.string().trim().min(1, "Descrição obrigatória"),
   model_id: z.string().min(1, "Modelo obrigatório"),
   capabilities: z.object({
     extended_thinking: z.boolean(),
@@ -122,13 +116,17 @@ const schema = z.object({
 
 type FormValues = z.infer<typeof schema>;
 
-const INSTRUCTION_LABELS: Record<keyof z.infer<typeof instructionSchema>, string> = {
-  persona: "Persona",
-  situation: "Situação",
-  tone: "Tom",
-  objective: "Objetivo",
-  guardrails: "Guardrails",
-};
+const CONFIG_SECTIONS = [
+  { id: "basico", label: "Básico" },
+  { id: "prompt", label: "Prompt" },
+  { id: "recursos", label: "Recursos" },
+  { id: "avancado", label: "Avançado" },
+] as const;
+
+type ConfigSection = (typeof CONFIG_SECTIONS)[number]["id"];
+
+const sectionCard =
+  "border-border bg-card flex min-w-0 flex-col gap-5 rounded-lg border p-4 sm:p-6";
 
 const EMPTY_CAPS = { extended_thinking: false, structured_output: false, vision: false };
 
@@ -144,7 +142,7 @@ const PAGE_TABS = [
 
 const inputCls =
   "w-full rounded border border-border bg-[var(--input)] px-3 py-1.5 text-[13px] text-foreground placeholder:text-muted-foreground transition-colors focus:border-accent focus:outline-none";
-const textareaCls = `${inputCls} min-h-24 resize-y`;
+const textareaCls = `${inputCls} min-h-18 resize-y`;
 
 // publicada com rascunho por cima, só publicada, só rascunho ou nunca salva
 function StatusBadge({ data }: { data: AgentConfigDetail | undefined }) {
@@ -161,16 +159,17 @@ function StatusBadge({ data }: { data: AgentConfigDetail | undefined }) {
   return <Badge tone="neutral">Sem versão</Badge>;
 }
 
-const ADVANCED_FIELDS = ["guardrails", "conversation", "memory", "run", "output_schema"] as const;
-
 export default function AgentEditPage() {
   const { id } = useParams<{ id: string }>();
   const { data: floor } = useGuardrailFloor(id);
   const [tab, setTab] = useWorkspaceTab(PAGE_TABS, "config");
+  const sectionParam = useWorkspaceParam("secao");
+  const section = CONFIG_SECTIONS.find(({ id }) => id === sectionParam)?.id ?? "basico";
+  const setSection = (next: ConfigSection) =>
+    setWorkspaceParam("secao", next === "basico" ? null : next);
+  const invalidField = useRef<"name" | "description" | "model_id" | null>(null);
   // run escolhido em "Virar caso de teste": a aba Testes abre o caso preenchido
   const [caseFromRun, setCaseFromRun] = useState<string | null>(null);
-  // recusa da API abre as seções avançadas, onde ficam as regras que ela valida
-  const [apiRejected, setApiRejected] = useState(false);
   // viewer não vê salvar nem o chat de teste, que a API recusaria (UX-06)
   const canWrite = useCan("configs:write");
   const canPublish = useCan("configs:publish");
@@ -223,7 +222,17 @@ export default function AgentEditPage() {
     },
   });
 
-  const { reset } = form;
+  const [capabilities, modelId, instructions] = useWatch({
+    control: form.control,
+    name: ["capabilities", "model_id", "instructions"],
+  });
+  const { reset, setFocus } = form;
+  useEffect(() => {
+    if (tab === "config" && section === "basico" && invalidField.current) {
+      setFocus(invalidField.current);
+      invalidField.current = null;
+    }
+  }, [tab, section, setFocus]);
   const isDirty = form.formState.isDirty;
   useUnsavedChangesWarning(isDirty);
 
@@ -295,17 +304,12 @@ export default function AgentEditPage() {
       return result.data!;
     },
     onSuccess: (_, values) => {
-      setApiRejected(false);
       // limpo antes do reset, para o refetch da invalidação abaixo poder repor o formulário
       dirtyRef.current = false;
       reset(values);
       void queryClient.invalidateQueries({ queryKey: ["configs"] });
       void queryClient.invalidateQueries({ queryKey: ["config", id] });
       toast.success("Rascunho salvo");
-    },
-    onError: (error) => {
-      setApiRejected(true);
-      toast.error(error.message);
     },
   });
 
@@ -397,6 +401,14 @@ export default function AgentEditPage() {
         </div>
       </header>
 
+      {mutation.isError && (
+        <p
+          role="alert"
+          className="border-destructive/35 bg-card text-destructive mx-4 mt-3 rounded-md border px-4 py-3 text-sm md:mx-6"
+        >
+          {mutation.error.message}
+        </p>
+      )}
       <div className="flex flex-1 flex-col xl:flex-row">
         <Tabs value={tab} onValueChange={setTab} className="min-w-0 flex-1 px-4 pt-2 pb-6 md:px-8">
           <TabsList className="overflow-x-auto">
@@ -409,161 +421,297 @@ export default function AgentEditPage() {
           </TabsList>
 
           {/* sempre montada: o botão do cabeçalho submete o form de qualquer aba */}
-          <TabsContent value="config" keepMounted className="pt-5">
+          <TabsContent value="config" keepMounted className="pt-4 sm:pt-5">
             <form
               id="agent-form"
-              onSubmit={form.handleSubmit((values) => mutation.mutate(values))}
-              className="mx-auto flex max-w-2xl flex-col gap-5"
+              onSubmit={(event) => {
+                void form.handleSubmit(
+                  (values) => {
+                    if (canWrite) mutation.mutate(values);
+                  },
+                  (errors) => {
+                    const target = errors.name
+                      ? "name"
+                      : errors.description
+                        ? "description"
+                        : errors.model_id
+                          ? "model_id"
+                          : null;
+                    if (!target) return;
+                    if (tab === "config" && section === "basico") {
+                      setFocus(target);
+                      return;
+                    }
+                    invalidField.current = target;
+                    setTab("config");
+                    setSection("basico");
+                  },
+                )(event);
+              }}
+              className="mx-auto flex max-w-3xl flex-col gap-4"
             >
-              <FieldGroup>
-                <Field data-invalid={!!form.formState.errors.name}>
-                  <FieldLabel htmlFor="agent-name" className="gap-0.5">
-                    Nome<span className="text-destructive">*</span>
-                  </FieldLabel>
-                  <input
-                    id="agent-name"
-                    {...form.register("name")}
-                    aria-invalid={!!form.formState.errors.name}
-                    className={inputCls}
-                  />
-                  <FieldError>{form.formState.errors.name?.message}</FieldError>
-                </Field>
-
-                <Field>
-                  <FieldLabel htmlFor="agent-description">Descrição</FieldLabel>
-                  <textarea
-                    id="agent-description"
-                    {...form.register("description")}
-                    className={textareaCls}
-                    rows={2}
-                  />
-                </Field>
-              </FieldGroup>
-
-              <Controller
-                name="model_id"
-                control={form.control}
-                render={({ field, fieldState }) => (
-                  <ModelSelector
-                    value={field.value}
-                    capabilities={form.watch("capabilities")}
-                    onChange={(modelId, caps) => {
-                      field.onChange(modelId);
-                      form.setValue("capabilities", caps, { shouldValidate: true });
-                      // sem a capability, o schema seria recusado na escrita (ADR-0027)
-                      if (!caps.structured_output && form.getValues("output_schema") != null)
-                        form.setValue("output_schema", null, { shouldDirty: true });
-                    }}
-                    error={fieldState.error?.message}
-                  />
-                )}
-              />
-
-              {/* o que quem não programa mais edita vem logo depois do modelo (Fase 44) */}
-              <FieldSet className="border-border rounded border px-4 pt-3 pb-4">
-                <FieldLegend className="px-1">Instruções</FieldLegend>
-                <FieldGroup>
-                  {(Object.keys(INSTRUCTION_LABELS) as (keyof typeof INSTRUCTION_LABELS)[]).map(
-                    (key) => (
-                      <Field key={key}>
-                        <FieldLabel htmlFor={`instructions-${key}`}>
-                          {INSTRUCTION_LABELS[key]}
-                        </FieldLabel>
-                        <textarea
-                          id={`instructions-${key}`}
-                          {...form.register(`instructions.${key}`)}
-                          className={textareaCls}
-                          rows={3}
-                        />
-                      </Field>
-                    ),
-                  )}
-                </FieldGroup>
-              </FieldSet>
-
-              <Controller
-                name="mcp_servers"
-                control={form.control}
-                render={({ field }) => (
-                  <McpToolsSelector value={field.value} onChange={field.onChange} />
-                )}
-              />
-
-              <Controller
-                name="knowledge"
-                control={form.control}
-                render={({ field }) => (
-                  <KnowledgeSelector value={field.value} onChange={field.onChange} />
-                )}
-              />
-
-              <AdvancedSection
-                summary="Guardrails, conversa longa, memória do usuário, controle do run e saída estruturada"
-                forceOpen={
-                  apiRejected || ADVANCED_FIELDS.some((field) => field in form.formState.errors)
-                }
+              <Tabs
+                value={section}
+                onValueChange={(next) => {
+                  const found = CONFIG_SECTIONS.find(({ id }) => id === next);
+                  if (found) setSection(found.id);
+                }}
               >
-                <Controller
-                  name="guardrails"
-                  control={form.control}
-                  render={({ field }) => (
-                    <GuardrailsEditor value={field.value} onChange={field.onChange} floor={floor} />
-                  )}
-                />
+                <TabsList aria-label="Seções da configuração" className="overflow-x-auto">
+                  {CONFIG_SECTIONS.map(({ id: key, label }) => (
+                    <TabsTrigger key={key} value={key} className="h-10 px-0.5">
+                      {label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
 
-                <Controller
-                  name="conversation"
-                  control={form.control}
-                  render={({ field }) => (
-                    <ConversationEditor value={field.value} onChange={field.onChange} />
-                  )}
-                />
+                <TabsContent value="basico" keepMounted className="pt-4">
+                  <section className={sectionCard} aria-labelledby="agent-basics-heading">
+                    <div>
+                      <h2
+                        id="agent-basics-heading"
+                        className="text-foreground text-base font-semibold"
+                      >
+                        Identidade e modelo
+                      </h2>
+                      <p className="text-muted-foreground mt-1 text-sm">
+                        Dê um nome ao agente, descreva para que ele serve e escolha o modelo que vai
+                        responder.
+                      </p>
+                    </div>
+                    <fieldset disabled={!canWrite} className="flex min-w-0 flex-col gap-5">
+                      <FieldGroup>
+                        <Field data-invalid={!!form.formState.errors.name}>
+                          <FieldLabel htmlFor="agent-name" className="gap-0.5">
+                            Nome<span className="text-destructive">*</span>
+                          </FieldLabel>
+                          <input
+                            id="agent-name"
+                            {...form.register("name")}
+                            aria-required
+                            aria-invalid={!!form.formState.errors.name}
+                            aria-describedby={
+                              form.formState.errors.name ? "agent-name-error" : undefined
+                            }
+                            className={inputCls}
+                          />
+                          <FieldError id="agent-name-error">
+                            {form.formState.errors.name?.message}
+                          </FieldError>
+                        </Field>
 
-                <Controller
-                  name="memory"
-                  control={form.control}
-                  render={({ field }) => (
-                    <MemoryEditor value={field.value} onChange={field.onChange} />
-                  )}
-                />
+                        <Field data-invalid={!!form.formState.errors.description}>
+                          <FieldLabel htmlFor="agent-description" className="gap-0.5">
+                            Descrição<span className="text-destructive">*</span>
+                          </FieldLabel>
+                          <FieldDescription id="agent-description-help" className="m-0 text-xs">
+                            Diga em uma frase quando usar este agente. A descrição aparece no
+                            catálogo e ajuda os times a decidir quando delegar para ele.
+                          </FieldDescription>
+                          <textarea
+                            id="agent-description"
+                            {...form.register("description")}
+                            aria-required
+                            aria-invalid={!!form.formState.errors.description}
+                            aria-describedby={
+                              form.formState.errors.description
+                                ? "agent-description-help agent-description-error"
+                                : "agent-description-help"
+                            }
+                            placeholder="Responde dúvidas sobre pedidos, entregas e trocas."
+                            className={textareaCls}
+                            rows={2}
+                          />
+                          <FieldError id="agent-description-error">
+                            {form.formState.errors.description?.message}
+                          </FieldError>
+                        </Field>
+                      </FieldGroup>
 
-                <Controller
-                  name="run"
-                  control={form.control}
-                  render={({ field }) => (
-                    <RunControlsEditor
-                      value={field.value}
-                      onChange={field.onChange}
-                      modelId={form.watch("model_id")}
-                      capabilities={form.watch("capabilities")}
+                      <Controller
+                        name="model_id"
+                        control={form.control}
+                        render={({ field, fieldState }) => (
+                          <ModelSelector
+                            value={field.value}
+                            inputRef={field.ref}
+                            capabilities={capabilities}
+                            onChange={(modelId, caps) => {
+                              field.onChange(modelId);
+                              form.setValue("capabilities", caps, { shouldValidate: true });
+                              // sem a capability, o schema seria recusado na escrita (ADR-0027)
+                              if (
+                                !caps.structured_output &&
+                                form.getValues("output_schema") != null
+                              )
+                                form.setValue("output_schema", null, { shouldDirty: true });
+                            }}
+                            error={fieldState.error?.message}
+                          />
+                        )}
+                      />
+                    </fieldset>
+                    <div className="border-border flex justify-end border-t pt-4">
+                      <Button
+                        type="button"
+                        variant="muted"
+                        onClick={() => {
+                          setSection("prompt");
+                          requestAnimationFrame(() =>
+                            document.getElementById("agent-prompt-heading")?.focus(),
+                          );
+                        }}
+                      >
+                        Ir para o prompt <ArrowRight aria-hidden />
+                      </Button>
+                    </div>
+                  </section>
+                </TabsContent>
+
+                <TabsContent value="prompt" keepMounted className="pt-4">
+                  <section className={sectionCard} aria-labelledby="agent-prompt-heading">
+                    <div>
+                      <h2
+                        id="agent-prompt-heading"
+                        tabIndex={-1}
+                        className="text-foreground text-base font-semibold"
+                      >
+                        Instruções do agente
+                      </h2>
+                      <p className="text-muted-foreground mt-1 text-sm">
+                        Comece pelo objetivo e pela persona. Acrescente contexto, tom e limites
+                        quando ajudarem a orientar a resposta.
+                      </p>
+                    </div>
+                    <AgentPromptEditor
+                      instructions={instructions}
+                      registerField={(key) => form.register(`instructions.${key}`)}
+                      readOnly={!canWrite}
                     />
-                  )}
-                />
+                    {canWrite && (
+                      <div className="border-border border-t pt-4">
+                        <LintPanel getPayload={getPayload} />
+                      </div>
+                    )}
+                  </section>
+                </TabsContent>
 
-                <Controller
-                  name="output_schema"
-                  control={form.control}
-                  render={({ field }) => (
-                    <OutputSchemaEditor
-                      value={field.value}
-                      modelId={form.watch("model_id")}
-                      onChange={(schema) => {
-                        field.onChange(schema);
-                        // o schema é o que dá sentido à capability (ADR-0027)
-                        form.setValue(
-                          "capabilities",
-                          { ...form.getValues("capabilities"), structured_output: schema != null },
-                          { shouldDirty: true },
-                        );
-                      }}
-                    />
-                  )}
-                />
-              </AdvancedSection>
+                <TabsContent value="recursos" keepMounted className="pt-4">
+                  <section className={sectionCard} aria-labelledby="agent-resources-heading">
+                    <div>
+                      <h2
+                        id="agent-resources-heading"
+                        className="text-foreground text-base font-semibold"
+                      >
+                        Fontes e ferramentas
+                      </h2>
+                      <p className="text-muted-foreground mt-1 text-sm">
+                        Vincule bases para consultar informações e ferramentas para executar ações.
+                        Esta etapa é opcional.
+                      </p>
+                    </div>
+                    <fieldset disabled={!canWrite} className="flex min-w-0 flex-col gap-5">
+                      <Controller
+                        name="mcp_servers"
+                        control={form.control}
+                        render={({ field }) => (
+                          <McpToolsSelector value={field.value} onChange={field.onChange} />
+                        )}
+                      />
 
-              <section className="border-border rounded border px-4 py-3">
-                <LintPanel getPayload={getPayload} />
-              </section>
+                      <Controller
+                        name="knowledge"
+                        control={form.control}
+                        render={({ field }) => (
+                          <KnowledgeSelector value={field.value} onChange={field.onChange} />
+                        )}
+                      />
+                    </fieldset>
+                  </section>
+                </TabsContent>
+
+                <TabsContent value="avancado" keepMounted className="pt-4">
+                  <section className={sectionCard} aria-labelledby="agent-advanced-heading">
+                    <div>
+                      <h2
+                        id="agent-advanced-heading"
+                        className="text-foreground text-base font-semibold"
+                      >
+                        Comportamento em execução
+                      </h2>
+                      <p className="text-muted-foreground mt-1 text-sm">
+                        Ajuste as regras aplicadas pelo sistema, a memória e o formato da saída
+                        quando precisar.
+                      </p>
+                    </div>
+                    <fieldset disabled={!canWrite} className="flex flex-col gap-6">
+                      <Controller
+                        name="guardrails"
+                        control={form.control}
+                        render={({ field }) => (
+                          <GuardrailsEditor
+                            value={field.value}
+                            onChange={field.onChange}
+                            floor={floor}
+                          />
+                        )}
+                      />
+
+                      <Controller
+                        name="conversation"
+                        control={form.control}
+                        render={({ field }) => (
+                          <ConversationEditor value={field.value} onChange={field.onChange} />
+                        )}
+                      />
+
+                      <Controller
+                        name="memory"
+                        control={form.control}
+                        render={({ field }) => (
+                          <MemoryEditor value={field.value} onChange={field.onChange} />
+                        )}
+                      />
+
+                      <Controller
+                        name="run"
+                        control={form.control}
+                        render={({ field }) => (
+                          <RunControlsEditor
+                            value={field.value}
+                            onChange={field.onChange}
+                            modelId={modelId}
+                            capabilities={capabilities}
+                          />
+                        )}
+                      />
+
+                      <Controller
+                        name="output_schema"
+                        control={form.control}
+                        render={({ field }) => (
+                          <OutputSchemaEditor
+                            value={field.value}
+                            modelId={modelId}
+                            onChange={(schema) => {
+                              field.onChange(schema);
+                              // o schema é o que dá sentido à capability (ADR-0027)
+                              form.setValue(
+                                "capabilities",
+                                {
+                                  ...form.getValues("capabilities"),
+                                  structured_output: schema != null,
+                                },
+                                { shouldDirty: true },
+                              );
+                            }}
+                          />
+                        )}
+                      />
+                    </fieldset>
+                  </section>
+                </TabsContent>
+              </Tabs>
             </form>
           </TabsContent>
 
@@ -640,17 +788,31 @@ export default function AgentEditPage() {
               <h2 className="text-foreground text-sm font-semibold">Testar agente</h2>
             </div>
             <div className="p-4">
-              <TestPanel
-                agentId={id}
-                draftVersionId={data?.draft_version?.id}
-                hasCurrentVersion={Boolean(data?.current_version)}
-                comparison={
-                  canWrite && data?.current_version && data.draft_version
-                    ? { current: data.current_version, draft: data.draft_version }
-                    : undefined
-                }
-                defaultOpen
-              />
+              {!data?.draft_version && !data?.current_version ? (
+                <p className="text-muted-foreground text-sm leading-relaxed">
+                  Salve um rascunho para testar uma resposta. A publicação fica na aba Versões.
+                </p>
+              ) : (
+                <>
+                  {isDirty && (
+                    <p className="border-border bg-muted text-muted-foreground mb-4 rounded-md border px-3 py-2 text-xs leading-relaxed">
+                      O teste usa versões salvas. Salve as alterações para incluí-las no próximo
+                      teste.
+                    </p>
+                  )}
+                  <TestPanel
+                    agentId={id}
+                    draftVersionId={data?.draft_version?.id}
+                    hasCurrentVersion={Boolean(data?.current_version)}
+                    comparison={
+                      canWrite && data?.current_version && data.draft_version
+                        ? { current: data.current_version, draft: data.draft_version }
+                        : undefined
+                    }
+                    defaultOpen
+                  />
+                </>
+              )}
             </div>
           </aside>
         )}

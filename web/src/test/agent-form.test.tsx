@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import AgentEditPage from "@/app/agents/[id]/page";
@@ -60,6 +60,7 @@ const mockCapabilities = {
 
 describe("AgentEditPage", () => {
   beforeEach(() => {
+    window.history.replaceState({}, "", "/agents/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
     vi.mocked(client.GET).mockImplementation(async (path: string) => {
       if ((path as string).includes("models/capabilities")) {
         return { data: mockCapabilities, error: undefined } as never;
@@ -109,6 +110,71 @@ describe("AgentEditPage", () => {
       expect(screen.getByRole("option", { name: "claude-sonnet-4-6" })).toBeInTheDocument();
     });
     expect(screen.getByDisplayValue("Sou um assistente")).toBeInTheDocument();
+  });
+
+  it("leva do básico ao prompt e mantém as instruções ao trocar de seção", async () => {
+    const user = userEvent.setup();
+    render(<AgentEditPage />, { wrapper });
+    const tabs = await screen.findByRole("tablist", { name: "Seções da configuração" });
+    await user.click(screen.getByRole("button", { name: "Ir para o prompt" }));
+    expect(within(tabs).getByRole("tab", { name: "Prompt" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    const objective = screen.getByRole("textbox", { name: "Objetivo" });
+    await user.type(objective, "Informe o prazo do pedido.");
+    await user.click(screen.getByText("Prévia das instruções"));
+    expect(screen.getByText(/Sou um assistente\s+Informe o prazo do pedido\./)).toBeVisible();
+
+    await user.click(within(tabs).getByRole("tab", { name: "Recursos" }));
+    expect(screen.getByRole("heading", { name: "Fontes e ferramentas" })).toBeVisible();
+    await user.click(within(tabs).getByRole("tab", { name: "Prompt" }));
+    expect(screen.getByRole("textbox", { name: "Objetivo" })).toHaveValue(
+      "Informe o prazo do pedido.",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Salvar rascunho" }));
+    await waitFor(() =>
+      expect(client.PUT).toHaveBeenCalledWith(
+        "/api/v1/configs/{config_id}/draft",
+        expect.objectContaining({
+          body: expect.objectContaining({
+            payload: expect.objectContaining({
+              instructions: expect.objectContaining({
+                persona: "Sou um assistente",
+                objective: "Informe o prazo do pedido.",
+              }),
+            }),
+          }),
+        }),
+      ),
+    );
+  });
+
+  it("mostra o modelo obrigatório no básico antes de testar o primeiro rascunho", async () => {
+    const get = vi.mocked(client.GET).getMockImplementation();
+    vi.mocked(client.GET).mockImplementation(async (...args) => {
+      if (args[0] === "/api/v1/configs/{config_id}") {
+        return { data: { ...mockDetail, payload: null }, error: undefined } as never;
+      }
+      return get!(...args);
+    });
+    const user = userEvent.setup();
+    render(<AgentEditPage />, { wrapper });
+    expect(await screen.findByText(/Salve um rascunho para testar uma resposta/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Enviar" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Ir para o prompt" }));
+    await user.click(screen.getByRole("button", { name: "Salvar rascunho" }));
+    const tabs = screen.getByRole("tablist", { name: "Seções da configuração" });
+    expect(within(tabs).getByRole("tab", { name: "Básico" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByText("Modelo obrigatório")).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Modelo" })).toHaveFocus();
+    expect(client.PUT).not.toHaveBeenCalled();
   });
 
   it("exibe erro de validação quando nome está vazio", async () => {

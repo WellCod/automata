@@ -72,6 +72,20 @@ describe("AgentsPage", () => {
     expect(screen.getByText("Carregando…")).toBeInTheDocument();
   });
 
+  it("cria com nome e descrição e segue para o editor de configuração", async () => {
+    vi.mocked(client.POST).mockResolvedValue({ data: { id: "novo" } } as never);
+    const user = userEvent.setup();
+    render(<AgentsPage />, { wrapper });
+    await user.click(screen.getByRole("button", { name: "Novo agente" }));
+    await user.type(screen.getByLabelText("Nome do agente"), "Atendimento");
+    await user.type(screen.getByLabelText(/Descrição/), "Acompanha entregas");
+    await user.click(screen.getByRole("button", { name: "Continuar para configuração" }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/agents/novo"));
+    expect(client.POST).toHaveBeenCalledWith("/api/v1/configs", {
+      body: { name: "Atendimento", description: "Acompanha entregas", kind: "agent" },
+    });
+  });
+
   it("renderiza lista de agentes", async () => {
     vi.mocked(client.GET).mockResolvedValue({ data: mockPage, error: undefined } as never);
     render(<AgentsPage />, { wrapper });
