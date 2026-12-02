@@ -89,6 +89,47 @@ function Comparison({ current, canary }: { current: VersionStats; canary: Versio
   );
 }
 
+function McpCheckFeedback({
+  check,
+  enabled,
+  error,
+}: {
+  check: ReturnType<typeof useVersionMcpCheck>;
+  enabled: boolean;
+  error: Error | null;
+}) {
+  const issues = enabled ? (check.data?.issues ?? []) : [];
+  const checkError = enabled ? check.error : null;
+
+  return (
+    <>
+      {enabled && check.isFetching && (
+        <p role="status" className="text-muted-foreground text-[12px]">
+          Verificando ferramentas MCP…
+        </p>
+      )}
+      {issues.length > 0 && (
+        <div
+          role="alert"
+          className="border-border bg-card text-foreground rounded border px-3 py-2 text-[12px]"
+        >
+          <p className="font-medium">Esta versão tem permissões MCP indisponíveis.</p>
+          <ul className="mt-1 list-disc space-y-1 pl-4">
+            {issues.map((issue) => (
+              <li key={issue}>{issue}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {(checkError || (error && issues.length === 0)) && (
+        <p role="alert" className="text-destructive text-[12px]">
+          {(checkError ?? error)?.message}
+        </p>
+      )}
+    </>
+  );
+}
+
 export function CanaryPanel({
   configId,
   versions,
@@ -114,13 +155,19 @@ export function CanaryPanel({
   const chosen = source || (draft ? DRAFT : (others[0]?.id ?? ""));
   const candidate = others.find((version) => version.id === chosen);
   const needsMcpCheck = candidate?.payload.mcp_servers?.some((binding) => !!binding.tools?.length);
-  const mcpCheck = useVersionMcpCheck(
-    configId,
-    !state?.active && needsMcpCheck ? candidate?.id : undefined,
-  );
-  const mcpIssues = mcpCheck.data?.issues ?? [];
+  const promoting = confirming === "promote";
+  const increasing = newPercent !== null && newPercent > (state?.percent ?? 0);
+  const checkVersionId = state?.active
+    ? promoting || increasing
+      ? state.canary?.version_id
+      : undefined
+    : state?.active === false && needsMcpCheck
+      ? candidate?.id
+      : undefined;
+  const mcpCheck = useVersionMcpCheck(configId, checkVersionId);
   const mcpBlocked =
-    needsMcpCheck && (mcpCheck.isFetching || !mcpCheck.isSuccess || mcpIssues.length > 0);
+    !!checkVersionId &&
+    (mcpCheck.isFetching || !mcpCheck.isSuccess || mcpCheck.data.issues.length > 0);
 
   function refresh() {
     void queryClient.invalidateQueries({ queryKey: ["canary", configId] });
@@ -157,7 +204,10 @@ export function CanaryPanel({
         throw new Error(apiErrorMessage(result.error, "Erro ao mudar o percentual."));
       return result.data!;
     },
-    onError: (e) => toast.error(e.message),
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: ["canary", configId] });
+      if (increasing) void mcpCheck.refetch();
+    },
     onSuccess: (canary) => {
       toast.success(`Canário em ${canary.percent}% das conversas`);
       setNewPercent(null);
@@ -175,11 +225,17 @@ export function CanaryPanel({
           : await client.DELETE("/api/v1/configs/{config_id}/canary", {
               params: { path: { config_id: configId } },
             });
-      if (result.error)
-        throw new Error(apiErrorMessage(result.error, "Erro ao encerrar o canário."));
+      if (result.error) {
+        const fallback =
+          kind === "promote" ? "Erro ao promover o canário." : "Erro ao desligar o canário.";
+        throw new Error(apiErrorMessage(result.error, fallback));
+      }
       return kind;
     },
-    onError: (e) => toast.error(e.message),
+    onError: (error, kind) => {
+      if (kind === "stop") toast.error(error.message);
+      else void mcpCheck.refetch();
+    },
     onSuccess: (kind) => {
       toast.success(kind === "promote" ? "Canário promovido a vigente" : "Canário desligado");
       setConfirming(null);
@@ -193,6 +249,12 @@ export function CanaryPanel({
   if (state.active && state.canary) {
     const canary = state.canary;
     const busy = change.isPending || finish.isPending;
+    const adjustmentDisabled = busy || newPercent === null || (increasing && mcpBlocked);
+    function openConfirmation(kind: "promote" | "stop") {
+      finish.reset();
+      setConfirming(kind);
+    }
+
     return (
       <section
         aria-label="Canário"
@@ -218,7 +280,7 @@ export function CanaryPanel({
           className="flex flex-wrap items-center gap-2 text-[12px]"
           onSubmit={(e) => {
             e.preventDefault();
-            if (newPercent !== null) change.mutate(newPercent);
+            if (newPercent !== null && !adjustmentDisabled) change.mutate(newPercent);
           }}
         >
           <label className="text-muted-foreground flex items-center gap-1">
@@ -228,28 +290,36 @@ export function CanaryPanel({
               min={1}
               max={MAX_PERCENT}
               value={newPercent ?? state.percent ?? 10}
-              onChange={(e) => setNewPercent(Number(e.target.value))}
+              onChange={(e) => {
+                setNewPercent(Number(e.target.value));
+                change.reset();
+              }}
+              disabled={busy}
               className={inputCls}
             />
             %
           </label>
-          <Button size="xs" type="submit" disabled={busy || newPercent === null}>
+          <Button size="xs" type="submit" disabled={adjustmentDisabled}>
             Ajustar
           </Button>
           <div className="ml-auto flex gap-2">
-            <Button size="xs" onClick={() => setConfirming("stop")} disabled={busy}>
+            <Button size="xs" onClick={() => openConfirmation("stop")} disabled={busy}>
               Desligar
             </Button>
             <Button
               size="xs"
               variant="accent"
-              onClick={() => setConfirming("promote")}
+              onClick={() => openConfirmation("promote")}
               disabled={busy}
             >
               Promover v{canary.version_number}
             </Button>
           </div>
         </form>
+
+        {!promoting && (
+          <McpCheckFeedback check={mcpCheck} enabled={increasing} error={change.error} />
+        )}
 
         {confirming && (
           <div role="alertdialog" aria-label="Confirmar" className="flex flex-col gap-2">
@@ -258,11 +328,17 @@ export function CanaryPanel({
                 ? `Promover v${canary.version_number}? Ela passa a responder em todas as conversas.`
                 : "Desligar o canário? Todas as conversas voltam para a vigente."}
             </p>
+            {promoting && <McpCheckFeedback check={mcpCheck} enabled error={finish.error} />}
             <div className="flex justify-end gap-2">
-              <Button size="sm" onClick={() => setConfirming(null)}>
+              <Button size="sm" onClick={() => setConfirming(null)} disabled={finish.isPending}>
                 Cancelar
               </Button>
-              <Button variant="accent" size="sm" onClick={() => finish.mutate(confirming)}>
+              <Button
+                variant="accent"
+                size="sm"
+                onClick={() => finish.mutate(confirming)}
+                disabled={busy || (promoting && mcpBlocked)}
+              >
                 {confirming === "promote" ? "Confirmar promoção" : "Confirmar"}
               </Button>
             </div>
@@ -328,34 +404,7 @@ export function CanaryPanel({
           {start.isPending ? "Ligando…" : "Ligar canário"}
         </Button>
       </form>
-      {needsMcpCheck && mcpCheck.isFetching && (
-        <p role="status" className="text-muted-foreground text-[12px]">
-          Verificando ferramentas MCP…
-        </p>
-      )}
-      {needsMcpCheck && mcpIssues.length > 0 && (
-        <div
-          role="alert"
-          className="border-border bg-card text-foreground rounded border px-3 py-2 text-[12px]"
-        >
-          <p className="font-medium">Esta versão tem permissões MCP indisponíveis.</p>
-          <ul className="mt-1 list-disc space-y-1 pl-4">
-            {mcpIssues.map((issue) => (
-              <li key={issue}>{issue}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {needsMcpCheck && mcpCheck.isError && (
-        <p role="alert" className="text-destructive text-[12px]">
-          {mcpCheck.error.message}
-        </p>
-      )}
-      {start.isError && mcpIssues.length === 0 && (
-        <p role="alert" className="text-destructive text-[12px]">
-          {start.error.message}
-        </p>
-      )}
+      <McpCheckFeedback check={mcpCheck} enabled={!!checkVersionId} error={start.error} />
       {blocked && (
         <p className="text-destructive text-[11px]">
           O rascunho precisa da suíte verde para virar canário, como na publicação.

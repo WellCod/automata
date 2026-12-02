@@ -413,6 +413,29 @@ def test_rollback_e_canario_bloqueiam_tool_removida_mesmo_com_catalogo_antigo(
         started = client.post(canary_url, json=canary_input).raise_for_status().json()
         assert started["canary"]["version_id"] == old
         assert started["current"]["version_id"] == current
+        increased = client.patch(canary_url, json={"percent": 15}).raise_for_status().json()
+        assert increased["percent"] == 15
+
+        assert client.get(check_url).raise_for_status().json() == {"issues": []}
+        available.remove("cancelar_assinatura")
+        refused_promotion = client.post(f"{canary_url}/promote")
+        assert refused_promotion.status_code == 409
+        assert refused_promotion.json() == refused.json()
+        refused_increase = client.patch(canary_url, json={"percent": 20})
+        assert refused_increase.status_code == 409
+        assert refused_increase.json() == refused.json()
+        assert client.get(canary_url).raise_for_status().json() == increased
+
+        reduced = client.patch(canary_url, json={"percent": 5}).raise_for_status().json()
+        assert reduced["percent"] == 5
+        assert reduced["canary"]["version_id"] == old
+        assert reduced["current"]["version_id"] == current
+        stopped = client.delete(canary_url).raise_for_status().json()
+        assert stopped["active"] is False
+        assert stopped["current"]["version_id"] == current
+        assert client.get(url).raise_for_status().json()["current_version"]["id"] == current
+
+        available.append("cancelar_assinatura")
         assert (
             client.post(f"{url}/rollback", json={"version_id": old}).raise_for_status().json()["id"]
             == old

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CanaryPanel } from "@/components/canary-panel";
@@ -154,7 +154,10 @@ describe("CanaryPanel", () => {
   });
 
   it("mostra a comparação e promove depois de confirmar", async () => {
-    vi.mocked(client.GET).mockResolvedValue({ data: active } as never);
+    vi.mocked(client.GET).mockImplementation(
+      async (path: string) =>
+        (path.endsWith("/mcp-check") ? { data: { issues: [] } } : { data: active }) as never,
+    );
     vi.mocked(client.POST).mockResolvedValue({ data: inactive } as never);
     renderPanel();
 
@@ -165,7 +168,9 @@ describe("CanaryPanel", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Promover v4" }));
     expect(client.POST).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole("button", { name: "Confirmar promoção" }));
+    const confirm = screen.getByRole("button", { name: "Confirmar promoção" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await userEvent.click(confirm);
     await waitFor(() =>
       expect(client.POST).toHaveBeenCalledWith("/api/v1/configs/{config_id}/canary/promote", {
         params: { path: { config_id: ID } },
@@ -173,8 +178,115 @@ describe("CanaryPanel", () => {
     );
   });
 
+  const v3Canary = { ...active, current: stats("v5", 5), canary: stats("v3", 3) };
+
+  it("mostra a ferramenta removida na confirmação e bloqueia a promoção", async () => {
+    vi.mocked(client.GET).mockImplementation(
+      async (path: string) =>
+        (path.endsWith("/mcp-check")
+          ? { data: { issues: [unavailable] } }
+          : { data: v3Canary }) as never,
+    );
+    renderPanel({ choices: publishedChoices, current: "v5" });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Promover v3" }));
+    const confirmation = within(screen.getByRole("alertdialog"));
+    expect(await confirmation.findByText(unavailable)).toBeInTheDocument();
+    const confirm = confirmation.getByRole("button", { name: "Confirmar promoção" });
+    expect(confirm).toBeDisabled();
+    await userEvent.click(confirm);
+    expect(client.POST).not.toHaveBeenCalled();
+    expect(screen.getByText("v5 (vigente)")).toBeInTheDocument();
+
+    await userEvent.click(confirmation.getByRole("button", { name: "Cancelar" }));
+    await userEvent.click(screen.getByRole("button", { name: "Desligar" }));
+    expect(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: /^Confirmar$/ }),
+    ).toBeEnabled();
+  });
+
+  it("mostra na confirmação o bloqueio detectado pela API após a checagem", async () => {
+    vi.mocked(client.GET).mockImplementation(
+      async (path: string) =>
+        (path.endsWith("/mcp-check") ? { data: { issues: [] } } : { data: v3Canary }) as never,
+    );
+    vi.mocked(client.POST).mockResolvedValue({ error: { detail: unavailable } } as never);
+    renderPanel({ choices: publishedChoices, current: "v5" });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Promover v3" }));
+    const confirmation = within(screen.getByRole("alertdialog"));
+    const confirm = confirmation.getByRole("button", { name: "Confirmar promoção" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await userEvent.click(confirm);
+    expect(await confirmation.findByRole("alert")).toHaveTextContent(unavailable);
+    expect(screen.getByText("v5 (vigente)")).toBeInTheDocument();
+  });
+
+  it("bloqueia aumentar o percentual com ferramenta ausente e permite reduzir e desligar", async () => {
+    let canaryState = v3Canary;
+    vi.mocked(client.GET).mockImplementation(
+      async (path: string) =>
+        (path.endsWith("/mcp-check")
+          ? { data: { issues: [unavailable] } }
+          : { data: canaryState }) as never,
+    );
+    vi.mocked(client.PATCH).mockImplementation(async () => {
+      canaryState = { ...v3Canary, percent: 5 };
+      return { data: canaryState } as never;
+    });
+    vi.mocked(client.DELETE).mockImplementation(async () => {
+      canaryState = { ...v3Canary, active: false };
+      return { data: canaryState } as never;
+    });
+    renderPanel({ choices: publishedChoices, current: "v5" });
+
+    const percent = await screen.findByRole("spinbutton");
+    await userEvent.clear(percent);
+    await userEvent.type(percent, "40");
+    expect(await screen.findByText(unavailable)).toBeInTheDocument();
+    const adjust = screen.getByRole("button", { name: "Ajustar" });
+    expect(adjust).toBeDisabled();
+    await userEvent.click(adjust);
+    expect(client.PATCH).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Desligar" })).toBeEnabled();
+
+    await userEvent.clear(percent);
+    await userEvent.type(percent, "5");
+    expect(adjust).toBeEnabled();
+    await userEvent.click(adjust);
+    expect(await screen.findByText("Canário: v3 em 5% das conversas")).toBeInTheDocument();
+    expect(screen.getByText("v5 (vigente)")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Desligar" }));
+    await userEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: /^Confirmar$/ }),
+    );
+    expect(await screen.findByText("Liberação gradual")).toBeInTheDocument();
+  });
+
+  it("mostra o erro do aumento se a ferramenta sumir depois da checagem", async () => {
+    vi.mocked(client.GET).mockImplementation(
+      async (path: string) =>
+        (path.endsWith("/mcp-check") ? { data: { issues: [] } } : { data: v3Canary }) as never,
+    );
+    vi.mocked(client.PATCH).mockResolvedValue({ error: { detail: unavailable } } as never);
+    renderPanel({ choices: publishedChoices, current: "v5" });
+
+    const percent = await screen.findByRole("spinbutton");
+    await userEvent.clear(percent);
+    await userEvent.type(percent, "40");
+    const adjust = screen.getByRole("button", { name: "Ajustar" });
+    await waitFor(() => expect(adjust).toBeEnabled());
+    await userEvent.click(adjust);
+    expect(await screen.findByRole("alert")).toHaveTextContent(unavailable);
+    expect(screen.getByText("Canário: v3 em 20% das conversas")).toBeInTheDocument();
+  });
+
   it("ajusta o percentual e desliga", async () => {
-    vi.mocked(client.GET).mockResolvedValue({ data: active } as never);
+    vi.mocked(client.GET).mockImplementation(
+      async (path: string) =>
+        (path.endsWith("/mcp-check") ? { data: { issues: [] } } : { data: active }) as never,
+    );
     vi.mocked(client.PATCH).mockResolvedValue({ data: { ...active, percent: 40 } } as never);
     vi.mocked(client.DELETE).mockResolvedValue({ data: inactive } as never);
     renderPanel();
@@ -182,7 +294,9 @@ describe("CanaryPanel", () => {
     const percent = await screen.findByRole("spinbutton");
     await userEvent.clear(percent);
     await userEvent.type(percent, "40");
-    await userEvent.click(screen.getByRole("button", { name: "Ajustar" }));
+    const adjust = screen.getByRole("button", { name: "Ajustar" });
+    await waitFor(() => expect(adjust).toBeEnabled());
+    await userEvent.click(adjust);
     await waitFor(() =>
       expect(client.PATCH).toHaveBeenCalledWith("/api/v1/configs/{config_id}/canary", {
         params: { path: { config_id: ID } },
