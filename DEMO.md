@@ -123,3 +123,27 @@ docker exec \
   -e SEED_OWNER_PASSWORD="$SEED_OWNER_PASSWORD" \
   automata-api-1 bash -c "cd /app && .venv/bin/python scripts/seed.py full"
 ```
+
+## Demo local de OAuth no MCP
+
+A demo do MCP sobe uma API separada, um provedor OAuth em memória e um PostgreSQL descartável. Todos escutam em loopback e usam dados de exemplo. As chaves são geradas a cada execução. As respostas dos agentes vêm das fixtures locais.
+
+Com Docker em execução, instale as dependências do painel e o Chromium do Playwright na raiz do repositório:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm --filter web exec playwright install chromium
+```
+
+No diretório `api/`, rode:
+
+```sh
+uv sync --frozen
+uv run python scripts/mcp_oauth_demo/run.py
+```
+
+O inicializador mostra o comando para abrir o cliente em outro terminal. Um cliente MCP compatível também pode conectar a `http://127.0.0.1:8015/mcp`, com Streamable HTTP e escopo `mcp:access`. A primeira conexão abre a página do provedor local. Um agente de exemplo permite execução e o outro permite observar a recusa da autorização por recurso.
+
+O access token dura dois minutos e o SDK usa refresh tokens rotativos. Se o consentimento for cancelado, a janela for fechada ou o prazo de três minutos acabar, o terminal oferece **R** para tentar autorizar novamente. Durante uma chamada de ferramenta, **D** volta ao menu e guarda a mensagem como rascunho do agente na sessão atual. Escolha o agente novamente para editar o texto. **S** encerra o cliente.
+
+Use `--smoke` no inicializador para uma conexão e duas chamadas automáticas de verificação, sem navegador. Ao encerrar o inicializador, a API, o emissor e o banco descartável são desligados.
