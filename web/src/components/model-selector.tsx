@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { useId, type Ref } from "react";
 import client from "@/lib/api/client";
 
 export type CapabilityFlags = {
@@ -14,6 +15,7 @@ interface Props {
   capabilities: CapabilityFlags;
   onChange: (modelId: string, caps: CapabilityFlags) => void;
   error?: string;
+  inputRef?: Ref<HTMLSelectElement>;
 }
 
 const CAP_LABELS: Record<keyof CapabilityFlags, string> = {
@@ -31,7 +33,8 @@ const EMPTY_CAPS: CapabilityFlags = {
 const selectCls =
   "w-full rounded border border-border bg-[var(--input)] px-3 py-1.5 text-[13px] text-foreground transition-colors focus:border-accent focus:outline-none disabled:opacity-40";
 
-export function ModelSelector({ value, capabilities, onChange, error }: Props) {
+export function ModelSelector({ value, capabilities, onChange, error, inputRef }: Props) {
+  const inputId = useId();
   const { data: models, isPending } = useQuery({
     queryKey: ["models:capabilities"],
     queryFn: async () => {
@@ -70,11 +73,16 @@ export function ModelSelector({ value, capabilities, onChange, error }: Props) {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
-        <label className="text-foreground text-[13px] font-medium">
+        <label htmlFor={inputId} className="text-foreground text-[13px] font-medium">
           Modelo<span className="text-destructive ml-0.5">*</span>
         </label>
         <select
+          ref={inputRef}
+          id={inputId}
           aria-label="Modelo"
+          aria-describedby={error ? inputId + "-error" : undefined}
+          aria-required
+          aria-invalid={Boolean(error)}
           value={value}
           onChange={(e) => handleModelChange(e.target.value)}
           disabled={isPending}
@@ -93,7 +101,11 @@ export function ModelSelector({ value, capabilities, onChange, error }: Props) {
             responder. Escolha outro ou peça a chave a quem administra.
           </p>
         )}
-        {error && <p className="text-destructive text-[11px]">{error}</p>}
+        {error && (
+          <p id={inputId + "-error"} className="text-destructive text-[11px]">
+            {error}
+          </p>
+        )}
       </div>
 
       {supported && (

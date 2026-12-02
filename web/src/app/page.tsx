@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Plus, Search, SearchX } from "lucide-react";
+import { ArrowRight, ChevronLeft, ChevronRight, Plus, Search, SearchX } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { AgentCard } from "@/components/agent-card";
@@ -37,11 +37,12 @@ function NewAgentForm({ onCancel }: { onCancel: () => void }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
 
   const create = useMutation({
-    mutationFn: async (agentName: string) => {
+    mutationFn: async ({ agentName, summary }: { agentName: string; summary: string }) => {
       const result = await client.POST("/api/v1/configs", {
-        body: { name: agentName, description: agentName, kind: "agent" },
+        body: { name: agentName, description: summary || agentName, kind: "agent" },
       });
       if (result.error) throw new Error(apiErrorMessage(result.error, "Falha ao criar agente"));
       return result.data!;
@@ -58,24 +59,50 @@ function NewAgentForm({ onCancel }: { onCancel: () => void }) {
       aria-label="Novo agente"
       onSubmit={(event) => {
         event.preventDefault();
-        if (name.trim() && !create.isPending) create.mutate(name.trim());
+        if (name.trim() && !create.isPending) {
+          create.mutate({ agentName: name.trim(), summary: description.trim() });
+        }
       }}
       className="border-border bg-card mb-5 space-y-3 rounded-lg border p-4"
     >
-      <label htmlFor="agent-name" className="block text-sm font-medium">
-        Nome do agente
-      </label>
-      <div className="flex flex-wrap items-center gap-2">
-        <input
-          id="agent-name"
-          autoFocus
-          required
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          placeholder="Ex. Atendimento ao cliente"
-          className="border-border bg-input focus-visible:ring-ring dark:border-muted-foreground/55 h-10 min-w-0 flex-[1_1_14rem] rounded-md border px-3 text-sm outline-none focus-visible:ring-2"
-          disabled={create.isPending}
-        />
+      <div>
+        <h2 className="text-foreground text-base font-semibold">Novo agente</h2>
+        <p id="new-agent-help" className="text-muted-foreground mt-1 text-sm">
+          Na próxima tela você escolhe o modelo e escreve o prompt.
+        </p>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <label htmlFor="agent-name" className="text-sm font-medium">
+            Nome do agente
+          </label>
+          <input
+            id="agent-name"
+            aria-describedby="new-agent-help"
+            autoFocus
+            required
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Ex. Atendimento ao cliente"
+            className="border-border bg-input focus-visible:ring-ring h-10 w-full rounded-md border px-3 text-sm outline-none focus-visible:ring-2"
+            disabled={create.isPending}
+          />
+        </div>
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <label htmlFor="new-agent-description" className="text-sm font-medium">
+            Descrição <span className="text-muted-foreground font-normal">(opcional agora)</span>
+          </label>
+          <input
+            id="new-agent-description"
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            placeholder="Ex. Acompanha entregas e orienta sobre trocas"
+            className="border-border bg-input focus-visible:ring-ring h-10 w-full rounded-md border px-3 text-sm outline-none focus-visible:ring-2"
+            disabled={create.isPending}
+          />
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <Button
           type="button"
           onClick={onCancel}
@@ -91,7 +118,8 @@ function NewAgentForm({ onCancel }: { onCancel: () => void }) {
           variant="strong"
           className="h-10"
         >
-          {create.isPending ? "Criando…" : "Criar agente"}
+          {create.isPending ? "Criando…" : "Continuar para configuração"}
+          <ArrowRight aria-hidden />
         </Button>
       </div>
       {create.isError && (
