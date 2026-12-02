@@ -38,7 +38,7 @@ class McpServerBinding(BaseModel):
     """Servidor MCP que o agente usa e quais tools dele (ADR-0010)."""
 
     server_id: UUID
-    # None libera todas as tools do servidor
+    # None identifica vínculos antigos sem seleção; o runtime não libera ferramentas.
     tools: list[str] | None = None
     # Tools que pausam o run até alguém confirmar no painel
     require_confirmation: list[str] = Field(default_factory=list)
@@ -311,7 +311,9 @@ SAFE_MAX_INPUT_CHARS = 20_000
 def safe_guardrails() -> GuardrailSettings:
     """Teto de tamanho da mensagem e exame do resultado de tool por termos."""
     return GuardrailSettings(
-        max_input_chars=SAFE_MAX_INPUT_CHARS, tool_results=ToolResultScreening()
+        max_input_chars=SAFE_MAX_INPUT_CHARS,
+        prompt_injection=True,
+        tool_results=ToolResultScreening(),
     )
 
 

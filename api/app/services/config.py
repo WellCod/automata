@@ -80,10 +80,7 @@ class ConfigService:
     ) -> AgentConfigVersion:
         """Grava o payload como versão de rascunho nova e aponta o rascunho para ela."""
         config = self._get_or_raise(config_id)
-        first_version = config.current_version_id is None and config.draft_version_id is None
-        if first_version and config.kind in (ConfigKind.agent, ConfigKind.team):
-            # agente novo não nasce sem defesa (ADR-0045, LLM-01)
-            payload = payload.with_safe_defaults()
+        payload = self._draft_payload(config, payload)
         self._validate(config, payload)
         version = self._repo.create_version(
             config_id=config_id,
@@ -102,9 +99,11 @@ class ConfigService:
         draft = self._repo.get_version(config.draft_version_id)
         if draft is None:
             raise ValueError("Rascunho não encontrado")
+        payload = ConfigPayload.model_validate(draft.payload)
+        self._validate_mcp_permissions(payload)
         version = self._repo.create_version(
             config_id=config_id,
-            payload=ConfigPayload.model_validate(draft.payload),
+            payload=payload,
             author=author,
             status=ConfigPayloadStatus.published,
         )
@@ -127,6 +126,7 @@ class ConfigService:
             raise ValueError("Rascunho não encontrado")
 
         payload = ConfigPayload.model_validate(draft.payload)
+        self._validate_mcp_permissions(payload)
         if config.kind != ConfigKind.workflow and self._needs_confirmation(payload):
             # etapa de workflow sem versão fixa passaria a rodar esta versão (LLM-11)
             workflows = self._workflows_following(config_id)
@@ -188,6 +188,7 @@ class ConfigService:
     ) -> AgentConfigVersion:
         """Atualiza nome e descrição e grava o payload como rascunho novo."""
         config = self._get_or_raise(config_id)
+        payload = self._draft_payload(config, payload)
         self._validate(config, payload)
         self._repo.update_config(config, name=name, description=description)
         version = self._repo.create_version(
@@ -221,6 +222,22 @@ class ConfigService:
         if config is None:
             raise ValueError(f"Config {config_id} não encontrada")
         return config
+
+    @staticmethod
+    def _draft_payload(config: AgentConfig, payload: ConfigPayload) -> ConfigPayload:
+        """Aplica os mesmos padrões para todos os caminhos que gravam rascunhos."""
+        first_version = config.current_version_id is None and config.draft_version_id is None
+        if first_version and config.kind in (ConfigKind.agent, ConfigKind.team):
+            # agente novo não nasce sem defesa (ADR-0045, LLM-01)
+            payload = payload.with_safe_defaults()
+        # Um vínculo novo precisa de uma decisão explícita para dispensar aprovação.
+        bindings = [
+            binding.model_copy(update={"require_confirmation": binding.tools})
+            if binding.tools and "require_confirmation" not in binding.model_fields_set
+            else binding
+            for binding in payload.mcp_servers
+        ]
+        return payload.model_copy(update={"mcp_servers": bindings})
 
     def _validate(self, config: AgentConfig, payload: ConfigPayload) -> None:
         """Junta todos os problemas do payload numa mensagem só, para o editor ver de uma vez."""
@@ -422,6 +439,11 @@ class ConfigService:
             if base_id not in found
         ]
 
+    def _validate_mcp_permissions(self, payload: ConfigPayload) -> None:
+        errors = self._mcp_errors(payload)
+        if errors:
+            raise ValueError("; ".join(errors))
+
     def _mcp_errors(self, payload: ConfigPayload) -> list[str]:
         """Servidores MCP inexistentes e tools pedidas que o servidor não tem."""
         if not payload.mcp_servers:
@@ -436,8 +458,14 @@ class ConfigService:
             if server is None:
                 errors.append(f"servidor MCP {binding.server_id} não existe")
                 continue
+            if binding.tools is None:
+                errors.append(f"selecione explicitamente as ferramentas MCP de '{server.slug}'")
+                continue
             if server.tools_snapshot is None:
-                # nunca descoberto: a lista de tools não tem contra o que conferir
+                if binding.tools:
+                    errors.append(
+                        f"descubra as ferramentas MCP de '{server.slug}' antes de liberá-las"
+                    )
                 continue
             known = {tool["name"] for tool in server.tools_snapshot}
             requested = set(binding.tools or []) | set(binding.require_confirmation)

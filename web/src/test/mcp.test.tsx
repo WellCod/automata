@@ -34,8 +34,14 @@ function wrapper({ children }: { children: React.ReactNode }) {
   return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
 }
 
-function Harness({ onValue }: { onValue: (v: McpBinding[]) => void }) {
-  const [value, setValue] = useState<McpBinding[]>([]);
+function Harness({
+  onValue,
+  initial = [],
+}: {
+  onValue: (v: McpBinding[]) => void;
+  initial?: McpBinding[];
+}) {
+  const [value, setValue] = useState(initial);
   return (
     <McpToolsSelector
       value={value}
@@ -61,17 +67,14 @@ describe("McpToolsSelector", () => {
     expect(onValue).toHaveBeenLastCalledWith([
       { server_id: "s1", tools: [], require_confirmation: [] },
     ]);
-    expect(screen.getByText(/Marque as tools que o agente pode chamar/)).toBeInTheDocument();
+    expect(screen.getByText(/Marque as ferramentas que o agente pode chamar/)).toBeInTheDocument();
 
     await user.click(screen.getByLabelText("Liberar buscar_cliente"));
     expect(onValue).toHaveBeenLastCalledWith([
-      { server_id: "s1", tools: ["buscar_cliente"], require_confirmation: [] },
+      { server_id: "s1", tools: ["buscar_cliente"], require_confirmation: ["buscar_cliente"] },
     ]);
-
-    await user.click(screen.getByLabelText("Todas"));
-    expect(onValue).toHaveBeenLastCalledWith([
-      { server_id: "s1", tools: null, require_confirmation: [] },
-    ]);
+    expect(screen.getByLabelText("Liberar cancelar_assinatura")).not.toBeChecked();
+    expect(screen.queryByLabelText("Todas")).not.toBeInTheDocument();
   });
 
   it("confirmação só para tool liberada e some ao desliberar", async () => {
@@ -82,7 +85,7 @@ describe("McpToolsSelector", () => {
     await user.click(await screen.findByLabelText("CRM"));
     await user.click(screen.getByLabelText("Liberar buscar_cliente"));
     await user.click(screen.getByLabelText("Liberar cancelar_assinatura"));
-    await user.click(screen.getByLabelText("Pedir confirmação antes de cancelar_assinatura"));
+    await user.click(screen.getByLabelText("Pedir confirmação antes de buscar_cliente"));
     expect(onValue).toHaveBeenLastCalledWith([
       {
         server_id: "s1",
@@ -96,6 +99,29 @@ describe("McpToolsSelector", () => {
       { server_id: "s1", tools: ["buscar_cliente"], require_confirmation: [] },
     ]);
     expect(screen.getByLabelText("Pedir confirmação antes de cancelar_assinatura")).toBeDisabled();
+  });
+
+  it("mantém o vínculo antigo sem ferramentas liberadas até escolher cada uma", async () => {
+    const onValue = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <Harness
+        onValue={onValue}
+        initial={[{ server_id: "s1", tools: null, require_confirmation: [] }]}
+      />,
+      { wrapper },
+    );
+
+    expect(await screen.findByText(/vínculo antigo está sem permissões/)).toBeVisible();
+    expect(screen.getByLabelText("Liberar buscar_cliente")).not.toBeChecked();
+    await user.click(screen.getByLabelText("Liberar cancelar_assinatura"));
+    expect(onValue).toHaveBeenLastCalledWith([
+      {
+        server_id: "s1",
+        tools: ["cancelar_assinatura"],
+        require_confirmation: ["cancelar_assinatura"],
+      },
+    ]);
   });
 
   it("orienta quando não há servidor cadastrado", async () => {

@@ -75,6 +75,9 @@ def configure_logging(level: str = "INFO") -> None:
         custom_workflow_logger=logging.getLogger("app.sdk.agno.workflow"),
         enable_log_tracebacks=False,
     )
+    # Logs de diagnóstico dos clientes HTTP podem conter URLs privadas.
+    for name in ("httpx", "httpcore", "httpx2", "httpcore2"):
+        logging.getLogger(name).setLevel(logging.WARNING)
     # Uvicorn também configura handlers próprios. Passe erros do servidor pelo filtro
     # e use só o middleware da aplicação para registrar acessos.
     for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):

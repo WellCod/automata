@@ -147,7 +147,10 @@ def test_publicar_registra_agente_sem_restart_e_run_e_gravado(
             },
         ).raise_for_status()
 
-        assert agent_id not in [a["id"] for a in client.get("/agents").json()]
+        # A atualização periódica do registro também inclui rascunhos para o modo teste.
+        detail = client.get(f"/api/v1/configs/{agent_id}").raise_for_status().json()
+        assert detail["current_version"] is None
+        assert detail["draft_version"] is not None
         client.post(f"/api/v1/configs/{agent_id}/publish").raise_for_status()
         assert agent_id in [a["id"] for a in client.get("/agents").json()]
 
@@ -189,7 +192,7 @@ def _app_with_model(monkeypatch: pytest.MonkeyPatch, model: object) -> object:
     return create_app(auto_provision_dbs=True, enable_auth=False, enable_mcp_server=False)
 
 
-def _agent_with_server(client: object, url: str, slug: str, tools: list[str] | None) -> str:
+def _agent_with_server(client: object, url: str, slug: str, tools: list[str]) -> tuple[str, str]:
     from tests.mcp_fake_server import TOKEN
 
     c = client  # TestClient
@@ -213,7 +216,9 @@ def _agent_with_server(client: object, url: str, slug: str, tools: list[str] | N
             "description": "Use para clientes",
             "payload": {
                 "model_id": "claude-haiku-4-5",
-                "mcp_servers": [{"server_id": server["id"], "tools": tools}],
+                "mcp_servers": [
+                    {"server_id": server["id"], "tools": tools, "require_confirmation": []}
+                ],
             },
         },
     ).raise_for_status()
@@ -279,7 +284,7 @@ def test_servidor_fora_do_ar_vira_run_com_erro(
 
     model = ReplayModelForTest()
     with TestClient(_app_with_model(monkeypatch, model)) as client:  # type: ignore[arg-type]
-        agent_id, server_id = _agent_with_server(client, mcp_url, "crm3", None)
+        agent_id, server_id = _agent_with_server(client, mcp_url, "crm3", ["buscar_cliente"])
         with Session(get_engine()) as session:
             row = session.get(McpServer, server_id)
             assert row is not None
@@ -313,7 +318,7 @@ def test_rascunho_recusa_tool_ou_servidor_inexistente(
     from fastapi.testclient import TestClient
 
     with TestClient(_app_with_model(monkeypatch, ReplayModelForTest())) as client:  # type: ignore[arg-type]
-        agent_id, server_id = _agent_with_server(client, mcp_url, "crm4", None)
+        agent_id, server_id = _agent_with_server(client, mcp_url, "crm4", [])
 
         def draft(bindings: list[dict[str, object]]) -> int:
             return client.put(
@@ -327,6 +332,8 @@ def test_rascunho_recusa_tool_ou_servidor_inexistente(
 
         assert draft([{"server_id": server_id, "tools": ["nao_existe"]}]) == 400
         assert draft([{"server_id": str(uuid.uuid4())}]) == 400
+        assert draft([{"server_id": server_id, "tools": None}]) == 400
+        assert draft([{"server_id": server_id, "tools": []}] * 2) == 422
         assert (
             draft(
                 [
@@ -340,6 +347,8 @@ def test_rascunho_recusa_tool_ou_servidor_inexistente(
             == 422
         )
         assert draft([{"server_id": server_id, "tools": ["buscar_cliente"]}]) == 201
+        config = client.get(f"/api/v1/configs/{agent_id}").raise_for_status().json()
+        assert config["payload"]["mcp_servers"][0]["require_confirmation"] == ["buscar_cliente"]
 
 
 def test_payload_v1_gravado_continua_legivel() -> None:
@@ -545,7 +554,13 @@ def test_time_delega_ao_membro_que_usa_tool_mcp(
             "consulta-crm",
             {
                 "model_id": "claude-haiku-4-5",
-                "mcp_servers": [{"server_id": server["id"], "tools": ["buscar_cliente"]}],
+                "mcp_servers": [
+                    {
+                        "server_id": server["id"],
+                        "tools": ["buscar_cliente"],
+                        "require_confirmation": [],
+                    }
+                ],
             },
         )
         model.member_id = membro

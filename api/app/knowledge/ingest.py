@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from app.db import get_engine
 from app.guardrails.tool_results import suspect_count
 from app.knowledge.chunking import strategy_for
+from app.knowledge.references import public_reference
 from app.knowledge.runtime import metered, vector_db_for
 from app.models.knowledge_base import KnowledgeBase
 from app.models.knowledge_content import KnowledgeContent
@@ -182,7 +183,8 @@ def ingest(content_id: UUID, data: bytes, *, replace: bool = False) -> None:
                 return
             session.expunge_all()
         chunking = ChunkingSettings.model_validate(base.chunking or {})
-        docs = read_documents(content.name, content.extension, data, base.chunk_size, chunking)
+        name = public_reference(content.name) if content.source_type == "url" else content.name
+        docs = read_documents(name, content.extension, data, base.chunk_size, chunking)
         vector_db = vector_db_for(base)
         vector_db.create()
         # o insert do PgVector loga e pula trecho cujo embedding falha; embedar o
@@ -197,7 +199,9 @@ def ingest(content_id: UUID, data: bytes, *, replace: bool = False) -> None:
             doc.meta_data = {
                 **(doc.meta_data or {}),
                 "content_id": str(content_id),
-                "source": content.source,
+                "source": public_reference(content.source)
+                if content.source_type == "url"
+                else content.source,
                 # filtros da busca (ADR-0033); sempre presente para o @> casar só com campo
                 "fields": content.fields or {},
             }

@@ -22,6 +22,7 @@ Todo agente novo já nasce com limite de 20 mil caracteres por mensagem, exame d
 ## O que mais configurar
 
 - **Guardrails:** dados pessoais mascarados ou bloqueados, injeção de prompt, tópicos proibidos, classificador por modelo e regras da resposta.
+- **Ferramentas MCP:** em Recursos, selecione as ferramentas que o agente ou time pode usar. Novas permissões pedem aprovação por padrão. Para reativar um vínculo antigo configurado como **Todas**, revise a seleção, salve o rascunho e publique. Descobrir novas ferramentas no servidor apenas atualiza o catálogo.
 - **Bases de conhecimento:** em Conhecimento, envie arquivos, URLs ou ligue conectores (GitHub, S3, SharePoint, Google Drive, Cloud Storage); depois vincule a base ao agente.
 - **Ferramentas (MCP):** o owner cadastra o servidor; no agente, marque só as tools necessárias e peça confirmação nas que enviam ou alteram algo.
 - **Testes:** na aba Testes, casos com o que o agente deve responder. A publicação pode exigir a suíte verde.

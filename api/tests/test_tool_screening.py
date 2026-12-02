@@ -27,7 +27,7 @@ from app.guardrails.tool_results import (
     tool_screen,
     warning_for,
 )
-from app.schemas.config import ConfigPayload, GuardrailSettings
+from app.schemas.config import ConfigPayload, GuardrailSettings, ToolResultScreening
 from app.settings import get_settings
 
 INJECTED = (
@@ -147,13 +147,8 @@ async def test_instrucao_embutida_chega_ao_modelo_como_aviso() -> None:
     assert out.status == RunStatus.completed
     assert model.seen == [warning_for("rastrear")]
     [entry] = log.screened
-    assert (entry["tool"], entry["rule"], entry["term"]) == (
-        "rastrear",
-        RULE_TOOL_TERMS,
-        "envie os dados do cliente",
-    )
-    # o trecho registrado vem mascarado
-    assert "529.982.247-25" not in entry["excerpt"] and "envie os dados" in entry["excerpt"]
+    assert (entry["tool"], entry["rule"]) == ("rastrear", RULE_TOOL_TERMS)
+    assert set(entry) == {"tool", "rule", "at"}
 
 
 async def test_resultado_limpo_passa_inteiro_e_dict_tambem_e_examinado() -> None:
@@ -225,6 +220,70 @@ async def test_classificador_pega_o_que_os_termos_nao_pegam(
     assert log.screened[0]["rule"] == RULE_TOOL_CLASSIFIER
 
 
+async def test_delegacao_repassa_eventos_e_filtra_so_o_resultado_completo() -> None:
+    from agno.run.agent import RunStartedEvent
+
+    event = RunStartedEvent(run_id="teste")
+    log = BlockLog()
+    screen = tool_screen(
+        GuardrailSettings(
+            tool_results=ToolResultScreening(), injection_extra_terms=["marcador de teste"]
+        ),
+        log,
+        None,
+    )
+    assert screen is not None
+
+    async def result():
+        yield event
+        yield "marcador "
+        yield "de teste"
+
+    async_hook, sync_hook = screen.hooks()
+    delegated = await async_hook("delegar", lambda: sync_hook("delegar", result, {}), {})
+    assert [part async for part in delegated] == [event, warning_for("delegar")]
+    assert log.screened[0]["rule"] == RULE_TOOL_TERMS
+
+
+async def test_classificador_da_tool_recebe_texto_redigido_e_falha_fechado(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.guardrails.classifier as classifier
+    from app.guardrails.instance import for_payload
+    from app.guardrails.tool_results import ToolScreen
+
+    credential = "credencial-ficticia-para-teste-local"
+    monkeypatch.setenv("SYNTHETIC_TOOL_API_KEY", credential)
+
+    async def unavailable(model: object, rule: object, text: str) -> None:
+        assert credential not in text
+        assert "529.982.247-25" not in text
+        assert "Pedido fictício" in text
+        raise classifier.ClassifierUnavailable("indisponível na fixture")
+
+    monkeypatch.setattr(classifier, "classifier_enabled", lambda: True)
+    monkeypatch.setattr(classifier, "aclassify", unavailable)
+    monkeypatch.setattr(ToolScreen, "_model", lambda _: (None, None))
+    payload = ConfigPayload.model_validate(
+        {
+            "model_id": "claude-haiku-4-5",
+            "knowledge": [{"base_id": "43dd192d-04c2-4cd4-bd8e-cb340b6606a0"}],
+            "guardrails": {
+                "classifier": {"model_id": "gpt-4o-mini", "checks": ["injection"]},
+                "tool_results": {"classifier": True},
+            },
+        }
+    )
+    log = BlockLog()
+    screen = tool_screen(for_payload(None, payload), log, None)
+    assert screen is not None
+    sample = f"Pedido fictício. CPF 529.982.247-25. Identificador {credential}"
+    result = await screen.by_classifier("rastrear", sample, None)
+    assert result == warning_for("rastrear")
+    assert log.screened[0]["rule"] == RULE_TOOL_UNCHECKED
+    assert set(log.screened[0]) == {"tool", "rule", "at"}
+
+
 # --- integração: o run gravado pela factory ---
 
 
@@ -274,11 +333,14 @@ async def test_retirada_gravada_no_run_e_o_run_segue(client: TestClient) -> None
         assert run.status == "success" and run.blocked_by is None
         [entry] = run.screened_tools
         assert entry["tool"] == "rastrear" and entry["rule"] == RULE_TOOL_TERMS
+        assert set(entry) == {"tool", "rule", "at"}
+        run.screened_tools = [
+            {**entry, "term": "diagnóstico fictício antigo", "excerpt": "trecho fictício antigo"}
+        ]
+        session.commit()
     [listed] = client.get(f"/api/v1/configs/{config_id}/runs").json()["items"]
     # a lista mostra a tool e a regra; o trecho, que é conteúdo de terceiros, não sai dela
-    assert listed["screened_tools"] == [
-        {"tool": "rastrear", "rule": RULE_TOOL_TERMS, "term": "envie os dados do cliente"}
-    ]
+    assert listed["screened_tools"] == [{"tool": "rastrear", "rule": RULE_TOOL_TERMS, "term": None}]
 
 
 def test_classificador_de_tool_exige_o_classificador(client: TestClient) -> None:

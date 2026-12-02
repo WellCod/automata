@@ -12,18 +12,20 @@ repassa a corrotina sem olhar, e o assíncrono examina.
 import asyncio
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from inspect import isawaitable
+from inspect import isasyncgen, isawaitable, isgenerator
 from typing import Any
 from uuid import UUID
 
 from agno.run import RunContext
+from agno.run.base import BaseRunOutputEvent
 from agno.tools.function import ToolResult
 
 from app.guardrails.input import INJECTION_TERMS, BlockLog, normalize
-from app.guardrails.pii import PII_SCAN_MAX_CHARS, find_pii, mask
+from app.guardrails.pii import PII_SCAN_MAX_CHARS
+from app.privacy import redact_text
 from app.schemas.config import ClassifierRule, GuardrailSettings
 
 logger = logging.getLogger(__name__)
@@ -31,7 +33,6 @@ logger = logging.getLogger(__name__)
 RULE_TOOL_TERMS = "tool_injection_terms"
 RULE_TOOL_CLASSIFIER = "tool_injection_classifier"
 RULE_TOOL_UNCHECKED = "tool_not_classified"
-EXCERPT_CHARS = 200
 # o modelo só recebe o que foi examinado: o resto do resultado é cortado
 MAX_TOOL_RESULT_CHARS = PII_SCAN_MAX_CHARS
 # chamadas ao classificador por run; acima disso conta como classificador indisponível
@@ -96,14 +97,6 @@ def term_hit(text: str, terms: list[str]) -> str | None:
     return next((term for term in terms if term in folded), None)
 
 
-def excerpt(text: str, term: str | None) -> str:
-    """Recorte mascarado em volta do termo, para mostrar no run por que o resultado saiu."""
-    # máscara antes do recorte: dado pessoal na borda do recorte não escapa
-    masked = mask(text, find_pii(text))
-    start = max(masked.lower().find(term) - 40, 0) if term and term in masked.lower() else 0
-    return masked[start : start + EXCERPT_CHARS]
-
-
 @dataclass
 class ToolScreen:
     """Gancho do agente ou do líder; as retiradas vão para o BlockLog do run."""
@@ -115,14 +108,12 @@ class ToolScreen:
     # instância por run (a factory monta o agente a cada request)
     classified: int = 0
 
-    def _note(self, tool: str, rule: str, text: str, term: str | None) -> None:
-        """Registra a retirada no run, com o recorte mascarado do resultado."""
+    def _note(self, tool: str, rule: str) -> None:
+        """Registra metadados da retirada, sem guardar conteúdo ou termos."""
         self.log.screened.append(
             {
-                "tool": tool,
+                "tool": redact_text(tool, personal=True),
                 "rule": rule,
-                "term": term,
-                "excerpt": excerpt(text, term),
                 "at": datetime.now(UTC).isoformat(),
             }
         )
@@ -132,8 +123,7 @@ class ToolScreen:
         """Entrega só o que o exame pode inspecionar, dentro do limite."""
         text = result_text(result)
         if text is None:
-            self._note(tool, RULE_TOOL_UNCHECKED, "", None)
-            return f"[resultado de {tool} retirado: formato não verificável pelo exame de tool]"
+            return self._unverifiable(tool)
         if len(text) > MAX_TOOL_RESULT_CHARS:
             return (
                 f"{text[:MAX_TOOL_RESULT_CHARS]}\n"
@@ -141,6 +131,50 @@ class ToolScreen:
             )
         # O exame é de texto. Mídia e metadados do envelope não passam por ele.
         return text if isinstance(result, ToolResult) else result
+
+    def _unverifiable(self, tool: str) -> str:
+        self._note(tool, RULE_TOOL_UNCHECKED)
+        return f"[resultado de {tool} retirado: formato não verificável pelo exame de tool]"
+
+    @staticmethod
+    def _append_part(text: str | None, part: Any) -> str | None:
+        if text is None or not isinstance(part, str):
+            return None
+        # Um caractere além do limite permite sinalizar truncamento em _prepare.
+        return text + part[: MAX_TOOL_RESULT_CHARS + 1 - len(text)]
+
+    def _screen_stream(self, tool: str, result: Iterator[object]) -> Iterator[object]:
+        text: str | None = ""
+        for part in result:
+            if isinstance(part, BaseRunOutputEvent):
+                yield part
+            else:
+                text = self._append_part(text, part)
+        if text is None:
+            yield self._unverifiable(tool)
+        elif text:
+            yield self.by_terms(tool, self._prepare(tool, text))
+
+    async def _ascreen_stream(
+        self, tool: str, result: AsyncIterator[object], run_context: RunContext | None
+    ) -> AsyncIterator[object]:
+        text: str | None = ""
+        async for part in result:
+            if isinstance(part, BaseRunOutputEvent):
+                yield part
+            else:
+                text = self._append_part(text, part)
+        if text is None:
+            yield self._unverifiable(tool)
+        elif text:
+            yield await self._screen_result(tool, text, run_context)
+
+    async def _screen_result(self, tool: str, result: Any, run_context: RunContext | None) -> Any:
+        result = self._prepare(tool, result)
+        screened = self.by_terms(tool, result)
+        if screened is not result:
+            return screened
+        return await self.by_classifier(tool, result, run_context)
 
     def by_terms(self, tool: str, result: Any) -> Any:
         """Resultado ou, com termo de instrução embutida, o aviso no lugar dele."""
@@ -150,7 +184,7 @@ class ToolScreen:
         term = term_hit(text, self.terms)
         if term is None:
             return result
-        self._note(tool, RULE_TOOL_TERMS, text, term)
+        self._note(tool, RULE_TOOL_TERMS)
         return warning_for(tool)
 
     async def by_classifier(self, tool: str, result: Any, run_context: RunContext | None) -> Any:
@@ -172,10 +206,12 @@ class ToolScreen:
             self.classified += 1
             try:
                 model, usage = self._model()
-                verdict = await aclassify(model, self.rule, text)
+                verdict = await aclassify(
+                    model, self.rule, redact_text(text[:MAX_TOOL_RESULT_CHARS], personal=True)
+                )
             except ClassifierBadOutput:
                 # resposta fora do formato pode ter sido provocada pelo próprio resultado
-                self._note(tool, RULE_TOOL_CLASSIFIER, text, None)
+                self._note(tool, RULE_TOOL_CLASSIFIER)
                 return warning_for(tool)
             except (ClassifierUnavailable, ValueError) as exc:
                 failure = str(exc)
@@ -192,13 +228,13 @@ class ToolScreen:
         if failure is not None:
             logger.warning("classificador de tool indisponível", extra={"error": failure})
             if self.rule.on_failure == "block":
-                self._note(tool, RULE_TOOL_UNCHECKED, text, None)
+                self._note(tool, RULE_TOOL_UNCHECKED)
                 return warning_for(tool)
             # falha aberta: os termos já passaram pelo resultado
             return result
         if verdict is None or not verdict.block:
             return result
-        self._note(tool, RULE_TOOL_CLASSIFIER, text, None)
+        self._note(tool, RULE_TOOL_CLASSIFIER)
         return warning_for(tool)
 
     def _model(self) -> Any:
@@ -216,8 +252,10 @@ class ToolScreen:
             function_name: str, function_call: Callable[..., Any], arguments: Any
         ) -> Any:
             result = function_call(**arguments)
-            if isawaitable(result):
+            if isawaitable(result) or isasyncgen(result):
                 return result
+            if isgenerator(result):
+                return self._screen_stream(function_name, result)
             return self.by_terms(function_name, self._prepare(function_name, result))
 
         async def screen_async(
@@ -229,11 +267,13 @@ class ToolScreen:
             result = function_call(**arguments)
             if isawaitable(result):
                 result = await result
-            result = self._prepare(function_name, result)
-            screened = self.by_terms(function_name, result)
-            if screened is not result:
-                return screened
-            return await self.by_classifier(function_name, result, run_context)
+            # O Agno usa geradores para executar a delegação do time. Os eventos
+            # seguem para o runtime, e só o texto completo filtrado volta ao modelo.
+            if isasyncgen(result):
+                return self._ascreen_stream(function_name, result, run_context)
+            if isgenerator(result):
+                return result  # o gancho síncrono já filtra os itens
+            return await self._screen_result(function_name, result, run_context)
 
         # o assíncrono por fora: na cadeia assíncrona ele recebe o resultado já pronto
         return [screen_async, screen_sync]

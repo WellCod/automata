@@ -34,6 +34,17 @@ function Harness({ onValue }: { onValue: (v: Guardrails) => void }) {
 }
 
 describe("GuardrailsEditor", () => {
+  it("mostra as proteções obrigatórias quando há recursos externos", () => {
+    render(<GuardrailsEditor value={DEFAULT_GUARDRAILS} onChange={() => {}} externalResources />);
+    expect(screen.getByText(/Com bases ou servidores MCP vinculados/)).toBeVisible();
+    const injection = screen.getByRole("checkbox", { name: /Bloquear tentativa de injeção/ });
+    const screening = screen.getByRole("checkbox", { name: /Examinar o que as tools devolvem/ });
+    expect(injection).toBeChecked();
+    expect(injection).toBeDisabled();
+    expect(screening).toBeChecked();
+    expect(screening).toBeDisabled();
+  });
+
   it("começa desligado e liga dados pessoais em modo bloquear só com CPF", async () => {
     const onValue = vi.fn();
     render(<Harness onValue={onValue} />);

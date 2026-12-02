@@ -22,6 +22,7 @@ from app.db import SessionDep
 from app.knowledge.filters import forget_field_values, set_chunk_fields
 from app.knowledge.ingest import remove_chunks
 from app.knowledge.jobs import queued_contents, submit, worker_enabled
+from app.knowledge.references import is_web_reference, public_reference
 from app.knowledge.reprocess import save_original
 from app.knowledge.schedule import next_at
 from app.mcp.egress import EgressDenied, check_url
@@ -48,16 +49,25 @@ _WRITE = [Depends(require_scopes(Scope.KNOWLEDGE_WRITE))]
 
 def to_response(c: KnowledgeContent, *, queued: bool = False) -> KnowledgeContentResponse:
     """Conteúdo no formato da resposta; `queued` diz se ainda espera o worker de ingestão."""
+    status_message = c.status_message
+    if (
+        c.source_type == "url"
+        and status_message
+        and ("http://" in status_message.lower() or "https://" in status_message.lower())
+    ):
+        status_message = "A origem web retornou um erro."
     return KnowledgeContentResponse(
         id=c.id,
         base_id=c.base_id,
-        name=c.name,
+        name=public_reference(c.source)
+        if c.source_type == "url" and is_web_reference(c.name)
+        else c.name,
         source_type=c.source_type,
-        source=c.source,
+        source=public_reference(c.source) if c.source_type == "url" else c.source,
         extension=c.extension,
         size_bytes=c.size_bytes,
         status=c.status,
-        status_message=c.status_message,
+        status_message=status_message,
         chunk_count=c.chunk_count,
         suspect_chunks=c.suspect_chunks,
         created_by=c.created_by,
@@ -193,7 +203,7 @@ def add_url(
         session,
         KnowledgeContent(
             base_id=base_id,
-            name=(body.name or url)[:255],
+            name=(public_reference(body.name) if body.name else public_reference(url))[:255],
             source_type="url",
             source=url,
             extension="html",

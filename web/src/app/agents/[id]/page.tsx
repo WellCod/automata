@@ -222,9 +222,9 @@ export default function AgentEditPage() {
     },
   });
 
-  const [capabilities, modelId, instructions] = useWatch({
+  const [capabilities, modelId, instructions, mcpServers, knowledge] = useWatch({
     control: form.control,
-    name: ["capabilities", "model_id", "instructions"],
+    name: ["capabilities", "model_id", "instructions", "mcp_servers", "knowledge"],
   });
   const { reset, setFocus } = form;
   useEffect(() => {
@@ -650,6 +650,7 @@ export default function AgentEditPage() {
                         control={form.control}
                         render={({ field }) => (
                           <GuardrailsEditor
+                            externalResources={mcpServers.length > 0 || knowledge.length > 0}
                             value={field.value}
                             onChange={field.onChange}
                             floor={floor}

@@ -16,6 +16,7 @@ from testcontainers.postgres import PostgresContainer
 
 from alembic import command
 from app.agents.factory import TOOL_RESULT_NOTICE, build_instructions, memory_owner
+from app.guardrails.instance import for_payload
 from app.repositories.config import ConfigRepository
 from app.schemas.config import (
     SAFE_MAX_INPUT_CHARS,
@@ -68,6 +69,7 @@ def test_primeiro_rascunho_nasce_com_defesas(
     assert saved.guardrails.max_input_chars == SAFE_MAX_INPUT_CHARS
     assert saved.guardrails.tool_results is not None
     assert saved.guardrails.tool_results.terms
+    assert saved.guardrails.prompt_injection
     assert saved.run.tool_call_limit == SAFE_TOOL_CALL_LIMIT
 
     # depois do primeiro, a seção que não vem fica como o schema manda
@@ -89,6 +91,64 @@ def test_secao_mandada_no_primeiro_rascunho_e_respeitada(
     saved = ConfigPayload.model_validate(draft.payload)
     assert saved.guardrails.max_input_chars is None
     assert saved.run.tool_call_limit == 40
+
+
+@pytest.mark.parametrize("resource", ["knowledge", "mcp_servers"])
+def test_fontes_externas_aplicam_piso_mesmo_em_versao_antiga(resource: str) -> None:
+    key = "base_id" if resource == "knowledge" else "server_id"
+    payload = _payload(
+        {
+            resource: [{key: str(uuid4())}],
+            "guardrails": {
+                "prompt_injection": False,
+                "tool_results": {"terms": False, "classifier": True},
+                "classifier": {"model_id": "gpt-4o", "checks": ["injection"]},
+                "output": {"classifier": {"model_id": "gpt-4o", "checks": ["prompt_leak"]}},
+            },
+        }
+    )
+    settings = for_payload(None, payload)
+    assert settings.prompt_injection
+    assert (
+        settings.tool_results and settings.tool_results.terms and settings.tool_results.classifier
+    )
+    assert settings.classifier and settings.classifier.on_failure == "block"
+    assert settings.output.classifier and settings.output.classifier.on_failure == "block"
+    assert payload.guardrails.classifier and payload.guardrails.classifier.on_failure == "allow"
+
+
+def test_mcp_legado_sem_lista_nao_conecta_e_catalogo_novo_nao_expande_vinculo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.agents import factory
+
+    server_id = uuid4()
+    bindings: list[dict[str, object]] = [{"server_id": str(server_id)}]
+    monkeypatch.setattr(factory, "McpServerRepository", lambda _: pytest.fail("conexão inesperada"))
+    assert factory._mcp_tools_for(None, _payload({"mcp_servers": bindings})) == []  # type: ignore[arg-type]
+    bindings[0]["tools"] = []
+    assert factory._mcp_tools_for(None, _payload({"mcp_servers": bindings})) == []  # type: ignore[arg-type]
+
+    server = SimpleNamespace(
+        id=server_id, tools_snapshot=[{"name": "consultar"}, {"name": "notificar"}]
+    )
+    monkeypatch.setattr(
+        factory, "McpServerRepository", lambda _: SimpleNamespace(get_many=lambda _: [server])
+    )
+    monkeypatch.setattr(factory, "build_mcp_tools", lambda _, **options: options)
+    payload = _payload(
+        {
+            "mcp_servers": [
+                {
+                    "server_id": str(server_id),
+                    "tools": ["consultar"],
+                    "require_confirmation": ["consultar"],
+                }
+            ]
+        }
+    )
+    tools = factory._mcp_tools_for(None, payload)  # type: ignore[arg-type]
+    assert tools == [{"include_tools": ["consultar"], "requires_confirmation": ["consultar"]}]
 
 
 def test_frase_do_resultado_de_tool_so_com_mcp() -> None:

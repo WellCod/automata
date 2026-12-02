@@ -190,6 +190,14 @@ def test_agente_e_time_continuam_exigindo_modelo(client: TestClient) -> None:
 def test_agente_com_confirmacao_humana_nao_entra(client: TestClient, monkeypatch: Any) -> None:
     from cryptography.fernet import Fernet
 
+    from app.models.mcp_server import McpServer
+    from app.routers import mcp_servers
+    from app.schemas.mcp_server import McpToolInfo
+
+    async def discover(_: McpServer) -> list[McpToolInfo]:
+        return [McpToolInfo(name="cancelar", input_schema={})]
+
+    monkeypatch.setattr(mcp_servers, "discover_tools", discover)
     monkeypatch.setenv("MCP_SECRETS_KEY", Fernet.generate_key().decode())
     monkeypatch.setenv("MCP_ALLOWED_HOSTS", "mcp.interno.local")
     get_settings.cache_clear()
@@ -197,12 +205,17 @@ def test_agente_com_confirmacao_humana_nao_entra(client: TestClient, monkeypatch
         "/api/v1/mcp-servers",
         json={"name": "crm", "slug": "crm", "url": "http://mcp.interno.local/mcp"},
     ).json()
+    client.post(f"/api/v1/mcp-servers/{server['id']}/discover").raise_for_status()
     agente = _publish_agent(
         client,
         "cancelador",
         {
             "mcp_servers": [
-                {"server_id": server["id"], "tools": None, "require_confirmation": ["cancelar"]}
+                {
+                    "server_id": server["id"],
+                    "tools": ["cancelar"],
+                    "require_confirmation": ["cancelar"],
+                }
             ]
         },
     )

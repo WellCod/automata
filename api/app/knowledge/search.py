@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_engine
 from app.evals.judge import JudgeUsage, metered
+from app.knowledge.references import public_reference
 from app.knowledge.rerank import (
     CROSS_ENCODER_PRICES,
     candidate_limit,
@@ -159,17 +160,18 @@ def search(
                     KnowledgeContent.id.in_(content_ids)
                 )
             )
-            names = {row.id: row.name for row in rows}
+            names = {row.id: public_reference(row.name) for row in rows}
     hits = []
     for doc in docs:
         chunk_meta = doc.meta_data or {}
         content_id = UUID(str(chunk_meta["content_id"])) if chunk_meta.get("content_id") else None
         score = chunk_meta.get("similarity_score")
+        source = chunk_meta.get("source")
         hits.append(
             Hit(
                 content_id=content_id,
                 content_name=names.get(content_id) if content_id else None,
-                source=chunk_meta.get("source"),
+                source=public_reference(source) if isinstance(source, str) else None,
                 text=doc.content,
                 score=float(score) if score is not None else None,
             )
