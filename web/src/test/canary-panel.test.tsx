@@ -118,7 +118,7 @@ describe("CanaryPanel", () => {
 
   it("mostra a ferramenta ausente e bloqueia a liberação gradual da versão selecionada", async () => {
     vi.mocked(client.GET).mockImplementation(
-      async (path) =>
+      async (path: string) =>
         (path.endsWith("/mcp-check")
           ? { data: { issues: [unavailable] } }
           : { data: inactive }) as never,
@@ -137,7 +137,7 @@ describe("CanaryPanel", () => {
 
   it("mostra na própria liberação uma falha detectada depois da checagem", async () => {
     vi.mocked(client.GET).mockImplementation(
-      async (path) =>
+      async (path: string) =>
         (path.endsWith("/mcp-check") ? { data: { issues: [] } } : { data: inactive }) as never,
     );
     vi.mocked(client.POST).mockResolvedValue({ error: { detail: unavailable } } as never);
