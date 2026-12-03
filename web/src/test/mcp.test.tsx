@@ -341,6 +341,7 @@ it("abre o histórico de aprovações e mostra autor, data e mudanças da revis�
   const approvedAt = "2026-12-03T18:01:00Z";
   vi.mocked(client.GET).mockImplementation((async (path: string) => {
     if (path === "/api/v1/me") return { data: { role: "owner" } };
+    if (path.endsWith("/tool-review-approvers")) return { data: [] };
     if (path.endsWith("/tool-review-history")) {
       return {
         data: {
@@ -376,4 +377,51 @@ it("abre o histórico de aprovações e mostra autor, data e mudanças da revis�
   const comparison = within(await screen.findByRole("region", { name: "Mudanças no contrato" }));
   expect(comparison.getByText("Adicionado")).toBeVisible();
   expect(comparison.getByText("Removido")).toBeVisible();
+});
+
+it("mostra somente as revisões da conta aprovadora selecionada", async () => {
+  const ana = { id: "u1", email: "ana@example.com" };
+  const bruno = { id: "u2", email: "bruno@example.com" };
+  const reviews = [ana, bruno].map(({ id, email }) => ({
+    id,
+    approved_at: "2026-12-03T18:01:00Z",
+    approved_by: id,
+    approver_email: email,
+    before: { name: "consultar_status", input_schema: {} },
+    after: { name: "consultar_status", input_schema: {} },
+  }));
+  vi.mocked(client.GET).mockImplementation((async (
+    path: string,
+    options?: { params: { query?: { approver?: string } } },
+  ) => {
+    if (path === "/api/v1/me") return { data: { role: "owner" } };
+    if (path.endsWith("/tool-review-approvers")) return { data: [ana, bruno] };
+    if (path.endsWith("/tool-review-history")) {
+      const approver = options?.params.query?.approver;
+      return {
+        data: {
+          items: approver ? reviews.filter((review) => review.approved_by === approver) : reviews,
+          next_cursor: null,
+        },
+      };
+    }
+    return { data: [crm] };
+  }) as never);
+
+  render(<McpServersPage />, { wrapper });
+  await userEvent.click(await screen.findByText("Histórico de revisões aprovadas"));
+  const filter = await screen.findByRole("combobox", { name: "Aprovador" });
+  expect(await screen.findByText(/ana@example.com ·/)).toBeVisible();
+  expect(screen.getByText(/bruno@example.com ·/)).toBeVisible();
+
+  await userEvent.selectOptions(filter, ana.id);
+  expect(await screen.findByText(/ana@example.com ·/)).toBeVisible();
+  expect(screen.queryByText(/bruno@example.com ·/)).not.toBeInTheDocument();
+  await userEvent.selectOptions(filter, bruno.id);
+  expect(await screen.findByText(/bruno@example.com ·/)).toBeVisible();
+  expect(screen.queryByText(/ana@example.com ·/)).not.toBeInTheDocument();
+
+  await userEvent.selectOptions(filter, "");
+  expect(await screen.findByText(/ana@example.com ·/)).toBeVisible();
+  expect(screen.getByText(/bruno@example.com ·/)).toBeVisible();
 });

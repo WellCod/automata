@@ -1875,6 +1875,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/mcp-servers/{server_id}/tool-review-approvers": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Tool Review Approvers */
+    get: operations["tool_review_approvers_api_v1_mcp_servers__server_id__tool_review_approvers_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/mcp-servers/{server_id}/tool-review-history": {
     parameters: {
       query?: never;
@@ -5201,6 +5218,13 @@ export interface components {
       input_schema?: {
         [key: string]: unknown;
       };
+    };
+    /** McpToolReviewApprover */
+    McpToolReviewApprover: {
+      /** Id */
+      id: string;
+      /** Email */
+      email: string | null;
     };
     /** McpToolReviewPage */
     McpToolReviewPage: {
@@ -10059,11 +10083,43 @@ export interface operations {
       };
     };
   };
+  tool_review_approvers_api_v1_mcp_servers__server_id__tool_review_approvers_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        server_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["McpToolReviewApprover"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   tool_review_history_api_v1_mcp_servers__server_id__tool_review_history_get: {
     parameters: {
       query?: {
         cursor?: string | null;
         limit?: number;
+        approver?: string | null;
       };
       header?: never;
       path: {

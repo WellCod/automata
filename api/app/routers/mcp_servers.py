@@ -27,6 +27,7 @@ from app.schemas.mcp_server import (
     McpToolChange,
     McpToolImpact,
     McpToolInfo,
+    McpToolReviewApprover,
     McpToolReviewPage,
     McpToolReviewRecord,
 )
@@ -57,6 +58,7 @@ router = APIRouter(
 logger = logging.getLogger(__name__)
 
 _WRITE = [Depends(require_scopes(Scope.MCP_SERVERS_WRITE))]
+_HISTORY_READ = [Depends(require_scopes(Scope.AUDIT_READ))]
 
 
 def to_response(s: McpServer) -> McpServerResponse:
@@ -238,18 +240,31 @@ def tool_impact(server_id: UUID, tool: str, session: SessionDep) -> list[McpTool
     return mcp_tool_impact(ConfigRepository(session), server_id, tool)
 
 
-@router.get(
-    "/{server_id}/tool-review-history", dependencies=[Depends(require_scopes(Scope.AUDIT_READ))]
-)
+@router.get("/{server_id}/tool-review-approvers", dependencies=_HISTORY_READ)
+def tool_review_approvers(server_id: UUID, session: SessionDep) -> list[McpToolReviewApprover]:
+    repo = McpServerRepository(session)
+    _get_or_404(repo, server_id)
+    actors = repo.review_approvers(server_id)
+    emails = emails_by_id(session, actors)
+    return [
+        McpToolReviewApprover(id=actor_id, email=emails.get(actor_id))
+        for actor_id in sorted(
+            actors, key=lambda value: ((emails.get(value) or value).casefold(), value)
+        )
+    ]
+
+
+@router.get("/{server_id}/tool-review-history", dependencies=_HISTORY_READ)
 def tool_review_history(
     server_id: UUID,
     session: SessionDep,
     cursor: UUID | None = None,
     limit: int = Query(default=10, ge=1, le=50),
+    approver: str | None = Query(default=None, min_length=1, max_length=255),
 ) -> McpToolReviewPage:
     repo = McpServerRepository(session)
     _get_or_404(repo, server_id)
-    rows = repo.review_history(server_id, before=cursor, limit=limit + 1)
+    rows = repo.review_history(server_id, before=cursor, limit=limit + 1, approver=approver)
     page = rows[:limit]
     labels = emails_by_id(session, {row.approved_by for row in page})
     return McpToolReviewPage(
