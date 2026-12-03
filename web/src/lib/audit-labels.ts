@@ -22,6 +22,10 @@ const LABELS: [RegExp, string][] = [
   [/^POST \/api\/v1\/me\/data\/erase$/, "Pediu a exclusão dos próprios dados"],
   [/^PUT \/api\/v1\/caller-budgets\//, "Mudou orçamento de quem chama"],
   [/^DELETE \/api\/v1\/caller-budgets\//, "Removeu orçamento de quem chama"],
+  [
+    /^POST \/api\/v1\/mcp-servers\/\{server_id\}\/approve-tool-change$/,
+    "Aprovou contrato de ferramenta MCP",
+  ],
   [/^(POST|PUT|DELETE) \/api\/v1\/mcp-servers/, "Mexeu em servidor MCP"],
   [/^(POST|PUT|DELETE) \/api\/v1\/knowledge-/, "Mexeu em base de conhecimento"],
   [/^(POST|PUT|DELETE) \/api\/v1\/alert-destinations/, "Mexeu em destino de aviso"],

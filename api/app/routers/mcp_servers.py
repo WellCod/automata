@@ -9,14 +9,26 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from starlette.concurrency import run_in_threadpool
 
+from app.audit import note
 from app.authz import Scope, require_scopes
 from app.db import SessionDep
 from app.mcp.client import McpUnavailable, discover_tools
+from app.mcp.contracts import changed_contract, contract_revision, tool_catalog
 from app.mcp.egress import EgressDenied, check_mcp_url, mcp_origin, public_mcp_url
 from app.models.mcp_server import McpServer
+from app.privacy import redact_data
+from app.repositories.config import ConfigRepository
 from app.repositories.mcp_server import McpServerRepository
-from app.schemas.mcp_server import McpServerInput, McpServerResponse, McpToolInfo
+from app.schemas.mcp_server import (
+    McpServerInput,
+    McpServerResponse,
+    McpToolApproval,
+    McpToolChange,
+    McpToolImpact,
+    McpToolInfo,
+)
 from app.secrets import SecretsKeyMissing, encrypt_json
+from app.services.dependencies import mcp_tool_impact
 
 
 class McpServerRoute(APIRoute):
@@ -46,11 +58,19 @@ _WRITE = [Depends(require_scopes(Scope.MCP_SERVERS_WRITE))]
 
 def to_response(s: McpServer) -> McpServerResponse:
     """Servidor com o nome dos headers, nunca os valores, e o retrato das tools."""
-    tools = (
-        [McpToolInfo.model_validate(tool) for tool in s.tools_snapshot]
-        if s.tools_snapshot is not None
-        else None
-    )
+    approved = tool_catalog(s.tools_snapshot)
+    observed = tool_catalog(s.observed_tools if s.observed_tools is not None else s.tools_snapshot)
+    changes = [
+        McpToolChange(
+            name=name,
+            approved=_public_contract(approved[name]),
+            observed=_public_contract(tool),
+            revision=contract_revision(tool),
+        )
+        for name, tool in observed.items()
+        if changed_contract(approved.get(name), tool)
+    ]
+    tools = [_public_contract(tool) for name, tool in approved.items() if name in observed]
     return McpServerResponse(
         id=s.id,
         name=s.name,
@@ -58,11 +78,20 @@ def to_response(s: McpServer) -> McpServerResponse:
         url=public_mcp_url(s.url),
         timeout_seconds=s.timeout_seconds,
         header_names=list(s.header_names),
-        tools=tools,
+        tools=tools if s.tools_snapshot is not None else None,
+        tool_changes=changes,
         tools_discovered_at=s.tools_discovered_at,
         updated_by=s.updated_by,
         created_at=s.created_at,
         updated_at=s.updated_at,
+    )
+
+
+def _public_contract(tool: McpToolInfo) -> McpToolInfo:
+    return McpToolInfo(
+        name=tool.name,
+        description=redact_data(tool.description, personal=True),
+        input_schema=redact_data(tool.input_schema, personal=True),
     )
 
 
@@ -93,6 +122,7 @@ def _apply(server: McpServer, body: McpServerInput, author: str) -> None:
     if server.url != url:
         # tools descobertas valem para a URL antiga
         server.tools_snapshot = None
+        server.observed_tools = None
         server.tools_discovered_at = None
     server.name = body.name
     server.slug = body.slug
@@ -173,9 +203,78 @@ async def discover(server_id: UUID, session: SessionDep) -> McpServerResponse:
     except (McpUnavailable, EgressDenied, SecretsKeyMissing) as exc:
         logger.warning("descoberta mcp falhou", extra={"server_id": str(server_id)})
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    server.tools_snapshot = [tool.model_dump(mode="json") for tool in tools]
+    return await run_in_threadpool(_save_discovery, session, server_id, server.updated_at, tools)
+
+
+def _locked_server(session: SessionDep, server_id: UUID, updated_at: datetime) -> McpServer:
+    server = session.get(McpServer, server_id, populate_existing=True, with_for_update=True)
+    if server is None:
+        raise HTTPException(status_code=404, detail="Servidor MCP não encontrado")
+    if server.updated_at != updated_at:
+        raise HTTPException(status_code=409, detail="O servidor mudou. Teste a conexão novamente.")
+    return server
+
+
+def _save_discovery(
+    session: SessionDep, server_id: UUID, updated_at: datetime, tools: list[McpToolInfo]
+) -> McpServerResponse:
+    server = _locked_server(session, server_id, updated_at)
+    approved = tool_catalog(server.tools_snapshot)
+    for tool in tools:
+        approved.setdefault(tool.name, tool)
+    server.tools_snapshot = [tool.model_dump(mode="json") for tool in approved.values()]
+    server.observed_tools = [tool.model_dump(mode="json") for tool in tools]
     server.tools_discovered_at = datetime.now(UTC)
-    await run_in_threadpool(session.commit)
-    await run_in_threadpool(session.refresh, server)
-    logger.info("tools mcp descobertas", extra={"server_id": str(server_id), "count": len(tools)})
+    session.commit()
+    return to_response(server)
+
+
+@router.get("/{server_id}/tool-impact", dependencies=[Depends(require_scopes(Scope.CONFIGS_READ))])
+def tool_impact(server_id: UUID, tool: str, session: SessionDep) -> list[McpToolImpact]:
+    _get_or_404(McpServerRepository(session), server_id)
+    return mcp_tool_impact(ConfigRepository(session), server_id, tool)
+
+
+@router.post("/{server_id}/approve-tool-change", dependencies=_WRITE)
+async def approve_tool_change(
+    server_id: UUID, body: McpToolApproval, session: SessionDep, request: Request
+) -> McpServerResponse:
+    server = await run_in_threadpool(_get_or_404, McpServerRepository(session), server_id)
+    try:
+        tools = await discover_tools(server)
+    except (McpUnavailable, EgressDenied, SecretsKeyMissing) as exc:
+        raise HTTPException(
+            status_code=502, detail="Não foi possível verificar o contrato MCP."
+        ) from exc
+    return await run_in_threadpool(
+        _approve_change, session, server_id, server.updated_at, body, tools, request
+    )
+
+
+def _approve_change(
+    session: SessionDep,
+    server_id: UUID,
+    updated_at: datetime,
+    body: McpToolApproval,
+    tools: list[McpToolInfo],
+    request: Request,
+) -> McpServerResponse:
+    server = _locked_server(session, server_id, updated_at)
+    approved = tool_catalog(server.tools_snapshot)
+    observed = {tool.name: tool for tool in tools}
+    current = observed.get(body.name)
+    previous = approved.get(body.name)
+    if (
+        current is None
+        or not changed_contract(previous, current)
+        or contract_revision(current) != body.revision
+    ):
+        raise HTTPException(status_code=409, detail="O contrato mudou. Teste a conexão novamente.")
+    approved[body.name] = current
+    server.tools_snapshot = [tool.model_dump(mode="json") for tool in approved.values()]
+    server.observed_tools = [tool.model_dump(mode="json") for tool in tools]
+    server.tools_discovered_at = datetime.now(UTC)
+    server.updated_by = actor(request)
+    note(request, tool=body.name, approved_revision=body.revision)
+    session.commit()
     return to_response(server)

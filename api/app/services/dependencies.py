@@ -1,9 +1,11 @@
+from functools import cache
 from uuid import UUID
 
 from app.models.config import AgentConfig, AgentConfigVersion
 from app.repositories.config import ConfigRepository
 from app.schemas.config import ConfigKind, ConfigPayload
 from app.schemas.dependencies import AgentDependencies, DependencyLink, DependencyVersion
+from app.schemas.mcp_server import McpToolImpact
 from app.schemas.workflow import step_nodes
 
 _VERSION_ORDER: tuple[DependencyVersion, ...] = ("current", "draft", "canary")
@@ -120,3 +122,51 @@ def agents_using_base(repo: ConfigRepository, base_id: UUID) -> list[DependencyL
     ):
         _add_link(agents, agent, version.id)
     return list(agents.values())
+
+
+def mcp_tool_impact(repo: ConfigRepository, server_id: UUID, tool_name: str) -> list[McpToolImpact]:
+    """Versões em uso ou rascunho, incluindo etapas e membros fixados em versões anteriores."""
+
+    def uses_tool(version: AgentConfigVersion) -> bool:
+        payload = ConfigPayload.model_validate(version.payload)
+        if any(
+            binding.server_id == server_id and tool_name in (binding.tools or [])
+            for binding in payload.mcp_servers
+        ):
+            return True
+        refs: list[tuple[UUID | None, UUID | None]] = []
+        if payload.team is not None:
+            refs.extend((member.agent_id, member.version_id) for member in payload.team.members)
+        if payload.workflow is not None:
+            refs.extend(
+                (step.agent_id or step.team_id, step.version_id)
+                for step in step_nodes(payload.workflow.steps)
+            )
+        for config_id, pinned in refs:
+            config = repo.get_config(config_id) if config_id is not None else None
+            if config is None or config.kind == ConfigKind.workflow:
+                continue
+            target_id = pinned or config.current_version_id
+            target = repo.get_version(target_id) if target_id else None
+            if target is not None and target.config_id == config.id and matches(target.id):
+                return True
+        return False
+
+    @cache
+    def matches(version_id: UUID) -> bool:
+        version = repo.get_version(version_id)
+        return version is not None and uses_tool(version)
+
+    impact: dict[UUID, McpToolImpact] = {}
+    for kind in (ConfigKind.agent, ConfigKind.team, ConfigKind.workflow):
+        for config, version in repo.dependency_versions(kind):
+            if not matches(version.id):
+                continue
+            row = impact.setdefault(
+                config.id,
+                McpToolImpact(id=config.id, name=config.name, kind=kind.value, versions=[]),
+            )
+            row.versions.append(version.version_number)
+    for row in impact.values():
+        row.versions.sort()
+    return list(impact.values())

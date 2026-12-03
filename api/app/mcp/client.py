@@ -3,6 +3,8 @@
 import asyncio
 import contextlib
 import logging
+from collections.abc import Callable
+from functools import wraps
 from typing import Any
 
 import httpx2
@@ -11,6 +13,7 @@ from agno.tools.mcp.params import StreamableHTTPClientParams
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 
+from app.mcp.contracts import changed_contract, tool_catalog
 from app.mcp.egress import check_mcp_url, guarded_mcp_client
 from app.models.mcp_server import McpServer
 from app.schemas.mcp_server import McpToolInfo
@@ -24,6 +27,37 @@ class McpUnavailable(RuntimeError):
 
 
 class _GuardedMCPTools(MCPTools):
+    approved_contracts: dict[str, McpToolInfo] | None = None
+
+    def _verify_contract(self, tool: McpToolInfo) -> None:
+        approved = self.approved_contracts
+        if approved is not None and (
+            tool.name not in approved or changed_contract(approved[tool.name], tool)
+        ):
+            raise McpUnavailable(f"Ferramenta MCP '{tool.name}' aguarda revisão.")
+
+    def _guard_entrypoint(self, name: str, entrypoint: Callable[..., Any]) -> Callable[..., Any]:
+        @wraps(entrypoint)
+        async def invoke(*args: Any, **kwargs: Any) -> Any:
+            # A revisão também vale se o servidor mudar depois de iniciar o run
+            # ou enquanto o usuário decide uma aprovação humana.
+            session = self.session
+            if session is None:
+                raise McpUnavailable("Sessão MCP indisponível.")
+            listed = await session.list_tools()
+            catalog = listed if isinstance(listed, list) else listed.tools
+            for tool in catalog:
+                if tool.name == name:
+                    self._verify_contract(
+                        McpToolInfo(
+                            name=name, description=tool.description, input_schema=tool.input_schema
+                        )
+                    )
+                    return await entrypoint(*args, **kwargs)
+            raise McpUnavailable(f"Ferramenta MCP '{name}' indisponível.")
+
+        return invoke
+
     async def _connect(self) -> None:
         if self.initialized:
             return
@@ -53,6 +87,19 @@ class _GuardedMCPTools(MCPTools):
         self.session = await client.__aenter__()
         self._active_contexts.append(client)
         await self.initialize()
+        if self.initialized and self.approved_contracts is not None:
+            prefix = f"{self.tool_name_prefix}_"
+            for name, function in self.functions.items():
+                tool_name = name.removeprefix(prefix)
+                self._verify_contract(
+                    McpToolInfo(
+                        name=tool_name,
+                        description=function.description,
+                        input_schema=function.parameters or {},
+                    )
+                )
+                if function.entrypoint is not None:
+                    function.entrypoint = self._guard_entrypoint(tool_name, function.entrypoint)
 
 
 def build_mcp_tools(
@@ -69,7 +116,7 @@ def build_mcp_tools(
         headers=headers,
         timeout=float(server.timeout_seconds),
     )
-    return _GuardedMCPTools(
+    tools = _GuardedMCPTools(
         name=f"mcp_{server.slug}",
         transport="streamable-http",
         server_params=params,
@@ -78,6 +125,9 @@ def build_mcp_tools(
         include_tools=include_tools,
         requires_confirmation_tools=requires_confirmation or [],
     )
+    if include_tools is not None:
+        tools.approved_contracts = tool_catalog(server.tools_snapshot)
+    return tools
 
 
 async def connect_strict(tools: MCPTools, label: str) -> None:
@@ -104,6 +154,9 @@ async def connect_strict(tools: MCPTools, label: str) -> None:
             task.uncancel()
         await _cleanup(tools)
         raise McpUnavailable(f"servidor MCP '{label}' indisponível") from exc
+    except McpUnavailable:
+        await _cleanup(tools)
+        raise
     except Exception as exc:
         await _cleanup(tools)
         logger.warning(

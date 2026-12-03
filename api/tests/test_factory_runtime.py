@@ -382,9 +382,15 @@ def test_rollback_e_canario_bloqueiam_tool_removida_mesmo_com_catalogo_antigo(
         current = client.post(f"{url}/publish").raise_for_status().json()["id"]
         check_url = f"{url}/versions/{old}/mcp-check"
         available = ["buscar_cliente", "cancelar_assinatura"]
+        contracts = {
+            tool["name"]: McpToolInfo.model_validate(tool)
+            for tool in client.get(f"/api/v1/mcp-servers/{server_id}")
+            .raise_for_status()
+            .json()["tools"]
+        }
 
         async def live_catalog(_server: object) -> list[McpToolInfo]:
-            return [McpToolInfo(name=name, input_schema={}) for name in available]
+            return [contracts[name] for name in available]
 
         monkeypatch.setattr(config_service, "discover_tools", live_catalog)
         assert client.get(check_url).raise_for_status().json() == {"issues": []}
@@ -853,3 +859,112 @@ def test_run_sem_custo_do_provedor_grava_custo_estimado(
         ).scalar_one()
     # 1.000 tokens de saída do haiku a US$ 5 por milhão
     assert float(cost) == pytest.approx(0.005)
+
+
+def test_revisa_contrato_mcp_alterado_e_mostra_impacto(
+    db_url: str, mcp_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastapi.testclient import TestClient
+    from fastmcp import FastMCP
+
+    from tests import mcp_fake_server
+    from tests.fake_models import ToolCallingModel, tool_args
+
+    fake = FastMCP("revisao-ficticia")
+    monkeypatch.setattr(mcp_fake_server, "mcp", fake)
+    calls: list[str] = []
+
+    @fake.tool
+    def buscar_cliente(cliente_id: str) -> str:
+        """Busca um cliente fictício."""
+        calls.append(cliente_id)
+        return "Cadastro fictício"
+
+    def novo_contrato(cliente_id: str, incluir_status: bool = False) -> str:
+        """Consulta o cadastro e oferece o status fictício."""
+        calls.append(cliente_id)
+        return "Cadastro revisado"
+
+    model = ToolCallingModel(
+        id="claude-haiku-4-5",
+        tool_name="crm_revisao_buscar_cliente",
+        tool_args=tool_args(cliente_id="42"),
+    )
+    with (
+        mcp_fake_server.running_server() as url,
+        TestClient(
+            _app_with_model(monkeypatch, model)  # type: ignore[arg-type]
+        ) as client,
+    ):
+        agent, server = _agent_with_server(client, url, "crm_revisao", ["buscar_cliente"])
+        server_path = f"/api/v1/mcp-servers/{server}"
+        workflow = (
+            client.post(
+                "/api/v1/configs",
+                json={"name": "Fluxo fictício", "description": "Teste", "kind": "workflow"},
+            )
+            .raise_for_status()
+            .json()["id"]
+        )
+        workflow_path = f"/api/v1/configs/{workflow}"
+        client.put(
+            workflow_path + "/draft",
+            json={
+                "name": "Fluxo fictício",
+                "description": "Teste",
+                "payload": {
+                    "model_id": None,
+                    "workflow": {
+                        "steps": [{"type": "step", "name": "Consultar", "agent_id": agent}]
+                    },
+                },
+            },
+        ).raise_for_status()
+        client.post(workflow_path + "/publish").raise_for_status()
+
+        def run() -> str:
+            result = client.post(
+                f"/agents/{agent}/runs",
+                data={"message": "Veja o cadastro fictício", "stream": "false"},
+            )
+            return str(result.raise_for_status().json()["status"])
+
+        assert run() == "COMPLETED"
+        assert calls == ["42"]
+        fake.local_provider.remove_tool("buscar_cliente")
+        fake.tool(novo_contrato, name="buscar_cliente")
+        assert run() == "ERROR"
+        assert calls == ["42"]
+
+        found = client.post(server_path + "/discover").raise_for_status().json()
+        (change,) = found["tool_changes"]
+        assert change["approved"]["description"] == "Busca um cliente fictício."
+        assert "incluir_status" in change["observed"]["input_schema"]["properties"]
+        assert client.get(server_path).raise_for_status().json()["tool_changes"] == [change]
+        affected = (
+            client.get(server_path + "/tool-impact", params={"tool": "buscar_cliente"})
+            .raise_for_status()
+            .json()
+        )
+        assert {row["id"] for row in affected} == {agent, workflow}
+        assert {row["kind"] for row in affected} == {"agent", "workflow"}
+
+        approval = server_path + "/approve-tool-change"
+        assert (
+            client.post(approval, json={"name": change["name"], "revision": "0" * 64}).status_code
+            == 409
+        )
+        allowed = (
+            client.post(
+                approval,
+                json={
+                    "name": change["name"],
+                    "revision": change["revision"],
+                },
+            )
+            .raise_for_status()
+            .json()
+        )
+        assert allowed["tool_changes"] == []
+        assert run() == "COMPLETED"
+        assert calls == ["42", "42"]
