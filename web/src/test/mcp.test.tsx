@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { McpToolReview } from "@/components/mcp-tool-review";
 import McpServersPage from "@/app/mcp/page";
+import { McpContractDiff } from "@/components/mcp-contract-diff";
 import { McpServerForm, slugify } from "@/components/mcp-server-form";
 import { type McpBinding, type McpServer, McpToolsSelector } from "@/components/mcp-tools-selector";
 
@@ -278,4 +279,60 @@ it("verifica o contrato mais recente sem fechar a revisão nem aprovar automatic
 
   await userEvent.click(screen.getByRole("button", { name: "Aprovar novo contrato" }));
   await waitFor(() => expect(approvals).toEqual([stale.revision, recent.revision]));
+});
+
+it("identifica campos adicionados, removidos e alterados no esquema MCP", () => {
+  render(
+    <McpContractDiff
+      approved={{
+        name: "consultar_status",
+        description: "Descrição anterior",
+        input_schema: {
+          properties: {
+            cadastro: {
+              properties: {
+                idioma: { type: "string" },
+                limite: { type: "integer", default: 1 },
+                id: { type: "string" },
+              },
+            },
+          },
+          required: ["cadastro"],
+        },
+      }}
+      observed={{
+        name: "consultar_status",
+        description: "Descrição atual",
+        input_schema: {
+          required: ["cadastro"],
+          properties: {
+            cadastro: {
+              properties: {
+                id: { type: "string" },
+                limite: { type: "string", default: "1" },
+                formato: { type: "string" },
+              },
+            },
+          },
+        },
+      }}
+    />,
+  );
+  const region = within(screen.getByRole("region", { name: "Mudanças no contrato" }));
+  const added = within(region.getByText(/properties › formato$/).closest("li")!);
+  expect(added.getByText("Adicionado")).toBeVisible();
+  expect(added.getByText("Depois")).toBeVisible();
+  expect(added.queryByText("Antes")).not.toBeInTheDocument();
+  const removed = within(region.getByText(/properties › idioma$/).closest("li")!);
+  expect(removed.getByText("Removido")).toBeVisible();
+  expect(removed.queryByText("Depois")).not.toBeInTheDocument();
+  const changed = within(region.getByText(/properties › limite › type$/).closest("li")!);
+  expect(changed.getByText("Alterado")).toBeVisible();
+  expect(changed.getByText('"integer"')).toBeVisible();
+  expect(changed.getByText('"string"')).toBeVisible();
+  const changedDefault = within(screen.getByText(/limite › default$/).closest("li")!);
+  expect(changedDefault.getByText("1", { exact: true })).toBeVisible();
+  expect(changedDefault.getByText('"1"', { exact: true })).toBeVisible();
+  expect(region.queryByText(/› id › type$/)).not.toBeInTheDocument();
+  expect(region.queryByText(/› required$/)).not.toBeInTheDocument();
 });
