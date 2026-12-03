@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, Index, LargeBinary, String, func, text
+from sqlalchemy import BigInteger, DateTime, Index, LargeBinary, String, func, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -26,6 +26,21 @@ class OtlpBatch(Base):
     available_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+    enqueued_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class OtlpDeliveryStats(Base):
+    __tablename__ = "otlp_delivery_stats"
+
+    destination: Mapped[str] = mapped_column(String(64), primary_key=True)
+    accepted_spans: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    rejected_spans: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    partial_batches: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    discarded_batches: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    last_delivery_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class OtlpErasedTrace(Base):

@@ -2,12 +2,19 @@
 
 import hashlib
 import logging
+import os
 import threading
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import timedelta
 
+from google.protobuf.message import DecodeError  # type: ignore[import-untyped]
 from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+    ExportTraceServiceRequest,
+    ExportTraceServiceResponse,
+)
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 from sqlalchemy import Connection, Engine, String, cast, delete, func, select
@@ -15,12 +22,35 @@ from sqlalchemy.dialects.postgresql import ARRAY, insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.models.otlp_batch import OtlpBatch, OtlpErasedTrace
+from app.models.otlp_batch import OtlpBatch, OtlpDeliveryStats, OtlpErasedTrace
 
 logger = logging.getLogger(__name__)
 _RETRY_DELAY = timedelta(seconds=5)
 # Serializa a revogação com a entrada de novos lotes, sem bloquear outros INSERTs.
 _ERASE_LOCK = 0x4F544C50
+
+
+_RETRYABLE_STATUS = {429, 502, 503, 504}
+_MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+
+
+def otlp_endpoint() -> str | None:
+    endpoint = os.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+    if not endpoint and (base := os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT")):
+        endpoint = f"{base.removesuffix('/')}/v1/traces"
+    return endpoint or None
+
+
+def otlp_destination(endpoint: str, include_content: bool) -> str:
+    return hashlib.sha256(f"{include_content}\n{endpoint}".encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class DeliveryResult:
+    accepted_spans: int = 0
+    rejected_spans: int = 0
+    partial: bool = False
+    discarded: bool = False
 
 
 def erase_queued_traces(conn: Connection, trace_ids: Sequence[str]) -> int:
@@ -41,7 +71,7 @@ class PersistentOtlpExporter(SpanExporter):
         self._engine = engine
         # Não guardar a URL (que pode conter credenciais) nem entregar lotes se
         # o destino ou a política de conteúdo mudar.
-        self._destination = hashlib.sha256(f"{include_content}\n{endpoint}".encode()).hexdigest()
+        self._destination = otlp_destination(endpoint, include_content)
         self._exporter = OTLPSpanExporter(endpoint=endpoint)
         self._closed = threading.Event()
         self._delivery_lock = threading.Lock()
@@ -88,7 +118,7 @@ class PersistentOtlpExporter(SpanExporter):
         self._drain()
         return SpanExportResult.SUCCESS
 
-    def _send(self, batch_id: str, payload: bytes) -> bool:
+    def _send(self, batch_id: str, payload: bytes) -> DeliveryResult | None:
         # Adaptador para o SDK fixado no lockfile. Reaproveita TLS, compressão e
         # cabeçalhos configurados, fazendo uma tentativa por vez e sem redirects.
         client = self._exporter._client
@@ -99,7 +129,56 @@ class PersistentOtlpExporter(SpanExporter):
             timeout=client._timeout,
             data=client._compress(payload),
         )
-        return result.status_code is not None and 200 <= result.status_code < 300
+        if result.status_code is None or result.status_code in _RETRYABLE_STATUS:
+            return None
+        if result.status_code != 200:
+            return DeliveryResult(discarded=True)
+        body = result.content()
+        if len(body) > _MAX_RESPONSE_BYTES:
+            return DeliveryResult(discarded=True)
+        try:
+            response = ExportTraceServiceResponse.FromString(body)
+            request = ExportTraceServiceRequest.FromString(payload)
+        except DecodeError:
+            return DeliveryResult(discarded=True)
+        span_count = sum(
+            len(scope.spans)
+            for resource in request.resource_spans
+            for scope in resource.scope_spans
+        )
+        rejected = response.partial_success.rejected_spans
+        if not 0 <= rejected <= span_count:
+            return DeliveryResult(discarded=True)
+        return DeliveryResult(
+            accepted_spans=span_count - rejected,
+            rejected_spans=rejected,
+            partial=response.HasField("partial_success"),
+        )
+
+    def _record_delivery(self, session: Session, result: DeliveryResult) -> None:
+        stats = OtlpDeliveryStats
+        entry = insert(stats).values(
+            destination=self._destination,
+            accepted_spans=result.accepted_spans,
+            rejected_spans=result.rejected_spans,
+            partial_batches=int(result.partial),
+            discarded_batches=int(result.discarded),
+            last_delivery_at=func.now() if result.accepted_spans else None,
+        )
+        session.execute(
+            entry.on_conflict_do_update(
+                index_elements=[stats.destination],
+                set_={
+                    "accepted_spans": stats.accepted_spans + entry.excluded.accepted_spans,
+                    "rejected_spans": stats.rejected_spans + entry.excluded.rejected_spans,
+                    "partial_batches": stats.partial_batches + entry.excluded.partial_batches,
+                    "discarded_batches": stats.discarded_batches + entry.excluded.discarded_batches,
+                    "last_delivery_at": func.greatest(
+                        entry.excluded.last_delivery_at, stats.last_delivery_at
+                    ),
+                },
+            )
+        )
 
     def _deliver_one(self) -> bool:
         # A transação mantém o lote exclusivo até confirmar a entrega. Outra
@@ -118,8 +197,10 @@ class PersistentOtlpExporter(SpanExporter):
             )
             if batch is None or batch.payload is None:
                 return False
-            if self._send(batch.batch_id, batch.payload):
-                # Conserva só o identificador para deduplicar novas inclusões.
+            result = self._send(batch.batch_id, batch.payload)
+            if result is not None:
+                self._record_delivery(session, result)
+                # Respostas parciais e erros permanentes também encerram o envio.
                 batch.payload = None
                 return True
             now = session.scalar(select(func.now()))

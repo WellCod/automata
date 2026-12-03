@@ -1,0 +1,84 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
+import client from "@/lib/api/client";
+import { numberLabel } from "@/lib/analytics-format";
+
+const time = new Intl.DateTimeFormat("pt-BR", {
+  dateStyle: "short",
+  timeStyle: "short",
+  timeZone: "UTC",
+});
+
+const labels = {
+  disabled: "Exportação desligada",
+  misconfigured: "Configuração incompleta",
+  idle: "Fila sem pendências",
+  pending: "Envios pendentes",
+} as const;
+
+function dateTime(value?: string | null) {
+  return value ? time.format(new Date(value)) + " UTC" : "—";
+}
+
+export function OtlpQueuePanel() {
+  const queue = useQuery({
+    queryKey: ["operations", "otlp-queue"],
+    refetchInterval: 30_000,
+    queryFn: async ({ signal }) => {
+      const result = await client.GET("/api/v1/operations/otlp-queue", { signal });
+      if (!result.data) throw new Error("Não foi possível consultar a fila OTLP.");
+      return result.data;
+    },
+  });
+  const data = queue.data;
+  const items = data && [
+    ["Lotes pendentes", numberLabel(data.pending_batches ?? 0)],
+    ["Pendente mais antigo", dateTime(data.oldest_pending_at)],
+    ["Último aceite", dateTime(data.last_delivery_at)],
+    ["Spans aceitos", numberLabel(data.accepted_spans ?? 0)],
+    ["Spans rejeitados", numberLabel(data.rejected_spans ?? 0)],
+    ["Lotes parciais", numberLabel(data.partial_batches ?? 0)],
+    ["Lotes descartados", numberLabel(data.discarded_batches ?? 0)],
+  ];
+
+  return (
+    <section
+      aria-labelledby="otlp-queue"
+      className="border-border bg-card text-foreground space-y-3 rounded-md border p-3 sm:p-4"
+    >
+      <h2 id="otlp-queue" className="text-base font-semibold">
+        Saúde da fila OTLP
+      </h2>
+      {queue.isPending ? (
+        <p role="status" className="text-muted-foreground text-sm">
+          Consultando a fila…
+        </p>
+      ) : queue.isError ? (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <p role="alert" className="text-muted-foreground">
+            {queue.error.message}
+          </p>
+          <Button size="xs" onClick={() => void queue.refetch()}>
+            Tentar novamente
+          </Button>
+        </div>
+      ) : data ? (
+        <>
+          <p className="text-muted-foreground text-sm">{labels[data.status]}</p>
+          {(data.status === "pending" || data.status === "idle") && items && (
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 lg:grid-cols-4">
+              {items.map(([label, value]) => (
+                <div className="min-w-0" key={label}>
+                  <dt className="text-muted-foreground text-xs">{label}</dt>
+                  <dd className="mt-0.5 text-sm font-medium tabular-nums">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </>
+      ) : null}
+    </section>
+  );
+}

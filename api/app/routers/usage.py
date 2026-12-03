@@ -86,6 +86,9 @@ _CSV_HEADER = [
     "tokens_saida",
     "tokens_total",
     "custo_usd",
+    "recurso_id",
+    "eventos",
+    "eventos_sem_preco",
 ]
 
 
@@ -93,7 +96,7 @@ def _cell(value: object) -> str:
     """Valor da célula do CSV, neutralizado contra fórmula."""
     text = "" if value is None else str(value)
     # célula começando com = + - @ vira fórmula no Excel (mesma regra do CSV de casos)
-    return "'" + text if text[:1] in ("=", "+", "-", "@") else text
+    return "'" + text if text.lstrip()[:1] in ("=", "+", "-", "@") else text
 
 
 @router.get("/export", response_class=Response)
@@ -115,7 +118,7 @@ def export_usage(
     from app.models.usage import UsageEvent
 
     resolved_period = period or _current_period()
-    day = cast(UsageEvent.created_at, Date)
+    day = cast(func.timezone("UTC", UsageEvent.created_at), Date)
     rows = session.execute(
         select(
             day,
@@ -126,19 +129,22 @@ def export_usage(
             func.sum(UsageEvent.output_tokens),
             func.sum(UsageEvent.total_tokens),
             func.sum(UsageEvent.cost),
+            AgentConfig.id,
+            func.count(),
+            func.count().filter(UsageEvent.cost.is_(None)),
         )
         .join(AgentConfig, AgentConfig.id == UsageEvent.agent_config_id)
         .where(UsageEvent.period == resolved_period, UsageEvent.eval_run_id.is_(None))
-        .group_by(day, AgentConfig.name, UsageEvent.model_id)
-        .order_by(day, AgentConfig.name)
+        .group_by(day, AgentConfig.id, AgentConfig.name, UsageEvent.model_id)
+        .order_by(day, AgentConfig.name, AgentConfig.id, UsageEvent.model_id)
     ).all()
     csv_buffer = io.StringIO()
     writer = csv.writer(csv_buffer, delimiter=";")
     writer.writerow(_CSV_HEADER)
-    # colunas na ordem do select: dia, agente, modelo, execuções, três de tokens e custo
+    # Mantém as colunas anteriores e acrescenta identidade e cobertura do custo.
     for row in rows:
         cost = "" if row[7] is None else f"{row[7]:.6f}"
-        writer.writerow([_cell(row[0]), _cell(row[1]), _cell(row[2]), *row[3:7], cost])
+        writer.writerow([_cell(row[0]), _cell(row[1]), _cell(row[2]), *row[3:7], cost, *row[8:]])
     return Response(
         # BOM: o Excel em português abre o arquivo com acento certo
         content="\ufeff" + csv_buffer.getvalue(),

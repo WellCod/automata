@@ -231,19 +231,22 @@ def get_by_agent(
     }
 
     items = []
-    for agent_id in all_ids:
-        run = runs.get(agent_id, AgentRunSummary(agent_id, 0, 0))
-        usage = usages.get(agent_id, AgentUsageSummary(agent_id, 0, None))
-        config = configs.get(agent_id)
+    include_steps = agent_id is not None
+    for resource_id in all_ids:
+        run = runs.get(resource_id, AgentRunSummary(resource_id, 0, 0))
+        usage = usages.get(resource_id, AgentUsageSummary(resource_id, 0, None))
+        config = configs.get(resource_id)
+        total = run.total_runs + (run.step_count if include_steps else 0)
+        errors = run.error_count + (run.step_error_count if include_steps else 0)
         items.append(
             AgentBreakdownItem(
-                agent_config_id=agent_id,
-                agent_name=config.name if config else str(agent_id)[:8],
+                agent_config_id=resource_id,
+                agent_name=config.name if config else str(resource_id)[:8],
                 kind=config.kind if config else "agent",
                 step_count=run.step_count,
                 total_runs=run.total_runs,
-                error_rate=run.error_count / run.total_runs if run.total_runs else 0.0,
-                blocked_runs=run.blocked_count,
+                error_rate=errors / total if total else 0.0,
+                blocked_runs=run.blocked_count + (run.step_blocked_count if include_steps else 0),
                 total_tokens=usage.total_tokens,
                 total_cost=usage.total_cost,
                 cost_events=usage.cost_events,

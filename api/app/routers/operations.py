@@ -1,6 +1,7 @@
 """Resumos das pendências operacionais, sem conteúdo da execução nem segredos."""
 
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
@@ -12,7 +13,10 @@ from app.db import SessionDep
 from app.models.config import AgentConfig
 from app.models.knowledge_base import KnowledgeBase
 from app.models.knowledge_connector import KnowledgeConnector
+from app.models.otlp_batch import OtlpBatch, OtlpDeliveryStats
 from app.models.run import AgentRun
+from app.otlp_queue import otlp_destination, otlp_endpoint
+from app.settings import get_settings
 
 router = APIRouter(prefix="/api/v1/operations", tags=["operations"])
 _LIMIT = 12
@@ -86,3 +90,42 @@ def failed_syncs(session: SessionDep) -> list[FailedSync]:
         .limit(_LIMIT)
     )
     return [FailedSync.model_validate(row) for row in session.execute(query).mappings()]
+
+
+class OtlpQueueHealth(BaseModel):
+    status: Literal["disabled", "misconfigured", "idle", "pending"]
+    pending_batches: int = 0
+    oldest_pending_at: datetime | None = None
+    accepted_spans: int = 0
+    rejected_spans: int = 0
+    partial_batches: int = 0
+    discarded_batches: int = 0
+    last_delivery_at: datetime | None = None
+
+
+@router.get("/otlp-queue", dependencies=[Depends(require_scopes(Scope.METRICS_READ))])
+def otlp_queue_health(session: SessionDep) -> OtlpQueueHealth:
+    """Indicadores do destino configurado, sem endereço nem conteúdo."""
+    settings = get_settings()
+    if not settings.otel_export_enabled:
+        return OtlpQueueHealth(status="disabled")
+    endpoint = otlp_endpoint()
+    if not endpoint or not settings.tracing_enabled:
+        return OtlpQueueHealth(status="misconfigured")
+    destination = otlp_destination(endpoint, settings.otel_export_content)
+    count, oldest = session.execute(
+        select(func.count(), func.min(OtlpBatch.enqueued_at)).where(
+            OtlpBatch.destination == destination, OtlpBatch.payload.is_not(None)
+        )
+    ).one()
+    stats = session.get(OtlpDeliveryStats, destination)
+    return OtlpQueueHealth(
+        status="pending" if count else "idle",
+        pending_batches=count,
+        oldest_pending_at=oldest,
+        accepted_spans=stats.accepted_spans if stats else 0,
+        rejected_spans=stats.rejected_spans if stats else 0,
+        partial_batches=stats.partial_batches if stats else 0,
+        discarded_batches=stats.discarded_batches if stats else 0,
+        last_delivery_at=stats.last_delivery_at if stats else None,
+    )

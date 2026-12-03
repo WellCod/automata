@@ -126,6 +126,31 @@ describe("AnalyticsPage", () => {
     expect(csv).toHaveAttribute("href", expect.stringContaining("model=gpt"));
   });
 
+  it("mostra a saúde da fila e os resultados parciais", async () => {
+    vi.mocked(client.GET).mockImplementation(async (path: string) => {
+      if (path.endsWith("/otlp-queue")) {
+        return {
+          data: {
+            status: "pending",
+            pending_batches: 2,
+            oldest_pending_at: "2026-03-12T11:00:00Z",
+            accepted_spans: 12,
+            rejected_spans: 3,
+            partial_batches: 1,
+            discarded_batches: 4,
+          },
+        } as never;
+      }
+      return { data: undefined, error: { detail: "x" } } as never;
+    });
+    render(<AnalyticsPage />, { wrapper });
+    const panel = await screen.findByRole("region", { name: "Saúde da fila OTLP" });
+    expect(await screen.findByText("Envios pendentes")).toBeInTheDocument();
+    expect(panel).toHaveTextContent("Spans rejeitados3");
+    expect(panel).toHaveTextContent("Lotes descartados4");
+    expect(panel).toHaveTextContent("11:00 UTC");
+  });
+
   it("mostra o resumo quando a API responde", async () => {
     vi.mocked(client.GET).mockImplementation(async (path: string) => {
       if (path.includes("by-agent")) return { data: [], error: undefined } as never;

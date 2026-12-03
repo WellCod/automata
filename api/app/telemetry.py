@@ -8,7 +8,6 @@ sem o texto da conversa e sem o id do usuário final.
 
 import hmac
 import logging
-import os
 import secrets
 import threading
 from collections.abc import Mapping, Sequence
@@ -21,7 +20,7 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, Spa
 from opentelemetry.trace import SpanContext, Status
 
 from app.db import get_engine
-from app.otlp_queue import PersistentOtlpExporter
+from app.otlp_queue import PersistentOtlpExporter, otlp_endpoint
 from app.privacy import redact_data, redact_text
 from app.settings import Settings
 
@@ -134,9 +133,7 @@ def attach_otlp(settings: Settings, exporter: SpanExporter | None = None) -> boo
     if not settings.tracing_enabled:
         logger.warning("OTEL_EXPORT_ENABLED sem TRACING_ENABLED: não há spans para exportar")
         return False
-    endpoint = os.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
-    if not endpoint and (base := os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT")):
-        endpoint = f"{base.removesuffix('/')}/v1/traces"
+    endpoint = otlp_endpoint()
     if exporter is None and not endpoint:
         logger.warning("OTEL_EXPORT_ENABLED sem endpoint OTLP configurado")
         return False
