@@ -6,9 +6,19 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
+import { useDiscoverMcpServer } from "@/lib/api/mcp-servers";
 import type { components } from "@/lib/api/schema.d.ts";
 import { useMe } from "@/lib/api/users";
 import { resourceLink } from "@/lib/workspace-url";
+
+class ToolApprovalError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
 
 export function McpToolReview({
   serverId,
@@ -21,6 +31,7 @@ export function McpToolReview({
   const { data: me } = useMe();
   const queryClient = useQueryClient();
   const path = { server_id: serverId };
+  const recheck = useDiscoverMcpServer(serverId);
   const impact = useQuery({
     queryKey: ["mcp-tool-impact", serverId, change.name, change.revision],
     enabled: open,
@@ -33,13 +44,16 @@ export function McpToolReview({
     },
   });
   const approve = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (revision: string) => {
       const result = await client.POST("/api/v1/mcp-servers/{server_id}/approve-tool-change", {
         params: { path },
-        body: { name: change.name, revision: change.revision },
+        body: { name: change.name, revision },
       });
       if (result.error) {
-        throw new Error(apiErrorMessage(result.error, "Não foi possível aprovar a alteração."));
+        throw new ToolApprovalError(
+          apiErrorMessage(result.error, "Não foi possível aprovar a alteração."),
+          result.response.status,
+        );
       }
       return result.data;
     },
@@ -48,6 +62,8 @@ export function McpToolReview({
       void queryClient.invalidateQueries({ queryKey: ["version-mcp-check"] });
     },
   });
+  const approvalError = approve.variables === change.revision ? approve.error : null;
+  const blocked = approvalError instanceof ToolApprovalError && approvalError.status === 409;
   const contracts = [
     ["Contrato aprovado", change.approved],
     ["Contrato descoberto", change.observed],
@@ -112,16 +128,33 @@ export function McpToolReview({
               </ul>
             )}
           </div>
-          {approve.isError && (
-            <p role="alert" className="text-destructive text-xs">
-              {approve.error.message}
-            </p>
+          {approvalError && (
+            <div className="border-border space-y-2 rounded border p-2">
+              <p role="alert" className="text-destructive text-xs">
+                {approvalError.message}
+              </p>
+              {blocked && (
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={recheck.isPending}
+                  onClick={() => recheck.mutate(undefined, { onSuccess: () => approve.reset() })}
+                >
+                  {recheck.isPending ? "Consultando…" : "Verificar novamente"}
+                </Button>
+              )}
+              {recheck.isError && (
+                <p role="alert" className="text-destructive text-xs">
+                  {recheck.error.message}
+                </p>
+              )}
+            </div>
           )}
           {me?.role === "owner" && (
             <Button
               size="sm"
-              disabled={approve.isPending || approve.isSuccess}
-              onClick={() => approve.mutate()}
+              disabled={blocked || recheck.isPending || approve.isPending || approve.isSuccess}
+              onClick={() => approve.mutate(change.revision)}
             >
               {approve.isPending ? "Verificando…" : "Aprovar novo contrato"}
             </Button>
