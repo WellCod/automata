@@ -8,6 +8,7 @@ import { McpServerForm, type McpServerBody } from "@/components/mcp-server-form"
 import { type McpServer, useMcpServers } from "@/components/mcp-tools-selector";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
+import { useDiscoverMcpServer } from "@/lib/api/mcp-servers";
 import { Button } from "@/components/ui/button";
 
 function formatDate(iso: string | null | undefined): string {
@@ -19,16 +20,7 @@ function ServerCard({ server, onEdit }: { server: McpServer; onEdit: () => void 
   const queryClient = useQueryClient();
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const discover = useMutation({
-    mutationFn: async () => {
-      const result = await client.POST("/api/v1/mcp-servers/{server_id}/discover", {
-        params: { path: { server_id: server.id } },
-      });
-      if (result.error) throw new Error(apiErrorMessage(result.error, "Falha ao conectar"));
-      return result.data!;
-    },
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["mcp-servers"] }),
-  });
+  const discover = useDiscoverMcpServer(server.id);
 
   const remove = useMutation({
     mutationFn: async () => {
@@ -117,7 +109,7 @@ function ServerCard({ server, onEdit }: { server: McpServer; onEdit: () => void 
       </div>
 
       {server.tool_changes?.map((change) => (
-        <McpToolReview key={change.name + change.revision} serverId={server.id} change={change} />
+        <McpToolReview key={change.name} serverId={server.id} change={change} />
       ))}
 
       {server.tools && server.tools.length > 0 && (
