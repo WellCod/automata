@@ -39,14 +39,25 @@ class McpServerRepository:
         self._session.delete(server)
         self._session.flush()
 
+    def review_approvers(self, server_id: UUID) -> set[str]:
+        row = McpToolReviewApproval
+        query = select(row.approved_by).where(row.server_id == server_id).distinct()
+        return set(self._session.scalars(query))
+
     def review_history(
-        self, server_id: UUID, *, before: UUID | None, limit: int
+        self, server_id: UUID, *, before: UUID | None, limit: int, approver: str | None
     ) -> list[McpToolReviewApproval]:
         row = McpToolReviewApproval
         query = select(row).where(row.server_id == server_id)
+        if approver is not None:
+            query = query.where(row.approved_by == approver)
         if before is not None:
             cursor = self._session.get(row, before)
-            if cursor is None or cursor.server_id != server_id:
+            if (
+                cursor is None
+                or cursor.server_id != server_id
+                or (approver is not None and cursor.approved_by != approver)
+            ):
                 return []
             query = query.where(
                 tuple_(row.approved_at, row.id)

@@ -287,6 +287,9 @@ def test_so_owner_cadastra_servidor(
         history = f"/api/v1/mcp-servers/{created.json()['id']}/tool-review-history"
         assert client.get(history, headers=headers).status_code == 403
         assert client.get(history, headers=admin).raise_for_status().json()["items"] == []
+        approvers = history.replace("tool-review-history", "tool-review-approvers")
+        assert client.get(approvers, headers=headers).status_code == 403
+        assert client.get(approvers, headers=admin).raise_for_status().json() == []
 
 
 # --- descoberta contra servidor MCP real ---
@@ -419,3 +422,78 @@ def test_historico_mcp_grava_aprovacoes_sem_duplicar_ou_expor_segredo(
         stored = session.get(McpToolReviewApproval, UUID(older["id"]))
         assert stored is not None
         assert secret not in str(stored.approved_contract)
+
+
+def test_historico_mcp_filtra_aprovador_antes_de_paginar(client: TestClient) -> None:
+    from datetime import UTC, datetime, timedelta
+    from uuid import UUID
+
+    from app.models.mcp_server import McpToolReviewApproval
+    from app.models.user import UserRole
+    from app.repositories.user import UserRepository
+
+    def create_server(name: str, slug: str) -> str:
+        return str(
+            client.post("/api/v1/mcp-servers", json={**_BODY, "name": name, "slug": slug})
+            .raise_for_status()
+            .json()["id"]
+        )
+
+    server_id = create_server("CRM filtro", "crm_filtro")
+    other = create_server("CRM isolado", "crm_isolado")
+    with Session(get_engine()) as session:
+        users = UserRepository(session)
+        ana = users.create("filtro.ana@example.com", "hash-ficticio", UserRole.owner)
+        bruno = users.create("filtro.bruno@example.com", "hash-ficticio", UserRole.owner)
+        ana_id, bruno_id = str(ana.id), str(bruno.id)
+        now = datetime.now(UTC)
+        for index, (target, author) in enumerate(
+            [(server_id, ana_id), (server_id, bruno_id), (server_id, ana_id), (other, bruno_id)]
+        ):
+            contract = {"name": f"ferramenta_{index}", "input_schema": {}}
+            session.add(
+                McpToolReviewApproval(
+                    server_id=UUID(target),
+                    approved_by=author,
+                    approved_at=now + timedelta(seconds=index),
+                    previous_contract=contract,
+                    approved_contract=contract,
+                )
+            )
+        session.commit()
+
+    base = f"/api/v1/mcp-servers/{server_id}"
+    options = client.get(base + "/tool-review-approvers").raise_for_status().json()
+    assert options == [
+        {"id": ana_id, "email": "filtro.ana@example.com"},
+        {"id": bruno_id, "email": "filtro.bruno@example.com"},
+    ]
+    other_options = (
+        client.get(f"/api/v1/mcp-servers/{other}/tool-review-approvers").raise_for_status().json()
+    )
+    assert other_options == [{"id": bruno_id, "email": "filtro.bruno@example.com"}]
+
+    history = base + "/tool-review-history"
+    ana_page = (
+        client.get(history, params={"approver": ana_id, "limit": 1}).raise_for_status().json()
+    )
+    assert ana_page["items"][0]["after"]["name"] == "ferramenta_2"
+    assert ana_page["items"][0]["approved_by"] == ana_id
+    cursor = ana_page["next_cursor"]
+    assert cursor is not None
+    rest = (
+        client.get(history, params={"approver": ana_id, "limit": 1, "cursor": cursor})
+        .raise_for_status()
+        .json()
+    )
+    assert [item["after"]["name"] for item in rest["items"]] == ["ferramenta_0"]
+    assert rest["next_cursor"] is None
+    bruno_page = client.get(history, params={"approver": bruno_id}).raise_for_status().json()
+    assert [item["after"]["name"] for item in bruno_page["items"]] == ["ferramenta_1"]
+    assert bruno_page["next_cursor"] is None
+    wrong_cursor = (
+        client.get(history, params={"approver": bruno_id, "cursor": cursor})
+        .raise_for_status()
+        .json()
+    )
+    assert wrong_cursor == {"items": [], "next_cursor": None}

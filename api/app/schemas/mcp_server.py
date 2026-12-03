@@ -54,6 +54,11 @@ class McpToolReviewRecord(BaseModel):
     after: McpToolInfo
 
 
+class McpToolReviewApprover(BaseModel):
+    id: str
+    email: str | None
+
+
 class McpToolReviewPage(BaseModel):
     items: list[McpToolReviewRecord]
     next_cursor: UUID | None

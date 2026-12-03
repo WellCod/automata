@@ -1,7 +1,7 @@
 "use client";
 
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useId, useState } from "react";
 import { McpContractDiff } from "@/components/mcp-contract-diff";
 import { Button } from "@/components/ui/button";
 import client from "@/lib/api/client";
@@ -11,11 +11,13 @@ import { useMe } from "@/lib/api/users";
 
 type Review = components["schemas"]["McpToolReviewRecord"];
 
+function approverLabel(id: string, email: string | null): string {
+  return email || (id === "panel" ? "Painel sem usuário identificado" : id);
+}
+
 function ApprovedReview({ review }: { review: Review }) {
   const [open, setOpen] = useState(false);
-  const approver =
-    review.approver_email ||
-    (review.approved_by === "panel" ? "Painel sem usuário identificado" : review.approved_by);
+  const approver = approverLabel(review.approved_by, review.approver_email);
 
   return (
     <li>
@@ -48,13 +50,31 @@ function ApprovedReview({ review }: { review: Review }) {
 export function McpToolReviewHistory({ serverId }: { serverId: string }) {
   const { data: me } = useMe();
   const [open, setOpen] = useState(false);
+  const [approver, setApprover] = useState("");
+  const filterId = useId();
+  const enabled = open && me?.role === "owner";
+  const key = mcpToolHistoryKey(serverId);
+  const authors = useQuery({
+    queryKey: [...key, "approvers"],
+    enabled,
+    queryFn: async () => {
+      const result = await client.GET("/api/v1/mcp-servers/{server_id}/tool-review-approvers", {
+        params: { path: { server_id: serverId } },
+      });
+      if (!result.data) throw new Error("Não foi possível carregar os aprovadores.");
+      return result.data;
+    },
+  });
   const query = useInfiniteQuery({
-    queryKey: mcpToolHistoryKey(serverId),
+    queryKey: [...key, "reviews", approver],
     initialPageParam: undefined as string | undefined,
-    enabled: open && me?.role === "owner",
+    enabled,
     queryFn: async ({ pageParam }) => {
       const result = await client.GET("/api/v1/mcp-servers/{server_id}/tool-review-history", {
-        params: { path: { server_id: serverId }, query: { cursor: pageParam } },
+        params: {
+          path: { server_id: serverId },
+          query: { cursor: pageParam, approver: approver || undefined },
+        },
       });
       if (!result.data) throw new Error("Não foi possível carregar o histórico.");
       return result.data;
@@ -71,6 +91,34 @@ export function McpToolReviewHistory({ serverId }: { serverId: string }) {
       </summary>
       {open && (
         <div className="mt-2 space-y-2">
+          {!!authors.data?.length && (
+            <div className="text-muted-foreground flex max-w-full flex-wrap items-center gap-2 text-xs">
+              <label htmlFor={filterId}>Aprovador</label>
+              <select
+                id={filterId}
+                className="border-border bg-background text-foreground focus-visible:ring-ring max-w-full min-w-0 rounded border px-2 py-1.5 scheme-light focus-visible:ring-2 dark:scheme-dark"
+                value={approver}
+                onChange={(event) => setApprover(event.currentTarget.value)}
+              >
+                <option value="">Todos os aprovadores</option>
+                {authors.data.map(({ id, email }) => (
+                  <option key={id} value={id}>
+                    {approverLabel(id, email)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {authors.isError && (
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-destructive text-xs" role="alert">
+                {authors.error.message}
+              </p>
+              <Button variant="muted" onClick={() => void authors.refetch()}>
+                Tentar carregar aprovadores
+              </Button>
+            </div>
+          )}
           {query.isPending && <p className="text-muted-foreground text-xs">Carregando…</p>}
           {query.isError && (
             <div className="flex flex-wrap items-center gap-2">
@@ -83,7 +131,11 @@ export function McpToolReviewHistory({ serverId }: { serverId: string }) {
             </div>
           )}
           {query.isSuccess && reviews.length === 0 && (
-            <p className="text-muted-foreground text-xs">Nenhuma revisão aprovada registrada.</p>
+            <p className="text-muted-foreground text-xs">
+              {approver
+                ? "Nenhuma revisão para este aprovador."
+                : "Nenhuma revisão aprovada registrada."}
+            </p>
           )}
           {reviews.length > 0 && (
             <ul className="space-y-2">
