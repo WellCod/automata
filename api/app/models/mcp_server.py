@@ -23,6 +23,7 @@ class McpServer(Base):
     headers_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     header_names: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     tools_snapshot: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB, nullable=True)
+    observed_tools: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB, nullable=True)
     tools_discovered_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

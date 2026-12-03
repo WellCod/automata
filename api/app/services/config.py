@@ -7,6 +7,7 @@ from app.agents.output_schema import schema_problems
 from app.guardrails.input import moderation_available
 from app.knowledge.embedders import demo_replay
 from app.mcp.client import McpUnavailable, discover_tools
+from app.mcp.contracts import changed_contract, tool_catalog
 from app.mcp.egress import EgressDenied
 from app.models.config import AgentConfig, AgentConfigVersion
 from app.repositories.config import ConfigRepository
@@ -195,7 +196,7 @@ class ConfigService:
                 issues.append(f"Servidor MCP removido. Ferramentas: {', '.join(names)}.")
                 continue
             try:
-                available = {tool.name for tool in await discover_tools(server)}
+                available = {tool.name: tool for tool in await discover_tools(server)}
             except McpUnavailable, EgressDenied, SecretsKeyMissing:
                 issues.append(
                     f"Não foi possível verificar o servidor MCP '{server.slug}'. "
@@ -210,6 +211,16 @@ class ConfigService:
             elif server.tools_snapshot is None:
                 issues.append(
                     f"Atualize o catálogo do servidor MCP '{server.slug}' antes de ativar a versão."
+                )
+            approved = tool_catalog(server.tools_snapshot)
+            changed = [
+                name
+                for name in names
+                if name in available and changed_contract(approved.get(name), available[name])
+            ]
+            if changed:
+                issues.append(
+                    f"Ferramentas MCP aguardam revisão em '{server.slug}': {', '.join(changed)}."
                 )
         return issues
 
@@ -513,7 +524,12 @@ class ConfigService:
                         f"descubra as ferramentas MCP de '{server.slug}' antes de liberá-las"
                     )
                 continue
-            known = {tool["name"] for tool in server.tools_snapshot}
+            observed = (
+                server.observed_tools
+                if server.observed_tools is not None
+                else server.tools_snapshot
+            )
+            known = {tool["name"] for tool in observed}
             requested = set(binding.tools or []) | set(binding.require_confirmation)
             unknown = requested - known
             if unknown:

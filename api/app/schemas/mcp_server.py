@@ -33,6 +33,25 @@ class McpToolInfo(BaseModel):
     input_schema: dict[str, Any] = Field(default_factory=dict)
 
 
+class McpToolChange(BaseModel):
+    name: str
+    approved: McpToolInfo
+    observed: McpToolInfo
+    revision: str
+
+
+class McpToolApproval(BaseModel):
+    name: str
+    revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class McpToolImpact(BaseModel):
+    id: UUID
+    name: str
+    kind: str
+    versions: list[int]
+
+
 class McpServerResponse(BaseModel):
     id: UUID
     name: str
@@ -41,6 +60,7 @@ class McpServerResponse(BaseModel):
     timeout_seconds: int
     header_names: list[str]
     tools: list[McpToolInfo] | None
+    tool_changes: list[McpToolChange] = Field(default_factory=list)
     tools_discovered_at: datetime | None
     updated_by: str
     created_at: datetime

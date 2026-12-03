@@ -1858,6 +1858,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/mcp-servers/{server_id}/tool-impact": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Tool Impact */
+    get: operations["tool_impact_api_v1_mcp_servers__server_id__tool_impact_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/mcp-servers/{server_id}/approve-tool-change": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Approve Tool Change */
+    post: operations["approve_tool_change_api_v1_mcp_servers__server_id__approve_tool_change_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/configs/{config_id}/memories": {
     parameters: {
       query?: never;
@@ -5093,6 +5127,8 @@ export interface components {
       header_names: string[];
       /** Tools */
       tools: components["schemas"]["McpToolInfo"][] | null;
+      /** Tool Changes */
+      tool_changes?: components["schemas"]["McpToolChange"][];
       /** Tools Discovered At */
       tools_discovered_at: string | null;
       /** Updated By */
@@ -5107,6 +5143,36 @@ export interface components {
        * Format: date-time
        */
       updated_at: string;
+    };
+    /** McpToolApproval */
+    McpToolApproval: {
+      /** Name */
+      name: string;
+      /** Revision */
+      revision: string;
+    };
+    /** McpToolChange */
+    McpToolChange: {
+      /** Name */
+      name: string;
+      approved: components["schemas"]["McpToolInfo"];
+      observed: components["schemas"]["McpToolInfo"];
+      /** Revision */
+      revision: string;
+    };
+    /** McpToolImpact */
+    McpToolImpact: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Name */
+      name: string;
+      /** Kind */
+      kind: string;
+      /** Versions */
+      versions: number[];
     };
     /** McpToolInfo */
     McpToolInfo: {
@@ -9896,6 +9962,74 @@ export interface operations {
       cookie?: never;
     };
     requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["McpServerResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  tool_impact_api_v1_mcp_servers__server_id__tool_impact_get: {
+    parameters: {
+      query: {
+        tool: string;
+      };
+      header?: never;
+      path: {
+        server_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["McpToolImpact"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  approve_tool_change_api_v1_mcp_servers__server_id__approve_tool_change_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        server_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["McpToolApproval"];
+      };
+    };
     responses: {
       /** @description Successful Response */
       200: {

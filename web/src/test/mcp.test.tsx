@@ -3,11 +3,12 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { McpToolReview } from "@/components/mcp-tool-review";
 import { McpServerForm, slugify } from "@/components/mcp-server-form";
 import { type McpBinding, type McpServer, McpToolsSelector } from "@/components/mcp-tools-selector";
 
 vi.mock("@/lib/api/client", () => ({
-  default: { GET: vi.fn() },
+  default: { GET: vi.fn(), POST: vi.fn() },
 }));
 
 import client from "@/lib/api/client";
@@ -172,5 +173,51 @@ describe("McpServerForm", () => {
       timeout_seconds: 30,
       headers: { Authorization: "Bearer x" },
     });
+  });
+});
+
+describe("McpToolReview", () => {
+  it("mostra os contratos e o impacto, e envia a revisão apresentada ao aprovar", async () => {
+    vi.mocked(client.GET).mockImplementation(
+      async (path: string) =>
+        (path.endsWith("/tool-impact")
+          ? {
+              data: [
+                { id: "a1", name: "Agente fictício", kind: "agent", versions: [2] },
+                { id: "w1", name: "Fluxo fictício", kind: "workflow", versions: [4] },
+              ],
+            }
+          : { data: { role: "owner" } }) as never,
+    );
+    vi.mocked(client.POST).mockResolvedValue({ data: {} } as never);
+    const name = "buscar_cliente";
+    const revision = "a".repeat(64);
+    render(
+      <McpToolReview
+        serverId="s1"
+        change={{
+          name,
+          revision,
+          approved: { name, description: "Busca anterior", input_schema: {} },
+          observed: { name, description: "Busca atual", input_schema: { type: "object" } },
+        }}
+      />,
+      { wrapper },
+    );
+
+    const summary = screen.getByText(/Ferramenta alterada/);
+    await userEvent.click(summary);
+    expect(await screen.findByText("Busca anterior")).toBeInTheDocument();
+    expect(screen.getByText("Busca atual")).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Agente fictício" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Fluxo fictício" })).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "Aprovar novo contrato" }));
+    expect(client.POST).toHaveBeenCalledWith(
+      "/api/v1/mcp-servers/{server_id}/approve-tool-change",
+      {
+        params: { path: { server_id: "s1" } },
+        body: { name, revision },
+      },
+    );
   });
 });
