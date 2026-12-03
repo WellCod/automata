@@ -237,8 +237,9 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: falha se algum job falhou ou foi cancelado
+      - name: exige a varredura de segredos e verifica os outros jobs
         if: >-
+          needs.secrets.result != 'success' ||
           contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') ||
           (github.event_name == 'workflow_dispatch' && contains(needs.*.result, 'skipped'))
         run: exit 1
