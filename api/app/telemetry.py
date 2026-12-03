@@ -150,7 +150,10 @@ def attach_otlp(settings: Settings, exporter: SpanExporter | None = None) -> boo
         if exporter is None:
             assert endpoint
             exporter = PersistentOtlpExporter(
-                get_engine(), endpoint, include_content=settings.otel_export_content
+                get_engine(),
+                endpoint,
+                include_content=settings.otel_export_content,
+                destination_key=settings.jwt_private_key,
             )
         processor = BatchSpanProcessor(
             FilteringExporter(exporter, resource, settings.otel_export_content)

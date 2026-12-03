@@ -269,7 +269,12 @@ def test_lote_otlp_de_trace_excluido_nao_volta_para_fila(
         pytest.fail("um trace revogado foi enviado")
 
     monkeypatch.setattr(PersistentOtlpExporter, "_send", no_send)
-    exporter = PersistentOtlpExporter(engine, "http://127.0.0.1:1/v1/traces", include_content=False)
+    exporter = PersistentOtlpExporter(
+        engine,
+        "http://127.0.0.1:1/v1/traces",
+        include_content=False,
+        destination_key="chave-ficticia-do-teste",
+    )
     try:
         span = ReadableSpan(
             name="span atrasado",

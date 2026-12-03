@@ -1,20 +1,23 @@
 """Persiste o protobuf filtrado até o coletor confirmar a entrega."""
 
 import hashlib
+import hmac
+import json
 import logging
 import os
 import threading
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 
 from google.protobuf.message import DecodeError  # type: ignore[import-untyped]
 from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter, _resolve_headers
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
     ExportTraceServiceResponse,
 )
+from opentelemetry.sdk.environment_variables import OTEL_EXPORTER_OTLP_TRACES_HEADERS
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 from sqlalchemy import Connection, Engine, String, cast, delete, func, select
@@ -41,8 +44,33 @@ def otlp_endpoint() -> str | None:
     return endpoint or None
 
 
-def otlp_destination(endpoint: str, include_content: bool) -> str:
-    return hashlib.sha256(f"{include_content}\n{endpoint}".encode()).hexdigest()
+def _configured_headers() -> dict[str, str]:
+    headers = _resolve_headers(None, OTEL_EXPORTER_OTLP_TRACES_HEADERS)
+    return {
+        name.lower(): value for name, value in headers.items() if name.lower() != "idempotency-key"
+    }
+
+
+def otlp_destination(
+    endpoint: str,
+    include_content: bool,
+    destination_key: str,
+    *,
+    headers: Mapping[str, str] | None = None,
+) -> str:
+    # Uma URL pode servir várias contas. A fila e o painel usam os cabeçalhos
+    # resolvidos pelo SDK sem gravar a URL, os valores ou a chave do HMAC.
+    payload = json.dumps(
+        [
+            "automata:otlp-destination:v2",
+            endpoint,
+            include_content,
+            dict(headers) if headers is not None else _configured_headers(),
+        ],
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hmac.new(destination_key.encode(), payload.encode(), hashlib.sha256).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -67,12 +95,17 @@ def erase_queued_traces(conn: Connection, trace_ids: Sequence[str]) -> int:
 
 
 class PersistentOtlpExporter(SpanExporter):
-    def __init__(self, engine: Engine, endpoint: str, *, include_content: bool) -> None:
+    def __init__(
+        self, engine: Engine, endpoint: str, *, include_content: bool, destination_key: str
+    ) -> None:
         self._engine = engine
-        # Não guardar a URL (que pode conter credenciais) nem entregar lotes se
-        # o destino ou a política de conteúdo mudar.
-        self._destination = otlp_destination(endpoint, include_content)
-        self._exporter = OTLPSpanExporter(endpoint=endpoint)
+        headers = _configured_headers()
+        self._exporter = OTLPSpanExporter(endpoint=endpoint, headers=headers)
+        client = self._exporter._client
+        self._destination = otlp_destination(
+            client._endpoint, include_content, destination_key, headers=headers
+        )
+        self._headers = {name.lower(): value for name, value in client._headers.items()}
         self._closed = threading.Event()
         self._delivery_lock = threading.Lock()
         self._worker = threading.Thread(target=self._retry, name="otlp-outbox", daemon=True)
@@ -125,7 +158,7 @@ class PersistentOtlpExporter(SpanExporter):
         result = client._transport.request(
             "POST",
             client._endpoint,
-            headers={**client._headers, "idempotency-key": batch_id},
+            headers={**self._headers, "idempotency-key": batch_id},
             timeout=client._timeout,
             data=client._compress(payload),
         )
