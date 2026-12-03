@@ -113,3 +113,49 @@ describe("senha provisória e recuperação (ADR-0045)", () => {
     expect(res.cookies.get("automata_token")).toBeUndefined();
   });
 });
+
+describe("login nativo", () => {
+  const email = "login-teste@example.com";
+  const password = "senha-ficticia";
+
+  function request() {
+    return new NextRequest("http://painel/api/auth/login", {
+      method: "POST",
+      body: new URLSearchParams({ email, password }),
+    });
+  }
+
+  it.each([
+    [false, "/"],
+    [true, "/trocar-senha?obrigatoria=1"],
+  ])("grava a sessão e faz redirecionamento 303", async (mustChange, expected) => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(json({ access_token: "t", must_change_password: mustChange }));
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await login(request());
+
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe(expected);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.cookies.get("automata_token")?.value).toBe("t");
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringMatching(/\/api\/v1\/auth\/login$/),
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ email, password }) }),
+    );
+  });
+
+  it.each([
+    [401, "credenciais"],
+    [429, "limite"],
+    [503, "conexao"],
+  ])("redireciona falhas com um código fixo", async (status, code) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ detail: password }, status)));
+    const res = await login(request());
+
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/login?login_erro=" + code);
+    expect(await res.text()).toBe("");
+    expect(res.cookies.get("automata_token")).toBeUndefined();
+  });
+});

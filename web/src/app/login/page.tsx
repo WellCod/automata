@@ -30,6 +30,12 @@ const SSO_ERRORS: Record<string, string> = {
   indisponivel: "Não foi possível entrar pelo provedor agora. Tente de novo.",
 };
 
+const LOGIN_ERRORS: Record<string, string> = {
+  credenciais: "Credenciais inválidas",
+  limite: "Muitas tentativas. Aguarde um minuto.",
+  conexao: "Erro de conexão. Tente novamente.",
+};
+
 type SsoInfo = { enabled: boolean; label: string; password_login: boolean };
 
 export default function LoginPage() {
@@ -45,12 +51,15 @@ function LoginForm() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const instance = useInstance();
-  // erro do retorno do provedor vem na URL (ADR-0042)
-  // erro do retorno do provedor vem como código; texto livre na URL não aparece (Fase 49)
-  const ssoCode = useSearchParams().get("sso_erro");
-  const [serverError, setServerError] = useState(
-    ssoCode ? (SSO_ERRORS[ssoCode] ?? SSO_ERRORS.indisponivel) : "",
-  );
+  // Redirecionamentos de login carregam apenas códigos de erro.
+  const params = useSearchParams();
+  const ssoCode = params.get("sso_erro");
+  const loginCode = params.get("login_erro");
+  const [serverError, setServerError] = useState(() => {
+    if (ssoCode) return SSO_ERRORS[ssoCode] ?? SSO_ERRORS.indisponivel;
+    if (!loginCode) return "";
+    return Object.hasOwn(LOGIN_ERRORS, loginCode) ? LOGIN_ERRORS[loginCode] : LOGIN_ERRORS.conexao;
+  });
   const { data: sso } = useQuery({
     queryKey: ["sso-info"],
     queryFn: async (): Promise<SsoInfo> => (await fetch("/api/auth/oidc")).json(),
@@ -74,8 +83,10 @@ function LoginForm() {
         // 429 é limite de tentativas, não senha errada (UX-09)
         setServerError(
           response.status === 429
-            ? "Muitas tentativas. Aguarde um minuto."
-            : "Credenciais inválidas",
+            ? LOGIN_ERRORS.limite
+            : response.status >= 500
+              ? LOGIN_ERRORS.conexao
+              : LOGIN_ERRORS.credenciais,
         );
         return;
       }
@@ -119,7 +130,13 @@ function LoginForm() {
           </div>
         )}
 
-        <form onSubmit={form.handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
+        <form
+          method="post"
+          action="/api/auth/login"
+          onSubmit={form.handleSubmit(onSubmit)}
+          noValidate
+          className="flex flex-col gap-4"
+        >
           <div className="flex flex-col gap-1">
             <label htmlFor="email" className="text-foreground text-[13px] font-medium">
               Email
