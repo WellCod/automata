@@ -1,9 +1,9 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import literal, select, tuple_
 from sqlalchemy.orm import Session
 
-from app.models.mcp_server import McpServer
+from app.models.mcp_server import McpServer, McpToolReviewApproval
 
 
 class McpServerRepository:
@@ -38,3 +38,22 @@ class McpServerRepository:
     def delete(self, server: McpServer) -> None:
         self._session.delete(server)
         self._session.flush()
+
+    def review_history(
+        self, server_id: UUID, *, before: UUID | None, limit: int
+    ) -> list[McpToolReviewApproval]:
+        row = McpToolReviewApproval
+        query = select(row).where(row.server_id == server_id)
+        if before is not None:
+            cursor = self._session.get(row, before)
+            if cursor is None or cursor.server_id != server_id:
+                return []
+            query = query.where(
+                tuple_(row.approved_at, row.id)
+                < tuple_(literal(cursor.approved_at), literal(cursor.id))
+            )
+        return list(
+            self._session.scalars(
+                query.order_by(row.approved_at.desc(), row.id.desc()).limit(limit)
+            )
+        )
