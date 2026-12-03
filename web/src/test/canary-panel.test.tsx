@@ -135,6 +135,29 @@ describe("CanaryPanel", () => {
     expect(start).toBeEnabled();
   });
 
+  it("revalida o catálogo da versão selecionada e libera o canário quando a ferramenta volta", async () => {
+    let issues = [unavailable];
+    vi.mocked(client.GET).mockImplementation(
+      async (path: string) =>
+        (path.endsWith("/mcp-check") ? { data: { issues } } : { data: inactive }) as never,
+    );
+    renderPanel({ choices: publishedChoices, current: "v5" });
+
+    const retry = await screen.findByRole("button", { name: "Verificar novamente" });
+    const start = screen.getByRole("button", { name: "Ligar canário" });
+    await userEvent.click(retry);
+    await waitFor(() => expect(retry).toBeEnabled());
+    expect(start).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent(unavailable);
+
+    issues = [];
+    await userEvent.click(retry);
+    await waitFor(() => expect(start).toBeEnabled());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Versão" })).toHaveValue("v3");
+    expect(client.POST).not.toHaveBeenCalled();
+  });
+
   it("mostra na própria liberação uma falha detectada depois da checagem", async () => {
     vi.mocked(client.GET).mockImplementation(
       async (path: string) =>
@@ -220,6 +243,13 @@ describe("CanaryPanel", () => {
     await userEvent.click(confirm);
     expect(await confirmation.findByRole("alert")).toHaveTextContent(unavailable);
     expect(screen.getByText("v5 (vigente)")).toBeInTheDocument();
+
+    const retry = confirmation.getByRole("button", { name: "Verificar novamente" });
+    await waitFor(() => expect(retry).toBeEnabled());
+    await userEvent.click(retry);
+    await waitFor(() => expect(confirmation.queryByRole("alert")).not.toBeInTheDocument());
+    expect(confirm).toBeEnabled();
+    expect(client.POST).toHaveBeenCalledTimes(1);
   });
 
   it("bloqueia aumentar o percentual com ferramenta ausente e permite reduzir e desligar", async () => {
