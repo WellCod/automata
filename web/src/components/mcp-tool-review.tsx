@@ -7,7 +7,7 @@ import { McpContractDiff } from "@/components/mcp-contract-diff";
 import { Button } from "@/components/ui/button";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
-import { useDiscoverMcpServer } from "@/lib/api/mcp-servers";
+import { mcpToolHistoryKey, useDiscoverMcpServer } from "@/lib/api/mcp-servers";
 import type { components } from "@/lib/api/schema.d.ts";
 import { useMe } from "@/lib/api/users";
 import { resourceLink } from "@/lib/workspace-url";
@@ -62,6 +62,7 @@ export function McpToolReview({
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["mcp-servers"] });
       void queryClient.invalidateQueries({ queryKey: ["version-mcp-check"] });
+      void queryClient.invalidateQueries({ queryKey: mcpToolHistoryKey(serverId) });
     },
   });
   const approvalError = approve.variables === change.revision ? approve.error : null;

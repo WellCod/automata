@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plug } from "lucide-react";
 import { useState } from "react";
 import { McpToolReview } from "@/components/mcp-tool-review";
+import { McpToolReviewHistory } from "@/components/mcp-tool-review-history";
 import { McpServerForm, type McpServerBody } from "@/components/mcp-server-form";
 import { type McpServer, useMcpServers } from "@/components/mcp-tools-selector";
 import client from "@/lib/api/client";
@@ -111,6 +112,8 @@ function ServerCard({ server, onEdit }: { server: McpServer; onEdit: () => void 
       {server.tool_changes?.map((change) => (
         <McpToolReview key={change.name} serverId={server.id} change={change} />
       ))}
+
+      <McpToolReviewHistory serverId={server.id} />
 
       {server.tools && server.tools.length > 0 && (
         <details>

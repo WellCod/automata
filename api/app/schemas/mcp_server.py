@@ -45,6 +45,20 @@ class McpToolApproval(BaseModel):
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+class McpToolReviewRecord(BaseModel):
+    id: UUID
+    approved_at: datetime
+    approved_by: str
+    approver_email: str | None
+    before: McpToolInfo
+    after: McpToolInfo
+
+
+class McpToolReviewPage(BaseModel):
+    items: list[McpToolReviewRecord]
+    next_cursor: UUID | None
+
+
 class McpToolImpact(BaseModel):
     id: UUID
     name: str

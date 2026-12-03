@@ -5,6 +5,10 @@ import type { components } from "@/lib/api/schema.d.ts";
 
 type McpServer = components["schemas"]["McpServerResponse"];
 
+export function mcpToolHistoryKey(serverId: string) {
+  return ["mcp-tool-review-history", serverId] as const;
+}
+
 export function useDiscoverMcpServer(serverId: string) {
   const queryClient = useQueryClient();
   return useMutation({

@@ -336,3 +336,44 @@ it("identifica campos adicionados, removidos e alterados no esquema MCP", () => 
   expect(region.queryByText(/› id › type$/)).not.toBeInTheDocument();
   expect(region.queryByText(/› required$/)).not.toBeInTheDocument();
 });
+
+it("abre o histórico de aprovações e mostra autor, data e mudanças da revisão", async () => {
+  const approvedAt = "2026-12-03T18:01:00Z";
+  vi.mocked(client.GET).mockImplementation((async (path: string) => {
+    if (path === "/api/v1/me") return { data: { role: "owner" } };
+    if (path.endsWith("/tool-review-history")) {
+      return {
+        data: {
+          items: [
+            {
+              id: "r1",
+              approved_at: approvedAt,
+              approved_by: "u1",
+              approver_email: "revisora@example.com",
+              before: { name: "consultar_status", input_schema: { properties: { idioma: {} } } },
+              after: { name: "consultar_status", input_schema: { properties: { formato: {} } } },
+            },
+          ],
+          next_cursor: null,
+        },
+      };
+    }
+    return { data: [crm] };
+  }) as never);
+
+  render(<McpServersPage />, { wrapper });
+  const history = await screen.findByText("Histórico de revisões aprovadas");
+  expect(client.GET).not.toHaveBeenCalledWith(
+    "/api/v1/mcp-servers/{server_id}/tool-review-history",
+    expect.anything(),
+  );
+  await userEvent.click(history);
+  expect(await screen.findByText(/revisora@example.com/)).toBeVisible();
+  const entry = screen.getByText("consultar_status", { exact: true }).closest("details")!;
+  expect(entry.querySelector("time")).toHaveAttribute("datetime", approvedAt);
+  expect(screen.queryByRole("region", { name: "Mudanças no contrato" })).not.toBeInTheDocument();
+  await userEvent.click(within(entry).getByText("consultar_status"));
+  const comparison = within(await screen.findByRole("region", { name: "Mudanças no contrato" }));
+  expect(comparison.getByText("Adicionado")).toBeVisible();
+  expect(comparison.getByText("Removido")).toBeVisible();
+});
