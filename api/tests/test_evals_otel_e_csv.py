@@ -8,6 +8,7 @@
 - Uma planilha de 12 linhas com três erros diz exatamente quais, e nada é gravado.
 """
 
+import hashlib
 import os
 import socket
 import threading
@@ -461,7 +462,7 @@ def test_otlp_reenvia_lotes_persistidos_apos_reiniciar_exportador(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from opentelemetry.exporter.http.transport._requests import RequestsHTTPTransport
-    from sqlalchemy import select
+    from sqlalchemy import func, insert, select, update
 
     from app import telemetry
     from app.db import get_engine
@@ -475,6 +476,11 @@ def test_otlp_reenvia_lotes_persistidos_apos_reiniciar_exportador(
     connection_refusals = 0
     failed_batches: set[str] = set()
     delivered_batches: list[str] = []
+    delivered_accounts: dict[str, str] = {}
+    first_credential = "credential-ficticia-conta-a"
+    second_credential = "credential-ficticia-conta-b"
+    first_headers = f"x-otlp-test-account=conta-a,authorization=Bearer%20{first_credential}"
+    second_headers = f"x-otlp-test-account=conta-b,authorization=Bearer%20{second_credential}"
     original_request = RequestsHTTPTransport.request
 
     def observe_request(
@@ -491,6 +497,7 @@ def test_otlp_reenvia_lotes_persistidos_apos_reiniciar_exportador(
             failed_batches.add(batch_id)
         elif url == endpoint and result.status_code == 200:
             delivered_batches.append(batch_id)
+            delivered_accounts[batch_id] = kwargs["headers"]["x-otlp-test-account"]
         return result
 
     def run_trace_id(message: str) -> str:
@@ -507,6 +514,7 @@ def test_otlp_reenvia_lotes_persistidos_apos_reiniciar_exportador(
 
     try:
         _configure_collectors(monkeypatch, primary.url, fallback)
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", first_headers)
         monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_TIMEOUT", "2")
         monkeypatch.setenv("OTEL_EXPORT_ENABLED", "true")
         monkeypatch.setenv("OTEL_EXPORT_CONTENT", "true")
@@ -525,13 +533,21 @@ def test_otlp_reenvia_lotes_persistidos_apos_reiniciar_exportador(
         telemetry.shutdown_otlp()
 
         with get_engine().connect() as conn:
-            payloads = conn.scalars(select(OtlpBatch.payload).where(OtlpBatch.payload.is_not(None)))
-            queued = b"".join(payload for payload in payloads if payload)
+            rows = conn.execute(
+                select(OtlpBatch.destination, OtlpBatch.payload).where(
+                    OtlpBatch.batch_id.in_(failed_batches)
+                )
+            ).all()
+            queued = b"".join(payload for _, payload in rows if payload)
+        assert rows and all(len(destination) == 64 for destination, _ in rows)
+        assert all(first_credential not in destination for destination, _ in rows)
+        assert first_credential.encode() not in queued
         assert bytes.fromhex(first) in queued and bytes.fromhex(second) in queued
         assert TEST_KEY.encode() not in queued and TEST_CPF.encode() not in queued
+
         health = client.get("/api/v1/operations/otlp-queue").raise_for_status().json()
         assert health["status"] == "pending"
-        assert health["pending_batches"] >= 2
+        assert health["pending_batches"] == len(failed_batches)
         assert health["oldest_pending_at"]
         assert health["last_delivery_at"] is None
 
@@ -542,8 +558,61 @@ def test_otlp_reenvia_lotes_persistidos_apos_reiniciar_exportador(
         telemetry.shutdown_otlp()
         assert not fallback.paths
 
+        # O endpoint original voltou, mas os cabeçalhos agora selecionam outra conta.
         _configure_collectors(monkeypatch, primary.url, fallback)
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", first_headers)
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", second_headers)
+        # Torna os lotes antigos elegíveis para que o atraso de retentativa
+        # não esconda uma seleção incorreta.
+        with get_engine().begin() as conn:
+            conn.execute(
+                update(OtlpBatch)
+                .where(OtlpBatch.batch_id.in_(failed_batches))
+                .values(available_at=func.now())
+            )
+            original_batch, original_payload, original_trace_ids = conn.execute(
+                select(OtlpBatch.batch_id, OtlpBatch.payload, OtlpBatch.trace_ids)
+                .where(OtlpBatch.batch_id.in_(failed_batches))
+                .limit(1)
+            ).one()
+            legacy_destination = hashlib.sha256(f"True\n{endpoint}".encode()).hexdigest()
+            conn.execute(
+                insert(OtlpBatch).values(
+                    destination=legacy_destination,
+                    batch_id=original_batch,
+                    payload=original_payload,
+                    trace_ids=original_trace_ids,
+                )
+            )
         primary.start()
+        assert telemetry.attach_otlp(get_settings())
+        health = client.get("/api/v1/operations/otlp-queue").raise_for_status().json()
+        assert health["status"] == "idle"
+        assert health["pending_batches"] == 0
+        assert health["last_delivery_at"] is None
+        other = run_trace_id("run da segunda conta no mesmo endpoint")
+        provider.force_flush()
+        telemetry.shutdown_otlp()
+        assert primary.trace_ids() == {other}
+        assert set(delivered_accounts.values()) == {"conta-b"}
+        health = client.get("/api/v1/operations/otlp-queue").raise_for_status().json()
+        assert health["pending_batches"] == 0
+        assert health["last_delivery_at"]
+        with get_engine().connect() as conn:
+            pending = conn.scalars(
+                select(OtlpBatch.batch_id).where(
+                    OtlpBatch.batch_id.in_(failed_batches), OtlpBatch.payload.is_not(None)
+                )
+            ).all()
+        assert set(pending) == failed_batches
+
+        # Volta aos mesmos cabeçalhos efetivos, agora vindos da variável
+        # específica de traces e em ordem diferente.
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", second_headers)
+        monkeypatch.setenv(
+            "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
+            f"authorization=Bearer%20{first_credential},x-otlp-test-account=conta-a",
+        )
         assert telemetry.attach_otlp(get_settings())
         deadline = time.monotonic() + 10
         while not {first, second} <= primary.trace_ids() and time.monotonic() < deadline:
@@ -567,6 +636,12 @@ def test_otlp_reenvia_lotes_persistidos_apos_reiniciar_exportador(
         ]
         assert len(spans) == len(set(spans))
         assert failed_batches and failed_batches <= set(delivered_batches)
+        assert {delivered_accounts[batch_id] for batch_id in failed_batches} == {"conta-a"}
+        with get_engine().connect() as conn:
+            legacy_payload = conn.scalar(
+                select(OtlpBatch.payload).where(OtlpBatch.destination == legacy_destination)
+            )
+        assert legacy_payload == original_payload
         assert len(delivered_batches) == len(set(delivered_batches))
         assert set(attempted_urls) == {endpoint}
         assert not fallback.paths

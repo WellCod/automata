@@ -112,7 +112,7 @@ def otlp_queue_health(session: SessionDep) -> OtlpQueueHealth:
     endpoint = otlp_endpoint()
     if not endpoint or not settings.tracing_enabled:
         return OtlpQueueHealth(status="misconfigured")
-    destination = otlp_destination(endpoint, settings.otel_export_content)
+    destination = otlp_destination(endpoint, settings.otel_export_content, settings.jwt_private_key)
     count, oldest = session.execute(
         select(func.count(), func.min(OtlpBatch.enqueued_at)).where(
             OtlpBatch.destination == destination, OtlpBatch.payload.is_not(None)
