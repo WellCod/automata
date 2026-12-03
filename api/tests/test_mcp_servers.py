@@ -284,6 +284,9 @@ def test_so_owner_cadastra_servidor(
         response = client.get("/api/v1/mcp-servers", headers=headers)
         assert response.status_code == 200
         assert any(server["id"] == created.json()["id"] for server in response.json())
+        history = f"/api/v1/mcp-servers/{created.json()['id']}/tool-review-history"
+        assert client.get(history, headers=headers).status_code == 403
+        assert client.get(history, headers=admin).raise_for_status().json()["items"] == []
 
 
 # --- descoberta contra servidor MCP real ---
@@ -345,3 +348,74 @@ def test_descoberta_servidor_fora_do_ar_falha_com_502(client: TestClient, local_
     assert resp.status_code == 502
     # a API segue respondendo depois da falha
     assert client.get(f"/api/v1/mcp-servers/{server_id}").status_code == 200
+
+
+def test_historico_mcp_grava_aprovacoes_sem_duplicar_ou_expor_segredo(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.models.mcp_server import McpToolReviewApproval
+    from app.routers import mcp_servers
+    from app.schemas.mcp_server import McpToolInfo
+
+    secret = "marcador-de-credencial-ficticia"
+    tool = McpToolInfo(
+        name="consultar_status", input_schema={"properties": {"limite": {"type": "integer"}}}
+    )
+
+    async def discover(server: McpServer) -> list[McpToolInfo]:
+        return [tool]
+
+    monkeypatch.setattr(mcp_servers, "discover_tools", discover)
+    server_id = (
+        client.post(
+            "/api/v1/mcp-servers", json={**_BODY, "name": "CRM histórico", "slug": "crm_historico"}
+        )
+        .raise_for_status()
+        .json()["id"]
+    )
+    server_path = f"/api/v1/mcp-servers/{server_id}"
+    history = server_path + "/tool-review-history"
+    discover_path = server_path + "/discover"
+    approve = server_path + "/approve-tool-change"
+    assert client.post(discover_path).raise_for_status().json()["tool_changes"] == []
+
+    tool = McpToolInfo(
+        name=tool.name,
+        input_schema={
+            "properties": {"limite": {"type": "string"}, "access_token": {"default": secret}}
+        },
+    )
+    (first_change,) = client.post(discover_path).raise_for_status().json()["tool_changes"]
+    assert client.post(approve, json={"name": tool.name, "revision": "0" * 64}).status_code == 409
+    assert client.get(history).raise_for_status().json() == {"items": [], "next_cursor": None}
+    body = {"name": tool.name, "revision": first_change["revision"]}
+    assert client.post(approve, json=body).raise_for_status().json()["tool_changes"] == []
+    assert client.post(approve, json=body).status_code == 409
+
+    tool = McpToolInfo(name=tool.name, input_schema={"properties": {"formato": {"type": "string"}}})
+    (second_change,) = client.post(discover_path).raise_for_status().json()["tool_changes"]
+    client.post(
+        approve, json={"name": tool.name, "revision": second_change["revision"]}
+    ).raise_for_status()
+
+    newest_page = client.get(history, params={"limit": 1}).raise_for_status().json()
+    (newest,) = newest_page["items"]
+    older_page = (
+        client.get(history, params={"limit": 1, "cursor": newest_page["next_cursor"]})
+        .raise_for_status()
+        .json()
+    )
+    (older,) = older_page["items"]
+    assert older_page["next_cursor"] is None
+    assert newest["approved_at"] >= older["approved_at"]
+    assert newest["approved_by"] == older["approved_by"] == "panel"
+    assert older["before"] == first_change["approved"]
+    assert older["after"] == newest["before"] == first_change["observed"]
+    assert newest["after"] == second_change["observed"]
+    assert secret not in str(older_page)
+    with Session(get_engine()) as session:
+        from uuid import UUID
+
+        stored = session.get(McpToolReviewApproval, UUID(older["id"]))
+        assert stored is not None
+        assert secret not in str(stored.approved_contract)

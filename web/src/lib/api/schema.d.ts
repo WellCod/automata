@@ -1875,6 +1875,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/mcp-servers/{server_id}/tool-review-history": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Tool Review History */
+    get: operations["tool_review_history_api_v1_mcp_servers__server_id__tool_review_history_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/mcp-servers/{server_id}/approve-tool-change": {
     parameters: {
       query?: never;
@@ -5184,6 +5201,32 @@ export interface components {
       input_schema?: {
         [key: string]: unknown;
       };
+    };
+    /** McpToolReviewPage */
+    McpToolReviewPage: {
+      /** Items */
+      items: components["schemas"]["McpToolReviewRecord"][];
+      /** Next Cursor */
+      next_cursor: string | null;
+    };
+    /** McpToolReviewRecord */
+    McpToolReviewRecord: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Approved At
+       * Format: date-time
+       */
+      approved_at: string;
+      /** Approved By */
+      approved_by: string;
+      /** Approver Email */
+      approver_email: string | null;
+      before: components["schemas"]["McpToolInfo"];
+      after: components["schemas"]["McpToolInfo"];
     };
     /** MeEraseInput */
     MeEraseInput: {
@@ -10003,6 +10046,40 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["McpToolImpact"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  tool_review_history_api_v1_mcp_servers__server_id__tool_review_history_get: {
+    parameters: {
+      query?: {
+        cursor?: string | null;
+        limit?: number;
+      };
+      header?: never;
+      path: {
+        server_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["McpToolReviewPage"];
         };
       };
       /** @description Validation Error */

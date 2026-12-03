@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from starlette.concurrency import run_in_threadpool
@@ -15,10 +15,11 @@ from app.db import SessionDep
 from app.mcp.client import McpUnavailable, discover_tools
 from app.mcp.contracts import changed_contract, contract_revision, tool_catalog
 from app.mcp.egress import EgressDenied, check_mcp_url, mcp_origin, public_mcp_url
-from app.models.mcp_server import McpServer
+from app.models.mcp_server import McpServer, McpToolReviewApproval
 from app.privacy import redact_data
 from app.repositories.config import ConfigRepository
 from app.repositories.mcp_server import McpServerRepository
+from app.repositories.user import emails_by_id
 from app.schemas.mcp_server import (
     McpServerInput,
     McpServerResponse,
@@ -26,6 +27,8 @@ from app.schemas.mcp_server import (
     McpToolChange,
     McpToolImpact,
     McpToolInfo,
+    McpToolReviewPage,
+    McpToolReviewRecord,
 )
 from app.secrets import SecretsKeyMissing, encrypt_json
 from app.services.dependencies import mcp_tool_impact
@@ -235,6 +238,36 @@ def tool_impact(server_id: UUID, tool: str, session: SessionDep) -> list[McpTool
     return mcp_tool_impact(ConfigRepository(session), server_id, tool)
 
 
+@router.get(
+    "/{server_id}/tool-review-history", dependencies=[Depends(require_scopes(Scope.AUDIT_READ))]
+)
+def tool_review_history(
+    server_id: UUID,
+    session: SessionDep,
+    cursor: UUID | None = None,
+    limit: int = Query(default=10, ge=1, le=50),
+) -> McpToolReviewPage:
+    repo = McpServerRepository(session)
+    _get_or_404(repo, server_id)
+    rows = repo.review_history(server_id, before=cursor, limit=limit + 1)
+    page = rows[:limit]
+    labels = emails_by_id(session, {row.approved_by for row in page})
+    return McpToolReviewPage(
+        items=[
+            McpToolReviewRecord(
+                id=row.id,
+                approved_at=row.approved_at,
+                approved_by=row.approved_by,
+                approver_email=labels.get(row.approved_by),
+                before=McpToolInfo.model_validate(row.previous_contract),
+                after=McpToolInfo.model_validate(row.approved_contract),
+            )
+            for row in page
+        ],
+        next_cursor=page[-1].id if len(rows) > limit else None,
+    )
+
+
 @router.post("/{server_id}/approve-tool-change", dependencies=_WRITE)
 async def approve_tool_change(
     server_id: UUID, body: McpToolApproval, session: SessionDep, request: Request
@@ -266,6 +299,7 @@ def _approve_change(
     previous = approved.get(body.name)
     if (
         current is None
+        or previous is None
         or not changed_contract(previous, current)
         or contract_revision(current) != body.revision
     ):
@@ -275,6 +309,15 @@ def _approve_change(
     server.observed_tools = [tool.model_dump(mode="json") for tool in tools]
     server.tools_discovered_at = datetime.now(UTC)
     server.updated_by = actor(request)
+    session.add(
+        McpToolReviewApproval(
+            server_id=server.id,
+            approved_by=server.updated_by,
+            approved_at=server.tools_discovered_at,
+            previous_contract=redact_data(previous.model_dump(mode="json"), personal=True),
+            approved_contract=redact_data(current.model_dump(mode="json"), personal=True),
+        )
+    )
     note(request, tool=body.name, approved_revision=body.revision)
     session.commit()
     return to_response(server)

@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, Integer, String, Text, func
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -34,3 +34,21 @@ class McpServer(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+
+class McpToolReviewApproval(Base):
+    """Registro de uma aprovação, com os contratos já mascarados."""
+
+    __tablename__ = "mcp_tool_review_approval"
+    __table_args__ = (
+        Index("ix_mcp_tool_review_approval_server_date", "server_id", "approved_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    server_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("mcp_server.id", ondelete="CASCADE"), nullable=False
+    )
+    approved_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    previous_contract: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    approved_contract: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
