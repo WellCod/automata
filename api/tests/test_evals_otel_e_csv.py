@@ -21,7 +21,10 @@ import pytest
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from opentelemetry import trace
-from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+    ExportTraceServiceRequest,
+    ExportTraceServiceResponse,
+)
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.trace import (
     NonRecordingSpan,
@@ -55,6 +58,7 @@ class Collector:
         listening: bool = True,
         lose_first_ack: bool = False,
         honor_idempotency_key: bool = False,
+        reject_one: bool = False,
     ) -> None:
         self.requests: list[ExportTraceServiceRequest] = []
         self.paths: list[str] = []
@@ -85,6 +89,10 @@ class Collector:
                     self.send_header("Location", redirect_to)
                 self.send_header("Content-Type", "application/x-protobuf")
                 self.end_headers()
+                if reject_one:
+                    response = ExportTraceServiceResponse()
+                    response.partial_success.rejected_spans = 1
+                    self.wfile.write(response.SerializeToString())
 
             def log_message(self, *args: Any) -> None:
                 return
@@ -411,6 +419,44 @@ def test_coletor_otlp_indisponivel_nao_interrompe_agente_nem_desvia_traces(
         get_settings.cache_clear()
 
 
+def test_otlp_exibe_rejeicao_parcial_sem_reenviar(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import telemetry
+
+    collector = Collector(reject_one=True)
+    try:
+        monkeypatch.setenv("OTEL_EXPORT_ENABLED", "true")
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", f"{collector.url}/v1/traces")
+        get_settings.cache_clear()
+        assert telemetry.attach_otlp(get_settings())
+        agent = _publish(client, "agent", "otel parcial", {"model_id": "claude-haiku-4-5"})
+        reply = client.post(f"/agents/{agent}/runs", data={"message": "teste", "stream": "false"})
+        reply.raise_for_status()
+        _provider().force_flush()
+
+        health = client.get("/api/v1/operations/otlp-queue").raise_for_status().json()
+        received = len(collector.spans())
+        batches = len(collector.requests)
+        assert batches >= 1
+        assert health["status"] == "idle"
+        assert health["pending_batches"] == 0
+        assert health["partial_batches"] == health["rejected_spans"] == batches
+        assert health["accepted_spans"] == received - batches
+        assert health["discarded_batches"] == 0
+        if received > batches:
+            assert health["last_delivery_at"]
+        assert collector.url not in str(health)
+        telemetry.shutdown_otlp()
+        assert telemetry.attach_otlp(get_settings())
+        _provider().force_flush()
+        assert len(collector.requests) == batches
+    finally:
+        telemetry.shutdown_otlp()
+        collector.close()
+        get_settings.cache_clear()
+
+
 def test_otlp_reenvia_lotes_persistidos_apos_reiniciar_exportador(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -483,6 +529,11 @@ def test_otlp_reenvia_lotes_persistidos_apos_reiniciar_exportador(
             queued = b"".join(payload for payload in payloads if payload)
         assert bytes.fromhex(first) in queued and bytes.fromhex(second) in queued
         assert TEST_KEY.encode() not in queued and TEST_CPF.encode() not in queued
+        health = client.get("/api/v1/operations/otlp-queue").raise_for_status().json()
+        assert health["status"] == "pending"
+        assert health["pending_batches"] >= 2
+        assert health["oldest_pending_at"]
+        assert health["last_delivery_at"] is None
 
         # Trocar o destino não permite que esse novo coletor drene o lote antigo.
         _configure_collectors(monkeypatch, fallback.url, primary)

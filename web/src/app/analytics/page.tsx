@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { AnalyticsCosts, ComparePeriods, DayFailures } from "@/components/analytics-panels";
 import { MetricsCharts, type SeriesRange } from "@/components/metrics-charts";
+import { OtlpQueuePanel } from "@/components/otlp-queue-panel";
 import { ReconciliationPanel } from "@/components/reconciliation-panel";
 import { Button } from "@/components/ui/button";
 import {
@@ -298,7 +299,7 @@ export default function AnalyticsPage() {
             <SummaryCard
               label="Execuções"
               value={numberLabel(data.total_runs)}
-              hint={agentId ? "Execuções do recurso" : "Execuções principais"}
+              hint={agentId ? "Execuções diretas e etapas do recurso" : "Execuções principais"}
             />
             <SummaryCard
               label="Taxa de falha"
@@ -392,17 +393,23 @@ export default function AnalyticsPage() {
             <table className="w-full text-sm">
               <thead className="border-border bg-card text-muted-foreground border-b">
                 <tr>
-                  {["Recurso", "Execuções", "Etapas", "Falhas", "Bloqueios", "Tokens", "Custo"].map(
-                    (label) => (
-                      <th
-                        key={label}
-                        scope="col"
-                        className="px-3 py-2 text-right font-medium whitespace-nowrap first:text-left"
-                      >
-                        {label}
-                      </th>
-                    ),
-                  )}
+                  {[
+                    "Recurso",
+                    "Execuções diretas",
+                    "Etapas",
+                    agentId ? "Falhas no recorte" : "Falhas nas execuções diretas",
+                    "Bloqueios",
+                    "Tokens",
+                    "Custo",
+                  ].map((label) => (
+                    <th
+                      key={label}
+                      scope="col"
+                      className="px-3 py-2 text-right font-medium whitespace-nowrap first:text-left"
+                    >
+                      {label}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
@@ -422,7 +429,9 @@ export default function AnalyticsPage() {
                     {[
                       numberLabel(row.total_runs),
                       numberLabel(row.step_count ?? 0),
-                      row.total_runs ? rateLabel(row.error_rate) : "—",
+                      row.total_runs + (agentId ? (row.step_count ?? 0) : 0)
+                        ? rateLabel(row.error_rate)
+                        : "—",
                       numberLabel(row.blocked_runs ?? 0),
                       numberLabel(row.total_tokens),
                       costLabel(row.total_cost, row),
@@ -443,6 +452,7 @@ export default function AnalyticsPage() {
       </section>
 
       <AnalyticsCosts range={range} agentId={agentId} />
+      <OtlpQueuePanel />
       <ReconciliationPanel range={range} />
     </main>
   );

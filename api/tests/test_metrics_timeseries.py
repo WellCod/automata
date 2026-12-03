@@ -334,7 +334,7 @@ def test_filtro_de_recurso_alinha_resumo_serie_e_comparacao(session: Session) ->
         run = runs.record(
             agent_config_id=config_id,
             user_id="fixture",
-            status="success",
+            status="error" if parent else "success",
             run_id=run_id,
             parent_run_id=parent,
         )
@@ -389,6 +389,9 @@ def test_filtro_de_recurso_alinha_resumo_serie_e_comparacao(session: Session) ->
         assert breakdown.agent_config_id == config_id and breakdown.total_tokens == tokens
         assert breakdown.unpriced_events == unpriced
         assert breakdown.total_runs + breakdown.step_count == run_count
+        assert breakdown.error_rate == summary.error_rate == (0.5 if config_id == agent else 0.0)
+        assert point.error_count == (1 if config_id == agent else 0)
+        assert breakdown.blocked_runs == summary.blocked_runs
 
         filters = CostFilters(source="runs", model="gpt", agent_id=config_id)
         (cost,) = analytics_costs(session, window, filters)

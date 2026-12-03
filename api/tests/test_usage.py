@@ -187,3 +187,45 @@ def test_endpoint_rollup_periodo_padrao(db_url: str) -> None:
     client = TestClient(create_app(auto_provision_dbs=False, enable_auth=False))
     response = client.get("/api/v1/usage/rollup")
     assert response.status_code == 200
+
+
+def test_csv_mensal_separa_homonimos_e_marca_cobertura(session: Session) -> None:
+    import csv
+    import io
+
+    from sqlalchemy import text
+
+    from app.routers.usage import export_usage
+
+    config_repo = ConfigRepository(session)
+    usage_repo = UsageRepository(session)
+    first = config_repo.create_config("Mesmo nome fictício", "")
+    second = config_repo.create_config("Mesmo nome fictício", "")
+    for resource, cost in [(first, 0.25), (first, None), (second, 0.50)]:
+        event = usage_repo.record_event(
+            agent_config_id=resource.id,
+            user_id="fixture",
+            model_id="gpt-4o",
+            input_tokens=1,
+            output_tokens=1,
+            total_tokens=2,
+            run_id=str(uuid.uuid4()),
+            cost=cost,
+            period="202611",
+        )
+        event.created_at = datetime(2026, 11, 1, 1, tzinfo=UTC)
+    session.flush()
+    session.execute(text("SET LOCAL TIME ZONE 'America/Sao_Paulo'"))
+
+    response = export_usage(session, "202611")
+    rows = list(csv.DictReader(io.StringIO(response.body.decode("utf-8-sig")), delimiter=";"))
+    assert len(rows) == 2
+    assert {row["data"] for row in rows} == {"2026-11-01"}
+    by_resource = {row["recurso_id"]: row for row in rows}
+    partial = by_resource[str(first.id)]
+    assert (partial["eventos"], partial["eventos_sem_preco"], partial["custo_usd"]) == (
+        "2",
+        "1",
+        "0.250000",
+    )
+    assert by_resource[str(second.id)]["eventos_sem_preco"] == "0"

@@ -196,7 +196,7 @@ export interface paths {
     put?: never;
     /**
      * Promote
-     * @description Torna o canário a versão vigente e desliga o canário.
+     * @description Revalida as ferramentas do canário antes de torná-lo vigente.
      */
     post: operations["promote_api_v1_configs__config_id__canary_promote_post"];
     delete?: never;
@@ -2129,6 +2129,26 @@ export interface paths {
      * @description Conectores cuja sincronização mais recente falhou.
      */
     get: operations["failed_syncs_api_v1_operations_failed_syncs_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/operations/otlp-queue": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Otlp Queue Health
+     * @description Indicadores do destino configurado, sem endereço nem conteúdo.
+     */
+    get: operations["otlp_queue_health_api_v1_operations_otlp_queue_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -5204,6 +5224,43 @@ export interface components {
     OidcStartInput: {
       /** Browser Key */
       browser_key: string;
+    };
+    /** OtlpQueueHealth */
+    OtlpQueueHealth: {
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "disabled" | "misconfigured" | "idle" | "pending";
+      /**
+       * Pending Batches
+       * @default 0
+       */
+      pending_batches: number;
+      /** Oldest Pending At */
+      oldest_pending_at?: string | null;
+      /**
+       * Accepted Spans
+       * @default 0
+       */
+      accepted_spans: number;
+      /**
+       * Rejected Spans
+       * @default 0
+       */
+      rejected_spans: number;
+      /**
+       * Partial Batches
+       * @default 0
+       */
+      partial_batches: number;
+      /**
+       * Discarded Batches
+       * @default 0
+       */
+      discarded_batches: number;
+      /** Last Delivery At */
+      last_delivery_at?: string | null;
     };
     /**
      * OutputClassifierRule
@@ -10336,6 +10393,26 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["FailedSync"][];
+        };
+      };
+    };
+  };
+  otlp_queue_health_api_v1_operations_otlp_queue_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OtlpQueueHealth"];
         };
       };
     };

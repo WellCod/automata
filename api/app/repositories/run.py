@@ -20,6 +20,8 @@ class AgentRunSummary:
     error_count: int
     blocked_count: int = 0
     step_count: int = 0
+    step_error_count: int = 0
+    step_blocked_count: int = 0
 
 
 @dataclass
@@ -381,6 +383,12 @@ class RunRepository:
                 func.count(AgentRun.id)
                 .filter(AgentRun.parent_run_id.is_(None), AgentRun.status == "blocked")
                 .label("blocked"),
+                func.count(AgentRun.id)
+                .filter(AgentRun.parent_run_id.is_not(None), AgentRun.status == "error")
+                .label("step_errors"),
+                func.count(AgentRun.id)
+                .filter(AgentRun.parent_run_id.is_not(None), AgentRun.status == "blocked")
+                .label("step_blocked"),
             )
             .where(*where_clauses)
             .group_by(AgentRun.agent_config_id)
@@ -390,6 +398,8 @@ class RunRepository:
             AgentRunSummary(
                 agent_config_id=row.agent_config_id,
                 step_count=int(row.steps),
+                step_error_count=int(row.step_errors),
+                step_blocked_count=int(row.step_blocked),
                 total_runs=int(row.total),
                 error_count=int(row.errors),
                 blocked_count=int(row.blocked),
