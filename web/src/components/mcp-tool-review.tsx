@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
+import { McpContractDiff } from "@/components/mcp-contract-diff";
 import { Button } from "@/components/ui/button";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
@@ -28,6 +29,7 @@ export function McpToolReview({
   change: components["schemas"]["McpToolChange"];
 }) {
   const [open, setOpen] = useState(false);
+  const [showContracts, setShowContracts] = useState(false);
   const { data: me } = useMe();
   const queryClient = useQueryClient();
   const path = { server_id: serverId };
@@ -79,19 +81,27 @@ export function McpToolReview({
       {open && (
         <div className="mt-3 space-y-3">
           <p className="text-muted-foreground text-xs">Aguarda aprovação do novo contrato.</p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {contracts.map(([label, contract]) => (
-              <div key={label} className="border-border min-w-0 space-y-2 rounded border p-2">
-                <h3 className="text-foreground text-xs font-medium">{label}</h3>
-                <p className="text-muted-foreground text-xs break-words whitespace-pre-wrap">
-                  {contract.description || "Sem descrição"}
-                </p>
-                <pre className="text-foreground max-h-60 overflow-auto text-xs break-all whitespace-pre-wrap">
-                  {JSON.stringify(contract.input_schema, null, 2)}
-                </pre>
+          <McpContractDiff approved={change.approved} observed={change.observed} />
+          <details onToggle={(event) => setShowContracts(event.currentTarget.open)}>
+            <summary className="text-muted-foreground hover:text-foreground cursor-pointer text-xs">
+              Ver contratos completos
+            </summary>
+            {showContracts && (
+              <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                {contracts.map(([label, contract]) => (
+                  <div key={label} className="border-border min-w-0 space-y-2 rounded border p-2">
+                    <h3 className="text-foreground text-xs font-medium">{label}</h3>
+                    <p className="text-muted-foreground text-xs break-words whitespace-pre-wrap">
+                      {contract.description || "Sem descrição"}
+                    </p>
+                    <pre className="text-foreground max-h-60 overflow-auto text-xs break-all whitespace-pre-wrap">
+                      {JSON.stringify(contract.input_schema, null, 2)}
+                    </pre>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            )}
+          </details>
           <div>
             <h3 className="text-foreground text-xs font-medium">Recursos afetados</h3>
             {impact.isPending && <p className="text-muted-foreground text-xs">Consultando…</p>}
