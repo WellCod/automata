@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { McpToolReview } from "@/components/mcp-tool-review";
+import McpServersPage from "@/app/mcp/page";
 import { McpServerForm, slugify } from "@/components/mcp-server-form";
 import { type McpBinding, type McpServer, McpToolsSelector } from "@/components/mcp-tools-selector";
 
@@ -220,4 +221,61 @@ describe("McpToolReview", () => {
       },
     );
   });
+});
+
+it("verifica o contrato mais recente sem fechar a revisão nem aprovar automaticamente", async () => {
+  const name = "buscar_cliente";
+  const previous = { name, description: "Contrato original", input_schema: {} };
+  const stale = {
+    name,
+    approved: previous,
+    observed: { ...previous, description: "Primeira alteração" },
+    revision: "a".repeat(64),
+  };
+  const recent = {
+    ...stale,
+    observed: { ...previous, description: "Alteração mais recente" },
+    revision: "b".repeat(64),
+  };
+  let server = { ...crm, tool_changes: [stale] };
+  vi.mocked(client.GET).mockImplementation(
+    async (path: string) =>
+      (path.endsWith("/me")
+        ? { data: { role: "owner" } }
+        : path.endsWith("/tool-impact")
+          ? { data: [{ id: "a1", name: "Agente fictício", kind: "agent", versions: [2] }] }
+          : { data: [server] }) as never,
+  );
+  const approvals: string[] = [];
+  vi.mocked(client.POST).mockImplementation(async (path: string, args: unknown) => {
+    if (path.endsWith("/discover")) {
+      server = { ...server, tool_changes: [recent] };
+      return { data: server } as never;
+    }
+    const { body } = args as { body: { revision: string } };
+    approvals.push(body.revision);
+    if (body.revision === stale.revision) {
+      return { error: { detail: "O contrato mudou." }, response: { status: 409 } } as never;
+    }
+    server = { ...server, tool_changes: [] };
+    return { data: server } as never;
+  });
+
+  render(<McpServersPage />, { wrapper });
+  const summary = await screen.findByText(/Ferramenta alterada/);
+  await userEvent.click(summary);
+  expect(await screen.findByText("Primeira alteração")).toBeVisible();
+  const approve = await screen.findByRole("button", { name: "Aprovar novo contrato" });
+  await userEvent.click(approve);
+
+  const recheck = await screen.findByRole("button", { name: "Verificar novamente" });
+  expect(approve).toBeDisabled();
+  await userEvent.click(recheck);
+  expect(await screen.findByText("Alteração mais recente")).toBeVisible();
+  expect(screen.getByText(/Ferramenta alterada/)).toBe(summary);
+  expect(await screen.findByRole("link", { name: "Agente fictício" })).toBeVisible();
+  expect(approvals).toEqual([stale.revision]);
+
+  await userEvent.click(screen.getByRole("button", { name: "Aprovar novo contrato" }));
+  await waitFor(() => expect(approvals).toEqual([stale.revision, recent.revision]));
 });
