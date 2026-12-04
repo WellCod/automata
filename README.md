@@ -17,6 +17,7 @@ O runtime é o [Agno](https://github.com/agno-agi/agno) (AgentOS). O Automata é
 | **Frontend** | Next.js 16 · React 19 · TypeScript strict · Tailwind 4 · shadcn/ui · TanStack Query |
 | **Qualidade** | mypy strict · ruff · ~1.380 testes pytest (testcontainers) · 278 testes Vitest · Playwright · evals |
 | **Decisões** | 45 ADRs com contexto, alternativas descartadas e gatilho de reversão |
+| **Manual** | [`docs/manual/`](docs/manual/00-mapa.md): cada módulo explicado passo a passo, com como funciona por dentro e os problemas já resolvidos |
 
 ---
 

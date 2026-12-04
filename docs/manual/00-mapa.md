@@ -47,9 +47,9 @@ Cada módulo é uma funcionalidade do produto, não uma pasta de código. A orde
 | # | Módulo | Em uma linha | Estado |
 |---|---|---|---|
 | 01 | [Agentes](01-agentes/README.md) | Configuração versionada, publicação, rollback, modelos, modo teste e canário | escrito |
-| 02 | Times | Um líder que coordena agentes publicados | a escrever |
-| 03 | Workflows | Fluxo fixo por etapas, com condição, laço, roteador e revisão humana | a escrever |
-| 04 | Conhecimento | Bases de documentos (RAG), conectores e estratégia de busca | a escrever |
+| 02 | [Times](02-times/README.md) | Um líder que coordena agentes publicados | escrito |
+| 03 | [Workflows](03-workflows/README.md) | Fluxo fixo por etapas, com condição, laço, roteador e revisão humana | escrito |
+| 04 | [Conhecimento](04-conhecimento/README.md) | Bases de documentos (RAG), conectores e estratégia de busca | escrito |
 | 05 | Guardrails | O que barra ou mascara antes e depois do modelo | a escrever |
 | 06 | Ferramentas MCP e aprovações | Ferramentas externas e confirmação humana antes de agir | a escrever |
 | 07 | Testes e evals | Suíte de casos por agente, gate de publicação e testes agendados | a escrever |
