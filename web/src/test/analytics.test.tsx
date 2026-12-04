@@ -215,15 +215,20 @@ describe("AnalyticsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Restaurar 24 horas" }));
     expect(screen.getByText(/espera há mais de 24 horas/)).toBeVisible();
     expect(screen.getByLabelText("Limite em horas")).toHaveValue(24);
+    expect(screen.getByText("Limite restaurado para 24 horas.")).toHaveAttribute("role", "status");
     reopened.unmount();
 
     render(<AnalyticsPage />, { wrapper });
     expect(await screen.findByText(/espera há mais de 24 horas/)).toBeVisible();
     fireEvent.click(screen.getByText("Limite do aviso · 24 horas"));
     const field = screen.getByLabelText("Limite em horas");
+    expect(screen.queryByText("Limite restaurado para 24 horas.")).not.toBeInTheDocument();
     fireEvent.change(field, { target: { value: "0" } });
     fireEvent.click(screen.getByRole("button", { name: "Restaurar 24 horas" }));
     expect(field).toHaveValue(24);
+    expect(screen.getByText("Limite restaurado para 24 horas.")).toBeVisible();
+    fireEvent.change(field, { target: { value: "36" } });
+    expect(screen.queryByText("Limite restaurado para 24 horas.")).not.toBeInTheDocument();
   });
 
   it.each([
