@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import AnalyticsPage from "@/app/analytics/page";
 
 vi.mock("@/lib/api/client", () => ({
@@ -177,87 +177,105 @@ describe("AnalyticsPage", () => {
     expect(screen.getByText("há 2 horas")).toHaveAttribute("datetime", oldestIsolated);
   });
 
-  it("mantém o limite salvo e permite restaurar o padrão ao reabrir o Analytics", async () => {
-    const oldestIsolated = new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString();
-    vi.mocked(client.GET).mockImplementation(
-      async (path) =>
-        (path === "/api/v1/operations/otlp-queue"
-          ? {
-              data: {
-                status: "idle",
-                pending_batches: 0,
-                isolated_batches: 2,
-                oldest_isolated_at: oldestIsolated,
-              },
-            }
-          : { data: undefined, error: { detail: "x" } }) as never,
-    );
+  it.each([
+    { platform: "Win32", modifier: "Control", label: "Ctrl" },
+    { platform: "MacIntel", modifier: "Meta", label: "Cmd" },
+  ])(
+    "mantém o limite salvo e aplica os atalhos do $platform",
+    async ({ platform, modifier, label }) => {
+      const platformMock = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+      onTestFinished(() => {
+        platformMock.mockRestore();
+      });
+      const keys = modifier === "Meta" ? { metaKey: true } : { ctrlKey: true };
+      const otherKeys = modifier === "Meta" ? { ctrlKey: true } : { metaKey: true };
+      const oldestIsolated = new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString();
+      vi.mocked(client.GET).mockImplementation(
+        async (path) =>
+          (path === "/api/v1/operations/otlp-queue"
+            ? {
+                data: {
+                  status: "idle",
+                  pending_batches: 0,
+                  isolated_batches: 2,
+                  oldest_isolated_at: oldestIsolated,
+                },
+              }
+            : { data: undefined, error: { detail: "x" } }) as never,
+      );
 
-    const view = render(<AnalyticsPage />, { wrapper });
-    expect(await screen.findByText(/espera há mais de 24 horas/)).toBeVisible();
-    fireEvent.click(screen.getByText("Limite do aviso · 24 horas"));
-    fireEvent.change(screen.getByLabelText("Limite em horas"), { target: { value: "48" } });
-    fireEvent.click(screen.getByRole("button", { name: "Salvar limite" }));
-    expect(screen.queryByText(/espera há mais de/)).not.toBeInTheDocument();
-    view.unmount();
+      const view = render(<AnalyticsPage />, { wrapper });
+      expect(await screen.findByText(/espera há mais de 24 horas/)).toBeVisible();
+      fireEvent.click(screen.getByText("Limite do aviso · 24 horas"));
+      fireEvent.change(screen.getByLabelText("Limite em horas"), { target: { value: "48" } });
+      fireEvent.click(screen.getByRole("button", { name: "Salvar limite" }));
+      expect(screen.queryByText(/espera há mais de/)).not.toBeInTheDocument();
+      view.unmount();
 
-    const reopened = render(<AnalyticsPage />, { wrapper });
-    fireEvent.click(await screen.findByText("Limite do aviso · 48 horas"));
-    expect(screen.getByLabelText("Limite em horas")).toHaveValue(48);
-    expect(screen.queryByText(/espera há mais de/)).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Limite em horas"), { target: { value: "1" } });
-    fireEvent.click(screen.getByRole("button", { name: "Salvar limite" }));
-    expect(screen.getByText(/espera há mais de 1 hora\./)).toBeVisible();
-    fireEvent.change(screen.getByLabelText("Limite em horas"), { target: { value: "48" } });
-    fireEvent.click(screen.getByRole("button", { name: "Salvar limite" }));
-    expect(screen.queryByText(/espera há mais de/)).not.toBeInTheDocument();
+      const reopened = render(<AnalyticsPage />, { wrapper });
+      fireEvent.click(await screen.findByText("Limite do aviso · 48 horas"));
+      expect(screen.getByLabelText("Limite em horas")).toHaveValue(48);
+      expect(screen.queryByText(/espera há mais de/)).not.toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText("Limite em horas"), { target: { value: "1" } });
+      fireEvent.click(screen.getByRole("button", { name: "Salvar limite" }));
+      expect(screen.getByText(/espera há mais de 1 hora\./)).toBeVisible();
+      fireEvent.change(screen.getByLabelText("Limite em horas"), { target: { value: "48" } });
+      fireEvent.click(screen.getByRole("button", { name: "Salvar limite" }));
+      expect(screen.queryByText(/espera há mais de/)).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Restaurar 24 horas" }));
-    expect(screen.getByText(/espera há mais de 24 horas/)).toBeVisible();
-    expect(screen.getByLabelText("Limite em horas")).toHaveValue(24);
-    expect(screen.getByText("Limite restaurado para 24 horas.")).toHaveAttribute("role", "status");
+      fireEvent.click(screen.getByRole("button", { name: "Restaurar 24 horas" }));
+      expect(screen.getByText(/espera há mais de 24 horas/)).toBeVisible();
+      expect(screen.getByLabelText("Limite em horas")).toHaveValue(24);
+      expect(screen.getByText("Limite restaurado para 24 horas.")).toHaveAttribute(
+        "role",
+        "status",
+      );
 
-    const restore = screen.getByRole("button", { name: "Restaurar 24 horas" });
-    fireEvent.click(restore);
-    const undo = screen.getByRole("button", { name: "Desfazer" });
-    expect(undo).toHaveAttribute("aria-keyshortcuts", "Control+Z");
-    const limitField = screen.getByLabelText("Limite em horas");
-    expect(fireEvent.keyDown(limitField, { key: "z", ctrlKey: true })).toBe(true);
-    expect(limitField).toHaveValue(24);
-    undo.focus();
-    expect(fireEvent.keyDown(undo, { key: "Z", ctrlKey: true, shiftKey: true })).toBe(true);
-    expect(fireEvent.keyDown(undo, { key: "z", ctrlKey: true })).toBe(false);
-    expect(screen.getByText("Limite do aviso · 48 horas")).toBeVisible();
-    expect(screen.getByLabelText("Limite em horas")).toHaveValue(48);
-    expect(screen.queryByText(/espera há mais de/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Desfazer" })).not.toBeInTheDocument();
-    expect(screen.getByText("Limite voltou para 48 horas.")).toHaveAttribute("role", "status");
+      const restore = screen.getByRole("button", { name: "Restaurar 24 horas" });
+      fireEvent.click(restore);
+      const undo = screen.getByRole("button", { name: "Desfazer" });
+      expect(undo).toHaveAttribute("aria-keyshortcuts", modifier + "+Z");
+      expect(undo).toHaveTextContent(label + "+Z");
+      const limitField = screen.getByLabelText("Limite em horas");
+      expect(fireEvent.keyDown(limitField, { key: "z", ...keys })).toBe(true);
+      expect(limitField).toHaveValue(24);
+      undo.focus();
+      expect(fireEvent.keyDown(undo, { key: "z", ...otherKeys })).toBe(true);
+      expect(fireEvent.keyDown(undo, { key: "Z", ...keys, shiftKey: true })).toBe(true);
+      expect(fireEvent.keyDown(undo, { key: "z", ...keys })).toBe(false);
+      expect(screen.getByText("Limite do aviso · 48 horas")).toBeVisible();
+      expect(screen.getByLabelText("Limite em horas")).toHaveValue(48);
+      expect(screen.queryByText(/espera há mais de/)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Desfazer" })).not.toBeInTheDocument();
+      expect(screen.getByText("Limite voltou para 48 horas.")).toHaveAttribute("role", "status");
 
-    const redo = screen.getByRole("button", { name: "Refazer" });
-    expect(redo).toHaveFocus();
-    expect(redo).toHaveAttribute("aria-keyshortcuts", "Control+Shift+Z");
-    expect(fireEvent.keyDown(redo, { key: "Z", ctrlKey: true, shiftKey: true })).toBe(false);
-    expect(screen.getByLabelText("Limite em horas")).toHaveValue(24);
-    expect(screen.getByText(/espera há mais de 24 horas/)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Desfazer" })).toHaveFocus();
-    expect(screen.queryByRole("button", { name: "Refazer" })).not.toBeInTheDocument();
+      const redo = screen.getByRole("button", { name: "Refazer" });
+      expect(redo).toHaveFocus();
+      expect(redo).toHaveAttribute("aria-keyshortcuts", modifier + "+Shift+Z");
+      expect(redo).toHaveTextContent(label + "+Shift+Z");
+      expect(fireEvent.keyDown(redo, { key: "Z", ...keys, shiftKey: true })).toBe(false);
+      expect(screen.getByLabelText("Limite em horas")).toHaveValue(24);
+      expect(screen.getByText(/espera há mais de 24 horas/)).toBeVisible();
+      expect(screen.getByRole("button", { name: "Desfazer" })).toHaveFocus();
+      expect(screen.queryByRole("button", { name: "Refazer" })).not.toBeInTheDocument();
 
-    reopened.unmount();
+      reopened.unmount();
 
-    render(<AnalyticsPage />, { wrapper });
-    expect(await screen.findByText(/espera há mais de 24 horas/)).toBeVisible();
-    fireEvent.click(screen.getByText("Limite do aviso · 24 horas"));
-    const field = screen.getByLabelText("Limite em horas");
-    expect(screen.queryByText("Limite restaurado para 24 horas.")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Refazer" })).not.toBeInTheDocument();
-    fireEvent.change(field, { target: { value: "0" } });
-    fireEvent.click(screen.getByRole("button", { name: "Restaurar 24 horas" }));
-    expect(field).toHaveValue(24);
-    expect(screen.getByText("Limite restaurado para 24 horas.")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Desfazer" })).not.toBeInTheDocument();
-    fireEvent.change(field, { target: { value: "36" } });
-    expect(screen.queryByText("Limite restaurado para 24 horas.")).not.toBeInTheDocument();
-  });
+      render(<AnalyticsPage />, { wrapper });
+      expect(await screen.findByText(/espera há mais de 24 horas/)).toBeVisible();
+      fireEvent.click(screen.getByText("Limite do aviso · 24 horas"));
+      const field = screen.getByLabelText("Limite em horas");
+      expect(screen.queryByText("Limite restaurado para 24 horas.")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Refazer" })).not.toBeInTheDocument();
+      fireEvent.change(field, { target: { value: "0" } });
+      fireEvent.click(screen.getByRole("button", { name: "Restaurar 24 horas" }));
+      expect(field).toHaveValue(24);
+      expect(screen.getByText("Limite restaurado para 24 horas.")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Desfazer" })).not.toBeInTheDocument();
+      fireEvent.change(field, { target: { value: "36" } });
+      expect(screen.queryByText("Limite restaurado para 24 horas.")).not.toBeInTheDocument();
+    },
+  );
 
   it.each([
     ["abaixo do limite", -1, false],

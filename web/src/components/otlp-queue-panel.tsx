@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import client from "@/lib/api/client";
 import { numberLabel } from "@/lib/analytics-format";
+import { readShortcutPlatform } from "@/lib/shortcut-platform";
 
 const time = new Intl.DateTimeFormat("pt-BR", {
   dateStyle: "short",
@@ -77,6 +78,10 @@ export function OtlpQueuePanel() {
     () => defaultWarningHours,
   );
   const hoursId = useId();
+  const [platform] = useState(readShortcutPlatform);
+  const isMac = platform === "mac";
+  const shortcutKey = isMac ? "Meta" : "Control";
+  const shortcutLabel = isMac ? "Cmd" : "Ctrl";
   const [preferenceError, setPreferenceError] = useState("");
   const [restoreAction, setRestoreAction] = useState<{
     previousHours: number;
@@ -125,14 +130,14 @@ export function OtlpQueuePanel() {
   }
 
   function handleRestoreShortcut(event: KeyboardEvent<HTMLDetailsElement>) {
+    const hasModifier = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
     if (
       event.defaultPrevented ||
       !event.currentTarget.open ||
       event.repeat ||
       event.nativeEvent.isComposing ||
-      !event.ctrlKey ||
+      !hasModifier ||
       event.altKey ||
-      event.metaKey ||
       event.key.toLowerCase() !== "z"
     )
       return;
@@ -292,7 +297,7 @@ export function OtlpQueuePanel() {
                         size="xs"
                         variant="default"
                         type="button"
-                        aria-keyshortcuts={showRedo ? "Control+Shift+Z" : "Control+Z"}
+                        aria-keyshortcuts={shortcutKey + (showRedo ? "+Shift+Z" : "+Z")}
                         onClick={toggleWarningRestore}
                       >
                         {showRedo ? "Refazer" : "Desfazer"}
@@ -300,7 +305,7 @@ export function OtlpQueuePanel() {
                           aria-hidden="true"
                           className="text-muted-foreground font-sans text-[10px]"
                         >
-                          {showRedo ? "Ctrl+Shift+Z" : "Ctrl+Z"}
+                          {shortcutLabel + (showRedo ? "+Shift+Z" : "+Z")}
                         </kbd>
                       </Button>
                     )}
