@@ -177,7 +177,7 @@ describe("AnalyticsPage", () => {
     expect(screen.getByText("há 2 horas")).toHaveAttribute("datetime", oldestIsolated);
   });
 
-  it("salva o limite do aviso e reaplica a preferência ao reabrir o Analytics", async () => {
+  it("mantém o limite salvo e permite restaurar o padrão ao reabrir o Analytics", async () => {
     const oldestIsolated = new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString();
     vi.mocked(client.GET).mockImplementation(
       async (path) =>
@@ -201,13 +201,29 @@ describe("AnalyticsPage", () => {
     expect(screen.queryByText(/espera há mais de/)).not.toBeInTheDocument();
     view.unmount();
 
-    render(<AnalyticsPage />, { wrapper });
+    const reopened = render(<AnalyticsPage />, { wrapper });
     fireEvent.click(await screen.findByText("Limite do aviso · 48 horas"));
     expect(screen.getByLabelText("Limite em horas")).toHaveValue(48);
     expect(screen.queryByText(/espera há mais de/)).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Limite em horas"), { target: { value: "1" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar limite" }));
     expect(screen.getByText(/espera há mais de 1 hora\./)).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Limite em horas"), { target: { value: "48" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar limite" }));
+    expect(screen.queryByText(/espera há mais de/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Restaurar 24 horas" }));
+    expect(screen.getByText(/espera há mais de 24 horas/)).toBeVisible();
+    expect(screen.getByLabelText("Limite em horas")).toHaveValue(24);
+    reopened.unmount();
+
+    render(<AnalyticsPage />, { wrapper });
+    expect(await screen.findByText(/espera há mais de 24 horas/)).toBeVisible();
+    fireEvent.click(screen.getByText("Limite do aviso · 24 horas"));
+    const field = screen.getByLabelText("Limite em horas");
+    fireEvent.change(field, { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Restaurar 24 horas" }));
+    expect(field).toHaveValue(24);
   });
 
   it.each([

@@ -80,6 +80,22 @@ export function OtlpQueuePanel() {
   const [preferenceError, setPreferenceError] = useState("");
   const limitLabel = warningHours === 1 ? "1 hora" : numberLabel(warningHours) + " horas";
 
+  function persistWarningHours(hours: number) {
+    try {
+      if (hours === defaultWarningHours) {
+        localStorage.removeItem(warningHoursKey);
+      } else {
+        localStorage.setItem(warningHoursKey, String(hours));
+      }
+      setPreferenceError("");
+      window.dispatchEvent(new Event(warningHoursEvent));
+      return true;
+    } catch {
+      setPreferenceError("Não foi possível salvar o limite neste navegador.");
+      return false;
+    }
+  }
+
   function saveWarningHours(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const hours = Number(new FormData(event.currentTarget).get("hours"));
@@ -87,13 +103,7 @@ export function OtlpQueuePanel() {
       setPreferenceError("Informe um número inteiro de horas, a partir de 1.");
       return;
     }
-    try {
-      localStorage.setItem(warningHoursKey, String(hours));
-      setPreferenceError("");
-      window.dispatchEvent(new Event(warningHoursEvent));
-    } catch {
-      setPreferenceError("Não foi possível salvar o limite neste navegador.");
-    }
+    persistWarningHours(hours);
   }
 
   const data = queue.data;
@@ -198,6 +208,18 @@ export function OtlpQueuePanel() {
                     />
                     <Button size="sm" type="submit">
                       Salvar limite
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      type="button"
+                      onClick={(event) => {
+                        if (persistWarningHours(defaultWarningHours)) {
+                          event.currentTarget.form?.reset();
+                        }
+                      }}
+                    >
+                      Restaurar {defaultWarningHours} horas
                     </Button>
                   </div>
                   <p className="text-muted-foreground text-xs">Salvo neste navegador.</p>
