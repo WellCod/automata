@@ -61,7 +61,7 @@ flowchart TB
 2. **Delegação.** O líder chama a ferramenta nativa do Agno `delegate_task_to_member` (ou `delegate_task_to_members`, no modo consultar todos). A descrição de cada membro vira o `role` que o líder lê para decidir.
 3. **Guardrails.** O líder aplica os dele à mensagem do usuário; cada membro aplica os seus à tarefa que recebeu. Os bloqueios de todos vão para um único registro, o do líder, e aparecem no run do time.
 4. **Ferramentas MCP.** As do líder e as dos membros são conectadas antes do run, de forma estrita: servidor fora do ar faz o run falhar com o motivo.
-5. **Gravação.** O `TrackedTeam` grava **um** run, com o id do time. Membros não ganham run próprio. Os eventos dos membros chegam no mesmo stream, marcados com `agent_id`, e o tracking os ignora para decidir o desfecho.
+5. **Gravação.** O `TrackedTeam` grava **um** run, com o id do time e o consumo do líder somado ao dos membros, que cada membro anota num coletor ao terminar. Membros não ganham run próprio. Os eventos dos membros chegam no mesmo stream, marcados com `agent_id`, e o tracking os ignora para decidir o desfecho.
 
 O mesmo time é montado também pela suíte de testes, pelos canais (WhatsApp e Slack) e quando é etapa de um [workflow](../03-workflows/README.md).
 
@@ -78,7 +78,7 @@ O mesmo time é montado também pela suíte de testes, pelos canais (WhatsApp e 
 | Schema da seção `team` | `api/app/schemas/config.py` (`TeamSettings`, `TeamMember`) |
 | Validação | `api/app/services/config.py` (`_team_errors`) |
 | Montagem | `api/app/agents/factory.py` (`load_team`, `make_team_factory`, `team_from`) |
-| Gravação do run | `api/app/agents/tracking.py` (`TrackedTeam`) |
+| Gravação do run | `api/app/agents/tracking.py` (`TrackedTeam`), `api/app/agents/member_usage.py` (consumo dos membros) |
 | Memória do time | `api/app/agents/memory.py` |
 | Quem usa este agente | `api/app/services/dependencies.py`, `api/app/repositories/config.py` (`teams_using`) |
 | Painel | `web/src/app/times/`, `web/src/components/team-members-picker.tsx`, `test-panel.tsx` (rastro de delegação) |
@@ -117,6 +117,13 @@ O mesmo time é montado também pela suíte de testes, pelos canais (WhatsApp e 
 - **Solução:** o líder leva os últimos 5 turnos da sessão, como o agente.
 - **Onde:** #134, Fase 17.
 
+### O run do time contava só o líder
+
+- **Sintoma:** o custo, o orçamento e o analytics de um time ficavam abaixo do real. Num teste com um líder de 20 tokens e um membro de 1.000, o run do time registrou 20.
+- **Causa:** o ADR-0011 partiu da premissa de que o run do time no Agno já soma os membros. Não soma: o Agno guarda as métricas de cada membro em `member_responses` e só as acumula nas métricas da sessão. No stream, a saída final ainda vem da sessão gravada, que por padrão nem guarda os membros.
+- **Solução:** cada membro anota o próprio consumo num coletor do run, por um gancho de saída que roda com stream e sem, e o tracking do time soma tokens e custo, este pelo preço do modelo de cada membro. O gancho é o primeiro da lista, antes do guardrail de saída que pode barrar.
+- **Onde:** #437, achado ao escrever este manual.
+
 ### Sessão e desfecho trocados pelos eventos dos membros
 
 - **Sintoma:** no modo teste, a conversa seguinte ia para a sessão de um membro; o run do time podia terminar com o status de um membro.
@@ -125,7 +132,8 @@ O mesmo time é montado também pela suíte de testes, pelos canais (WhatsApp e 
 
 ## 8. Limitações conhecidas
 
-- **O consumo dos membros não entra no run do time (bug aberto).** O Agno guarda as métricas de cada membro em `member_responses`, mas não as soma nas métricas do run do time; só soma nas métricas da sessão. O Automata grava consumo e custo a partir das métricas do run, então custo, orçamento, teto por run e analytics de um time contam só o líder. Conferido com um líder de 20 tokens e um membro de 1.000: o run do time registrou 20. O ADR-0011 e o README dizem o contrário.
+- **Teto de custo por run olha só o líder:** o consumo dos membros entra no run e no orçamento, mas não no teto.
+- **Membro que termina em erro ou é cancelado** não anota o consumo parcial no run do time.
 - **Sem time dentro de time.**
 - **Sem compactação no líder**, que fica na janela de 5 turnos.
 - **Membros não têm orçamento, canário, memória nem run próprio** dentro do time.
@@ -148,4 +156,4 @@ O mesmo time é montado também pela suíte de testes, pelos canais (WhatsApp e 
 | `api/tests/test_evals_canais.py` | Um time responde no Slack. |
 | `web/src/test/team.test.tsx` | Seletor de membros com versão fixa; modo teste com rastro de delegação. |
 
-Nenhum teste confere que o consumo do time inclui os membros, e é por isso que o bug acima passou.
+`api/tests/test_consumo_dos_membros.py` confere que o run do time grava o consumo e o custo do líder e do membro, com stream e sem.
