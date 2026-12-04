@@ -176,6 +176,43 @@ describe("AnalyticsPage", () => {
     expect(screen.getByText("há 2 horas")).toHaveAttribute("datetime", oldestIsolated);
   });
 
+  it.each([
+    ["abaixo do limite", -1, false],
+    ["no limite", 0, false],
+    ["acima do limite", 1, true],
+  ])("controla o aviso de lote isolado %s de 24 horas", async (_, offsetMs, showWarning) => {
+    const now = Date.parse("2026-03-12T12:00:00Z");
+    const oldestIsolated = new Date(now - 24 * 60 * 60 * 1000 - offsetMs).toISOString();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      vi.mocked(client.GET).mockImplementation(
+        async (path: string) =>
+          (path.endsWith("/otlp-queue")
+            ? {
+                data: {
+                  status: "idle",
+                  pending_batches: 0,
+                  isolated_batches: 2,
+                  oldest_isolated_at: oldestIsolated,
+                },
+              }
+            : { data: undefined, error: { detail: "x" } }) as never,
+      );
+
+      render(<AnalyticsPage />, { wrapper });
+      await screen.findByText("Fila ativa sem pendências");
+      const warning = screen.queryByText("O lote isolado mais antigo espera há mais de 24 horas.");
+      if (showWarning) {
+        expect(warning).toBeVisible();
+        expect(warning).toHaveAttribute("role", "status");
+      } else {
+        expect(warning).not.toBeInTheDocument();
+      }
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("mostra o resumo quando a API responde", async () => {
     vi.mocked(client.GET).mockImplementation(async (path: string) => {
       if (path.includes("by-agent")) return { data: [], error: undefined } as never;

@@ -12,6 +12,7 @@ const time = new Intl.DateTimeFormat("pt-BR", {
 });
 
 const relativeTime = new Intl.RelativeTimeFormat("pt-BR");
+const isolatedWarningAfterMs = 24 * 60 * 60 * 1000;
 
 const labels = {
   disabled: "Exportação desligada",
@@ -46,6 +47,10 @@ export function OtlpQueuePanel() {
   const data = queue.data;
   const isolated = data?.isolated_batches ?? 0;
   const oldestIsolated = data?.oldest_isolated_at;
+  const showIsolatedWarning =
+    isolated > 0 &&
+    oldestIsolated &&
+    queue.dataUpdatedAt - Date.parse(oldestIsolated) > isolatedWarningAfterMs;
   const items = data && [
     ["Lotes pendentes", numberLabel(data.pending_batches ?? 0)],
     ["Lotes isolados", numberLabel(isolated)],
@@ -100,6 +105,14 @@ export function OtlpQueuePanel() {
                       .
                     </>
                   )}
+                </p>
+              )}
+              {showIsolatedWarning && (
+                <p
+                  role="status"
+                  className="w-fit rounded bg-amber-100 px-2 py-1 text-xs text-amber-900 dark:bg-amber-400/15 dark:text-amber-200"
+                >
+                  O lote isolado mais antigo espera há mais de 24 horas.
                 </p>
               )}
               <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 lg:grid-cols-4">
