@@ -33,6 +33,7 @@ import {
 } from "@/lib/eval-checks";
 import { formatUsd, useInstance } from "@/lib/instance";
 import type { ComparisonKind } from "@/lib/run-comparison";
+import { readShortcutPlatform, type ShortcutPlatform } from "@/lib/shortcut-platform";
 import { diffWithContext, diffWords, type DiffFragment } from "@/lib/text-diff";
 import { cn } from "@/lib/utils";
 import { versionChanges } from "@/lib/version-changes";
@@ -224,16 +225,6 @@ function readRetestHistory(): RetestPreferenceHistory {
   }
 }
 
-type PreferenceShortcutPlatform = "mac" | "windows" | "other";
-
-function readPreferenceShortcutPlatform(): PreferenceShortcutPlatform {
-  if (typeof navigator === "undefined") return "other";
-  const browser = navigator as Navigator & { userAgentData?: { platform?: string } };
-  const platform = browser.userAgentData?.platform || browser.platform;
-  if (/^mac/i.test(platform)) return "mac";
-  return /^win/i.test(platform) ? "windows" : "other";
-}
-
 const POINTER_CLICK_MAX_MOVEMENT = 10;
 const PREVIEW_SCROLL_KEYS = new Set(["PageUp", "PageDown", "Home", "End"]);
 
@@ -271,7 +262,7 @@ function DraftTestFailures({
   const [clearConfirmation, setClearConfirmation] = useState<
     ClearConfirmationControls & { resultId: string }
   >();
-  const [shortcutPlatform] = useState(readPreferenceShortcutPlatform);
+  const [shortcutPlatform] = useState(readShortcutPlatform);
   const canUndo = history.past.length > 0;
   const canRedo = history.future.length > 0;
 
@@ -748,7 +739,7 @@ function DraftTestFailure({
   onCancelClearConfirmation: () => void;
   onClearPreferenceHistory: () => void;
   onPreferenceHistoryAction: (action: PreferenceAction) => void;
-  shortcutPlatform: PreferenceShortcutPlatform;
+  shortcutPlatform: ShortcutPlatform;
 }) {
   const responseId = useId();
   const isMac = shortcutPlatform === "mac";
