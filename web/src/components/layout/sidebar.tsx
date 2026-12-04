@@ -90,7 +90,7 @@ const rowClass =
   "focus-visible:ring-sidebar-ring flex min-h-10 w-full min-w-0 items-center gap-3 rounded-md px-3 text-left text-sm transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset md:min-h-9";
 
 const idleRowClass = "text-sidebar-foreground hover:bg-sidebar-accent";
-const activeRowClass = "bg-sidebar-accent text-sidebar-foreground font-semibold";
+const activeRowClass = "bg-sidebar-selected text-sidebar-primary font-semibold";
 
 function matches(item: NavItem, pathname: string) {
   return (
@@ -140,7 +140,7 @@ function NavList({
                 />
                 <span className="min-w-0 flex-1">{item.label}</span>
                 {!!item.count && (
-                  <span className="ml-auto rounded bg-amber-100 px-1.5 text-xs font-medium text-amber-900 tabular-nums dark:bg-amber-400/15 dark:text-amber-300">
+                  <span className="bg-warning-surface text-warning ml-auto rounded px-1.5 text-xs font-medium tabular-nums">
                     {item.count}
                     <span className="sr-only"> aguardando</span>
                   </span>

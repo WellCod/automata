@@ -11,30 +11,33 @@ Implementação:
 - A escolha fica em `localStorage` (`automata-theme`). Um script no `<head>` (`src/lib/theme-script.ts`) aplica a classe `.dark` antes da hidratação, para a tela não abrir no tema errado.
 - `src/components/layout/theme.tsx` tem o hook `useTheme` e o `ThemeToggle`. O Toaster segue o tema resolvido.
 
-## Paleta: grafite e azul
+## Paleta de cinzas azulados e azul
 
-Cinzas neutros (zinc) para superfícies, texto e bordas. Azul só em ação principal, foco, link e item ativo. Nada de cor decorativa.
+Os dois temas usam cinzas azulados para superfícies, texto e bordas. O azul identifica ações principais, links, foco e seleção.
 
-| Token | Claro | Escuro | Uso |
-|---|---|---|---|
-| `--background` | `#F7F8FA` | `#15171B` | Fundo da aplicação |
-| `--card` | `#FFFFFF` | `#21252C` | Card, painel, tabela |
-| `--sidebar` | `#FFFFFF` | `#1A1E24` | Sidebar |
-| `--muted` | `#F4F4F5` | `#2E3540` | Hover, fundos silenciados |
-| `--border` | `#E4E4E7` | `#465061` | Bordas 1px |
-| `--input` | `#FFFFFF` | `#1C2027` | Fundo de campo |
-| `--foreground` | `#09090B` | `#F3F5F8` | Texto primário |
-| `--muted-foreground` | `#62626D` | `#C0C8D5` | Texto secundário |
-| `--text-label` | `#52525B` | `#D2D9E2` | Rótulo de par rótulo/valor |
-| `--accent` | `#2563EB` | `#94BAFF` | Link e item ativo |
-| `--accent-solid` | `#2563EB` | `#2563EB` | Fundo do botão `strong`, com texto branco |
-| `--destructive` | `#DC2626` | `#FF7979` | Erro, ação destrutiva |
-| `--destructive-solid` | `#DC2626` | `#DC2626` | Fundo do botão `destructive`, com texto branco (4.8:1) |
-| `--ring` | `#2563EB` | `#82AAFF` | Anel de foco |
+| Token                 | Claro     | Escuro    | Uso                                            |
+| --------------------- | --------- | --------- | ---------------------------------------------- |
+| `--background`        | `#F2F5F8` | `#141A23` | Fundo da aplicação                             |
+| `--card`              | `#FFFFFF` | `#1E2733` | Card, painel, tabela                           |
+| `--sidebar`           | `#F8FAFC` | `#19212C` | Sidebar                                        |
+| `--muted`             | `#EAF0F5` | `#293545` | Hover, fundos silenciados                      |
+| `--border`            | `#D4DDE7` | `#374658` | Bordas 1px                                     |
+| `--input`             | `#FCFDFF` | `#18212C` | Fundo de campo                                 |
+| `--foreground`        | `#192331` | `#E5EBF3` | Texto primário                                 |
+| `--muted-foreground`  | `#4E5D6E` | `#AAB8CA` | Texto secundário                               |
+| `--text-label`        | `#3F5063` | `#C4CFDD` | Rótulo de par rótulo/valor                     |
+| `--accent`            | `#2258A7` | `#A5C7F6` | Link e item ativo                              |
+| `--accent-solid`      | `#2159A6` | `#275FA9` | Fundo do botão `strong`, com texto branco      |
+| `--destructive`       | `#B82E28` | `#FFA4A0` | Erro, ação destrutiva                          |
+| `--destructive-solid` | `#B82E28` | `#B82E28` | Fundo do botão `destructive`, com texto branco |
+| `--ring`              | `#2461B2` | `#90B8F0` | Anel de foco                                   |
+| `--sidebar-selected`  | `#E4EEFB` | `#243A55` | Fundo do item ativo na navegação               |
+| `--warning`           | `#754307` | `#F3CC89` | Texto de alerta                                |
+| `--warning-surface`   | `#FFF0D5` | `#392E21` | Fundo de alerta                                |
 
-O texto secundário atende ao contraste de 4,5:1 no fundo e nos cartões de ambos os temas. Use `--accent-solid` como fundo quando o texto for branco, com contraste de 5,2:1 em ambos os temas.
+O texto secundário mantém pelo menos 4,5:1 de contraste no fundo, nos cartões e nas superfícies silenciadas dos dois temas. Texto branco sobre `--accent-solid` mantém pelo menos 6,3:1 de contraste.
 
-Estados com cor própria usam o par claro/escuro do Tailwind: pendente `text-amber-700` / `dark:text-amber-400`, sucesso `text-green-600` / `dark:text-green-500`. Nunca `amber-400` no claro (contraste baixo).
+Selos de pendência e avisos do painel OTLP usam `--warning` sobre `--warning-surface`. Mantenha um rótulo textual para identificar cada estado.
 
 ## Geometria
 

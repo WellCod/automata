@@ -162,7 +162,7 @@ export function OtlpQueuePanel() {
               {showIsolatedWarning && (
                 <p
                   role="status"
-                  className="w-fit rounded bg-amber-100 px-2 py-1 text-xs text-amber-900 dark:bg-amber-400/15 dark:text-amber-200"
+                  className="bg-warning-surface text-warning w-fit rounded px-2 py-1 text-xs"
                 >
                   O lote isolado mais antigo espera há mais de {limitLabel}.
                 </p>
