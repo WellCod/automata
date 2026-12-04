@@ -95,6 +95,7 @@ def failed_syncs(session: SessionDep) -> list[FailedSync]:
 class OtlpQueueHealth(BaseModel):
     status: Literal["disabled", "misconfigured", "idle", "pending"]
     pending_batches: int = 0
+    isolated_batches: int = 0
     oldest_pending_at: datetime | None = None
     accepted_spans: int = 0
     rejected_spans: int = 0
@@ -105,7 +106,7 @@ class OtlpQueueHealth(BaseModel):
 
 @router.get("/otlp-queue", dependencies=[Depends(require_scopes(Scope.METRICS_READ))])
 def otlp_queue_health(session: SessionDep) -> OtlpQueueHealth:
-    """Indicadores do destino configurado, sem endereço nem conteúdo."""
+    """Indicadores do destino configurado e total de pendências de outros destinos."""
     settings = get_settings()
     if not settings.otel_export_enabled:
         return OtlpQueueHealth(status="disabled")
@@ -113,15 +114,19 @@ def otlp_queue_health(session: SessionDep) -> OtlpQueueHealth:
     if not endpoint or not settings.tracing_enabled:
         return OtlpQueueHealth(status="misconfigured")
     destination = otlp_destination(endpoint, settings.otel_export_content, settings.jwt_private_key)
-    count, oldest = session.execute(
-        select(func.count(), func.min(OtlpBatch.enqueued_at)).where(
-            OtlpBatch.destination == destination, OtlpBatch.payload.is_not(None)
-        )
+    active = OtlpBatch.destination == destination
+    count, oldest, isolated = session.execute(
+        select(
+            func.count().filter(active),
+            func.min(OtlpBatch.enqueued_at).filter(active),
+            func.count().filter(OtlpBatch.destination != destination),
+        ).where(OtlpBatch.payload.is_not(None))
     ).one()
     stats = session.get(OtlpDeliveryStats, destination)
     return OtlpQueueHealth(
         status="pending" if count else "idle",
         pending_batches=count,
+        isolated_batches=isolated,
         oldest_pending_at=oldest,
         accepted_spans=stats.accepted_spans if stats else 0,
         rejected_spans=stats.rejected_spans if stats else 0,

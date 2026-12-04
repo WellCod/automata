@@ -580,6 +580,7 @@ def test_otlp_reenvia_lotes_persistidos_apos_reiniciar_exportador(
         health = client.get("/api/v1/operations/otlp-queue").raise_for_status().json()
         assert health["status"] == "pending"
         assert health["pending_batches"] == len(failed_batches)
+        previously_isolated = health["isolated_batches"]
         assert health["oldest_pending_at"]
         assert health["last_delivery_at"] is None
 
@@ -624,7 +625,10 @@ def test_otlp_reenvia_lotes_persistidos_apos_reiniciar_exportador(
         health = client.get("/api/v1/operations/otlp-queue").raise_for_status().json()
         assert health["status"] == "idle"
         assert health["pending_batches"] == 0
+        # Os lotes da credencial anterior e a cópia legada aparecem isolados.
+        assert health["isolated_batches"] == previously_isolated + len(failed_batches) + 1
         assert health["last_delivery_at"] is None
+        assert not {"destination", "endpoint", "headers", "credentials"} & health.keys()
         other = run_trace_id("run com a nova credencial no mesmo endpoint")
         provider.force_flush()
         telemetry.shutdown_otlp()
@@ -632,6 +636,7 @@ def test_otlp_reenvia_lotes_persistidos_apos_reiniciar_exportador(
         assert set(delivered_identities.values()) == {(second_account, "nova")}
         health = client.get("/api/v1/operations/otlp-queue").raise_for_status().json()
         assert health["pending_batches"] == 0
+        assert health["isolated_batches"] == previously_isolated + len(failed_batches) + 1
         assert health["last_delivery_at"]
         with get_engine().connect() as conn:
             pending = conn.execute(
@@ -680,10 +685,10 @@ def test_otlp_reenvia_lotes_persistidos_apos_reiniciar_exportador(
         assert {delivered_identities[batch_id] for batch_id in failed_batches} == {
             (first_account, "anterior")
         }
-        assert (
-            client.get("/api/v1/operations/otlp-queue").raise_for_status().json()["pending_batches"]
-            == 0
-        )
+        health = client.get("/api/v1/operations/otlp-queue").raise_for_status().json()
+        assert health["pending_batches"] == 0
+        # Um lote já enviado pela nova credencial não entra nas pendências isoladas.
+        assert health["isolated_batches"] == previously_isolated + 1
         with get_engine().connect() as conn:
             legacy_payload = conn.scalar(
                 select(OtlpBatch.payload).where(OtlpBatch.destination == legacy_destination)

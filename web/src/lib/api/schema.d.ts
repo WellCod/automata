@@ -2214,7 +2214,7 @@ export interface paths {
     };
     /**
      * Otlp Queue Health
-     * @description Indicadores do destino configurado, sem endereço nem conteúdo.
+     * @description Indicadores do destino configurado e total de pendências de outros destinos.
      */
     get: operations["otlp_queue_health_api_v1_operations_otlp_queue_get"];
     put?: never;
@@ -5370,6 +5370,11 @@ export interface components {
        * @default 0
        */
       pending_batches: number;
+      /**
+       * Isolated Batches
+       * @default 0
+       */
+      isolated_batches: number;
       /** Oldest Pending At */
       oldest_pending_at?: string | null;
       /**
