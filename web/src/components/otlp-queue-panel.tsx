@@ -1,5 +1,6 @@
 "use client";
 
+import { type FormEvent, useId, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import client from "@/lib/api/client";
@@ -12,7 +13,33 @@ const time = new Intl.DateTimeFormat("pt-BR", {
 });
 
 const relativeTime = new Intl.RelativeTimeFormat("pt-BR");
-const isolatedWarningAfterMs = 24 * 60 * 60 * 1000;
+const hourMs = 60 * 60 * 1000;
+const defaultWarningHours = 24;
+const warningHoursKey = "automata-otlp-isolated-warning-hours";
+const warningHoursEvent = "automata-otlp-warning-hours-change";
+
+function isWarningHours(value: number) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
+function readWarningHours() {
+  try {
+    const hours = Number(localStorage.getItem(warningHoursKey));
+    if (isWarningHours(hours)) return hours;
+  } catch {
+    // A preferência pode estar indisponível neste navegador.
+  }
+  return defaultWarningHours;
+}
+
+function subscribeWarningHours(onChange: () => void) {
+  window.addEventListener("storage", onChange);
+  window.addEventListener(warningHoursEvent, onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener(warningHoursEvent, onChange);
+  };
+}
 
 const labels = {
   disabled: "Exportação desligada",
@@ -44,13 +71,38 @@ export function OtlpQueuePanel() {
       return result.data;
     },
   });
+  const warningHours = useSyncExternalStore(
+    subscribeWarningHours,
+    readWarningHours,
+    () => defaultWarningHours,
+  );
+  const hoursId = useId();
+  const [preferenceError, setPreferenceError] = useState("");
+  const limitLabel = warningHours === 1 ? "1 hora" : numberLabel(warningHours) + " horas";
+
+  function saveWarningHours(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const hours = Number(new FormData(event.currentTarget).get("hours"));
+    if (!isWarningHours(hours)) {
+      setPreferenceError("Informe um número inteiro de horas, a partir de 1.");
+      return;
+    }
+    try {
+      localStorage.setItem(warningHoursKey, String(hours));
+      setPreferenceError("");
+      window.dispatchEvent(new Event(warningHoursEvent));
+    } catch {
+      setPreferenceError("Não foi possível salvar o limite neste navegador.");
+    }
+  }
+
   const data = queue.data;
   const isolated = data?.isolated_batches ?? 0;
   const oldestIsolated = data?.oldest_isolated_at;
   const showIsolatedWarning =
     isolated > 0 &&
     oldestIsolated &&
-    queue.dataUpdatedAt - Date.parse(oldestIsolated) > isolatedWarningAfterMs;
+    queue.dataUpdatedAt - Date.parse(oldestIsolated) > warningHours * hourMs;
   const items = data && [
     ["Lotes pendentes", numberLabel(data.pending_batches ?? 0)],
     ["Lotes isolados", numberLabel(isolated)],
@@ -112,7 +164,7 @@ export function OtlpQueuePanel() {
                   role="status"
                   className="w-fit rounded bg-amber-100 px-2 py-1 text-xs text-amber-900 dark:bg-amber-400/15 dark:text-amber-200"
                 >
-                  O lote isolado mais antigo espera há mais de 24 horas.
+                  O lote isolado mais antigo espera há mais de {limitLabel}.
                 </p>
               )}
               <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 lg:grid-cols-4">
@@ -123,6 +175,39 @@ export function OtlpQueuePanel() {
                   </div>
                 ))}
               </dl>
+              <details className="border-border border-t pt-2 text-sm">
+                <summary className="text-muted-foreground hover:text-foreground focus-visible:ring-ring w-fit cursor-pointer rounded-sm py-1 focus-visible:ring-2 focus-visible:outline-none">
+                  Limite do aviso · {limitLabel}
+                </summary>
+                <form onSubmit={saveWarningHours} className="mt-2 space-y-2">
+                  <label htmlFor={hoursId} className="block text-xs font-medium">
+                    Limite em horas
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      id={hoursId}
+                      key={warningHours}
+                      name="hours"
+                      type="number"
+                      min={1}
+                      step={1}
+                      required
+                      defaultValue={warningHours}
+                      onChange={() => setPreferenceError("")}
+                      className="border-border bg-input text-foreground focus-visible:ring-ring h-8 w-28 rounded-md border px-2 text-sm tabular-nums focus-visible:ring-2 focus-visible:outline-none"
+                    />
+                    <Button size="sm" type="submit">
+                      Salvar limite
+                    </Button>
+                  </div>
+                  <p className="text-muted-foreground text-xs">Salvo neste navegador.</p>
+                  {preferenceError && (
+                    <p role="alert" className="text-destructive text-xs">
+                      {preferenceError}
+                    </p>
+                  )}
+                </form>
+              </details>
             </>
           )}
         </>
