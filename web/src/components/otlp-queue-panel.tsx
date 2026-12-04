@@ -14,7 +14,7 @@ const time = new Intl.DateTimeFormat("pt-BR", {
 const labels = {
   disabled: "Exportação desligada",
   misconfigured: "Configuração incompleta",
-  idle: "Fila sem pendências",
+  idle: "Fila ativa sem pendências",
   pending: "Envios pendentes",
 } as const;
 
@@ -33,8 +33,10 @@ export function OtlpQueuePanel() {
     },
   });
   const data = queue.data;
+  const isolated = data?.isolated_batches ?? 0;
   const items = data && [
     ["Lotes pendentes", numberLabel(data.pending_batches ?? 0)],
+    ["Lotes isolados", numberLabel(isolated)],
     ["Pendente mais antigo", dateTime(data.oldest_pending_at)],
     ["Último aceite", dateTime(data.last_delivery_at)],
     ["Spans aceitos", numberLabel(data.accepted_spans ?? 0)],
@@ -68,14 +70,21 @@ export function OtlpQueuePanel() {
         <>
           <p className="text-muted-foreground text-sm">{labels[data.status]}</p>
           {(data.status === "pending" || data.status === "idle") && items && (
-            <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 lg:grid-cols-4">
-              {items.map(([label, value]) => (
-                <div className="min-w-0" key={label}>
-                  <dt className="text-muted-foreground text-xs">{label}</dt>
-                  <dd className="mt-0.5 text-sm font-medium tabular-nums">{value}</dd>
-                </div>
-              ))}
-            </dl>
+            <>
+              {isolated > 0 && (
+                <p className="text-muted-foreground text-sm">
+                  Os lotes isolados pertencem a outras configurações OTLP.
+                </p>
+              )}
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 lg:grid-cols-4">
+                {items.map(([label, value]) => (
+                  <div className="min-w-0" key={label}>
+                    <dt className="text-muted-foreground text-xs">{label}</dt>
+                    <dd className="mt-0.5 text-sm font-medium tabular-nums">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </>
           )}
         </>
       ) : null}

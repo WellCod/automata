@@ -151,6 +151,24 @@ describe("AnalyticsPage", () => {
     expect(panel).toHaveTextContent("11:00 UTC");
   });
 
+  it("mostra lotes isolados quando não há pendências na fila ativa", async () => {
+    vi.mocked(client.GET).mockImplementation(async (path: string) => {
+      if (path.endsWith("/otlp-queue")) {
+        return {
+          data: { status: "idle", pending_batches: 0, isolated_batches: 2 },
+        } as never;
+      }
+      return { data: undefined, error: { detail: "x" } } as never;
+    });
+
+    render(<AnalyticsPage />, { wrapper });
+    const panel = await screen.findByRole("region", { name: "Saúde da fila OTLP" });
+    expect(await screen.findByText("Fila ativa sem pendências")).toBeInTheDocument();
+    expect(panel).toHaveTextContent("Lotes pendentes0");
+    expect(panel).toHaveTextContent("Lotes isolados2");
+    expect(panel).toHaveTextContent("Os lotes isolados pertencem a outras configurações OTLP.");
+  });
+
   it("mostra o resumo quando a API responde", async () => {
     vi.mocked(client.GET).mockImplementation(async (path: string) => {
       if (path.includes("by-agent")) return { data: [], error: undefined } as never;
