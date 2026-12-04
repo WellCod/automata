@@ -216,6 +216,17 @@ describe("AnalyticsPage", () => {
     expect(screen.getByText(/espera há mais de 24 horas/)).toBeVisible();
     expect(screen.getByLabelText("Limite em horas")).toHaveValue(24);
     expect(screen.getByText("Limite restaurado para 24 horas.")).toHaveAttribute("role", "status");
+
+    const restore = screen.getByRole("button", { name: "Restaurar 24 horas" });
+    fireEvent.click(restore);
+    fireEvent.click(screen.getByRole("button", { name: "Desfazer" }));
+    expect(screen.getByText("Limite do aviso · 48 horas")).toBeVisible();
+    expect(screen.getByLabelText("Limite em horas")).toHaveValue(48);
+    expect(screen.queryByText(/espera há mais de/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Desfazer" })).not.toBeInTheDocument();
+    expect(restore).toHaveFocus();
+
+    fireEvent.click(restore);
     reopened.unmount();
 
     render(<AnalyticsPage />, { wrapper });
@@ -227,6 +238,7 @@ describe("AnalyticsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Restaurar 24 horas" }));
     expect(field).toHaveValue(24);
     expect(screen.getByText("Limite restaurado para 24 horas.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Desfazer" })).not.toBeInTheDocument();
     fireEvent.change(field, { target: { value: "36" } });
     expect(screen.queryByText("Limite restaurado para 24 horas.")).not.toBeInTheDocument();
   });
