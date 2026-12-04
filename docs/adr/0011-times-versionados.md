@@ -32,6 +32,7 @@ Por padrão, o membro segue a versão **vigente** do agente. Opcionalmente o mem
 - **A descrição do membro é o contrato de roteamento do líder**, como a do agente é para o cliente MCP (ADR-0009). Descrição vaga é falha de delegação. O linter ganha regras para isso.
 - Publicar um agente muda o comportamento de todo time que o usa sem fixação. O painel mostra, no agente, os times que dependem dele.
 - `agent_run` e `usage_event` passam a registrar runs de time, com o consumo agregado (o `RunOutput` do time já soma os membros). O detalhe por membro vem da árvore de execução, não do `agent_run`.
+  - **Revisão (2026-12-04):** a premissa estava errada. O `TeamRunOutput` não soma os membros: o Agno só os acumula nas métricas da sessão. O run do time gravava só o líder até o membro passar a anotar o próprio consumo num gancho de saída (`app/agents/member_usage.py`), somado pelo tracking do time.
 - Só o caminho assíncrono do `Team` suporta MCP no Agno, e é o que o AgentOS usa.
 
 ## O que me faria reverter

@@ -290,7 +290,7 @@ Um run pedido com `background=true` vira uma linha na fila durável do Agno, no 
 Hooks de pós-execução do Agno não rodam em erro nem em cancelamento. Por isso, o mixin `RunTracking` envolve `arun` e `acontinue_run`, nos modos coroutine e stream, e grava em `agent_run` (status, duração, erro, tools pendentes, regra de bloqueio) e em `usage_event` (tokens, custo, período) numa transação só.
 
 - **Status:** `success`, `error`, `cancelled`, `paused` (aguardando confirmação humana) e `blocked` (guardrail).
-- **Times:** só o run do time é gravado, porque o Agno já soma nele o consumo dos membros.
+- **Times:** só o run do time é gravado, com o consumo do líder e o dos membros. O Agno não soma os membros nas métricas do run do time (só nas da sessão), então cada membro anota o próprio consumo num gancho de saída, e o custo de cada um sai pelo preço do próprio modelo.
 - **Workflows:** o `TrackedWorkflow` fixa o `run_id` antes de rodar e o publica numa `ContextVar`. Cada etapa grava esse id como `parent_run_id`, inclusive os ramos paralelos, que rodam em tasks que herdam o contexto. O consumo do workflow é a soma das etapas, e o analytics não conta nada duas vezes.
 
 ### Workflows

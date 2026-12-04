@@ -32,6 +32,7 @@ from agno.tools.mcp import MCPTools
 from agno.workflow import Workflow
 from sqlalchemy.orm import Session
 
+from app.agents.member_usage import MemberTotals, MemberUsage, add_costs
 from app.agents.run_cost import COST_LIMIT_MESSAGE, STOP_RUN_COST
 from app.db import get_engine
 from app.guardrails.input import BlockLog
@@ -195,6 +196,8 @@ class RunTracking:
     automata_model_id: str = ""
     # preenchido pelos guardrails de entrada da factory
     automata_blocks: BlockLog | None = None
+    # só no time: consumo anotado pelos membros, somado ao do líder ao gravar o run
+    automata_member_usage: MemberUsage | None = None
     # em etapa de workflow: erro ou bloqueio vira exceção, para o on_error do Agno valer
     automata_raise_on_error: bool = False
     tools: Any
@@ -384,6 +387,11 @@ class RunTracking:
         metrics = output.metrics if output is not None else None
         duration = getattr(metrics, "duration", None)
         evaluation = current_eval_run.get()
+        # no time, as métricas do run são só do líder: os membros entram pelo que anotaram
+        members = MemberTotals()
+        if self.automata_member_usage is not None:
+            members = self.automata_member_usage.totals()
+            self.automata_member_usage.clear()
         return RunRecord(
             agent_config_id=self.automata_config_id,
             version_id=self.automata_version_id,
@@ -396,11 +404,12 @@ class RunTracking:
             status=final_status,
             duration_ms=int((duration if duration is not None else monotonic() - start) * 1000),
             error=error,
-            input_tokens=int(getattr(metrics, "input_tokens", 0) or 0),
-            output_tokens=int(getattr(metrics, "output_tokens", 0) or 0),
-            total_tokens=int(getattr(metrics, "total_tokens", 0) or 0),
-            # Anthropic e OpenAI não informam custo: tabela por modelo (ADR-0021, ADR-0027)
-            cost=run_cost(metrics, self.automata_model_id),
+            input_tokens=int(getattr(metrics, "input_tokens", 0) or 0) + members.input_tokens,
+            output_tokens=int(getattr(metrics, "output_tokens", 0) or 0) + members.output_tokens,
+            total_tokens=int(getattr(metrics, "total_tokens", 0) or 0) + members.total_tokens,
+            # Anthropic e OpenAI não informam custo: tabela por modelo (ADR-0021, ADR-0027);
+            # cada membro é precificado pelo próprio modelo
+            cost=add_costs(run_cost(metrics, self.automata_model_id), members.cost),
             session_id=kwargs.get("session_id") or (output.session_id if output else None),
             pending_tools=_pending_tools(output),
             parent_run_id=current_workflow_run.get(),
