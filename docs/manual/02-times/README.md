@@ -1,0 +1,151 @@
+---
+tags: [módulo, times]
+adrs: [0011, 0013, 0019, 0027, 0029, 0031, 0034, 0035, 0040, 0045]
+---
+
+# 02 · Times multi-agente
+
+[← Mapa](../00-mapa.md) · depende de [01 · Agentes](../01-agentes/README.md)
+
+## 1. O que é
+
+Um **time** é um grupo de agentes já publicados comandado por um **líder**. O líder tem modelo e instruções próprios e, a cada pedido, decide a quem passar o trabalho: um especialista em pagamentos, outro em logística, outro em cadastro.
+
+O líder escolhe lendo a **descrição** de cada agente. Por isso a descrição de um agente que vai entrar num time funciona como um contrato: descrição vaga é delegação errada.
+
+O time é versionado como o agente: rascunho, publicação, rollback, canário, suíte de testes e métricas. Cada membro segue a versão vigente do agente ou fica preso a uma versão escolhida. No modo teste, o painel mostra o rastro: a quem o líder delegou e que ferramentas o membro chamou.
+
+## 2. Que problema resolve
+
+- **Um agente que faz tudo faz tudo mal.** Instruções enormes, muitas ferramentas e muitas bases num agente só confundem o modelo. Dividir em especialistas e deixar um líder rotear mantém cada agente simples.
+- **Reaproveitar o que já está publicado.** O especialista em pagamentos que atende sozinho no WhatsApp é o mesmo que entra no time, sem cópia.
+- **Atualizar um especialista sem mexer no time.** Com o membro seguindo a vigente, publicar o agente já atualiza o time. Quando é preciso estabilidade, fixa-se a versão.
+
+## 3. Como usar
+
+1. Publique antes os agentes que vão ser membros, com uma **descrição** clara do que cada um faz e do que não faz.
+2. Em **Times**, clique em **Novo time** e dê nome e descrição.
+3. Configure o **líder**: modelo, instruções e, se quiser, ferramentas MCP e bases próprias dele.
+4. Escolha o **modo**:
+
+   | Modo | Como o líder trabalha |
+   |---|---|
+   | **Coordenar** | Divide a tarefa, delega a quem precisar e junta as respostas. |
+   | **Rotear** | Escolhe um membro e devolve a resposta dele sem reescrever. |
+   | **Consultar todos** | A mesma tarefa vai a todos os membros, em paralelo, e o líder consolida. |
+   | **Tarefas** | Monta uma lista de tarefas e acompanha até concluir, com um máximo de iterações. |
+
+5. Acrescente os **membros** (de 1 a 20). Para cada um, deixe "seguir a vigente" ou fixe uma versão publicada.
+6. Salve, converse no modo teste (o rastro de delegação aparece abaixo da resposta) e publique.
+
+Memória do usuário, guardrails, controle do run e canário funcionam no time como no agente e valem **no líder**.
+
+## 4. Como funciona por dentro
+
+O time é um config com `kind=team`, nas mesmas tabelas do agente. O payload traz a seção `team` (modo, membros, máximo de iterações); o resto do payload (modelo, instruções, ferramentas, bases, guardrails, `run`) é do líder.
+
+```mermaid
+flowchart TB
+    R["POST /teams/{id}/runs"] --> TF["TeamFactory.build"]
+    TF --> L["Líder<br/>load_version(time, canary=True)"]
+    TF --> M1["Membro A<br/>load_version(agente, versão fixa ou vigente)"]
+    TF --> M2["Membro B"]
+    L --> T["TrackedTeam<br/>modelo, instruções, ferramentas e guardrails do líder"]
+    M1 --> T
+    M2 --> T
+    T -- delegate_task_to_member --> M1
+    T --> DB[("um agent_run e um usage_event<br/>no id do time")]
+```
+
+1. **Montagem.** A `TeamFactory` carrega a versão do time (o líder segue o canário) e a de cada membro (sem canário). Cada membro é montado pela mesma factory do [módulo de Agentes](../01-agentes/README.md#uma-conversa-do-clique-à-resposta), com as instruções, ferramentas e guardrails da própria versão.
+2. **Delegação.** O líder chama a ferramenta nativa do Agno `delegate_task_to_member` (ou `delegate_task_to_members`, no modo consultar todos). A descrição de cada membro vira o `role` que o líder lê para decidir.
+3. **Guardrails.** O líder aplica os dele à mensagem do usuário; cada membro aplica os seus à tarefa que recebeu. Os bloqueios de todos vão para um único registro, o do líder, e aparecem no run do time.
+4. **Ferramentas MCP.** As do líder e as dos membros são conectadas antes do run, de forma estrita: servidor fora do ar faz o run falhar com o motivo.
+5. **Gravação.** O `TrackedTeam` grava **um** run, com o id do time. Membros não ganham run próprio. Os eventos dos membros chegam no mesmo stream, marcados com `agent_id`, e o tracking os ignora para decidir o desfecho.
+
+O mesmo time é montado também pela suíte de testes, pelos canais (WhatsApp e Slack) e quando é etapa de um [workflow](../03-workflows/README.md).
+
+### Validação ao salvar
+
+- **Schema (422):** de 1 a 20 membros, sem repetição; máximo de iterações de 1 a 50; modo entre os quatro.
+- **Serviço (400):** membro que não existe; membro que é outro time (time dentro de time não é suportado); membro sem versão publicada; versão fixada que não é publicada ou não é daquele agente; compactação de conversa no time.
+- **Ao publicar:** time com membro que tem ferramenta de confirmação humana não pode ser etapa sem versão fixa de um workflow publicado.
+
+## 5. Onde está o código
+
+| O quê | Arquivo |
+|---|---|
+| Schema da seção `team` | `api/app/schemas/config.py` (`TeamSettings`, `TeamMember`) |
+| Validação | `api/app/services/config.py` (`_team_errors`) |
+| Montagem | `api/app/agents/factory.py` (`load_team`, `make_team_factory`, `team_from`) |
+| Gravação do run | `api/app/agents/tracking.py` (`TrackedTeam`) |
+| Memória do time | `api/app/agents/memory.py` |
+| Quem usa este agente | `api/app/services/dependencies.py`, `api/app/repositories/config.py` (`teams_using`) |
+| Painel | `web/src/app/times/`, `web/src/components/team-members-picker.tsx`, `test-panel.tsx` (rastro de delegação) |
+
+## 6. Decisões
+
+| ADR | Decisão | Alternativa descartada |
+|---|---|---|
+| [0011](../../adr/0011-times-versionados.md) | Time na mesma tabela de configs, membros por referência, vigente por padrão | Tabelas próprias; persistência de times do Agno; membro sempre fixado; time dentro de time |
+| [0013](../../adr/0013-guardrails-por-agente.md) | Líder protege a mensagem do usuário; cada membro, a tarefa que recebe | — |
+| [0019](../../adr/0019-compactacao-de-conversa.md) | Compactação só no agente: o `Team` do Agno não tem | — |
+| [0035](../../adr/0035-memoria-e-conversa-em-time.md) | Memória do usuário no time, separada por `team_id`; membros sem memória própria | Memória por membro; memória dividida entre agente e time |
+| [0027](../../adr/0027-controle-do-run.md), [0031](../../adr/0031-controle-de-custo-no-run.md) | Limite de ferramentas, retry, reservas e teto de custo valem no líder | Limite por membro |
+| [0040](../../adr/0040-liberacao-gradual-de-versao.md) | Canário vale para o líder; membros na vigente ou fixada | Sorteio por membro |
+
+## 7. Problemas e bugs que resolvemos
+
+### Membro sorteava o canário
+
+- **Sintoma:** a suíte de testes do time dava resultados diferentes a cada execução.
+- **Causa:** cada membro sorteava o canário do próprio agente a cada run.
+- **Solução:** só o líder segue o canário; os membros carregam a versão vigente ou a fixada.
+- **Onde:** #325, Fase 49.
+
+### Bloqueio de membro invisível
+
+- **Sintoma:** quando um membro barrava a tarefa por guardrail, o run do time não mostrava o bloqueio.
+- **Causa:** cada membro montava um registro de bloqueios próprio, que ninguém gravava.
+- **Solução:** líder e membros escrevem no mesmo registro, o do líder.
+- **Onde:** #350, Fase 53.
+
+### Time sem memória da conversa
+
+- **Sintoma:** cada mensagem chegava sozinha ao líder.
+- **Causa:** `add_history_to_context`, desligado por padrão no Agno, nunca tinha sido ligado.
+- **Solução:** o líder leva os últimos 5 turnos da sessão, como o agente.
+- **Onde:** #134, Fase 17.
+
+### Sessão e desfecho trocados pelos eventos dos membros
+
+- **Sintoma:** no modo teste, a conversa seguinte ia para a sessão de um membro; o run do time podia terminar com o status de um membro.
+- **Causa:** os eventos dos membros chegam no mesmo stream do time, com a sessão do membro.
+- **Solução:** o painel só guarda a sessão de evento sem `agent_id`, e o `TrackedTeam` ignora eventos com `agent_id` para decidir o desfecho.
+
+## 8. Limitações conhecidas
+
+- **O consumo dos membros não entra no run do time (bug aberto).** O Agno guarda as métricas de cada membro em `member_responses`, mas não as soma nas métricas do run do time; só soma nas métricas da sessão. O Automata grava consumo e custo a partir das métricas do run, então custo, orçamento, teto por run e analytics de um time contam só o líder. Conferido com um líder de 20 tokens e um membro de 1.000: o run do time registrou 20. O ADR-0011 e o README dizem o contrário.
+- **Sem time dentro de time.**
+- **Sem compactação no líder**, que fica na janela de 5 turnos.
+- **Membros não têm orçamento, canário, memória nem run próprio** dentro do time.
+- **Configurações do membro valem dentro do time:** limite de ferramentas, teto, reservas e saída estruturada da versão do membro são aplicados quando ele roda no time.
+- **Rollback e canário do time** revalidam as ferramentas MCP do líder, não as dos membros.
+- **Máximo de iterações** só tem efeito no modo tarefas, mas o painel mostra o campo em todos os modos.
+- **Editor do time** não tem linter, estimativa de custo nem editor de schema de saída (só pela API).
+- **Confirmação humana em ferramenta de membro** nunca foi testada dentro do time.
+- **Não há time de exemplo** no seed nem nos modelos prontos.
+
+## 9. Como testar
+
+| Arquivo | O que prova |
+|---|---|
+| `api/tests/test_factory_runtime.py` | O líder delega ao membro, que usa uma ferramenta MCP; só o time tem run; membro inválido recusado; turnos anteriores; compactação recusada. |
+| `api/tests/test_canary.py`, `test_evals_canario.py` | Membro fica na vigente; o líder segue o canário. |
+| `api/tests/test_controle_do_run.py` | Limite e compressão chegam ao líder. |
+| `api/tests/test_baixos_agentes.py`, `test_runs_blocked.py` | Bloqueio de membro no registro do líder; o líder bloqueia. |
+| `api/tests/test_memory.py`, `test_evals_memoria_time.py` | Memória do time separada da do agente, por `team_id`. |
+| `api/tests/test_evals_canais.py` | Um time responde no Slack. |
+| `web/src/test/team.test.tsx` | Seletor de membros com versão fixa; modo teste com rastro de delegação. |
+
+Nenhum teste confere que o consumo do time inclui os membros, e é por isso que o bug acima passou.
