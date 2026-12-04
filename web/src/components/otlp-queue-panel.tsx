@@ -78,6 +78,7 @@ export function OtlpQueuePanel() {
   );
   const hoursId = useId();
   const [preferenceError, setPreferenceError] = useState("");
+  const [warningRestored, setWarningRestored] = useState(false);
   const limitLabel = warningHours === 1 ? "1 hora" : numberLabel(warningHours) + " horas";
 
   function persistWarningHours(hours: number) {
@@ -98,6 +99,7 @@ export function OtlpQueuePanel() {
 
   function saveWarningHours(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setWarningRestored(false);
     const hours = Number(new FormData(event.currentTarget).get("hours"));
     if (!isWarningHours(hours)) {
       setPreferenceError("Informe um número inteiro de horas, a partir de 1.");
@@ -203,7 +205,10 @@ export function OtlpQueuePanel() {
                       step={1}
                       required
                       defaultValue={warningHours}
-                      onChange={() => setPreferenceError("")}
+                      onChange={() => {
+                        setPreferenceError("");
+                        setWarningRestored(false);
+                      }}
                       className="border-border bg-input text-foreground focus-visible:ring-ring h-8 w-28 rounded-md border px-2 text-sm tabular-nums focus-visible:ring-2 focus-visible:outline-none"
                     />
                     <Button size="sm" type="submit">
@@ -214,15 +219,19 @@ export function OtlpQueuePanel() {
                       variant="ghost"
                       type="button"
                       onClick={(event) => {
-                        if (persistWarningHours(defaultWarningHours)) {
-                          event.currentTarget.form?.reset();
-                        }
+                        const restored = persistWarningHours(defaultWarningHours);
+                        setWarningRestored(restored);
+                        if (restored) event.currentTarget.form?.reset();
                       }}
                     >
                       Restaurar {defaultWarningHours} horas
                     </Button>
                   </div>
-                  <p className="text-muted-foreground text-xs">Salvo neste navegador.</p>
+                  <p role="status" className="text-muted-foreground text-xs">
+                    {warningRestored && warningHours === defaultWarningHours
+                      ? "Limite restaurado para " + limitLabel + "."
+                      : "Salvo neste navegador."}
+                  </p>
                   {preferenceError && (
                     <p role="alert" className="text-destructive text-xs">
                       {preferenceError}
