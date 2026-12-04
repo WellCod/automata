@@ -17,6 +17,7 @@ function wrapper({ children }: { children: React.ReactNode }) {
 describe("AnalyticsPage", () => {
   beforeEach(() => {
     window.history.replaceState(null, "", "/");
+    localStorage.removeItem("automata-otlp-isolated-warning-hours");
     vi.clearAllMocks();
   });
 
@@ -174,6 +175,39 @@ describe("AnalyticsPage", () => {
     expect(panel).toHaveTextContent("Lotes isolados2");
     expect(panel).toHaveTextContent("Os lotes isolados pertencem a outras configurações OTLP.");
     expect(screen.getByText("há 2 horas")).toHaveAttribute("datetime", oldestIsolated);
+  });
+
+  it("salva o limite do aviso e reaplica a preferência ao reabrir o Analytics", async () => {
+    const oldestIsolated = new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString();
+    vi.mocked(client.GET).mockImplementation(
+      async (path) =>
+        (path === "/api/v1/operations/otlp-queue"
+          ? {
+              data: {
+                status: "idle",
+                pending_batches: 0,
+                isolated_batches: 2,
+                oldest_isolated_at: oldestIsolated,
+              },
+            }
+          : { data: undefined, error: { detail: "x" } }) as never,
+    );
+
+    const view = render(<AnalyticsPage />, { wrapper });
+    expect(await screen.findByText(/espera há mais de 24 horas/)).toBeVisible();
+    fireEvent.click(screen.getByText("Limite do aviso · 24 horas"));
+    fireEvent.change(screen.getByLabelText("Limite em horas"), { target: { value: "48" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar limite" }));
+    expect(screen.queryByText(/espera há mais de/)).not.toBeInTheDocument();
+    view.unmount();
+
+    render(<AnalyticsPage />, { wrapper });
+    fireEvent.click(await screen.findByText("Limite do aviso · 48 horas"));
+    expect(screen.getByLabelText("Limite em horas")).toHaveValue(48);
+    expect(screen.queryByText(/espera há mais de/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Limite em horas"), { target: { value: "1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar limite" }));
+    expect(screen.getByText(/espera há mais de 1 hora\./)).toBeVisible();
   });
 
   it.each([

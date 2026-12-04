@@ -2,7 +2,7 @@ import { cn } from "@/lib/utils";
 
 const TONES = {
   active: "bg-accent/10 text-accent",
-  pending: "bg-amber-500/10 text-amber-700 dark:text-amber-400",
+  pending: "bg-warning-surface text-warning",
   neutral: "bg-muted text-muted-foreground",
   danger: "bg-destructive/10 text-destructive",
 } as const;
