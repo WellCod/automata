@@ -1,0 +1,226 @@
+---
+tags: [módulo, mcp, aprovações]
+adrs: [0010, 0011, 0014, 0026, 0027, 0030, 0044, 0045]
+---
+
+# 06 · Ferramentas MCP e aprovações
+
+[← Mapa](../00-mapa.md) · usado por [01 · Agentes](../01-agentes/README.md) e [02 · Times](../02-times/README.md) · protegido por [05 · Guardrails](../05-guardrails/README.md)
+
+## 1. O que é
+
+**MCP** (Model Context Protocol) é um padrão para um sistema oferecer "ferramentas" a um modelo de IA. O CRM da empresa, por exemplo, pode oferecer `buscar_cliente` e `abrir_chamado`. O modelo decide quando chamar; o sistema executa.
+
+No Automata, o owner **cadastra os servidores MCP** da empresa, com a credencial guardada cifrada. Em cada agente ou time, quem edita **escolhe quais ferramentas** de cada servidor ele pode usar e quais exigem **confirmação humana**.
+
+Uma ferramenta com confirmação pausa a conversa antes de agir. Alguém aprova ou recusa na página **Aprovações** ou no modo teste, e só então a conversa segue.
+
+Se o servidor cair, ou se uma ferramenta mudar de formato sem o owner revisar, o run falha com o motivo em vez de seguir sem a ferramenta ou com uma diferente.
+
+## 2. Que problema resolve
+
+- **Agente que só conversa não resolve.** Para consultar um pedido ou abrir um chamado, o agente precisa agir nos sistemas da empresa.
+- **Ação sensível sem supervisão.** Estornar um pagamento ou cancelar um contrato não pode depender só do modelo. A confirmação põe uma pessoa no meio.
+- **O servidor muda por fora.** Quem mantém o CRM renomeia um campo ou muda o que a ferramenta faz. Sem revisão, o agente passaria a chamar algo diferente do que foi aprovado.
+- **Endereço interno.** Um cadastro malicioso poderia apontar para a rede interna (SSRF). A API só conecta em endereço público.
+
+## 3. Como usar
+
+### Cadastrar um servidor (owner)
+
+1. Em **MCP** no menu, clique em **Novo servidor**.
+2. Dê nome, **slug** (vira o prefixo das ferramentas: `crm_buscar_cliente`), URL e, se precisar, headers de autenticação.
+3. Salve e clique em **Testar conexão**. A lista de ferramentas aparece.
+
+### Liberar ferramentas num agente
+
+1. Na configuração do agente, seção **Ferramentas MCP**, marque o servidor.
+2. Marque cada ferramenta que o agente pode usar. Ao liberar uma, a caixa **confirmar** já vem marcada: desmarque só o que pode rodar sem supervisão.
+3. Salve e teste.
+
+### Aprovar ou recusar
+
+1. Quando o agente chama uma ferramenta com confirmação, o run fica **pausado**.
+2. No modo teste, o cartão de aprovação aparece na própria conversa. Fora dele, em **Aprovações** no menu.
+3. Aprovada, a ferramenta roda; recusada, o modelo recebe a recusa e responde de acordo. Nos dois casos o mesmo run termina como `success`.
+
+O owner vê todas as pendências; os demais, só as dos próprios runs.
+
+### Revisar uma ferramenta que mudou
+
+1. Ao testar a conexão, uma ferramenta com contrato diferente do aprovado aparece como **aguardando revisão**. Agentes que a usam passam a falhar ao chamá-la.
+2. O owner abre a revisão: vê o contrato aprovado e o novo, o diff campo a campo e quais agentes, times e workflows são afetados.
+3. Aprova a mudança, ou deixa como está até o servidor voltar ao contrato antigo.
+
+## 4. Como funciona por dentro
+
+```mermaid
+flowchart TB
+    S["Cadastro<br/>mcp_server (headers cifrados)"] --> D["Descoberta<br/>tools_snapshot (aprovado) e observed_tools"]
+    D --> P["Payload do agente<br/>mcp_servers: server_id, tools, require_confirmation"]
+    P --> F["factory: MCPTools por servidor<br/>include_tools, requires_confirmation"]
+    F --> C["tracking: connect_strict antes do run<br/>IP conferido e contrato conferido"]
+    C --> R{Chamada de ferramenta}
+    R -->|sem confirmação| X[Executa, conferindo o contrato de novo]
+    R -->|com confirmação| PA["run paused<br/>agent_run.pending_tools"]
+    PA --> CT["POST .../continue<br/>ContinueGuardMiddleware"]
+    CT --> X
+```
+
+### Cadastro
+
+- Router `routers/mcp_servers.py`. Ler exige `mcp_servers:read`; escrever, `mcp_servers:write`, que só o owner tem.
+- `check_mcp_url` recusa usuário e senha na URL, query e fragmento; exige https (http só para host em `MCP_ALLOWED_HOSTS`); exige que o host resolva só para IP global.
+- Os headers são cifrados com Fernet (`MCP_SECRETS_KEY`); só os nomes ficam legíveis. A resposta nunca devolve os valores.
+- Trocar a URL apaga o catálogo. Trocar a origem com headers salvos e sem headers novos é recusado, para a credencial não ir a outro servidor.
+
+### Descoberta
+
+`POST /mcp-servers/{id}/discover` (exige `configs:write`) conecta, lista as ferramentas e fecha. Ferramenta nova entra no **retrato aprovado** (`tools_snapshot`); ferramenta conhecida mantém o contrato aprovado. O **catálogo observado** (`observed_tools`) guarda o que a descoberta viu. O contrato é o sha256 do nome, da descrição e do schema de entrada.
+
+### O vínculo no payload
+
+Cada vínculo é `{server_id, tools, require_confirmation}`. A seleção é explícita: `tools: null` é recusado e, no runtime, não libera nada. Vínculo sem `require_confirmation` recebe confirmação em todas as ferramentas liberadas. Em time, o vínculo é do líder; os membros trazem os próprios.
+
+Ter MCP liga no agente as defesas de conteúdo de terceiros do [módulo de Guardrails](../05-guardrails/README.md#montagem) e acrescenta às instruções um aviso de que o resultado de ferramenta é dado, não instrução.
+
+### Conexão no run
+
+1. `RunTracking._connect_mcp` conecta todos os servidores do agente (e, no time, dos membros) **antes** do run.
+2. `connect_strict` transforma qualquer falha em `McpUnavailable`, e o run termina em erro com `error_type="mcp_unavailable"`. O cliente vê só o nome do servidor; o detalhe vai para o log.
+3. O cliente HTTP (`guarded_mcp_client`) conecta no IP já conferido e valida o TLS pelo nome, o que fecha o DNS rebinding.
+4. Depois do handshake, cada função é comparada com o contrato aprovado. Em cada chamada, `_guard_entrypoint` lista as ferramentas de novo e confere outra vez, porque o servidor pode mudar no meio do run ou durante uma aprovação.
+
+### Confirmação e continue
+
+O Agno pausa antes de executar. O tracking grava em `pending_tools` as ferramentas com confirmação pendente e o run fica `paused`.
+
+A decisão vai para a rota nativa do AgentOS `POST /agents|teams/{id}/runs/{run_id}/continue`. Antes dela, o `ContinueGuardMiddleware` exige que cada ferramenta enviada exista em `pending_tools` com o mesmo `tool_call_id`, nome e argumentos (senão 409). Antes de executar, os argumentos ainda passam pelos termos bloqueados e pela máscara de dado pessoal.
+
+### Revalidação ao ativar uma versão
+
+Rollback e canário de versão já publicada fazem uma descoberta ao vivo (`version_mcp_issues`) e recusam com 409 se faltar servidor, ferramenta, catálogo ou se houver ferramenta aguardando revisão. Reduzir ou desligar o canário fica livre. O painel avisa antes, por `GET /configs/{id}/versions/{vid}/mcp-check`.
+
+### Regras na escrita
+
+- Nome e slug únicos (409); slug `^[a-z][a-z0-9_]{1,30}$`; timeout de 1 a 120 s.
+- Só streamable-http; sem stdio nem SSE.
+- Confirmação só dentro das ferramentas liberadas; servidor repetido no payload é recusado (422).
+- Servidor inexistente, ferramenta fora do catálogo ou pedida antes da descoberta: 400.
+- Agente com confirmação não entra como etapa de workflow, porque o fluxo não pausa no meio. Publicar um agente com confirmação que já é etapa sem versão fixa é recusado.
+- Num canal (WhatsApp, Slack), ferramenta com confirmação passa a conversa ao atendente.
+
+## 5. Onde está o código
+
+| O quê | Arquivo |
+|---|---|
+| Cliente, conexão estrita, descoberta | `api/app/mcp/client.py` |
+| Contrato e comparação | `api/app/mcp/contracts.py` |
+| Saída para a internet (SSRF) | `api/app/mcp/egress.py` (também usado por conectores, webhooks e canais) |
+| Cadastro, revisão, impacto e histórico | `api/app/routers/mcp_servers.py`, `models/mcp_server.py`, `schemas/mcp_server.py` |
+| Vínculo e validação | `api/app/schemas/config.py` (`McpServerBinding`), `services/config.py` (`_mcp_errors`, `version_mcp_issues`) |
+| Montagem e run | `api/app/agents/factory.py` (`_mcp_tools_for`), `agents/tracking.py` (`_connect_mcp`, `_pending_tools`) |
+| Aprovações e continue | `api/app/routers/approvals.py`, `api/app/continue_guard.py` |
+| Migrations | `0008` (servidor), `0009` (`pending_tools`), `0066` (catálogo observado), `0067` (histórico de revisões) |
+| Painel | `web/src/app/mcp/`, `mcp-server-form.tsx`, `mcp-tools-selector.tsx`, `mcp-tool-review.tsx`, `mcp-contract-diff.tsx`, `web/src/app/aprovacoes/`, `test-panel.tsx` |
+
+O `/mcp` do próprio Automata, que expõe os agentes a outros sistemas, é do módulo de Integrações.
+
+## 6. Decisões
+
+| ADR | Decisão | Alternativa descartada |
+|---|---|---|
+| [0010](../../adr/0010-servidores-mcp-externos.md) | Servidor como cadastro próprio, fora da versão; só streamable-http; headers cifrados; SSRF ao salvar e ao conectar; o run falha se não conectar | Servidor dentro do payload; stdio; segredo em texto; seguir sem as ferramentas, como o Agno faz |
+| [0011](../../adr/0011-times-versionados.md) | Em time, o MCP do payload é do líder; membros trazem os seus | — |
+| [0014](../../adr/0014-workflows-por-etapas.md) | Agente com confirmação não entra em workflow | Pausar o workflow no meio da etapa |
+| [0027](../../adr/0027-controle-do-run.md) | Retry só do provedor, nunca do agente: ferramenta MCP não é idempotente | `Agent.retries` |
+| [0030](../../adr/0030-guardrails-por-modelo.md), [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | Resultado de ferramenta examinado e delimitado; defesas ligadas por padrão | — |
+| [0044](../../adr/0044-canais-de-conversa-e-atendente.md) | Run pausado num canal passa a conversa ao atendente | — |
+| [0026](../../adr/0026-rotacao-de-chaves.md) | Chave anterior e comando que recifra os headers | Recadastrar os servidores |
+
+A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm ADR próprio.
+
+## 7. Problemas e bugs que resolvemos
+
+### Agente rodava sem as ferramentas
+
+- **Sintoma:** com o servidor fora do ar, o agente respondia como se a ferramenta não existisse.
+- **Causa:** o `MCPTools.connect()` do Agno engole a exceção.
+- **Solução:** `connect_strict` chama o `_connect` interno e levanta `McpUnavailable`. `test_contrato_agno.py` garante que o método interno continua existindo.
+- **Onde:** #70, Fase 12.
+
+### 401 do servidor cancelava a request inteira
+
+- **Sintoma:** credencial errada derrubava a request em vez de virar erro do run.
+- **Causa:** o task group do cliente streamable-http cancela a task que conectou.
+- **Solução:** `connect_strict` compara o contador de cancelamento antes e depois e desfaz o cancelamento que veio do cliente, repassando só o externo.
+- **Onde:** #70.
+
+### Handshake falho deixava a sessão aberta
+
+- **Causa:** no Agno 3.2.1 o `initialize()` engole o erro e `_connect` volta sem exceção.
+- **Solução:** se a sessão não ficou inicializada, fecha e levanta `McpUnavailable`.
+- **Onde:** #393, 2026-11-24.
+
+### `tool_name` contornava a confirmação
+
+- **Sintoma:** o modelo executava outra ferramenta do servidor enquanto a confirmação mostrava o nome declarado.
+- **Causa:** bug do Agno até a 2.8.7.
+- **Solução:** atualização para o Agno 2.9.0.
+- **Onde:** #128, 2026-10-21.
+
+### Aprovação forjada
+
+- **Sintoma:** quem iniciou o run podia "aprovar" outra ferramenta ou outros argumentos.
+- **Causa:** o Agno troca a ferramenta gravada pela do formulário casando só pelo `tool_call_id`.
+- **Solução:** `ContinueGuardMiddleware` confere nome e argumentos contra `pending_tools`; decisão sem pendência gravada também é recusada.
+- **Onde:** #347 (Fase 53) e #404.
+
+### DNS rebinding
+
+- **Causa:** a checagem e a conexão resolviam o DNS separadamente; endereço CGNAT também passava.
+- **Solução:** conexão no IP conferido e `is_global`. O cliente MCP, que ficou como risco aceito na Fase 28, ganhou o mesmo pino no #403.
+- **Onde:** #201 (Fase 28) e #403.
+
+### Ferramenta nova entrava sozinha no agente
+
+- **Sintoma:** `tools: null` liberava tudo, então uma ferramenta acrescentada ao servidor chegava ao agente sem ninguém escolher.
+- **Solução:** seleção explícita, com confirmação por padrão.
+- **Onde:** #417, 2026-12-02.
+
+### Rollback ativava versão com ferramenta removida
+
+- **Causa:** a validação usava o catálogo gravado, que estava velho.
+- **Solução:** descoberta ao vivo no rollback e no canário.
+- **Onde:** #418–#420.
+
+### Ferramenta com o mesmo nome e outro comportamento
+
+- **Sintoma:** o servidor mudava o schema de uma ferramenta e o agente seguia chamando sem revisão.
+- **Solução:** contrato por hash, conferido na conexão e a cada chamada, com revisão do owner.
+- **Onde:** #422–#427.
+
+## 8. Limitações conhecidas
+
+- **Uma conexão por run**, sem pool; cada chamada de ferramenta faz uma listagem a mais para conferir o contrato (latência não medida).
+- **Ferramenta nova** entra aprovada no retrato sem revisão, mas só chega a um agente se alguém liberar.
+- **Publicar** e canário a partir do rascunho validam pelo catálogo gravado, sem descoberta ao vivo; o runtime barra depois.
+- **Aprovação em bloco:** na página Aprovações, a decisão vale para todas as ferramentas pendentes do run.
+- **Viewer** vê as próprias pendências, mas não pode decidir.
+- **Excluir um servidor** não mostra nem bloqueia os agentes que dependem dele.
+- **O painel `/mcp` não esconde** Editar, Excluir e Aprovar de quem não é owner; a API responde 403.
+- **Suspeita a confirmar:** o cartão da página Aprovações envia o continue sempre para `/api/agents/...`, mesmo quando a pendência é de um time.
+
+## 9. Como testar
+
+| Arquivo | O que prova |
+|---|---|
+| `api/tests/test_mcp_servers.py` | SSRF na escrita, cifra dos headers, CRUD sem segredo, só owner cadastra, descoberta, histórico de revisões |
+| `api/tests/test_egress.py` | Só endereço global; rebinding barrado; conexão no IP conferido |
+| `api/tests/test_factory_runtime.py` | Ferramenta chamada e ferramenta fora da lista; servidor fora do ar vira erro; pausa e retomada; continue com argumento trocado recusado; contrato alterado bloqueia até a revisão; rollback e canário barram ferramenta removida |
+| `api/tests/test_padroes_seguros.py` | Vínculo legado não conecta; aviso nas instruções só com MCP |
+| `api/tests/test_argumentos_de_tool.py`, `test_approvals_owner.py` | Argumentos conferidos; viewer vê só as suas pendências |
+| `api/tests/test_contrato_agno.py` | Os métodos internos do Agno que usamos continuam existindo |
+| `web/src/test/mcp.test.tsx`, `canary-panel.test.tsx`, `versions-panel.test.tsx` | Seleção com confirmação marcada, revisão com impacto e diff, ferramenta ausente bloqueia a ativação |
+
+O servidor falso dos testes é `api/tests/mcp_fake_server.py` (FastMCP).
