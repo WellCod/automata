@@ -11,6 +11,8 @@ const time = new Intl.DateTimeFormat("pt-BR", {
   timeZone: "UTC",
 });
 
+const relativeTime = new Intl.RelativeTimeFormat("pt-BR");
+
 const labels = {
   disabled: "Exportação desligada",
   misconfigured: "Configuração incompleta",
@@ -20,6 +22,15 @@ const labels = {
 
 function dateTime(value?: string | null) {
   return value ? time.format(new Date(value)) + " UTC" : "—";
+}
+
+function waitingTime(iso: string, now: number): string {
+  const minutes = Math.floor((now - Date.parse(iso)) / 60_000);
+  if (minutes < 1) return "há menos de 1 minuto";
+  if (minutes < 60) return relativeTime.format(-minutes, "minute");
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return relativeTime.format(-hours, "hour");
+  return relativeTime.format(-Math.floor(hours / 24), "day");
 }
 
 export function OtlpQueuePanel() {
@@ -34,6 +45,7 @@ export function OtlpQueuePanel() {
   });
   const data = queue.data;
   const isolated = data?.isolated_batches ?? 0;
+  const oldestIsolated = data?.oldest_isolated_at;
   const items = data && [
     ["Lotes pendentes", numberLabel(data.pending_batches ?? 0)],
     ["Lotes isolados", numberLabel(isolated)],
@@ -74,6 +86,20 @@ export function OtlpQueuePanel() {
               {isolated > 0 && (
                 <p className="text-muted-foreground text-sm">
                   Os lotes isolados pertencem a outras configurações OTLP.
+                  {oldestIsolated && (
+                    <>
+                      {" "}
+                      O mais antigo espera{" "}
+                      <time
+                        className="text-foreground font-medium tabular-nums"
+                        dateTime={oldestIsolated}
+                        title={dateTime(oldestIsolated)}
+                      >
+                        {waitingTime(oldestIsolated, queue.dataUpdatedAt)}
+                      </time>
+                      .
+                    </>
+                  )}
                 </p>
               )}
               <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 lg:grid-cols-4">

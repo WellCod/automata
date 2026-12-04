@@ -97,6 +97,7 @@ class OtlpQueueHealth(BaseModel):
     pending_batches: int = 0
     isolated_batches: int = 0
     oldest_pending_at: datetime | None = None
+    oldest_isolated_at: datetime | None = None
     accepted_spans: int = 0
     rejected_spans: int = 0
     partial_batches: int = 0
@@ -115,11 +116,13 @@ def otlp_queue_health(session: SessionDep) -> OtlpQueueHealth:
         return OtlpQueueHealth(status="misconfigured")
     destination = otlp_destination(endpoint, settings.otel_export_content, settings.jwt_private_key)
     active = OtlpBatch.destination == destination
-    count, oldest, isolated = session.execute(
+    inactive = OtlpBatch.destination != destination
+    count, oldest, isolated, oldest_isolated = session.execute(
         select(
             func.count().filter(active),
             func.min(OtlpBatch.enqueued_at).filter(active),
-            func.count().filter(OtlpBatch.destination != destination),
+            func.count().filter(inactive),
+            func.min(OtlpBatch.enqueued_at).filter(inactive),
         ).where(OtlpBatch.payload.is_not(None))
     ).one()
     stats = session.get(OtlpDeliveryStats, destination)
@@ -128,6 +131,7 @@ def otlp_queue_health(session: SessionDep) -> OtlpQueueHealth:
         pending_batches=count,
         isolated_batches=isolated,
         oldest_pending_at=oldest,
+        oldest_isolated_at=oldest_isolated,
         accepted_spans=stats.accepted_spans if stats else 0,
         rejected_spans=stats.rejected_spans if stats else 0,
         partial_batches=stats.partial_batches if stats else 0,
