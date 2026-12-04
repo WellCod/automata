@@ -220,8 +220,13 @@ describe("AnalyticsPage", () => {
     const restore = screen.getByRole("button", { name: "Restaurar 24 horas" });
     fireEvent.click(restore);
     const undo = screen.getByRole("button", { name: "Desfazer" });
+    expect(undo).toHaveAttribute("aria-keyshortcuts", "Control+Z");
+    const limitField = screen.getByLabelText("Limite em horas");
+    expect(fireEvent.keyDown(limitField, { key: "z", ctrlKey: true })).toBe(true);
+    expect(limitField).toHaveValue(24);
     undo.focus();
-    fireEvent.click(undo);
+    expect(fireEvent.keyDown(undo, { key: "Z", ctrlKey: true, shiftKey: true })).toBe(true);
+    expect(fireEvent.keyDown(undo, { key: "z", ctrlKey: true })).toBe(false);
     expect(screen.getByText("Limite do aviso · 48 horas")).toBeVisible();
     expect(screen.getByLabelText("Limite em horas")).toHaveValue(48);
     expect(screen.queryByText(/espera há mais de/)).not.toBeInTheDocument();
@@ -230,7 +235,8 @@ describe("AnalyticsPage", () => {
 
     const redo = screen.getByRole("button", { name: "Refazer" });
     expect(redo).toHaveFocus();
-    fireEvent.click(redo);
+    expect(redo).toHaveAttribute("aria-keyshortcuts", "Control+Shift+Z");
+    expect(fireEvent.keyDown(redo, { key: "Z", ctrlKey: true, shiftKey: true })).toBe(false);
     expect(screen.getByLabelText("Limite em horas")).toHaveValue(24);
     expect(screen.getByText(/espera há mais de 24 horas/)).toBeVisible();
     expect(screen.getByRole("button", { name: "Desfazer" })).toHaveFocus();

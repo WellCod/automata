@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useId, useState, useSyncExternalStore } from "react";
+import { type FormEvent, type KeyboardEvent, useId, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import client from "@/lib/api/client";
@@ -124,6 +124,32 @@ export function OtlpQueuePanel() {
     }
   }
 
+  function handleRestoreShortcut(event: KeyboardEvent<HTMLDetailsElement>) {
+    if (
+      event.defaultPrevented ||
+      !event.currentTarget.open ||
+      event.repeat ||
+      event.nativeEvent.isComposing ||
+      !event.ctrlKey ||
+      event.altKey ||
+      event.metaKey ||
+      event.key.toLowerCase() !== "z"
+    )
+      return;
+
+    const target = event.target;
+    if (
+      target instanceof HTMLElement &&
+      (target.isContentEditable || target.closest("input, textarea, select"))
+    ) {
+      return;
+    }
+
+    if (!(event.shiftKey ? showRedo : showUndo)) return;
+    event.preventDefault();
+    toggleWarningRestore();
+  }
+
   const data = queue.data;
   const isolated = data?.isolated_batches ?? 0;
   const oldestIsolated = data?.oldest_isolated_at;
@@ -203,7 +229,10 @@ export function OtlpQueuePanel() {
                   </div>
                 ))}
               </dl>
-              <details className="border-border border-t pt-2 text-sm">
+              <details
+                className="border-border border-t pt-2 text-sm"
+                onKeyDown={handleRestoreShortcut}
+              >
                 <summary className="text-muted-foreground hover:text-foreground focus-visible:ring-ring w-fit cursor-pointer rounded-sm py-1 focus-visible:ring-2 focus-visible:outline-none">
                   Limite do aviso · {limitLabel}
                 </summary>
@@ -263,9 +292,16 @@ export function OtlpQueuePanel() {
                         size="xs"
                         variant="default"
                         type="button"
+                        aria-keyshortcuts={showRedo ? "Control+Shift+Z" : "Control+Z"}
                         onClick={toggleWarningRestore}
                       >
                         {showRedo ? "Refazer" : "Desfazer"}
+                        <kbd
+                          aria-hidden="true"
+                          className="text-muted-foreground font-sans text-[10px]"
+                        >
+                          {showRedo ? "Ctrl+Shift+Z" : "Ctrl+Z"}
+                        </kbd>
                       </Button>
                     )}
                   </div>
