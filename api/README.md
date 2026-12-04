@@ -341,7 +341,7 @@ Time é um config com `kind: "team"` (ADR-0011), criado com `POST /api/v1/config
 - Validação na escrita: os membros existem, são agentes (sem time dentro de time) e estão publicados. A versão fixada precisa ser publicada e do próprio agente. Agente não aceita seção `team`.
 - Runtime: `TeamFactory` por request; o time é registrado em `os.teams` sem restart, como os agentes. Roda em `POST /teams/{id}/runs` e exige `teams:run` (editor e owner). O `TrackedTeam` conecta de forma estrita o MCP do líder e dos membros antes do run.
 - `GET /api/v1/configs/{id}/teams` lista os times cuja versão vigente ou rascunho tem o agente como membro. Publicar o agente muda o comportamento deles.
-- Só o run do time vai para `agent_run`/`usage_event`, com o consumo somado dos membros. Os membros não ganham run próprio, para o custo não contar duas vezes.
+- Só o run do time vai para `agent_run`/`usage_event`, com o consumo somado dos membros. Os membros não ganham run próprio, para o custo não contar duas vezes. O Agno guarda as métricas de cada membro em `member_responses`, mas não as soma nas do run do time, só nas da sessão; e no stream a saída final vem da sessão, que por padrão nem guarda os membros. Por isso cada membro anota o próprio consumo num gancho de saída (`app/agents/member_usage.py`), o primeiro da lista, antes do guardrail de saída que pode barrar, e o `_record` do time soma tokens e custo, este pelo preço do modelo de cada membro. Até 2026-12-04 o run do time gravava só o líder: custo, orçamento e analytics de time ficavam abaixo do real.
 
 ## Canais de conversa
 

@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.agents.canary import in_canary
+from app.agents.member_usage import MemberUsage
 from app.agents.memory import memory_kwargs
 from app.agents.models_map import demo_replay, resolve_model
 from app.agents.run_cost import CostCap
@@ -323,15 +324,23 @@ def agent_from(
     tracked: bool,
     memory_user: str | None = None,
     blocks: BlockLog | None = None,
+    member_usage: MemberUsage | None = None,
 ) -> Agent:
     """`memory_user` liga a memória do usuário (ADR-0025); sem ele, o agente não lembra.
 
     `blocks` é o registro do run: o membro de time grava os bloqueios no do líder (LLM-09).
+    `member_usage` é o coletor do time: o membro anota nele o próprio consumo.
     """
     payload = resolved.payload
-    # membro de time não grava run próprio: o run do time já soma o consumo (ADR-0011)
+    # membro de time não grava run próprio: o consumo dele entra no run do time pelo
+    # `member_usage`, porque o Agno não o soma nas métricas do run do time
     agent_class = TrackedAgent if tracked else Agent
     blocks = blocks if blocks is not None else BlockLog()
+    post_hooks = _post_hooks(output_guardrail(payload.guardrails, blocks, config_id))
+    if member_usage is not None:
+        # primeiro da lista: o guardrail de saída pode barrar e interromper os ganchos
+        # seguintes, e o consumo da chamada já aconteceu
+        post_hooks.insert(0, member_usage.hook(required_model(payload)))
     agent = agent_class(
         id=str(config_id),
         name=resolved.name,
@@ -344,7 +353,7 @@ def agent_from(
         tools=[*resolved.mcp_tools, *resolved.knowledge_tools],
         # membro de time não tem orçamento próprio: o consumo dele conta no time
         pre_hooks=pre_hooks_for(config_id, resolved, blocks, budget=tracked),
-        post_hooks=_post_hooks(output_guardrail(payload.guardrails, blocks, config_id)),
+        post_hooks=post_hooks,
         # o histórico sai do banco da sessão, que o AgentFactory injeta no agente
         add_history_to_context=True,
         num_history_runs=HISTORY_RUNS,
@@ -473,6 +482,8 @@ def team_from(
     assert settings is not None
     # um registro só para o run: líder e membros gravam nele os bloqueios e as retiradas
     blocks = BlockLog()
+    # e um coletor só: cada membro anota o consumo, que o run do time soma ao do líder
+    member_usage = MemberUsage()
 
     team = TrackedTeam(
         id=str(config_id),
@@ -485,7 +496,13 @@ def team_from(
         pre_hooks=pre_hooks_for(config_id, leader, blocks, budget=True),
         post_hooks=_post_hooks(output_guardrail(leader.payload.guardrails, blocks, config_id)),
         members=[
-            agent_from(member_id, member_version, tracked=False, blocks=blocks)
+            agent_from(
+                member_id,
+                member_version,
+                tracked=False,
+                blocks=blocks,
+                member_usage=member_usage,
+            )
             for member_id, member_version in resolved.members
         ],
         mode=TeamMode(settings.mode),
@@ -508,5 +525,6 @@ def team_from(
     team.automata_config_id = config_id
     team.automata_version_id = leader.version_id
     team.automata_blocks = blocks
+    team.automata_member_usage = member_usage
     team.automata_model_id = required_model(leader.payload)
     return team

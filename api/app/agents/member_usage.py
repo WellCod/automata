@@ -1,0 +1,76 @@
+"""Consumo dos membros de um time, somado ao run do time (ADR-0011).
+
+O Agno guarda as métricas de cada membro em `TeamRunOutput.member_responses`, mas não
+as soma nas métricas do run do time, só nas da sessão. E no stream a saída final vem da
+sessão gravada, que por padrão (`store_member_responses=False`) nem guarda os membros.
+Gravando só `output.metrics`, o run do time contava o líder e deixava os membros de fora
+do custo, do orçamento e do analytics.
+
+Cada membro anota o próprio consumo aqui num gancho de saída, que o Agno chama com
+stream e sem, e o tracking do time soma o que foi anotado ao gravar o run.
+"""
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from agno.run.agent import RunOutput
+
+from app.pricing import run_cost
+
+
+@dataclass(frozen=True)
+class MemberTotals:
+    """Consumo somado dos membros que responderam no run."""
+
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+    # vazio quando nenhum modelo dos membros tem preço na tabela
+    cost: float | None = None
+
+
+@dataclass
+class MemberUsage:
+    """Consumo dos membros de um run do time.
+
+    O time é montado por request, então o coletor é de um run só, como o `BlockLog`.
+    Cada run de membro é anotado pelo próprio id: um mesmo membro chamado duas vezes
+    conta duas vezes, e o mesmo run não conta em dobro.
+    """
+
+    # id do run do membro → (métricas do run, modelo configurado do membro)
+    member_runs: dict[str, tuple[Any, str]] = field(default_factory=dict)
+
+    def hook(self, member_model_id: str) -> Callable[[RunOutput], Awaitable[None]]:
+        """Gancho de saída para o membro; precisa vir antes dos que podem barrar a saída."""
+
+        # o Agno passa ao gancho os argumentos pelo nome: o parâmetro tem que ser `run_output`
+        async def record_member_usage(run_output: RunOutput) -> None:
+            if run_output.metrics is not None and run_output.run_id:
+                self.member_runs[run_output.run_id] = (run_output.metrics, member_model_id)
+
+        return record_member_usage
+
+    def totals(self) -> MemberTotals:
+        """Tokens somados e custo de cada membro pelo modelo dele, como no run do agente."""
+        input_tokens = output_tokens = total_tokens = 0
+        cost: float | None = None
+        for metrics, member_model_id in self.member_runs.values():
+            input_tokens += int(getattr(metrics, "input_tokens", 0) or 0)
+            output_tokens += int(getattr(metrics, "output_tokens", 0) or 0)
+            total_tokens += int(getattr(metrics, "total_tokens", 0) or 0)
+            member_cost = run_cost(metrics, member_model_id)
+            if member_cost is not None:
+                cost = (cost or 0.0) + member_cost
+        return MemberTotals(input_tokens, output_tokens, total_tokens, cost)
+
+    def clear(self) -> None:
+        self.member_runs.clear()
+
+
+def add_costs(leader_cost: float | None, members_cost: float | None) -> float | None:
+    """Soma os custos conhecidos; vazio só quando nenhum dos dois tem preço."""
+    if leader_cost is None and members_cost is None:
+        return None
+    return (leader_cost or 0.0) + (members_cost or 0.0)
