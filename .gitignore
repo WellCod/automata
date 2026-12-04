@@ -142,3 +142,6 @@ web/pnpm-workspace.yaml
 
 # Next.js auto-gerado
 web/AGENTS.md
+
+# Obsidian: configuração pessoal de quem abre docs/ como vault (layout, abas, plugins)
+.obsidian/
