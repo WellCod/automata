@@ -15,6 +15,7 @@ import threading
 import time
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 
@@ -581,7 +582,14 @@ def test_otlp_reenvia_lotes_persistidos_apos_reiniciar_exportador(
         assert health["status"] == "pending"
         assert health["pending_batches"] == len(failed_batches)
         previously_isolated = health["isolated_batches"]
-        assert health["oldest_pending_at"]
+        baseline_isolated_at = health["oldest_isolated_at"]
+        oldest_pending_at = health["oldest_pending_at"]
+        assert oldest_pending_at
+        expected_isolated_at = (
+            min(baseline_isolated_at, oldest_pending_at)
+            if baseline_isolated_at
+            else oldest_pending_at
+        )
         assert health["last_delivery_at"] is None
 
         if same_account:
@@ -627,6 +635,8 @@ def test_otlp_reenvia_lotes_persistidos_apos_reiniciar_exportador(
         assert health["pending_batches"] == 0
         # Os lotes da credencial anterior e a cópia legada aparecem isolados.
         assert health["isolated_batches"] == previously_isolated + len(failed_batches) + 1
+        assert health["oldest_pending_at"] is None
+        assert health["oldest_isolated_at"] == expected_isolated_at
         assert health["last_delivery_at"] is None
         assert not {"destination", "endpoint", "headers", "credentials"} & health.keys()
         other = run_trace_id("run com a nova credencial no mesmo endpoint")
@@ -690,10 +700,18 @@ def test_otlp_reenvia_lotes_persistidos_apos_reiniciar_exportador(
         # Um lote já enviado pela nova credencial não entra nas pendências isoladas.
         assert health["isolated_batches"] == previously_isolated + 1
         with get_engine().connect() as conn:
-            legacy_payload = conn.scalar(
-                select(OtlpBatch.payload).where(OtlpBatch.destination == legacy_destination)
-            )
+            legacy_payload, legacy_enqueued_at = conn.execute(
+                select(OtlpBatch.payload, OtlpBatch.enqueued_at).where(
+                    OtlpBatch.destination == legacy_destination,
+                    OtlpBatch.batch_id == original_batch,
+                )
+            ).one()
         assert legacy_payload == original_payload
+        assert datetime.fromisoformat(health["oldest_isolated_at"]) == (
+            min(datetime.fromisoformat(baseline_isolated_at), legacy_enqueued_at)
+            if baseline_isolated_at
+            else legacy_enqueued_at
+        )
         assert len(delivered_batches) == len(set(delivered_batches))
         assert set(attempted_urls) == {endpoint}
         assert not fallback.paths

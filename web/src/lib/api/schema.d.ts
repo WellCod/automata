@@ -5377,6 +5377,8 @@ export interface components {
       isolated_batches: number;
       /** Oldest Pending At */
       oldest_pending_at?: string | null;
+      /** Oldest Isolated At */
+      oldest_isolated_at?: string | null;
       /**
        * Accepted Spans
        * @default 0

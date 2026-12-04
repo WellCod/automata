@@ -151,11 +151,17 @@ describe("AnalyticsPage", () => {
     expect(panel).toHaveTextContent("11:00 UTC");
   });
 
-  it("mostra lotes isolados quando não há pendências na fila ativa", async () => {
+  it("mostra a idade dos lotes isolados mesmo com a fila ativa vazia", async () => {
+    const oldestIsolated = new Date(Date.now() - 150 * 60_000).toISOString();
     vi.mocked(client.GET).mockImplementation(async (path: string) => {
       if (path.endsWith("/otlp-queue")) {
         return {
-          data: { status: "idle", pending_batches: 0, isolated_batches: 2 },
+          data: {
+            status: "idle",
+            pending_batches: 0,
+            isolated_batches: 2,
+            oldest_isolated_at: oldestIsolated,
+          },
         } as never;
       }
       return { data: undefined, error: { detail: "x" } } as never;
@@ -167,6 +173,7 @@ describe("AnalyticsPage", () => {
     expect(panel).toHaveTextContent("Lotes pendentes0");
     expect(panel).toHaveTextContent("Lotes isolados2");
     expect(panel).toHaveTextContent("Os lotes isolados pertencem a outras configurações OTLP.");
+    expect(screen.getByText("há 2 horas")).toHaveAttribute("datetime", oldestIsolated);
   });
 
   it("mostra o resumo quando a API responde", async () => {
