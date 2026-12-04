@@ -1,0 +1,205 @@
+---
+tags: [módulo, conversas, memória, canais]
+adrs: [0019, 0025, 0035, 0044, 0045]
+---
+
+# 08 · Conversas
+
+[← Mapa](../00-mapa.md) · usa [01 · Agentes](../01-agentes/README.md) e [02 · Times](../02-times/README.md)
+
+## 1. O que é
+
+Este módulo cobre tudo o que faz um agente **conversar** em vez de responder mensagens soltas:
+
+- **Memória da conversa.** O agente leva ao modelo as últimas 5 trocas da mesma conversa. Quando a conversa fica grande, pode **compactar**: as trocas antigas viram um resumo.
+- **Memória do usuário.** Opcionalmente, o agente lembra fatos sobre a pessoa de uma conversa para outra ("prefere ser atendido por e-mail"). Cada agente só lê o que ele mesmo guardou, os dados pessoais são mascarados antes de gravar e a memória vence num prazo.
+- **Canais.** Um agente ou time publicado atende no **WhatsApp** e no **Slack**. Cada pessoa vira uma conversa com histórico e memória próprios.
+- **Atendente.** Quando o cliente pede uma pessoa, quando o agente decide transferir ou quando uma ferramenta espera aprovação, a conversa vai para a fila **Conversas**, onde alguém da equipe assume e responde pelo próprio canal.
+
+Na primeira mensagem do canal, o cliente é avisado de que fala com uma IA. Escrevendo "SAIR", a conversa acaba e os dados dele são apagados.
+
+## 2. Que problema resolve
+
+- **"Qual era mesmo o meu pedido?"** Sem histórico, cada mensagem chegava sozinha ao modelo, e o agente não sabia do que se falava duas mensagens antes.
+- **Conversa longa demais.** Levar tudo ao modelo encarece cada turno; cortar perde o começo. O resumo mantém o essencial.
+- **Repetir tudo a cada atendimento.** A memória do usuário evita perguntar de novo o que o cliente já disse na semana passada.
+- **O cliente está no WhatsApp**, não no painel. O canal leva o agente até lá.
+- **Nem tudo o agente resolve.** A passagem para uma pessoa evita o cliente preso num robô.
+
+## 3. Como usar
+
+### Memória e compactação
+
+1. Na configuração do agente, abra **Conversa** e ligue a **compactação** se as conversas forem longas. Ajuste o limite (padrão 16 mil tokens), quantos turnos recentes ficam inteiros e, se quiser, um modelo mais barato para o resumo.
+2. Em **Memória do usuário**, ligue, escreva o que vale guardar e escolha o prazo (30, 90, 180 ou 365 dias).
+3. O owner vê e apaga as memórias na aba **Memória** do agente. Cada pessoa vê e apaga as próprias em **Minhas memórias**.
+
+### Canal
+
+1. Publique o agente ou o time.
+2. Em **Canais** (owner), clique em **Novo canal**, escolha WhatsApp ou Slack, cole as credenciais do provedor e escolha o agente.
+3. Ajuste a passagem para atendente (palavras como "atendente" e "humano", e a mensagem), o aviso de primeiro contato e as palavras de saída.
+4. Clique em **Testar** para conferir a credencial sem mandar mensagem.
+5. No provedor, aponte o webhook para `https://<painel>/hooks/channels/<id do canal>`.
+
+### Atender
+
+1. Em **Conversas**, as conversas aparecem por estado: com o agente, com uma pessoa, encerradas.
+2. **Assumir** tira o agente da conversa. **Responder** manda pelo canal. **Devolver ao agente** ou **Encerrar** fecham o atendimento.
+
+## 4. Como funciona por dentro
+
+### Histórico
+
+O agente e o líder do time recebem `add_history_to_context=True` com `num_history_runs=5`. O padrão do Agno é desligado, e o histórico só funciona com o banco que o `AgentFactory` injeta. A sessão é identificada pelo `session_id`, gerado antes da factory numa conversa nova ([módulo 01](../01-agentes/README.md)).
+
+### Compactação
+
+A seção `conversation` do payload vira o `Compaction` do Agno. Acima do limite, os turnos antigos viram um resumo **só na mensagem ao modelo**; a sessão gravada fica inteira. Com a compactação ligada, a janela vai até o limite e o corte de 5 turnos deixa de valer. O resumo usa o modelo escolhido, sem raciocínio estendido, e o custo entra no run pelo preço desse modelo.
+
+O time não compacta: o `Team` do Agno não tem compactação.
+
+### Memória do usuário
+
+```mermaid
+flowchart LR
+    R["Run com usuário"] --> M["AgentMemoryManager<br/>lê pelo par usuário + dono"]
+    M --> C[Contexto do modelo]
+    C --> X["Captura de fatos<br/>depois de cada run"]
+    X --> DB["MaskingDb<br/>mascara dado pessoal"] --> T[("agno_memories")]
+```
+
+- **Dono** da memória: o `agent_id` do agente ou o `team_id` do time. O `AgentMemoryManager` sobrescreve a leitura do Agno, que só filtra por usuário, para ler pelo par usuário + dono.
+- **Quem é o usuário:**
+
+  | Origem do run | Usuário da memória |
+  |---|---|
+  | Painel | O próprio usuário |
+  | Token de integração | `integration:<id>:<end_user>`, com o `end_user` mandado pelo integrador; sem ele, sem memória |
+  | Canal | O remetente da mensagem |
+  | Sem usuário, suíte, comparação de versões, membro de time, etapa de workflow | Sem memória |
+
+- **Captura:** depois de cada run. Uma regra fixa proíbe guardar documento, cartão, senha, dado bancário e saúde; as instruções do agente somam a ela.
+- **Máscara:** `MaskingDb` mascara dado pessoal antes de gravar, com os padrões próprios do agente.
+- **Retenção:** o poller apaga, de hora em hora, as memórias sem atualização há mais que o prazo da versão vigente.
+
+### Mensagem de um canal
+
+```mermaid
+flowchart TB
+    P[WhatsApp ou Slack] --> W["Painel /hooks/channels/{id}<br/>repassa o corpo cru"]
+    W --> H["API channel_hooks<br/>assinatura, 256 KB, 300/IP"]
+    H -->|200 na hora| P
+    H --> S["service.handle em background"]
+    S --> D{Estado}
+    D -->|SAIR| E[Fecha e apaga os dados]
+    D -->|com atendente| F[Fica na fila]
+    D -->|pede atendente| HO[Passa para atendente]
+    D -->|com o agente| A["answer: agente ou time<br/>session_id = conversa"]
+```
+
+1. A API não tem porta publicada, então o webhook entra pelo painel, que repassa o corpo cru e os cabeçalhos de assinatura.
+2. A API confere a assinatura (WhatsApp por `X-Hub-Signature-256`; Slack `v0`, com no máximo 5 minutos), extrai as mensagens, agenda o processamento e responde 200 na hora.
+3. Cada mensagem é gravada com o id do provedor, único: reenvio é descartado.
+4. Limites de 20 por minuto e 200 por dia por remetente; mídia recebe um aviso de "só texto".
+5. O agente é montado com canário, a memória do remetente e a sessão da conversa. Com a passagem ligada, ganha a ferramenta `transferir_para_atendente`.
+6. A resposta passa pela máscara de dados. Se a conversa mudou de estado enquanto o agente pensava, a resposta não sai.
+7. O run pausado por confirmação de ferramenta passa a conversa ao atendente: não há como aprovar pelo canal.
+8. Mensagem presa (API caiu depois do 200): o poller retoma a partir de 2 minutos, com `SKIP LOCKED`; depois de 1 hora vira falha.
+
+### Atendente
+
+`/api/v1/conversations` exige `conversations:handle` (owner e editor). Assumir põe a conversa em `human`; a resposta vai para o destino da última mensagem do cliente e é gravada como `attendant:<id>`. Cada ação entra na trilha de auditoria.
+
+## 5. Onde está o código
+
+| O quê | Arquivo |
+|---|---|
+| Histórico, compactação, dono da memória | `api/app/agents/factory.py` (`HISTORY_RUNS`, `compaction_for`, `memory_owner`) |
+| Memória: leitura, máscara, captura | `api/app/agents/memory.py` |
+| Retenção e rotas de memória | `api/app/agents/memory_admin.py`, `api/app/routers/memories.py` |
+| Schemas | `api/app/schemas/config.py` (`ConversationSettings`, `MemorySettings`) |
+| Canal: provedores e envio | `api/app/channels/providers.py` |
+| Canal: processamento, passagem, saída | `api/app/channels/service.py` |
+| Webhook, cadastro e fila do atendente | `api/app/routers/channel_hooks.py`, `channels.py`, `conversations.py` |
+| Modelos e migrations | `api/app/models/channel.py`; `0058` (canais), `0060` (aviso e saída) |
+| Painel | `conversation-editor.tsx`, `memory-editor.tsx`, `memories-panel.tsx`, `web/src/app/{canais,conversas,minhas-memorias}/`, `web/src/app/hooks/channels/[id]/route.ts` |
+
+## 6. Decisões
+
+| ADR | Decisão | Alternativa descartada |
+|---|---|---|
+| [0019](../../adr/0019-compactacao-de-conversa.md) | Compactação opcional por agente, com 16 mil tokens de padrão | Ligar para todos; aumentar o histórico; o limite de 150 mil do Agno |
+| [0025](../../adr/0025-memoria-do-usuario.md) | Memória opcional, lida pelo par usuário + agente, mascarada antes de gravar, com prazo | Memória compartilhada; memória pela ferramenta do modelo; mascarar só na exibição |
+| [0035](../../adr/0035-memoria-e-conversa-em-time.md) | Memória no time por `team_id`; modelo próprio do resumo | Memória por membro; dividir entre agente e time |
+| [0044](../../adr/0044-canais-de-conversa-e-atendente.md) | Canal próprio por cadastro, webhook assinado, sessão = conversa, passagem para atendente | Interfaces do Agno (agente fixo no boot, credencial no ambiente); helpdesk externo |
+| [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | `end_user` no token de integração; aviso de IA e palavra de saída | — |
+
+## 7. Problemas e bugs que resolvemos
+
+### Conversas sem memória
+
+- **Sintoma:** "qual era meu pedido?" não via as mensagens anteriores.
+- **Causa:** `add_history_to_context` vem desligado no Agno e nunca tinha sido ligado.
+- **Solução:** 5 turnos no agente e no líder.
+- **Onde:** #134, Fase 17.
+
+### Memória vazaria entre agentes
+
+- **Causa:** o `MemoryManager` do Agno lê só por usuário (ainda no 3.2.1).
+- **Solução:** `AgentMemoryManager` lê pelo par usuário + dono. Run sem usuário não tem memória, porque o Agno o trataria como `"default"` e todos os anônimos dividiriam.
+- **Onde:** #185, Fase 26.
+
+### Todos os clientes de um site dividiam a memória
+
+- **Causa:** num token de integração, o Agno força o `sub` do token como usuário e ignora o enviado.
+- **Solução:** memória desligada nesse caso (#338) e, depois, o `end_user` mandado pelo integrador (#349).
+- **Onde:** Fases 51 e 53.
+
+### Na thread do Slack, uma pessoa lia a memória de outra
+
+- **Causa:** o run usava o usuário de quem abriu a conversa.
+- **Solução:** remetente gravado em cada mensagem e usado no run.
+- **Onde:** #343, Fase 52.
+
+### Resposta atrasada depois da passagem
+
+- **Sintoma:** a resposta à primeira mensagem saía depois de o cliente pedir um atendente na segunda.
+- **Causa:** o agente demora, e outra mensagem muda o estado no meio.
+- **Solução:** o estado é conferido de novo antes de enviar; a resposta atrasada fica `ignored`.
+- **Onde:** #330, Fase 50.
+
+### Assinatura fora do ASCII dava 500
+
+- **Causa:** `hmac.compare_digest` com texto levanta `TypeError` fora do ASCII.
+- **Solução:** comparar em bytes.
+- **Onde:** #343.
+
+### Mensagem aceita e perdida num deploy
+
+- **Causa:** o processamento roda depois do 200 ao provedor.
+- **Solução:** o poller retoma mensagens presas com `SKIP LOCKED`.
+- **Onde:** #345, Fase 53.
+
+## 8. Limitações conhecidas
+
+- **Time sem compactação**; membros de time sem memória própria.
+- **Workflow sem memória**, nem nas etapas, embora a mensagem de recusa diga para ligar nos agentes das etapas.
+- **Prazo da memória** pela versão vigente: config só com rascunho nunca expira; o prazo conta da última atualização, e ler não renova.
+- **Encerrar não abre conversa nova:** a próxima mensagem volta ao agente com a mesma sessão e o mesmo histórico. Só "SAIR" apaga.
+- **Canal só texto**, só agente e time, sem template do WhatsApp: resposta do atendente fora da janela de 24 horas falha.
+- **Sem aprovação pelo canal:** run pausado vai sempre para o atendente.
+- **Titular em thread do Slack:** as mensagens de B numa thread aberta por A ficam na conversa de A.
+- **Aba Memória** aparece para todos os papéis; quem não é owner recebe 403.
+
+## 9. Como testar
+
+| Arquivo | O que prova |
+|---|---|
+| `api/tests/test_factory_runtime.py` | Turnos anteriores na mesma sessão, no agente e no time; compactação ponta a ponta; time recusa compactação |
+| `api/tests/test_evals_compactacao.py`, `test_resumo_compactacao.py` | Limites, padrão, modelo do resumo e custo dele |
+| `api/tests/test_memory.py`, `test_evals_memoria.py`, `test_evals_memoria_time.py` | Memória só do dono e do usuário, dado pessoal mascarado, time separado, retenção |
+| `api/tests/test_memory_admin.py` | Owner vê e apaga, usuário vê só as suas |
+| `api/tests/test_padroes_seguros.py` | Memória por usuário final do integrador |
+| `api/tests/test_channels.py`, `test_evals_canais.py` | Cadastro, assinatura, reenvio, passagem pelos três caminhos, atendente, "SAIR", remetente da thread, mensagem presa, canário por pessoa, time no Slack |
+| `web/src/test/channel-hooks-route.test.ts`, `conversations.test.tsx`, `memory.test.tsx`, `conversation.test.tsx` | Repasse do webhook, fila do atendente, memória e compactação no editor |
