@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useId, useState, useSyncExternalStore } from "react";
+import { type FormEvent, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import client from "@/lib/api/client";
@@ -78,7 +78,10 @@ export function OtlpQueuePanel() {
   );
   const hoursId = useId();
   const [preferenceError, setPreferenceError] = useState("");
-  const [warningRestored, setWarningRestored] = useState(false);
+  const restoreButton = useRef<HTMLButtonElement>(null);
+  const [previousWarningHours, setPreviousWarningHours] = useState<number | null>(null);
+  const showRestoreConfirmation =
+    previousWarningHours !== null && warningHours === defaultWarningHours;
   const limitLabel = warningHours === 1 ? "1 hora" : numberLabel(warningHours) + " horas";
 
   function persistWarningHours(hours: number) {
@@ -99,13 +102,20 @@ export function OtlpQueuePanel() {
 
   function saveWarningHours(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setWarningRestored(false);
+    setPreviousWarningHours(null);
     const hours = Number(new FormData(event.currentTarget).get("hours"));
     if (!isWarningHours(hours)) {
       setPreferenceError("Informe um número inteiro de horas, a partir de 1.");
       return;
     }
     persistWarningHours(hours);
+  }
+
+  function undoWarningRestore() {
+    if (previousWarningHours !== null && persistWarningHours(previousWarningHours)) {
+      setPreviousWarningHours(null);
+      restoreButton.current?.focus();
+    }
   }
 
   const data = queue.data;
@@ -207,7 +217,7 @@ export function OtlpQueuePanel() {
                       defaultValue={warningHours}
                       onChange={() => {
                         setPreferenceError("");
-                        setWarningRestored(false);
+                        setPreviousWarningHours(null);
                       }}
                       className="border-border bg-input text-foreground focus-visible:ring-ring h-8 w-28 rounded-md border px-2 text-sm tabular-nums focus-visible:ring-2 focus-visible:outline-none"
                     />
@@ -215,23 +225,41 @@ export function OtlpQueuePanel() {
                       Salvar limite
                     </Button>
                     <Button
+                      ref={restoreButton}
                       size="sm"
                       variant="ghost"
                       type="button"
                       onClick={(event) => {
-                        const restored = persistWarningHours(defaultWarningHours);
-                        setWarningRestored(restored);
-                        if (restored) event.currentTarget.form?.reset();
+                        if (persistWarningHours(defaultWarningHours)) {
+                          setPreviousWarningHours((previous) =>
+                            warningHours === defaultWarningHours
+                              ? (previous ?? defaultWarningHours)
+                              : warningHours,
+                          );
+                          event.currentTarget.form?.reset();
+                        }
                       }}
                     >
                       Restaurar {defaultWarningHours} horas
                     </Button>
                   </div>
-                  <p role="status" className="text-muted-foreground text-xs">
-                    {warningRestored && warningHours === defaultWarningHours
-                      ? "Limite restaurado para " + limitLabel + "."
-                      : "Salvo neste navegador."}
-                  </p>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <p role="status" className="text-muted-foreground text-xs">
+                      {showRestoreConfirmation
+                        ? "Limite restaurado para " + limitLabel + "."
+                        : "Salvo neste navegador."}
+                    </p>
+                    {showRestoreConfirmation && previousWarningHours !== defaultWarningHours && (
+                      <Button
+                        size="xs"
+                        variant="default"
+                        type="button"
+                        onClick={undoWarningRestore}
+                      >
+                        Desfazer
+                      </Button>
+                    )}
+                  </div>
                   {preferenceError && (
                     <p role="alert" className="text-destructive text-xs">
                       {preferenceError}
