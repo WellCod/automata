@@ -57,10 +57,10 @@ Cada módulo é uma funcionalidade do produto, não uma pasta de código. A orde
 | 09 | [Execução e observabilidade](09-execucao-e-observabilidade/README.md) | Runs, fila em background, árvore de execução, traces e analytics | escrito |
 | 10 | [Custo e orçamento](10-custo-e-orcamento/README.md) | Preço por modelo, orçamentos, teto por run, conciliação e alertas | escrito |
 | 11 | [Acesso e segurança](11-acesso-e-seguranca/README.md) | Login, papéis, SSO, troca de chaves e trilha de auditoria | escrito |
-| 12 | Privacidade e LGPD | Direitos do titular, retenção e máscara de dados pessoais | a escrever |
-| 13 | Integrações | Tokens de integração, API REST e MCP server mode | a escrever |
-| 14 | Operação | Deploy, backup, migrações, CI e dependências | a escrever |
-| 15 | Painel | Como o front está organizado | a escrever |
+| 12 | [Privacidade e LGPD](12-privacidade-e-lgpd/README.md) | Direitos do titular, retenção e máscara de dados pessoais | escrito |
+| 13 | [Integrações](13-integracoes/README.md) | Tokens de integração, API REST e MCP server mode | escrito |
+| 14 | [Operação](14-operacao/README.md) | Deploy, backup, migrações, CI e dependências | escrito |
+| 15 | [Painel](15-painel/README.md) | Como o front está organizado | escrito |
 
 ## Como cada módulo está escrito
 
