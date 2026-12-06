@@ -1,0 +1,229 @@
+---
+tags: [módulo, operação, deploy]
+adrs: [0001, 0003, 0008, 0045]
+---
+
+# 14 · Operação
+
+[← Mapa](../00-mapa.md) · como subir, atualizar e manter
+
+## 1. O que é
+
+O Automata roda em contêineres Docker. Uma instância por cliente ([ADR-0003](../../adr/0003-single-tenant.md)):
+
+| Serviço | Papel |
+|---|---|
+| `db` | Postgres 17 com pgvector |
+| `redis` | Limites de taxa e cancelamento entre réplicas |
+| `api` | FastAPI + AgentOS do Agno |
+| `ingest-worker` | Ingestão das bases de conhecimento |
+| `web` | Painel Next.js e BFF |
+| `backup` (perfil) | `pg_dump` diário, cifrado, para um bucket S3 |
+| `caddy` (perfil `tls`) | HTTPS com Let's Encrypt |
+
+Cada versão vira uma imagem no GitHub Container Registry. A instância escolhe a versão no `.env` e atualiza com um comando que faz backup antes. O banco migra sozinho quando a API sobe e se recusa a subir se o banco for de uma versão mais nova que a imagem.
+
+Todo PR passa pelo CI: varredura de segredos, lint, tipos, testes, auditoria de dependências, montagem das imagens e um teste que sobe o sistema inteiro. Os testes com LLM real rodam toda noite. A demo roda sem chave de LLM, com respostas gravadas.
+
+## 2. Que problema resolve
+
+- **Subir uma instância nova** para um cliente em minutos, com chaves geradas e owner criado.
+- **Atualizar sem medo:** backup antes, migração automática, volta documentada.
+- **Não perder dados:** backup fora da VM com restauração testada.
+- **Não quebrar a `main`:** o CI pega lint, tipo, teste, dependência vulnerável e compose que não sobe.
+
+## 3. Como usar
+
+### Desenvolvimento
+
+```bash
+bash scripts/bootstrap.sh
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+pnpm --filter web dev
+```
+
+- A API fica em `127.0.0.1:8000`, com o código montado e `--reload`.
+- **Mudou dependência:** `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build -V api`. Só `-V` não basta, porque o volume do venv é recriado a partir da imagem antiga.
+- **Sem chave de LLM:** `DEMO_REPLAY=true` no mesmo comando.
+- **Tipos do painel:** `node web/scripts/gen-api.mjs` depois de mudar a API.
+- **Seed:** `docker exec -e SEED_OWNER_EMAIL -e SEED_OWNER_PASSWORD automata-api-1 python scripts/seed.py full`, com a senha pelo ambiente, nunca na linha de comando.
+
+### Antes de commitar
+
+```bash
+cd api && uv run ruff check . && uv run ruff format --check . && uv run mypy app
+pnpm --filter web lint && pnpm --filter web format:check && pnpm --filter web exec tsc --noEmit
+```
+
+Testes: `cd api && uv run pytest -m "not nightly"`, `pnpm --filter web test` e `pnpm --filter web test:e2e`.
+
+### Instância de cliente
+
+```bash
+DOMAIN=... OWNER_EMAIL=... scripts/instance.sh provision
+scripts/instance.sh upgrade vX.Y.Z
+scripts/instance.sh status
+```
+
+- `provision` gera o `.env` a partir do `.env.example`, com par RSA novo, senha do banco, chave de cifra e senha do backup; sobe com `tls` (e `backup`, se houver bucket); cria o owner com senha provisória.
+- `upgrade` faz backup, troca `AUTOMATA_VERSION`, baixa e sobe.
+- Voltar uma versão: [`docs/atualizacao.md`](../../atualizacao.md). Restaurar o backup: [`docs/restauracao.md`](../../restauracao.md).
+
+## 4. Como funciona por dentro
+
+### Os arquivos compose
+
+| Arquivo | Uso |
+|---|---|
+| `docker-compose.yml` | Produção: imagens do GHCR por `AUTOMATA_VERSION`, `.env` inteiro na API, painel em `127.0.0.1`, limites de CPU e memória, log limitado |
+| `docker-compose.dev.yml` | Override de dev: imagem local, código montado, painel em contêiner só com `--profile docker-web`, worker só com `--profile worker` |
+| `docker-compose.demo.yml` | Demo com `DEMO_REPLAY=true` fixo |
+
+O `.env` inteiro chega à API por `env_file`, e um teste garante que toda variável do `Settings` está no `.env.example`.
+
+Recursos em produção: API com 1 CPU e 1 GB, worker com 768 MB, banco com 512 MB, painel com 384 MB. O log de todos os serviços é limitado a 10 MB × 5 arquivos.
+
+### Boot e migrações
+
+`api/entrypoint.sh` roda `python -m app.migrate` e depois o `uvicorn`:
+
+1. Se o banco está numa migration que a imagem não conhece, sai com erro: imagem velha não sobe em banco novo.
+2. Pega um `pg_advisory_lock` numa conexão em **autocommit**, para duas réplicas não migrarem juntas.
+3. Roda o Alembic até o topo e depois a migração das tabelas do Agno (`MigrationManager`, idempotente).
+
+As tabelas do Automata têm migrations Alembic em `api/alembic/versions/`. As do Agno ficam no schema `ai` e migram pelo próprio Agno. Nunca rodar `cleanup_legacy_runs_column`.
+
+### Backup
+
+`backup.sh loop` roda uma vez por dia no `BACKUP_HOUR` (UTC): `pg_dump -Fc`, cifra com AES-256, envia para `daily/`, copia para `weekly/` aos domingos e mantém 7 diários e 4 semanais. O backup **não** guarda as chaves (`JWT_PRIVATE_KEY`, `MCP_SECRETS_KEY`, `BACKUP_PASSPHRASE`): elas ficam fora da VM.
+
+### Publicação
+
+Uma tag `v*` dispara `publish.yml`: imagens da API e do painel no GHCR com as tags da versão e `latest`, `openapi.json` e uma GitHub Release.
+
+### CI
+
+| Job | O que faz |
+|---|---|
+| `secrets` | gitleaks nos commits do PR |
+| `changes` | Decide se roda API, painel ou os dois |
+| `api` | `pip-audit`, ruff, mypy, pytest com cobertura mínima de 70% |
+| `web` | `pnpm audit`, tipos gerados, `tsc`, lint, prettier, Vitest |
+| `e2e` | Playwright |
+| `api-image`, `web-image` | Monta as imagens e confere que sobem |
+| `compose-smoke` | Sobe o compose de produção com `DEMO_REPLAY`, cria o owner, faz login, cria, publica e roda um agente pelo painel |
+| `gate` | Único check obrigatório: falha se algo falhou ou se a varredura de segredos não passou |
+
+Evals com LLM real: `evals-nightly.yml`, às 03:00 UTC, abre uma issue se falhar.
+
+### Dependências
+
+O dependabot abre PRs semanais (npm e uv) e mensais (actions e Docker). Ficam ignorados: TypeScript e ESLint maiores (os plugins ainda não suportam), Python 3.15 (sem wheels) e Node ímpar (só LTS). Versões fixadas de propósito: `agno` (muda rápido; confirmar assinaturas na doc antes de qualquer PR da API) e `httpx`/`httpcore` (o pino de IP usa um interno, conferido em `test_contrato_agno.py`).
+
+### Demo
+
+`DEMO_REPLAY=true` troca os modelos pelo `ReplayModel`, que devolve respostas gravadas em `api/fixtures/`. A demo não tem servidor no ar e o reset periódico (`demo-reset.yml`) está desligado até haver os secrets `DEMO_*`. Detalhes em [`DEMO.md`](../../../DEMO.md).
+
+## 5. Onde está o código
+
+| O quê | Arquivo |
+|---|---|
+| Compose | `docker-compose.yml`, `docker-compose.dev.yml`, `docker-compose.demo.yml` |
+| Imagens | `api/Dockerfile`, `web/Dockerfile`, `.dockerignore` |
+| Boot e migrações | `api/entrypoint.sh`, `api/app/migrate.py`, `api/app/agno_migrations.py`, `api/alembic/` |
+| HTTPS e backup | `deploy/Caddyfile`, `deploy/backup/` |
+| Scripts | `scripts/bootstrap.sh`, `scripts/instance.sh`, `scripts/deploy-demo.sh`, `justfile`, `api/scripts/` |
+| Replay | `api/app/agents/replay.py`, `api/fixtures/` |
+| CI e publicação | `.github/workflows/`, `.github/dependabot.yml` |
+| Variáveis | `.env.example` |
+| Guias | [`docs/atualizacao.md`](../../atualizacao.md), [`docs/restauracao.md`](../../restauracao.md), [`docs/rotacao-de-chaves.md`](../../rotacao-de-chaves.md) |
+
+## 6. Decisões
+
+| ADR | Decisão | Alternativa descartada |
+|---|---|---|
+| [0001](../../adr/0001-monorepo.md) | Monorepo `api/` + `web/`, um único job obrigatório no CI | Dois repositórios; Nx, Turborepo ou Bazel |
+| [0003](../../adr/0003-single-tenant.md) | Uma instância completa por cliente | `tenant_id`; schema por tenant |
+| [0008](../../adr/0008-demo-com-respostas-gravadas.md) | Demo com respostas gravadas, mesma imagem | Demo ao vivo com chave real; tenant efêmero |
+| [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | Backup fora da VM, 7 diários e 4 semanais, restauração testada | — |
+
+## 7. Problemas e bugs que resolvemos
+
+### O `.env` não chegava à API
+
+- **Sintoma:** cerca de 25 variáveis (SSO, OTLP, preços, retenção) nunca chegavam ao contêiner, sem erro.
+- **Causa:** o compose listava as variáveis uma a uma.
+- **Solução:** `env_file: .env`, o teste do `.env.example` e o `compose-smoke`, porque o compose de produção nunca tinha subido no CI.
+- **Onde:** #336, Fase 51.
+
+### O boot travava no índice concorrente
+
+- **Sintoma:** a migração parava na 0052.
+- **Causa:** o lock da migração era pego numa transação aberta, e o `CREATE INDEX CONCURRENTLY` espera todas as transações terminarem.
+- **Solução:** o lock numa conexão em autocommit. Achado pelo `compose-smoke`.
+- **Onde:** #344, Fase 52.
+
+### Boot de 52 segundos
+
+- **Causa:** três interpretadores Python em sequência (Alembic, migração do Agno, uvicorn), cada um importando o app, com meia CPU.
+- **Solução:** `app.migrate` num processo só e 1 CPU. O boot caiu para 31 s.
+- **Onde:** #300, Fase 44.
+
+### A API morria por falta de memória
+
+- **Sintoma:** o seed do owner morria com código 137.
+- **Causa:** a API parada já usava 440 a 490 MB de 512, e o seed soma 270 MB (o argon2 usa 64 MB por hash).
+- **Solução:** limite de 1 GB.
+- **Onde:** #398.
+
+### Imagens de produção quebradas
+
+- **Causa:** a imagem da API não copiava `fixtures/`; o standalone do Next num monorepo pnpm gera `web/server.js`, e o runner chamava o da raiz.
+- **Solução:** Dockerfiles corrigidos e os jobs `api-image` e `web-image`.
+- **Onde:** #117.
+
+### Healthcheck do painel sempre falhava
+
+- **Causa:** no Alpine, `localhost` vira `::1`, e o Next standalone só escuta IPv4.
+- **Solução:** `127.0.0.1`.
+- **Onde:** #142.
+
+### Chave JWT ilegível
+
+- **Sintoma:** quem seguia o README não conseguia logar.
+- **Causa:** o PEM ia numa linha só, com `\n` literal e sem aspas.
+- **Solução:** PEM entre aspas com as quebras de linha, no bootstrap, no smoke e no `instance.sh`.
+- **Onde:** #389.
+
+### Entrypoint com CRLF
+
+- **Causa:** shell editado no Windows quebra no Linux.
+- **Solução:** o Dockerfile tira o BOM e o CRLF do `entrypoint.sh` no build.
+
+## 8. Limitações conhecidas
+
+- **Nenhuma tag `v*` publicada ainda:** a publicação nunca rodou, e `AUTOMATA_VERSION=latest` depende de uma imagem que provavelmente não existe no GHCR.
+- **O worker de ingestão não tem healthcheck**, e o `/health` da API não sabe dele.
+- **Backup** depende de um bucket do operador; falha de envio só vai para o log.
+- **Demo** sem servidor, com reset desligado, e o `demo_reset.py` não conhece as tabelas criadas depois de outubro.
+- **Testes locais lentos:** a suíte da API passa de 50 minutos na máquina (um Postgres por módulo), contra 5,5 no CI. Testes que importam `app.main` com o banco em `localhost` travam no Windows.
+
+### Pegadinhas do ambiente local
+
+- **Docker Desktop travado** com socket velho: renomear `AppData\Local\Docker\run` e `AppData\Local\docker-secrets-engine` e matar os processos `Docker Desktop` e `com.docker.*`. **Nunca** usar "Reset to factory defaults": apaga os volumes com o banco.
+- No Windows, o Python do projeto é `api/.venv/Scripts/python`; o `python` do PATH é o atalho da Microsoft Store.
+- No Git Bash, prefixe `MSYS_NO_PATHCONV=1` antes de `docker exec` com caminho `/app/...`.
+- O lock do pnpm que vale é o da raiz.
+- S3 falso para teste: `adobe/s3mock` (as imagens `minio/minio` sumiram).
+- O nome `automata-api-1` vem do nome da pasta; num worktree, muda.
+
+## 9. Como testar
+
+| Teste | O que prova |
+|---|---|
+| `api/tests/test_migracoes_ida_e_volta.py` | `downgrade base` e `upgrade head`; imagem velha recusa banco novo; lock com o índice concorrente |
+| `api/tests/test_agno_migrations.py` | Banco novo migra e a segunda rodada não muda nada |
+| `api/tests/test_compose_env.py` | `env_file` no compose, `.env.example` completo, log limitado, painel local |
+| `api/tests/test_health.py` | Banco fora, versão, migration, poller |
+| `api/tests/test_contrato_agno.py` | Internos do Agno e do httpx que o projeto usa |
+| CI `compose-smoke`, `api-image`, `web-image` | O sistema sobe de verdade |

@@ -1,0 +1,211 @@
+---
+tags: [módulo, privacidade, lgpd]
+adrs: [0032, 0036, 0041, 0043, 0044, 0045]
+---
+
+# 12 · Privacidade e LGPD
+
+[← Mapa](../00-mapa.md) · ligado a [05 · Guardrails](../05-guardrails/README.md), [08 · Conversas](../08-conversas/README.md) e [11 · Acesso e segurança](../11-acesso-e-seguranca/README.md)
+
+## 1. O que é
+
+Toda conversa com um agente guarda dados de uma pessoa: o que ela escreveu, a memória, o consumo e os rastros. A LGPD dá a essa pessoa, o **titular**, três direitos que o Automata atende: **saber** o que existe, **receber uma cópia** e **pedir a exclusão**.
+
+| Quem pede | Onde |
+|---|---|
+| O owner, em nome de alguém | Página **Titulares** |
+| Um sistema integrado, pelos próprios dados | API, com token de integração |
+| O próprio usuário do painel | **Meus dados** |
+| O cliente no WhatsApp ou Slack | Escrevendo "sair" |
+
+A cópia fica 7 dias para baixar. A exclusão apaga a conversa e troca o id por um **pseudônimo** onde o número ainda conta (consumo, custo, métricas). Todo pedido tem prazo legal, 15 dias por padrão, e a plataforma avisa quando ele falha ou está para vencer.
+
+Por fora dos pedidos, a instância pode apagar sozinha as conversas antigas (**retenção**), tira credenciais e dados pessoais de logs, traces e respostas de erro, e o papel leitor não vê o conteúdo das conversas.
+
+## 2. Que problema resolve
+
+- **Pedido de um cliente final.** "Quero saber o que vocês guardam sobre mim" ou "apaguem meus dados" precisa de resposta dentro do prazo legal, sem alguém rodar SQL à mão.
+- **Apagar sem estragar os números.** Excluir as linhas de consumo mudaria o custo e as métricas do passado. O pseudônimo mantém os números e corta a ligação com a pessoa.
+- **Guardar menos.** Conversa velha que ninguém consulta é risco sem benefício; a retenção apaga.
+- **Dado pessoal onde não devia.** Log, trace e mensagem de erro não são lugar de CPF nem de token.
+
+## 3. Como usar
+
+### Owner, pela página Titulares
+
+1. Digite o id do titular. Para quem usa o painel é o id do usuário (UUID); no WhatsApp, `whatsapp:<número>`; no Slack, `slack:<usuário>`; para um token de integração, `integration:<id>`.
+2. **Consultar** mostra quantos registros existem, por tabela.
+3. **Exportar** gera o arquivo em segundo plano; baixe na lista de pedidos em até 7 dias.
+4. **Apagar** exige digitar o id de novo. A página espera o pedido terminar e reconta.
+
+### Token de integração
+
+Emita o token com a opção **pedidos do titular**. Ele só pode pedir os dados do próprio `integration:<id>` e só vê os pedidos que fez. A referência das rotas está em [`docs/api-integracao.md`](../../api-integracao.md).
+
+### Meus dados
+
+Qualquer pessoa do painel consulta, exporta e apaga os próprios dados de conversa. A exclusão pede o e-mail da conta como confirmação. A conta continua existindo.
+
+### Canal
+
+O cliente escreve só a palavra de saída ("sair" ou "apagar meus dados", configuráveis no canal). A conversa fecha e os dados dele são apagados. A palavra no meio de uma frase ("quero sair do plano") não conta.
+
+### Retenção
+
+`CONVERSATION_RETENTION_DAYS` (0 = desligada). Prazo legal: `DATA_SUBJECT_DEADLINE_DAYS` (15).
+
+## 4. Como funciona por dentro
+
+```mermaid
+flowchart TB
+    P["POST /data-subjects/{id}/export ou /erase"] --> R[("data_subject_request<br/>hash do id, prazo")]
+    R -->|202| U[Painel ou integrador]
+    R --> BG[Background]
+    BG --> EX["Exportação<br/>tabelas do Agno, runs, consumo, canais<br/>→ sanitiza → gzip"]
+    BG --> ER["Exclusão<br/>apaga por SQL no schema ai<br/>pseudônimo em runs, consumo, trilha e orçamento"]
+    PL["Poller"] --> AV["Prazo: aviso de falha e de vencimento"]
+    PL --> RT["Retenção diária"]
+```
+
+### O titular
+
+É o `user_id` gravado no run. O formato depende da origem: UUID do usuário do painel, `whatsapp:<número>`, `slack:<usuário>` ou `integration:<id>` (o Agno força o `sub` do token como usuário). A memória de usuário final de um integrador usa `integration:<id>:<end_user>` ([módulo 08](../08-conversas/README.md#memória-do-usuário)).
+
+### Consulta
+
+Conta, por SQL, as tabelas do Agno que têm `user_id` (sessões, runs, memórias, aprovações, traces, métricas por usuário e outras), as transcrições e compactações pelas sessões do titular, e ainda `agent_run`, `usage_event` e as mensagens de canal. Os nomes das tabelas do Agno vêm do próprio `PostgresDb`.
+
+### Exportação
+
+1. O pedido é gravado com o id em claro e o prazo, e a rota responde 202.
+2. Em segundo plano, a exportação reúne as linhas, os spans, as transcrições, os runs, o consumo por mês e as conversas de canal.
+3. O arquivo é **sanitizado**: credenciais removidas, diagnósticos de erro omitidos ou mascarados, `screened_tools` reduzido a ferramenta, regra e hora.
+4. Grava em gzip **só se a exclusão não tiver chegado antes**. Se chegou, o pedido vira `expired`.
+5. O download sanitiza de novo (cobre arquivos antigos). Vencidos os 7 dias, o arquivo e o id em claro somem.
+
+### Exclusão
+
+O pedido é gravado **sem** o id em claro; ele só existe no argumento da tarefa em segundo plano. Exportações pendentes do mesmo titular perdem o arquivo.
+
+1. Numa transação, por SQL no schema `ai`: transcrições, compactações e runs pelas sessões, na ordem do `delete_session` do Agno; traces marcados para a fila OTLP não reenviar; spans e todas as tabelas com `user_id`.
+2. Numa segunda transação: em `agent_run`, o id vira pseudônimo e o conteúdo (erro, pendências, revisões, bloqueio) é limpo; em `usage_event`, o id vira pseudônimo; casos de teste perdem o vínculo com a conversa; a trilha troca o id pelo pseudônimo; as conversas de canal são apagadas; o orçamento de quem chama passa para o pseudônimo.
+
+O pseudônimo é `apagado:<16 primeiros caracteres do sha256 do id>`.
+
+### Prazo e avisos
+
+O poller marca como `failed` o pedido parado há mais de 1 hora (a exclusão não guarda o id, então não dá para repetir sozinha) e manda `data_subject.failed` e `data_subject.due` (2 dias antes do prazo) uma vez por pedido. O texto do aviso leva só o começo do hash.
+
+### Retenção
+
+Uma vez por dia, com prazo maior que zero:
+
+- apaga as sessões paradas além do prazo, com transcrições, compactações, runs, aprovações e resultados de ferramenta;
+- apaga os traces velhos e marca-os na fila OTLP;
+- em `agent_run` e `usage_event`, troca o id por `retencao-expirada` e limpa o conteúdo;
+- apaga mensagens de canal e conversas vazias.
+
+### Redação
+
+- `redact_text` e `redact_data` (`api/app/privacy.py`) tiram segredos do ambiente, chaves, tokens conhecidos, senha em URL e campos com nome de segredo. Com `personal=True`, também mascaram dado pessoal.
+- Usados no log JSON, no OTLP, na gravação dos traces, nas rotas de runs e traces, nos contratos MCP, nas respostas de canal e no exame de ferramenta.
+- `protect_run_output`, post hook de todo agente, tira credenciais da resposta antes de ela ir para a sessão.
+- `RuntimePrivacyMiddleware` filtra as rotas do AgentOS: 5xx vira mensagem genérica, o raciocínio do modelo é removido e, em traces e spans, o corpo inteiro é mascarado. A parte do stream está no [módulo 05](../05-guardrails/README.md#saída).
+- O leitor não tem `sessions:read` nem `traces:read`, e vê o telefone do canal como `whatsapp:•••0000` ([módulo 11](../11-acesso-e-seguranca/README.md)).
+
+## 5. Onde está o código
+
+| O quê | Arquivo |
+|---|---|
+| Rotas do titular e `/me/data` | `api/app/routers/data_subjects.py` |
+| Consulta, exportação, exclusão, prazo | `api/app/data_subjects.py` |
+| Canais no titular e "sair" | `api/app/channels/subject.py`, `channels/service.py` (`wants_out`) |
+| Modelo | `api/app/models/data_subject.py` |
+| Retenção | `api/app/retention.py` |
+| Redação | `api/app/privacy.py`, `runtime_privacy.py`, `logging_config.py`, `trace_storage.py`, `telemetry.py` |
+| Migrations | `0042` (pedidos), `0045` (origem), `0046` (prazo), `0060` (palavra de saída), `0063`/`0064` (OTLP) |
+| Painel | `web/src/app/titulares/`, `data-subjects-panel.tsx`, `web/src/app/meus-dados/`, `my-data-panel.tsx` |
+| Minutas jurídicas | [`docs/legal/`](../../legal/README.md) |
+
+## 6. Decisões
+
+| ADR | Decisão | Alternativa descartada |
+|---|---|---|
+| [0032](../../adr/0032-direitos-do-titular.md) | Consulta, exportação em segundo plano com arquivo por 7 dias, exclusão por SQL numa transação com pseudônimo no consumo e nos runs | Apagar runs e consumo (as métricas mudariam para trás); exportação síncrona |
+| [0036](../../adr/0036-pedido-do-titular-e-prazo.md) | Pedido por token (só o próprio, desde a Fase 43), pelo próprio usuário, e prazo com dois avisos | Token com acesso a qualquer titular; pedido esperando aprovação do owner |
+| [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | Retenção por instância, desligada por padrão; palavra de saída no canal; minutas jurídicas | Retenção por agente |
+| [0041](../../adr/0041-trilha-de-auditoria.md), [0043](../../adr/0043-traces-por-otlp-e-casos-por-csv.md), [0044](../../adr/0044-canais-de-conversa-e-atendente.md) | Pseudônimo na trilha; OTLP sem conteúdo; conversas de canal no titular | — |
+
+## 7. Problemas e bugs que resolvemos
+
+### O Agno não exclui por usuário
+
+- **Causa:** o Agno só tem `delete_session`, por sessão, e não cobre todas as tabelas.
+- **Solução:** exclusão por SQL numa transação, na ordem do `delete_session`, com os nomes das tabelas lidos do `PostgresDb`.
+- **Onde:** #240, Fase 35.
+
+### Token de integração lia dados de outros titulares
+
+- **Causa:** a rota aceitava qualquer id, e o token podia pedir conversas de outras integrações e do painel.
+- **Solução:** o token só pede o próprio `integration:<id>`.
+- **Onde:** #285 e #289, Fase 43.
+
+### Exportação ressuscitava dados apagados
+
+- **Sintoma:** uma exportação já em andamento gravava o arquivo depois de a exclusão terminar.
+- **Solução:** a gravação só acontece se o id ainda estiver no pedido; senão, `expired`.
+- **Onde:** #289, Fase 43.
+
+### Exclusão liberava o orçamento
+
+Ver [módulo 10](../10-custo-e-orcamento/README.md#exclusão-do-titular-liberava-o-orçamento).
+
+### Pedido preso depois de um deploy
+
+- **Causa:** a tarefa roda depois do 202 e não guarda o id para repetir.
+- **Solução:** pedido parado há mais de 1 hora vira `failed`, e o aviso pede para refazer.
+- **Onde:** #345, Fase 53.
+
+### Atualização do Agno criou tabelas com `user_id`
+
+- **Sintoma:** o Agno 3.2 trouxe métricas por usuário, que a exclusão não apagava.
+- **Lição:** a cada atualização do Agno, reler quais tabelas têm `user_id`.
+- **Onde:** #382.
+
+### Consulta e exportação sem compactações e transcrições
+
+- **Causa:** essas tabelas não têm `user_id`; a exclusão as apagava pela sessão, mas a consulta e a exportação não liam.
+- **Solução:** as três operações usam a mesma lista de sessões do titular.
+- **Onde:** #402.
+
+### Exportação com diagnóstico cru
+
+- **Solução:** sanitização também no download, para os arquivos antigos (#404), e `screened_tools` reduzido (#417).
+
+### Datas em dois formatos no Agno
+
+- **Pegadinha:** o Agno grava época em segundos nas sessões e ISO 8601 nos traces. A retenção escolhe o formato pelo tipo da coluna.
+- **Onde:** #341, Fase 52.
+
+## 8. Limitações conhecidas
+
+- **Backups e cópias do integrador** não são alcançados pela exclusão.
+- **Uma pessoa com vários ids** (painel, WhatsApp, Slack) precisa de um pedido por id.
+- **Clientes finais de uma integração:** apagar `integration:<id>` apaga as conversas de todos os clientes daquele token; a memória `integration:<id>:<end_user>` só sai pelo owner.
+- **Pseudônimo e hash** são sha256 sem sal; um telefone é reversível por força bruta, e o hash fica para sempre no histórico de pedidos.
+- **A exportação não é cópia integral:** diagnósticos saem mascarados e a trilha de ações da pessoa não entra.
+- **Arquivo exportado** fica 7 dias no banco, só comprimido.
+- **Retenção** depende do poller da suíte, roda uma vez por dia por processo e não cobre memórias (que têm prazo próprio), eval runs nem os pedidos.
+- **"Sair" no canal** apaga tudo do número, em todos os canais do mesmo tipo, não só aquele atendimento.
+- **Fora do código:** kit de LGPD (COM-01) e uso aceitável (COM-11) existem só como minutas em `docs/legal/`, dependem de advogado; não há encarregado (DPO) definido nem link de política de privacidade no login.
+
+## 9. Como testar
+
+| Arquivo | O que prova |
+|---|---|
+| `api/tests/test_data_subjects.py` | Consulta só do titular, exportação sem dado de outro, arquivo vencido some, exclusão mantém as métricas, prazo, avisos uma vez, exportação não grava depois da exclusão, pedido interrompido |
+| `api/tests/test_evals_titular.py` | Exclusão completa e isolada sem mudar números; id com aspas e ponto e vírgula; compactações na exportação |
+| `api/tests/test_titular_por_token.py`, `test_evals_titular_por_token.py` | Token sem a opção não pede; só os próprios pedidos; usuário pede os próprios dados |
+| `api/tests/test_retencao.py` | Apaga o vencido e mantém as métricas; desligada por padrão; lote OTLP não volta |
+| `api/tests/test_runtime_privacy.py`, `test_viewer_sem_conteudo.py` | Logs, OTLP, Postgres e SSE filtrados; leitor sem conteúdo |
+| `web/src/test/data-subjects.test.tsx`, `titular-token.test.tsx` | Exclusão só com o id digitado; origem e prazo; Meus dados com o e-mail |
