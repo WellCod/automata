@@ -1,0 +1,273 @@
+---
+tags: [módulo, acesso, segurança]
+adrs: [0005, 0026, 0041, 0042, 0045]
+---
+
+# 11 · Acesso e segurança
+
+[← Mapa](../00-mapa.md) · vale para todos os módulos
+
+## 1. O que é
+
+Quem entra no painel usa e-mail e senha ou o login da empresa (**SSO**). A API devolve um **token** (JWT) que vale 1 hora e fica num cookie que o JavaScript da página não consegue ler.
+
+O token diz o que a pessoa pode fazer. Há três **papéis**:
+
+| Papel | Pode |
+|---|---|
+| **Owner** | Tudo, inclusive usuários, chaves, servidores MCP, piso de guardrails, orçamentos, trilha e titulares |
+| **Editor** | Editar, publicar, testar, rodar a suíte e atender conversas |
+| **Leitor** (viewer) | Consultar configurações, métricas e suíte, sem ver o conteúdo das conversas |
+
+Desativar alguém, trocar o papel ou trocar a senha derruba na hora as sessões abertas dessa pessoa. O logout também invalida o token.
+
+O navegador nunca fala direto com a API: um intermediário no servidor do painel (**BFF**) confere o token, barra requisição vinda de outro site e repassa o pedido. Toda alteração fica numa **trilha de auditoria**, e as chaves podem ser trocadas sem derrubar ninguém.
+
+## 2. Que problema resolve
+
+- **Cada um vê e muda só o que deve.** O analista consulta métricas sem poder publicar; o atendente responde conversas sem mexer em chaves.
+- **Saída de alguém da equipe.** Desativar a conta precisa valer agora, não daqui a uma hora.
+- **Login da empresa.** A empresa já tem Google, Microsoft ou Okta e quer controlar o acesso por lá, com MFA.
+- **"Quem mudou isso?"** A trilha responde quem publicou, quando, de onde e o que estava antes.
+- **Chave vazada.** Dá para trocar a chave de assinatura e a de cifra sem perder os segredos guardados.
+
+## 3. Como usar
+
+### Usuários (owner)
+
+1. Em **Usuários**, clique em **Novo usuário**, informe o e-mail e o papel. A senha inicial é provisória.
+2. No primeiro acesso, a pessoa é levada a **Trocar senha** antes de qualquer outra tela.
+3. Para mudar o papel ou desativar, edite a linha. A sessão aberta cai na hora.
+4. Só dá para remover uma conta já desativada, e nunca a própria. O último owner ativo não pode ser rebaixado nem desativado.
+
+### Senha
+
+- **Trocar a própria:** menu do usuário → trocar senha (pede a atual).
+- **Esqueci a senha:** na tela de login. Chega um link por e-mail que vale 30 minutos e uma vez só. Exige SMTP e `PUBLIC_URL` configurados.
+- **Política:** no mínimo 12 caracteres, com uma maiúscula e um dígito.
+
+### SSO
+
+Configurado por variável de ambiente (`OIDC_*`). Aparece um botão com o nome do provedor na tela de login. O papel vem de um grupo do provedor (`OIDC_ROLE_MAP`, por exemplo `ti-admins=owner`) e é sincronizado a cada login. Com `PASSWORD_LOGIN=false`, só o owner entra por senha.
+
+### Chaves e trilha (owner)
+
+- **Chaves** mostra o estado de uma troca de chaves: o que ainda está na chave anterior. O passo a passo está em [`docs/rotacao-de-chaves.md`](../../rotacao-de-chaves.md).
+- **Auditoria** lista as ações com filtro por pessoa, ação e período, e exporta em CSV. A aba **Versões** de cada agente mostra o histórico de ações dele.
+
+## 4. Como funciona por dentro
+
+```mermaid
+flowchart LR
+    N[Navegador] -->|cookie httpOnly| P["proxy.ts do painel<br/>CSRF por Origin, confere o JWT"]
+    P --> B["BFF /api/...<br/>troca cookie por Bearer"]
+    B --> E["App externo da API<br/>auth, health, webhooks, trilha"]
+    E --> R["RevocationMiddleware<br/>jti, corte, usuário removido"]
+    R --> A["AgentOS (Agno)<br/>confere a assinatura"]
+    A --> Rt["Rotas próprias /api/v1<br/>require_scopes"]
+```
+
+### O token
+
+- RS256, audiência `automata`, validade de 3600 s, um `jti` único e um `kid` (os 16 primeiros caracteres do sha256 da chave pública).
+- A API assina com a chave privada. O AgentOS e o painel só verificam, com a chave pública atual e, durante uma troca, a anterior (`JWT_PREVIOUS_PUBLIC_KEY`).
+- Os scopes vêm de `ROLE_SCOPES` (`api/app/schemas/user.py`). O owner recebe `agent_os:admin`, que libera tudo. O leitor não tem `sessions:read` nem `traces:read` desde o #353.
+
+### Permissão nas rotas
+
+- **Rotas do AgentOS:** o próprio Agno exige o scope pelo mapa dele.
+- **Rotas próprias** (`/api/v1`): cada router declara `require_scopes(...)` (`api/app/authz.py`). `require_resource_scope` aceita o scope global ou um por recurso, como `evals:<id>:run` dos tokens de integração.
+- **Painel:** `useCan(scope)` esconde botões que o papel não permite. É só conforto; quem garante é a API.
+
+### Invalidação de sessão
+
+- **Logout:** grava o `jti` em `revoked_token`.
+- **Corte:** `user_account.tokens_valid_after`. Token com `iat` anterior ao corte é recusado. Mudar papel, desativar, trocar ou redefinir senha move o corte.
+- **Usuário removido:** recusado mesmo sem linha no banco.
+- `RevokedTokens` guarda tudo isso em cache e relê do banco a cada 30 s. Na réplica que fez a ação vale na hora; nas outras, em até 30 s.
+
+### O BFF do painel
+
+- `web/src/proxy.ts` roda antes de toda página e rota. Mutação com `Origin` de outro host recebe 403. Token inválido manda para `/login`; senha provisória manda para `/trocar-senha`.
+- `web/src/app/api/[...proxy]/route.ts` tira `cookie` e os cabeçalhos de IP vindos do cliente, põe o `Authorization: Bearer` e repassa. Recusa `api/v1/auth/*`, que só as rotas próprias do BFF usam.
+- O cookie `automata_token` é httpOnly, `sameSite=lax` e `secure` em produção.
+
+### Login por senha
+
+1. O formulário faz POST nativo para `/api/auth/login`, mesmo antes de a página carregar o JavaScript.
+2. O BFF repassa o IP do cliente. A API aplica limites por IP, por e-mail mais IP e por e-mail.
+3. O argon2 roda mesmo quando o e-mail não existe, para o tempo de resposta não denunciar a conta.
+4. A tentativa entra na trilha; a recusada leva um hash curto do e-mail, não o e-mail.
+
+### SSO (OIDC com PKCE)
+
+1. O BFF gera um **segredo do navegador** e guarda só no cookie. A API gera `state`, `nonce` e o verificador PKCE e guarda com o hash desse segredo em `oidc_login`.
+2. O provedor volta para o BFF, que entrega o código à API.
+3. A API apaga o `state` antes de conferir (uso único), compara o segredo do navegador, troca o código e confere o `id_token`: algoritmo, audiência, emissor, validade, `nonce` e `azp`.
+4. A conta é achada pelo sujeito do provedor ou, com e-mail verificado, pelo e-mail. Conta nova também exige e-mail verificado.
+5. Discovery, troca e chaves do provedor saem pelo cliente que só conecta em endereço público ([módulo 06](../06-ferramentas-mcp-e-aprovacoes/README.md#cadastro)).
+
+### Limites de taxa
+
+Login, esqueci a senha, redefinição e SSO têm limite por IP; o login também por e-mail. Runs têm 60 por minuto por pessoa (`RUN_RATE_LIMIT_PER_MINUTE`). Com Redis o limite vale para todas as réplicas; sem Redis, ou com o Redis fora, cai para um limite em memória por processo.
+
+O IP do cliente só é lido de proxy confiável (`TRUSTED_PROXIES` na API, `CLIENT_IP_HEADER` no painel). Sem IP conhecido, o limite por IP é pulado para não virar um balde único para todos.
+
+### Trilha de auditoria
+
+O `AuditMiddleware` (`api/app/audit.py`) grava depois da resposta, sem o corpo da requisição:
+
+- toda escrita, inclusive as nativas do AgentOS, e o continue das aprovações;
+- leituras sensíveis (titulares, memórias, conversas, traces), no máximo uma linha por pessoa e rota a cada 10 minutos;
+- login e SSO, pela própria rota.
+
+Nas ações de produção (publicar, rollback, canário, usuários, piso), a rota acrescenta o antes e o depois. A retenção é de 365 dias (`AUDIT_RETENTION_DAYS`), e só o owner lê.
+
+### Troca de chaves
+
+- **JWT:** nova chave privada, a pública antiga em `JWT_PREVIOUS_PUBLIC_KEY` até os tokens velhos vencerem.
+- **Segredos cifrados:** nova `MCP_SECRETS_KEY`, a antiga em `MCP_SECRETS_PREVIOUS_KEY`, e `python -m app.rotate_secrets` recifra numa transação só as seis colunas cifradas (headers MCP, webhooks da suíte e de alertas, credencial e segredo de webhook dos conectores, credencial dos canais).
+- **Chave privada vazada:** troca **sem** `JWT_PREVIOUS_PUBLIC_KEY`, porque quem tem a privada velha assina tokens que a anterior aceitaria.
+
+### Ordem dos middlewares
+
+Do mais externo para o mais interno: bloqueio de WebSocket → request-id → headers de segurança → trilha → revogação → filtro do stream → guarda do continue → limite de runs → sessão → sincronização de agentes publicados → rotas. A ordem importa: a trilha precisa ver a resposta final, e a revogação precisa rodar antes de qualquer rota.
+
+## 5. Onde está o código
+
+| O quê | Arquivo |
+|---|---|
+| Scopes e dependências | `api/app/authz.py`, `api/app/schemas/user.py` (`ROLE_SCOPES`, política de senha) |
+| Token, kid e verificação | `api/app/auth.py` |
+| Contas, argon2, reset e SSO | `api/app/services/user.py`, `api/app/oidc.py` |
+| Rotas | `api/app/routers/auth.py`, `users.py`, `audit.py`, `key_rotation.py` |
+| Revogação e ator | `api/app/integrations.py` (`RevokedTokens`, `RevocationMiddleware`) |
+| Trilha | `api/app/audit.py` |
+| IP, limites e WebSocket | `api/app/proxy.py`, `rate_limit.py`, `run_limit.py`, `websocket_guard.py` |
+| Segredos e rotação | `api/app/secrets.py`, `rotate_secrets.py` |
+| Headers e ordem dos middlewares | `api/app/main.py` |
+| Migrations | `0004` (usuários), `0012` (revogação), `0016` (corte), `0035` (kid), `0055` (trilha), `0056`/`0057` (SSO), `0059` (senha provisória e reset) |
+| Painel | `web/src/proxy.ts`, `web/src/app/api/[...proxy]/`, `web/src/app/api/auth/`, `web/src/lib/bff/`, `web/src/lib/api/users.ts` (`useCan`), páginas `login`, `trocar-senha`, `usuarios`, `chaves`, `auditoria`, `web/next.config.ts` (CSP) |
+
+## 6. Decisões
+
+| ADR | Decisão | Alternativa descartada |
+|---|---|---|
+| [0005](../../adr/0005-auth-jwt-proprio.md) | JWT RS256 emitido pela API; navegador só pelo BFF | JWT do Control Plane da Agno; HS256; token no cliente |
+| [0026](../../adr/0026-rotacao-de-chaves.md) | Uma chave anterior só para verificar ou decifrar, `kid` no token, comando que recifra | JWKS publicado; Vault ou KMS; trocar e pedir login de novo; recifrar só na leitura |
+| [0041](../../adr/0041-trilha-de-auditoria.md) | Trilha por middleware, sem corpo, antes e depois só em produção, 365 dias | Gravar em cada rota; gravar o corpo; hash encadeado |
+| [0042](../../adr/0042-login-por-oidc.md) | OIDC genérico com PKCE feito pela API, um provedor, papel pelo grupo | SDK do Clerk; SAML; fluxo no Node; SCIM |
+| [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | Senha própria, troca obrigatória, recuperação por e-mail; MFA pelo SSO | — |
+
+## 7. Problemas e bugs que resolvemos
+
+### Rotas próprias aceitavam qualquer token
+
+- **Sintoma:** o leitor salvava, publicava e fazia rollback.
+- **Causa:** o Agno só exige scope nas rotas do mapa dele, e os scopes dos papéis não existiam no RBAC do Agno.
+- **Solução:** `require_scopes` em todos os routers e `ROLE_SCOPES` remapeado. Depois, a varredura automática de scope por rota e o padrão invertido para conferir sempre.
+- **Onde:** #66 (Fase 11) e #351 (Fase 53).
+
+### IP do limite de login forjável
+
+- **Sintoma:** trocar o `X-Forwarded-For` contornava o limite; e, sem o IP repassado pelo BFF, cinco erros de qualquer pessoa travavam o login de todos.
+- **Causa:** o código lia o primeiro IP do cabeçalho, que vem do cliente; o `EXPIRE` do Redis era renovado a cada tentativa, então a janela nunca vencia.
+- **Solução:** IP lido da direita para a esquerda só a partir de proxy confiável, `EXPIRE NX`, `CLIENT_IP_HEADER` no painel e limite por IP pulado quando o IP é desconhecido.
+- **Onde:** #66, #202 (Fase 28) e #336 (Fase 51).
+
+### Token de usuário removido voltava a valer
+
+- **Causa:** remover apagava a linha que guardava o corte de sessão.
+- **Solução:** o cache guarda os ids existentes e confere no banco o que não conhece; remover exige a conta desativada antes.
+- **Onde:** #200, Fase 28.
+
+### Corte de sessão e segundos inteiros
+
+- **Sintoma:** token emitido no mesmo segundo do corte escapava ou era recusado de forma inconsistente.
+- **Causa:** o `iat` do JWT é em segundos inteiros; o corte, em microssegundos.
+- **Solução:** recusa quando `iat < ceil(corte)`. Onde um token novo sai junto com o corte (troca de senha, reset, SSO que muda o papel), o corte é truncado no segundo, senão o próprio token novo seria recusado.
+- **Onde:** Fase 47.
+
+### Sessão do SSO roubável pelo `state`
+
+- **Sintoma:** quem interceptasse o `code` e o `state` montava o cookie e levava a sessão.
+- **Causa:** o cookie guardava o próprio `state`, que também ia na URL.
+- **Solução:** um segredo do navegador independente, com o hash guardado na API.
+- **Onde:** #323, Fase 49.
+
+### E-mail não verificado no SSO
+
+- **Sintoma:** num provedor com cadastro aberto, alguém entrava como `ceo@empresa.com` e ocupava a conta do dono real. E-mail com maiúscula gerava uma segunda conta.
+- **Solução:** conta nova, ligação por e-mail e filtro de domínio exigem `email_verified` (há provedor que manda `"true"` como texto); e-mail comparado sem diferença de caixa.
+- **Onde:** #323, Fase 49.
+
+### Service accounts do AgentOS
+
+- **Sintoma:** o AgentOS monta `/service-accounts`, que cria token admin sem validade, fora da revogação, da rotação e da trilha.
+- **Solução:** a rota responde 404.
+- **Onde:** #324, Fase 49.
+
+### Lacunas da trilha
+
+- **Sintoma:** escritas nativas do AgentOS e a criação de usuário pela rota antiga não entravam; rota sem casar gravava o caminho cru, com o id do titular; escrita com erro 500 sumia.
+- **Pegadinha do FastAPI:** router incluído vira `_IncludedRouter`, com as rotas em `original_router` e o prefixo em `include_context`.
+- **Onde:** #324, Fase 49.
+
+### WebSocket e token sem `Bearer` fora da revogação
+
+- **Causa:** o middleware HTTP do Starlette não roda em WebSocket, e o Agno aceita token sem o prefixo `Bearer`, que o middleware de revogação não lia.
+- **Solução:** WebSocket fechado com 1008; revogação lê o token com e sem prefixo.
+- **Onde:** #334, Fase 51.
+
+### Redis fora derrubava o login
+
+- **Solução:** timeouts de 2 s e limite em memória como reserva.
+- **Onde:** #345, Fase 53.
+
+### Leitor lia conversas
+
+- **Solução:** leitor sem `sessions:read` e `traces:read`, e `useCan` no painel (#353). Depois, `GET /sessions/{id}/compactions` passou a exigir `sessions:read` (#393): rota fora do mapa do AgentOS fica aberta a qualquer token válido.
+- **Onde:** Fase 54 e #393.
+
+### Senha na URL antes da hidratação
+
+- **Sintoma:** sem o JavaScript carregado, o formulário fazia GET e mandava e-mail e senha na query.
+- **Solução:** `method="post"` para o BFF, que aceita o formulário nativo e responde 303.
+- **Onde:** #428.
+
+### Redirect do SSO para `0.0.0.0:3000`
+
+- **Causa:** no Next standalone, o `req.url` traz o endereço em que o servidor escuta.
+- **Solução:** a URL pública vem de `PUBLIC_URL` ou do `host`/`x-forwarded-host`.
+- **Onde:** #313 (Fase 47) e #323.
+
+## 8. Limitações conhecidas
+
+- **Sessão de 1 hora fixa**, sem renovação. Quem é removido no provedor de SSO perde o acesso no próximo login; a sessão aberta dura até 1 hora.
+- **Até 30 s** para outras réplicas enxergarem uma revogação.
+- **Um provedor de SSO** por instância; sem SAML, sem SCIM. MFA só pelo provedor.
+- **CSRF só pela `Origin`:** requisição sem `Origin` passa (o cookie é `sameSite=lax`).
+- **CSP** com `'unsafe-inline'` em `script-src`.
+- **A trilha não é imutável** e o pseudônimo do titular é sha256 sem chave (riscos aceitos).
+- **Durante uma troca de chave**, um token roubado assinado com a chave velha vale até vencer.
+- **`useCan` libera tudo** enquanto o `/me` carrega; os painéis de MCP e da suíte ainda não o usam.
+- **Rotas do AgentOS fora do mapa de scopes** do Agno aceitam qualquer token válido.
+- **A varredura de scope** cobre só as escritas das rotas próprias; um GET novo sem scope não é pego.
+- **O script `seed_owner.py`** não aplica a política de complexidade de senha, que só existe nos schemas.
+
+## 9. Como testar
+
+| Arquivo | O que prova |
+|---|---|
+| `api/tests/test_auth.py`, `test_users.py`, `test_users_admin.py` | Emissão, 401/403, papéis, corte de sessão, último owner, usuário removido |
+| `api/tests/test_logout.py` | Revogação só da sessão, token sem prefixo, WebSocket fechado |
+| `api/tests/test_senha_do_usuario.py` | Senha provisória, link de uso único e vencido, sem SMTP |
+| `api/tests/test_oidc.py`, `test_evals_sso.py` | Provedor falso, ES256, troca de chave do provedor, `azp`, provedor na rede interna barrado |
+| `api/tests/test_key_rotation*.py`, `test_secrets_rotation.py`, `test_evals_rotacao.py` | Troca com e sem a chave anterior; toda coluna cifrada está na lista do comando |
+| `api/tests/test_audit.py`, `test_evals_auditoria.py` | O que entra, antes e depois, pseudônimo, retenção, service accounts, 500, export |
+| `api/tests/test_client_ip.py`, `test_rate_limit.py`, `test_limite_de_runs.py` | IP confiável e limites |
+| `api/tests/test_varredura_de_scope.py`, `test_viewer_sem_conteudo.py` | Toda escrita própria exige scope; leitor sem conteúdo de conversa |
+| `api/tests/test_security_headers.py` | HSTS atrás de proxy, docs só em desenvolvimento |
+| `web/src/test/bundle-secrets.test.ts` | Nenhum segredo no bundle do navegador |
+| `web/src/test/proxy-keys.test.ts`, `oidc-routes.test.ts`, `bff-proxy-route.test.ts` | Chave anterior no painel, SSO e proxy |
+| `web/e2e/login.spec.ts` | POST nativo antes da hidratação |

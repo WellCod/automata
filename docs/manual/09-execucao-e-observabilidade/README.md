@@ -1,0 +1,204 @@
+---
+tags: [módulo, execução, observabilidade]
+adrs: [0011, 0013, 0020, 0031, 0037, 0040, 0043]
+---
+
+# 09 · Execução e observabilidade
+
+[← Mapa](../00-mapa.md) · registra o que acontece em [01 · Agentes](../01-agentes/README.md), [02 · Times](../02-times/README.md) e [03 · Workflows](../03-workflows/README.md)
+
+## 1. O que é
+
+Toda vez que um agente, time ou workflow responde, o Automata grava uma **execução** (run): quem pediu, quanto tempo levou e como terminou.
+
+| Status | Significa |
+|---|---|
+| `success` | Respondeu |
+| `error` | Falhou |
+| `blocked` | Um guardrail ou orçamento barrou ([módulo 05](../05-guardrails/README.md)) |
+| `paused` | Espera uma aprovação humana |
+| `cancelled` | Cancelado, inclusive por prazo de revisão vencido |
+
+Com esses registros, o painel mostra a lista de execuções de cada agente, a taxa de erro, o tempo de resposta típico (**p50**) e o dos casos lentos (**p95**), e um **Analytics** da instância inteira. Cada execução abre como uma **árvore**: o time, os agentes, as chamadas ao modelo e as ferramentas, com a duração de cada passo.
+
+Pedidos em segundo plano entram numa **fila** no banco que sobrevive a reinício. Os mesmos rastros podem ir para o Datadog, o Grafana ou o Honeycomb da empresa (**OTLP**), sem o texto da conversa. A API escreve log em JSON com um id por requisição e tem um `/health` para monitor externo.
+
+## 2. Que problema resolve
+
+- **"Está funcionando?"** Taxa de erro e tempo de resposta por agente, sem abrir o banco.
+- **"Por que demorou?"** A árvore mostra qual ferramenta ou qual chamada ao modelo levou o tempo.
+- **"O que falhou hoje?"** A caixa de entrada de **Operação** junta as falhas recentes.
+- **Pedido longo sem prender a conexão.** O run em segundo plano responde na hora e roda na fila.
+- **A empresa já tem observabilidade.** O OTLP manda os rastros para a ferramenta que ela usa.
+
+## 3. Como usar
+
+1. **Execuções** (aba do agente, time ou workflow): lista paginada, com filtro por status e período, atualizada a cada 5 segundos. Abrir uma execução mostra a árvore e, no workflow, as decisões de revisão.
+2. **Desempenho** (agente e time): execuções, taxa de erro, p50, p95, bloqueios por motivo e gráficos diários.
+3. **Analytics** (menu): a instância inteira, com comparação com o período anterior, falhas por dia, custos ([módulo 10](../10-custo-e-orcamento/README.md)) e a saúde da fila OTLP.
+4. **Operação** (menu): falhas dos últimos 7 dias e sincronizações de conector com erro.
+5. **Fila** (owner): jobs em segundo plano por estado, e o botão para repetir um que falhou.
+6. **Repetição automática:** em **Controle do run**, `background_retries` de 0 a 2. Ligue só em agente cuja ação pode repetir sem efeito duplicado.
+
+## 4. Como funciona por dentro
+
+### Gravação do run
+
+```mermaid
+flowchart LR
+    R["Rota do AgentOS<br/>POST /agents/{id}/runs"] --> F["factory → TrackedAgent / TrackedTeam"]
+    F --> T["RunTracking.arun<br/>envolve arun e acontinue_run do Agno"]
+    T --> A[Agno]
+    A --> REC["_record: status, duração, tokens,<br/>bloqueio, stop_reason, pendências"]
+    REC --> P[("agent_run + usage_event<br/>numa transação")]
+```
+
+- O tracking **envolve** o `arun` do Agno em vez de usar um post-hook, porque o post-hook só roda em run bem-sucedido.
+- Grava uma linha por run em `agent_run` e o consumo em `usage_event`, numa transação, numa thread. Falha de banco vira log e não derruba a resposta.
+- O continue de uma aprovação atualiza a mesma linha e soma a duração.
+- Time grava **um** run, no id do time ([módulo 02](../02-times/README.md)). Etapa de workflow grava o próprio run com `parent_run_id` apontando o run do workflow. Run da suíte leva `eval_run_id` e fica fora de listas e métricas.
+- `stop_reason` marca a parada que não é erro: `run_cost_limit` (teto de custo) e `review_timeout` (prazo de revisão).
+- `version_id` guarda a versão que respondeu, para o canário ([módulo 01](../01-agentes/README.md)).
+
+### Fila em segundo plano
+
+`POST /agents/{id}/runs` com `background=true` responde 202 e grava um job em `ai.agno_jobs`, a fila durável do Agno no Postgres. O worker de cada réplica executa o agente pela factory; como ele chama sem `background`, o tracking grava normalmente. Uma tentativa, prazo de 15 minutos, Redis opcional para cancelar entre réplicas.
+
+O poller relança, a cada minuto, os jobs que falharam nas últimas 24 horas enquanto `attempt <= background_retries`. Falha definitiva avisa `job.failed` uma vez. O `requeue_job` do Agno sobe `max_attempts` para `attempt + 1`, por isso a comparação é pelo `attempt`.
+
+### Árvore de execução
+
+`GET /api/v1/runs/{run_id}/trace` lê o trace e os spans que o AgentOS grava (`TRACING_ENABLED`) e monta a árvore com o `TraceDetail` do Agno. Só o dono do run ou o owner a veem. Nome, entrada e saída de cada nó passam pela máscara, e o erro vira um texto genérico.
+
+### Métricas e Analytics
+
+- **Por agente:** `GET /configs/{id}/metrics?period=7d|30d|90d`, com p50 e p95 por `percentile_cont` do Postgres sobre a duração.
+- **Global:** `/api/v1/metrics/*` em dias UTC, início inclusivo e fim exclusivo, até 366 dias. Conta só execuções principais (sem as etapas de workflow). `blocked` entra no total, mas fica fora da taxa de erro.
+
+### OTLP
+
+```mermaid
+flowchart LR
+    S[Spans do AgentOS] --> B[BatchSpanProcessor]
+    B --> FE["FilteringExporter<br/>sem conteúdo, sessão em HMAC"]
+    FE --> Q[("otlp_batch<br/>um lote por trace")]
+    Q --> D["Entrega com idempotency-key<br/>SKIP LOCKED"]
+    D --> C[Coletor da empresa]
+```
+
+- Os mesmos spans do banco vão também para o coletor. O processador é ligado uma vez por processo, porque o `TracerProvider` é global.
+- **Filtro:** sem `OTEL_EXPORT_CONTENT`, só atributos operacionais. Sempre tira usuário e sessão (a sessão vira um HMAC), o texto do erro e os links.
+- **Fila no banco:** o lote filtrado é gravado em `otlp_batch` antes de enviar. Falha temporária (429, 502, 503, 504, sem resposta) tenta de novo em 5 segundos; outro erro descarta o lote. Exclusão de titular e retenção apagam os lotes do trace.
+- **Destino:** cada lote leva um HMAC do endpoint, dos cabeçalhos e da política de conteúdo. Lotes de uma configuração anterior ficam **isolados** e não vão para o destino novo, para não mandar dados de uma conta com a credencial de outra.
+
+### Log, request-id e health
+
+- **Log:** uma linha JSON por evento, com `request_id`. Campos de diagnóstico brutos (`error`, `traceback`) são descartados; da exceção sobra só o tipo. Tudo passa pela máscara de dado pessoal.
+- **Request-id:** o `X-Request-ID` do cliente só vale se for `[A-Za-z0-9-]{1,64}`; senão a API gera um.
+- **`/health`:** versão, revisão, migration, banco, Redis e idade do poller. 503 só com o banco fora; `degraded` com Redis fora ou poller parado há mais de 10 minutos.
+
+## 5. Onde está o código
+
+| O quê | Arquivo |
+|---|---|
+| Gravação do run | `api/app/agents/tracking.py` |
+| Modelo e consultas | `api/app/models/run.py`, `api/app/repositories/run.py` |
+| Lista, métricas por config | `api/app/routers/runs.py` |
+| Árvore | `api/app/routers/traces.py`, `api/app/trace_storage.py` |
+| Analytics | `api/app/routers/metrics.py`, `api/app/analytics_range.py` |
+| Operação e saúde do OTLP | `api/app/routers/operations.py` |
+| Fila | `api/app/background.py`, `job_queue.py`, `routers/job_queue.py` |
+| OTLP | `api/app/telemetry.py`, `otlp_queue.py`; migrations `0063` a `0065` |
+| Log e health | `api/app/logging_config.py`, `api/app/main.py`, `routers/health.py` |
+| Poller | `api/app/alerts.py` (`poll_once`), `api/app/evals/scheduler.py` (`run_forever`) |
+| Painel | `runs-panel.tsx`, `run-trace.tsx`, `metrics-panel.tsx`, `metrics-charts.tsx`, `queue-panel.tsx`, `otlp-queue-panel.tsx`; `web/src/app/{analytics,fila,operacao}/` |
+
+## 6. Decisões
+
+| ADR | Decisão | Alternativa descartada |
+|---|---|---|
+| [0020](../../adr/0020-fila-duravel.md) | Fila durável do Agno no Postgres, uma tentativa, Redis opcional | Celery ou RQ; fila no Redis; mais tentativas (ferramenta não idempotente) |
+| [0037](../../adr/0037-operacao-fila-conciliacao-e-avisos.md) | Fila só para o owner, repetição manual e automática só no agente marcado | `/queue` do AgentOS direto; repetir todo agente |
+| [0043](../../adr/0043-traces-por-otlp-e-casos-por-csv.md) | OTLP/HTTP como segundo destino, sem conteúdo por padrão | Trocar o banco pelo OTLP (a árvore depende dele); coletor embutido; gRPC |
+| [0011](../../adr/0011-times-versionados.md), [0013](../../adr/0013-guardrails-por-agente.md), [0031](../../adr/0031-controle-de-custo-no-run.md), [0040](../../adr/0040-liberacao-gradual-de-versao.md) | Um run por time; `blocked` fora da taxa de erro; `stop_reason`; `version_id` | — |
+
+A fila do OTLP no banco e o isolamento por destino (#403, #430) ainda não têm ADR.
+
+## 7. Problemas e bugs que resolvemos
+
+### Taxa de erro sempre zero
+
+- **Sintoma:** fora do seed, taxa de erro 0 e p50/p95 vazios.
+- **Causa:** o post-hook do Agno só roda em run bem-sucedido, e a duração lia um atributo que não existe.
+- **Solução:** o tracking envolve o `arun` e o `acontinue_run`.
+- **Onde:** #67, Fase 11.
+
+### O lifespan do AgentOS montado não rodava
+
+- **Sintoma:** `/mcp` respondia 500 e o worker da fila não subia.
+- **Causa:** o Starlette não roda o lifespan de um app montado dentro de outro.
+- **Solução:** o lifespan do app externo entra no do AgentOS.
+- **Onde:** #158, Fase 21.
+
+### `TracerProvider` global travava a suíte
+
+- **Sintoma:** depois de um teste com tracing, os seguintes mandavam spans para um container já derrubado e travavam.
+- **Solução:** testes com tracing desligado e a captura real num subprocesso. É o mesmo motivo de o OTLP ser ligado uma vez por processo.
+- **Onde:** #78.
+
+### Lista de execuções lia a tabela inteira
+
+- **Sintoma:** a cada 5 segundos, a lista e o consumo do workflow varriam `usage_event`.
+- **Solução:** índices novos, criados com `CONCURRENTLY`. Pegadinha: o lock da migração numa transação aberta travava o `CONCURRENTLY`; ele passou a rodar em autocommit.
+- **Onde:** Fase 44 e #344.
+
+### Analytics contava etapas e a meia-noite duas vezes
+
+- **Causa:** etapas de workflow entravam como conversas, e o fim do período era inclusivo.
+- **Solução:** janela UTC `[início, fim)` e só execuções principais.
+- **Onde:** #411.
+
+### OTLP vazava o texto do erro e a sessão
+
+- **Causa:** o instrumentador do Agno põe `str(exceção)` no status, e a sessão de canal é o telefone.
+- **Solução:** status só com o código e sessão em HMAC.
+- **Onde:** #326, Fase 49.
+
+### Spans perdidos com o coletor fora
+
+- **Solução:** fila no Postgres com `idempotency-key`. A deduplicação depende de o coletor honrar a chave.
+- **Onde:** #403.
+
+### Lote voltava depois da exclusão do titular
+
+- **Solução:** traces apagados ficam marcados em `otlp_erased_trace`, e a gravação de lote os ignora.
+- **Onde:** #404.
+
+### Uma URL de coletor, várias contas
+
+- **Problema:** lotes gravados com a credencial da conta A iriam com a da conta B depois de trocar a configuração.
+- **Solução:** destino por HMAC; os lotes antigos ficam isolados.
+- **Onde:** #430.
+
+## 8. Limitações conhecidas
+
+- **Diagnóstico de erro quase cego:** desde o #403, o erro gravado no run e na árvore é um texto genérico, os detalhes de exceção não vão para os spans e o log descarta o campo `error`. Para depurar, sobra o `error_type`.
+- **O poller depende da suíte agendada:** sem `EVAL_SCHEDULER_ENABLED`, não há repetição da fila, aviso de falha, prazo de revisão nem retenção, e o `/health` não acusa.
+- **OTLP:** 401 ou 500 do coletor descartam o lote para sempre; o retry não tem teto nem backoff; lote isolado nunca sai pelo painel; trocar a `JWT_PRIVATE_KEY` isola os pendentes; sem retenção ligada, as tabelas da fila crescem sem limite.
+- **Fila:** só o owner vê; mostra os últimos 50 jobs.
+- **Execuções** por polling de 5 segundos, sem SSE. Workflow não tem aba Desempenho.
+- **Duas janelas na aba Desempenho:** os cards usam janela móvel; os gráficos, dias UTC.
+- **Métricas por agente** incluem os runs dele como etapa de workflow; o Analytics global, não.
+
+## 9. Como testar
+
+| Arquivo | O que prova |
+|---|---|
+| `api/tests/test_background_queue.py`, `test_job_queue.py`, `test_evals_operacao.py` | Run em background passa pela fila e é gravado; repetição do agente marcado; falha antiga não acorda no deploy |
+| `api/tests/test_traces.py` | Árvore tipada, só para o dono ou owner, máscara nos spans, time com MCP em subprocesso |
+| `api/tests/test_metrics_timeseries.py` | Dias UTC, dias vazios, teto do período, comparação, filtro por recurso |
+| `api/tests/test_runs_blocked.py` | `blocked` com motivo e sem o dado |
+| `api/tests/test_telemetry.py`, `test_evals_otel_e_csv.py` | Sem conteúdo por padrão, coletor fora não para o agente, reenvio depois de reiniciar, isolamento por conta |
+| `api/tests/test_runtime_privacy.py`, `test_retencao.py` | Log e OTLP filtrados; lote de trace apagado não volta |
+| `api/tests/test_health.py` | Banco fora, versão, migration e poller |
+| `web/src/test/runs-panel.test.tsx`, `run-trace.test.tsx`, `analytics.test.tsx`, `operacao.test.tsx` | Painéis de execução, árvore, analytics e operação |
