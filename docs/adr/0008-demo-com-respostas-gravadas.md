@@ -1,6 +1,6 @@
 # ADR-0008 — Demo pública com respostas gravadas
 
-**Status:** Proposto — não confirmado
+**Status:** Aceito
 **Data:** 2026-08-05
 
 ## Contexto
@@ -11,11 +11,11 @@ O ponto que precisa ficar explícito: se a demo responde, existe credencial real
 
 Agrava o caso o fato de que a demo é um painel de **edição**. Público e sem autenticação, qualquer visitante altera agentes, renomeia e publica versão nova.
 
-## Decisão proposta
+## Decisão
 
 Demo funcional com respostas de inferência gravadas. Fixtures capturadas uma vez em desenvolvimento; o backend replaya na demo. O painel de edição — validação, linter, capabilities, versionamento — roda de verdade; apenas a inferência é replay.
 
-Banco isolado com seed fictício e restauração periódica automatizada.
+Banco isolado com seed fictício e restauração periódica automatizada. O ambiente usa VM, Docker Compose e acesso administrativo por SSH.
 
 ## Alternativas descartadas
 

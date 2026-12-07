@@ -80,7 +80,7 @@ def _check_provider_coupling(payload: ConfigPayload, out: list[LintWarning]) -> 
 
 
 def _check_tool_citations(payload: ConfigPayload, out: list[LintWarning]) -> None:
-    # Servidor com tools=None libera tudo dele: sem a lista não dá para afirmar que falta
+    # Vínculo legado sem seleção: o runtime não libera ferramentas desse servidor.
     if any(binding.tools is None for binding in payload.mcp_servers):
         return
     enabled = {tool for binding in payload.mcp_servers for tool in binding.tools or []}

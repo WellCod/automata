@@ -13,7 +13,7 @@ Verificado no Agno 3.1.8 instalado:
 
 - `aexecute_post_hooks` (`agent/_hooks.py`) espera post hook assíncrono no `arun`. O `run()` síncrono pula hook assíncrono com um aviso no log. Todo run do Automata passa pelo `arun`: AgentOS, modo teste e suíte. Não há `run()` síncrono no código (`grep` em `app/`).
 - O `Team` tem a mesma execução de post hooks (`team/_hooks.py`).
-- O guardrail de saída atual (`app/guardrails/output.py`) troca a resposta antes de levantar `OutputCheckError`. No stream, o texto já foi entregue e o run só é marcado.
+- O guardrail de saída atual (`app/guardrails/output.py`) troca a resposta antes de levantar `OutputCheckError`. Desde o PR #403, o texto em stream é liberado depois do guardrail de saída.
 
 ## Decisão
 

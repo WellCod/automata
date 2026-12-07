@@ -22,7 +22,7 @@ O que existe e serve:
 1. O painel chama `POST /api/v1/auth/oidc/start` e redireciona o navegador para a URL devolvida.
 2. A API gera `state`, `nonce` e o verificador do PKCE, guarda numa linha de `oidc_login` (migration 0056) com validade de 10 minutos e monta a URL a partir do discovery.
 3. O provedor devolve o navegador para o callback do painel com `code` e `state`. O painel repassa para `POST /api/v1/auth/oidc/callback`.
-4. A API consome a linha do `state` (uso único), troca o `code` no `token_endpoint` com o segredo e o verificador e confere o `id_token`: assinatura pela chave do `jwks_uri` (RS256 ou ES256, nunca `none` nem HS*), `iss`, `aud`, `exp` e `nonce`.
+4. A API consome a linha do `state` (uso único), troca o `code` no `token_endpoint` com o segredo e o verificador e confere o `id_token`: assinatura pela chave do `jwks_uri` (RS256, RS384, RS512, PS256, ES256 e ES384), `iss`, `aud`, `exp` e `nonce`.
 5. A API emite o JWT de sempre, e o painel grava o cookie como no login por senha.
 
 Discovery, token e JWKS saem pelo `guarded_client`; discovery e JWKS ficam em cache por uma hora, e uma chave nova no `kid` força uma busca.
@@ -43,6 +43,8 @@ Discovery, token e JWKS saem pelo `guarded_client`; discovery e JWKS ficam em ca
 - **SAML.** Mais pesado e sem ganho para os provedores atuais, que falam OIDC. Fica como gatilho se um cliente só tiver SAML.
 - **Fluxo no painel.** O segredo do cliente e a validação do token ficariam no Node; a API já guarda segredos e emite a sessão.
 - **Provisionamento por SCIM.** A sincronização no login cobre entrada e mudança de papel. A saída depende do provedor recusar o login; a sessão aberta dura no máximo 1 hora, ou o owner desativa no painel. Gatilho de revisão se isso não bastar.
+
+O login entra na trilha de auditoria desde o PR #355.
 
 ## Consequências
 

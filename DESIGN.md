@@ -39,6 +39,10 @@ O texto secundário mantém pelo menos 4,5:1 de contraste no fundo, nos cartões
 
 Selos de pendência e avisos do painel OTLP usam `--warning` sobre `--warning-surface`. Mantenha um rótulo textual para identificar cada estado.
 
+## Navegação
+
+A barra lateral tem 240 px no desktop. A área Minha conta fica no rodapé. Ações reservadas ao owner ficam no grupo Configurações. A Caixa de entrada usa o cabeçalho de catálogo compartilhado (`CatalogHeader`).
+
 ## Geometria
 
 - `--radius`: **6px**. Selos de estado são pílula (`rounded-full`).

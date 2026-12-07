@@ -45,7 +45,7 @@ class McpServerBinding(BaseModel):
 
     @model_validator(mode="after")
     def confirmacao_dentro_das_liberadas(self) -> McpServerBinding:
-        """Tool com confirmação precisa estar liberada; com `tools` vazio, todas estão."""
+        """Com seleção explícita, só ferramentas selecionadas podem exigir confirmação."""
         if self.tools is not None:
             not_allowed = set(self.require_confirmation) - set(self.tools)
             if not_allowed:

@@ -177,7 +177,7 @@ def reset_password(
 
 @router.delete("/{user_id}", status_code=204)
 def delete_user(user_id: UUID, session: SessionDep, request: Request) -> Response:
-    """Remove o usuário; o serviço recusa apagar a si mesmo e o último owner."""
+    """Remove uma conta desativada, respeitando as restrições de owner."""
     try:
         UserService(UserRepository(session)).delete(user_id, actor_id=_actor(request))
     except LookupError as exc:

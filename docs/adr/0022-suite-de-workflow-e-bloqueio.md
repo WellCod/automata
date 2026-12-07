@@ -45,6 +45,10 @@ No código atual:
 - **Bloqueio junto de outras checagens.** Não há o que checar num run barrado. Aceitar a combinação criaria caso que nunca passa.
 - **`tools` por etapa no workflow.** Cada etapa é um agente ou time com suíte própria. No workflow, o que importa é o caminho e a saída final.
 
+## Tokens de integração
+
+Os tokens de integração dão acesso à suíte de agentes e times selecionados. A suíte de workflow exige um usuário autorizado no painel ou na API.
+
 ## Consequências
 
 - A configuração de guardrail de cada agente ganha teste que roda no gate e no agendamento. Mudar um tópico proibido sem querer aparece como regressão.

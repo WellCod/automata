@@ -32,6 +32,12 @@ O config de agente passa ao `schema_version: 2`, com `mcp_servers: [{server_id, 
 
 **Seguir o comportamento padrão de conexão.** Agente que responde sem as ferramentas que deveria usar inventa a resposta. Falha visível é preferível a resposta plausível e errada.
 
+## Controles atuais
+
+- Desde o PR #417, um vínculo legado com `tools: null` fica sem ferramentas. Para voltar a usá-las, selecione-as individualmente e publique.
+- Mudanças no contrato bloqueiam a ferramenta até a aprovação da versão mais recente descoberta. A revisão mostra o impacto, o comparativo e o histórico (#422 a #427).
+- O cliente MCP usa o IP validado para conectar, preservando o hostname do TLS (#403).
+
 ## Consequências
 
 - Tabela `mcp_server`: nome, slug (vira `tool_name_prefix`), URL, timeout, headers cifrados, retrato das tools descobertas (nome, descrição, schema) com a data da última descoberta, e auditoria de quem alterou.

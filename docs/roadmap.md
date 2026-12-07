@@ -1906,6 +1906,17 @@ Cada item começa por um teste que reproduz. Se não reproduzir, registrar no ma
 
 - Registrar #403–#447 nas fases certas e as migrations 0062–0067.
 
+### Revisões recentes do banco
+
+| Revisão | Mudança |
+|---|---|
+| 0062 | Reteste individual de caso |
+| 0063 | Fila persistente OTLP |
+| 0064 | Exclusão de lotes OTLP associados ao titular |
+| 0065 | Estatísticas de entrega OTLP |
+| 0066 | Revisão de mudanças nas ferramentas MCP |
+| 0067 | Histórico de aprovação da revisão MCP |
+
 ### Fica registrado, sem PR
 
 - **HSTS no painel em todo build de produção**, mesmo servido por HTTP: aceito, porque produção sempre fica atrás do Caddy com TLS.
