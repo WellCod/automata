@@ -25,6 +25,12 @@ Cada versão do Automata é uma tag `vX.Y.Z` com as imagens `ghcr.io/wellcod/aut
 
 Ou, com o script: `scripts/instance.sh upgrade v1.5.0`, que faz os passos 2 a 4.
 
+## Configurar o subdomínio opcional da API
+
+Aponte um DNS separado para o mesmo Caddy e configure `API_DOMAIN=api.suaempresa.com` no `.env`. O perfil `tls` encaminha esse host à API e mantém o painel no `DOMAIN`. Deixe `PUBLIC_BASE_URL` vazio para usar a origem do subdomínio automaticamente. Com OAuth no MCP, use a mesma origem em `MCP_OAUTH_BASE_URL` e atualize a audiência no provedor.
+
+Depois de recriar Caddy e API com o perfil `tls`, confira `/health` no subdomínio e `/api/health` no painel. Para desativar o host, retire `API_DOMAIN` e a origem correspondente de `PUBLIC_BASE_URL`, se tiver sido gravada pelo provisionamento. Os webhooks dos canais continuam no painel.
+
 ## Voltar uma versão
 
 A imagem velha não conhece a migration nova e recusa subir com o banco à frente dela: o log da API diz `banco numa migration que esta imagem não conhece` com a revisão do banco e a da imagem. O downgrade sai com a imagem **nova**, que conhece as duas pontas.

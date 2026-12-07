@@ -224,7 +224,7 @@ flowchart LR
 - **Upload aceita menos tipos que os conectores:** o upload não aceita HTML.
 - **Worker fora do ar** para a ingestão, e o `/health` da API não sabe dele.
 - **Sem versão do conteúdo:** não dá para saber que texto estava na base quando uma resposta foi dada.
-- **Webhook da origem:** com `API_DOMAIN` configurado, envie o webhook assinado ao subdomínio da API. Sem esse host, a implantação padrão expõe apenas o painel.
+- **Webhook da origem:** com `API_DOMAIN` no perfil `tls`, use a URL do subdomínio da API exibida ao gerar o segredo. Sem uma origem pública configurada, o painel mostra apenas o caminho.
 - **Remoção de base:** a API recusa excluir bases usadas pela versão vigente, pelo rascunho ou pelo canário. A aba Dependências ainda lista apenas agentes.
 
 ## 9. Como testar

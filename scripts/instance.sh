@@ -4,7 +4,7 @@
 #
 #   scripts/instance.sh provision   cria o .env com chaves novas e sobe tudo
 #       DOMAIN=agentes.cliente.com OWNER_EMAIL=ti@cliente.com AUTOMATA_VERSION=v1.5.0
-#       (opcional: BACKUP_BUCKET, BACKUP_ENDPOINT_URL, BACKUP_ACCESS_KEY_ID, BACKUP_SECRET_ACCESS_KEY)
+#       (opcional: API_DOMAIN=api.cliente.com, BACKUP_BUCKET, BACKUP_ENDPOINT_URL, BACKUP_ACCESS_KEY_ID, BACKUP_SECRET_ACCESS_KEY)
 #   scripts/instance.sh upgrade v1.6.0   backup, troca a versão, sobe e confere o /health
 #   scripts/instance.sh backup           um backup agora
 #   scripts/instance.sh status           /health da instância
@@ -73,6 +73,10 @@ provision() {
   set_var BACKUP_PASSPHRASE "$(openssl rand -base64 32)"
   set_var DOMAIN "$DOMAIN"
   set_var PUBLIC_URL "https://${DOMAIN}"
+  if [[ -n "${API_DOMAIN:-}" ]]; then
+    set_var API_DOMAIN "$API_DOMAIN"
+    set_var PUBLIC_BASE_URL "https://${API_DOMAIN}"
+  fi
   for key in BACKUP_BUCKET BACKUP_ENDPOINT_URL BACKUP_ACCESS_KEY_ID BACKUP_SECRET_ACCESS_KEY; do
     [ -n "${!key:-}" ] && set_var "$key" "${!key}"
   done

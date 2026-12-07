@@ -2,7 +2,9 @@
 
 Referência das rotas que um sistema externo alcança com um **token de integração** (página Integrações, só owner emite). O token vale até 90 dias, carrega só os agentes, times e suítes liberados na emissão e é revogado na hora pelo painel. Use sempre `Authorization: Bearer <token>`.
 
-A API pública é a do painel: `https://<seu-painel>/api/...` repassa para a API interna. As rotas de execução são as do AgentOS (Agno 3.2.1); o formato abaixo é congelado por `api/tests/test_contrato_integracao.py`, e mudança nele sai nas notas da versão.
+Com o perfil `tls`, configure `API_DOMAIN=api.suaempresa.com` e aponte esse DNS para o Caddy. Envie chamadas REST, MCP e webhooks de conector a `https://api.suaempresa.com`. O painel continua no host `DOMAIN` e usa o BFF com sessão do navegador. As rotas de execução são as do AgentOS (Agno 3.2.1); o formato abaixo é congelado por `api/tests/test_contrato_integracao.py`, e mudança nele sai nas notas da versão.
+
+Sem `API_DOMAIN`, o Caddy serve apenas o painel. Se a API já usa um proxy externo, mantenha `PUBLIC_BASE_URL` apontando para a origem pública existente. Com OAuth no MCP, configure também `MCP_OAUTH_BASE_URL` com a origem da API.
 
 ## Executar um agente
 

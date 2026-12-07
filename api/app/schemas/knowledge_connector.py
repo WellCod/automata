@@ -128,7 +128,7 @@ class ConnectorResponse(BaseModel):
 class ConnectorWebhook(BaseModel):
     # mostrado uma vez: o painel não guarda nem mostra de novo
     secret: str
-    # vazio sem PUBLIC_BASE_URL: o painel monta pela própria URL
+    # vazio sem PUBLIC_BASE_URL: o painel mostra apenas o caminho do webhook
     url: str
     path: str
 
