@@ -31,10 +31,10 @@ else
 fi
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE \
   -in "$encrypted_dump" -out "$dump"
+# Gerar o SQL lê também os blocos de dados sem abrir conexão com o destino.
+pg_restore --exit-on-error --file=/dev/null "$dump"
+echo "backup validado: $object"
 if [ "$mode" = validate ]; then
-  # Gerar o SQL lê também os blocos de dados do arquivo, sem abrir conexão.
-  pg_restore --exit-on-error --file=/dev/null "$dump"
-  echo "backup validado: $object"
   exit 0
 fi
 # a extensão do pgvector é criada pelo próprio dump
