@@ -32,7 +32,7 @@ Uma anterior basta. Rotação é um evento raro, e a janela termina quando o úl
 
 **O token diz com qual chave foi assinado.** O cabeçalho do JWT ganha `kid`: os primeiros 16 caracteres do SHA-256 da chave pública em DER. A verificação tenta primeiro a chave do `kid` e depois as outras. O token antigo, sem `kid`, continua valendo pela tentativa em ordem. O `integration_token` ganha a coluna `signing_kid`, preenchida na emissão.
 
-**Comando para recifrar os segredos.** `python -m app.rotate_secrets` percorre seis colunas cifradas em seis tabelas (servidor MCP, agendamento de suíte, destino de alerta, conector, webhook de conector e canal), recifra com a chave atual o que estiver na anterior e informa quantos registros mudaram em cada uma. Ele roda numa transação só e pode rodar de novo sem efeito. Valor que nenhuma das duas chaves decifra interrompe o comando antes de gravar qualquer coisa, com a tabela e o id.
+**Comando para recifrar os segredos.** `python -m app.rotate_secrets` percorre seis colunas cifradas em cinco tabelas: servidor MCP, agendamento de suíte, destino de alerta, conector (credencial e segredo do webhook) e canal, recifra com a chave atual o que estiver na anterior e informa quantos registros mudaram em cada uma. Ele roda numa transação só e pode rodar de novo sem efeito. Valor que nenhuma das duas chaves decifra interrompe o comando antes de gravar qualquer coisa, com a tabela e o id.
 
 **Estado da rotação para o owner.** `GET /api/v1/key-rotation` mostra:
 
