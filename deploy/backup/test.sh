@@ -9,8 +9,9 @@ export PGHOST="$test_dir/socket" PGUSER="$(id -un)"
 BACKUP_PASSPHRASE=$(openssl rand -hex 16)
 export BACKUP_BUCKET="s3://fixture" BACKUP_PASSPHRASE
 export FIXTURE_BUCKET="$test_dir/bucket" FIXTURE_CALLS="$test_dir/calls"
+FIXTURE_REAL_PG_DUMP=$(command -v pg_dump)
 FIXTURE_REAL_PG_RESTORE=$(command -v pg_restore)
-export FIXTURE_REAL_PG_RESTORE FIXTURE_RESTORE_STEPS="$test_dir/restore-steps"
+export FIXTURE_REAL_PG_DUMP FIXTURE_REAL_PG_RESTORE FIXTURE_RESTORE_STEPS="$test_dir/restore-steps"
 export PATH="$test_dir/bin:$PATH"
 mkdir "$TMPDIR" "$PGHOST" "$FIXTURE_BUCKET" "$test_dir/bin"
 mkdir "$FIXTURE_BUCKET/daily" "$FIXTURE_BUCKET/weekly"
@@ -28,6 +29,7 @@ case "$2" in
     case "$4" in
       s3://fixture/*) cp "$FIXTURE_BUCKET/${4#s3://fixture/}" "$5" ;;
       *)
+        echo upload >>"$FIXTURE_RESTORE_STEPS"
         [ "${FAIL_UPLOAD:-0}" = 0 ] || exit 1
         cp "$4" "$FIXTURE_BUCKET/${5#s3://fixture/}"
         ;;
@@ -38,6 +40,17 @@ case "$2" in
 esac
 EOF
 chmod +x "$test_dir/bin/aws"
+
+cat >"$test_dir/bin/pg_dump" <<'EOF'
+#!/bin/sh
+set -eu
+if [ -n "${FIXTURE_DUMP_FILE:-}" ]; then
+  cat "$FIXTURE_DUMP_FILE"
+else
+  exec "$FIXTURE_REAL_PG_DUMP" "$@"
+fi
+EOF
+chmod +x "$test_dir/bin/pg_dump"
 
 cat >"$test_dir/bin/pg_restore" <<'EOF'
 #!/bin/sh
@@ -65,6 +78,8 @@ export PGDATABASE=origem
 psql -X -v ON_ERROR_STOP=1 -q <<'SQL'
 CREATE TABLE a_fixture (mensagem text);
 INSERT INTO a_fixture VALUES ('dado fictício');
+CREATE TABLE bulk_fixture AS
+SELECT number, md5(number::text) AS conteudo FROM generate_series(1, 12000) AS number;
 CREATE TABLE z_conflict (mensagem text);
 SQL
 
@@ -86,7 +101,9 @@ grep -q 'falhou' "$test_dir/output"
 [ "$(cat "$FIXTURE_CALLS")" = cp ]
 
 unset FAIL_UPLOAD
+: >"$FIXTURE_RESTORE_STEPS"
 sh "$scripts/backup.sh" once
+[ "$(head -n 2 "$FIXTURE_RESTORE_STEPS")" = "$(printf '%s\n' validar upload)" ]
 set -- "$FIXTURE_BUCKET"/daily/*.dump.enc
 backup="daily/$(basename "$1")"
 
@@ -110,6 +127,7 @@ export PGDATABASE=vazio
 sh "$scripts/restore.sh" "$backup"
 [ "$(cat "$FIXTURE_RESTORE_STEPS")" = "$(printf '%s\n' validar banco)" ]
 [ "$(psql -XAtc 'SELECT mensagem FROM a_fixture')" = 'dado fictício' ]
+[ "$(psql -XAtc 'SELECT count(*) FROM bulk_fixture')" = 12000 ]
 
 # Use um destino sem conflitos com a origem: a falha precisa vir do arquivo
 # ou da frase secreta. O destino tem esquema e dados próprios para comparar.
@@ -205,6 +223,26 @@ assert_refused 'validar dump com catálogo legível e dados truncados' daily/sem
 assert_refused 'restaurar dump com catálogo legível e dados truncados' daily/sem-dados.dump.enc \
   'pg_restore: error:'
 [ "$(cat "$FIXTURE_RESTORE_STEPS")" = validar ]
+
+assert_invalid_backup_blocked() {
+  backup_mode="$1"
+  rm -f "$FIXTURE_SLEEP"
+  : >"$FIXTURE_CALLS"
+  : >"$FIXTURE_RESTORE_STEPS"
+  if FIXTURE_DUMP_FILE="$test_dir/sem-dados.dump" \
+    sh "$scripts/backup.sh" "$backup_mode" >"$test_dir/output" 2>&1; then
+    echo "O backup aceitou um dump inválido no modo $backup_mode" >&2
+    exit 1
+  fi
+  grep -q 'validação do backup falhou' "$test_dir/output"
+  ! grep -q 'enviado' "$test_dir/output" || exit 1
+  [ "$(cat "$FIXTURE_RESTORE_STEPS")" = validar ]
+  [ ! -s "$FIXTURE_CALLS" ]
+  echo "Backup com dados truncados bloqueado antes do upload e da retenção no modo $backup_mode"
+}
+
+assert_invalid_backup_blocked once
+assert_invalid_backup_blocked loop
 
 [ -z "$(ls -A "$TMPDIR")" ]
 echo "Backup, validação e restauração passaram nos cenários de falha e sucesso"

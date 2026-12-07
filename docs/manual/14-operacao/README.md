@@ -99,7 +99,7 @@ As tabelas do Automata têm migrations Alembic em `api/alembic/versions/`. As do
 
 A restauração valida o arquivo antes de conectar ao PostgreSQL. Use [`restore.sh --validate`](../../restauracao.md#validar-antes-de-restaurar) para fazer apenas essa verificação.
 
-`backup.sh loop` roda uma vez por dia no `BACKUP_HOUR` (UTC): `pg_dump -Fc`, cifra com AES-256, envia para `daily/`, copia para `weekly/` aos domingos e mantém 7 diários e 4 semanais. O backup **não** guarda as chaves (`JWT_PRIVATE_KEY`, `MCP_SECRETS_KEY`, `BACKUP_PASSPHRASE`): elas ficam fora da VM.
+`backup.sh loop` roda uma vez por dia no `BACKUP_HOUR` (UTC): `pg_dump -Fc`, cifra com AES-256, valida o dump e envia para `daily/`, copia para `weekly/` aos domingos e mantém 7 diários e 4 semanais. O backup **não** guarda as chaves (`JWT_PRIVATE_KEY`, `MCP_SECRETS_KEY`, `BACKUP_PASSPHRASE`): elas ficam fora da VM.
 
 ### Publicação
 
@@ -156,7 +156,7 @@ O dependabot abre PRs semanais (npm e uv) e mensais (actions e Docker). Ficam ig
 ### Backup incompleto e restauração parcial
 
 - **Sintoma:** um dump com erro podia ser enviado como backup válido. Uma restauração interrompida podia deixar parte das tabelas no banco.
-- **Solução:** o backup só envia o arquivo após concluir o dump e a cifra. Uma falha de envio interrompe o ciclo antes da retenção. O PostgreSQL restaura em uma única transação e desfaz todas as alterações em caso de erro.
+- **Solução:** após concluir o dump e a cifra, o backup verifica se o arquivo pode ser descriptografado e lido por inteiro. Uma falha na validação bloqueia o envio e a retenção. Uma falha de envio também interrompe a retenção. O PostgreSQL restaura em uma única transação e desfaz todas as alterações em caso de erro.
 
 ### O `.env` não chegava à API
 
