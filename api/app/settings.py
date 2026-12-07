@@ -177,3 +177,8 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def demo_replay() -> bool:
+    """Usa respostas e embeddings locais com dados gravados na demo."""
+    return get_settings().demo_replay
