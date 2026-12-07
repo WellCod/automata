@@ -953,6 +953,65 @@ def test_compactacao_resume_conversa_longa_e_time_recusa(
         assert "só agente compacta a conversa" in refused.text
 
 
+def test_compactacao_no_membro_de_time(db_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from typing import Any
+
+    from agno.models.response import ModelResponse
+    from fastapi.testclient import TestClient
+
+    from tests.fake_models import DelegatingModel, SummarizingModel
+
+    class Leader(DelegatingModel):
+        def _respond(self, messages: list[Any], tools: list[Any]) -> ModelResponse:
+            latest = max((i for i, msg in enumerate(messages) if msg.role == "user"), default=0)
+            return super()._respond(messages[latest:], tools)
+
+    leader = Leader(id="claude-sonnet-4-6")
+    member = SummarizingModel(id="claude-haiku-4-5")
+    app = _app_with_model(monkeypatch, member)
+    monkeypatch.setattr(
+        "app.agents.factory.resolve_model",
+        lambda model_id, *_: leader if model_id == leader.id else member,
+    )
+    with TestClient(app) as client:  # type: ignore[arg-type]
+        leader.member_id = _publish(
+            client,
+            "agent",
+            "membro de conversa longa",
+            {
+                "model_id": member.id,
+                "guardrails": {"max_input_chars": 100_000},
+                "conversation": {
+                    "compaction": True,
+                    "compact_at_tokens": 4000,
+                    "keep_recent_runs": 1,
+                },
+            },
+        )
+        team = _publish(
+            client,
+            "team",
+            "time que delega conversa longa",
+            {"model_id": leader.id, "team": {"members": [{"agent_id": leader.member_id}]}},
+        )
+        replies = []
+        for i in range(8):
+            response = client.post(
+                f"/teams/{team}/runs",
+                data={"message": f"pergunta {i}", "stream": "false", "session_id": "time-longa"},
+            )
+            response.raise_for_status()
+            result = response.json()
+            assert result["status"] == "COMPLETED"
+            replies.append(result["content"])
+        assert all("sem-resumo" in reply or "viu-resumo" in reply for reply in replies), [
+            reply[:48] for reply in replies
+        ]
+        assert all("viu-resumo" not in reply for reply in replies), [
+            reply[:48] for reply in replies
+        ]
+
+
 def test_run_sem_custo_do_provedor_grava_custo_estimado(
     db_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

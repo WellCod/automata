@@ -2,6 +2,7 @@
 
 import os
 from collections.abc import Generator
+from typing import Any
 
 import pytest
 from alembic.config import Config
@@ -117,6 +118,32 @@ def test_remover_base_apaga_tabela_de_vetores(client: TestClient) -> None:
     with Session(get_engine()) as session:
         exists = session.execute(text("SELECT to_regclass(:t)"), {"t": f"ai.{table}"}).scalar()
     assert exists is None
+
+
+def test_rejeita_remover_base_usada_so_no_canario(client: TestClient) -> None:
+    base = client.post(
+        "/api/v1/knowledge-bases", json={**_BODY, "name": "Em canário", "slug": "canario"}
+    )
+    base.raise_for_status()
+    base_id = base.json()["id"]
+    config = client.post("/api/v1/configs", json={"name": "Canário KB", "description": "Teste"})
+    config.raise_for_status()
+    route = f"/api/v1/configs/{config.json()['id']}"
+    draft: dict[str, Any] = {
+        "name": "Canário KB",
+        "description": "Teste",
+        "payload": {"model_id": "claude-haiku-4-5"},
+    }
+    client.put(f"{route}/draft", json=draft).raise_for_status()
+    client.post(f"{route}/publish").raise_for_status()
+    draft["payload"]["knowledge"] = [{"base_id": base_id}]
+    client.put(f"{route}/draft", json=draft).raise_for_status()
+    client.post(f"{route}/canary", json={"percent": 10}).raise_for_status()
+
+    response = client.delete(f"/api/v1/knowledge-bases/{base_id}")
+    assert response.status_code == 409
+    assert "Canário KB" in response.json()["detail"]
+    assert client.get(f"/api/v1/knowledge-bases/{base_id}").status_code == 200
 
 
 def test_slug_invalido(client: TestClient) -> None:
