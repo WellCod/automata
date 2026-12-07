@@ -55,4 +55,14 @@ Num banco vazio, na mesma versão da imagem da API que gerou o dump ou mais nova
 
 Feito em 2026-11-16 com o banco do ambiente de prints (migration 0058): três backups seguidos com `BACKUP_KEEP_DAILY=2` deixaram os dois mais novos no bucket; o último foi restaurado num `pgvector/pgvector:pg17` vazio. A versão do Alembic, as contagens de `agent_config`, `agent_run`, `ai.agno_sessions`, `knowledge_content` e `audit_event` e os vetores da base bateram com a origem, e `python -m app.migrate` da imagem da API rodou sem nada a aplicar.
 
+### Ensaio da Fase 55
+
+O ensaio usou o checkout `0e8a690`, Postgres 17 com pgvector, dados fictícios e um emulador S3 na rede do projeto Compose. O painel de ensaio ficou acessível apenas em loopback, com TLS local.
+
+- **Build e instalação limpa.** As imagens da API, do painel e do backup foram construídas a partir do código. A API aplicou a migração `0072` em um banco vazio. Pelo painel, o ensaio fez login, publicou e executou um agente e buscou trechos na base com o embedder local.
+- **Backup.** O serviço `backup` enviou três dumps cifrados ao bucket local. Com `BACKUP_KEEP_DAILY=2`, listou apenas os dois mais recentes.
+- **Restauração.** A tentativa com senha incorreta falhou e deixou o destino vazio. Com a senha correta, o segundo banco preservou a migração, as contagens de agentes, versões, execuções, sessões, documentos e auditoria, e o checksum dos vetores. Depois, a aplicação voltou a fazer login, executar o agente, buscar trechos e decifrar a credencial fictícia do servidor MCP no destino. A revisão e as contagens na origem permaneceram iguais.
+
+Para repetir, use um projeto Compose exclusivo, um bucket local e credenciais fictícias. Escolha o banco de destino antes de chamar `restore.sh` e confira que ele está vazio. Mantenha o banco de origem separado até validar o resultado.
+
 Repita o teste a cada atualização que mude o banco de forma relevante e pelo menos uma vez por trimestre em cada cliente.

@@ -1,5 +1,7 @@
 # Atualização e volta de versão
 
+O procedimento desta página usa imagens publicadas. Até a primeira release, a validação pode ser feita com `docker compose up --build` a partir do checkout e com os dados fictícios de um projeto Compose separado.
+
 Cada versão do Automata é uma tag `vX.Y.Z` com as imagens `ghcr.io/wellcod/automata-api` e `ghcr.io/wellcod/automata-web` publicadas pelo `publish.yml`. A instância escolhe a versão por `AUTOMATA_VERSION` no `.env`, e o `/health` (no painel, `/api/health`) mostra a versão, a revisão do git e a migration do banco.
 
 ## Atualizar
@@ -21,7 +23,7 @@ Cada versão do Automata é uma tag `vX.Y.Z` com as imagens `ghcr.io/wellcod/aut
 
    O boot da API roda as migrations que faltam. Com duas réplicas subindo juntas, só uma migra por vez (`pg_advisory_lock`).
 
-4. Confira `/api/health`: `version` nova, `migration` nova, `status` `ok`.
+4. Confira o `status` na raiz de `/api/health`, a versão e a migração em `api.version` e `api.migration`, e a versão do painel em `panel.version`.
 
 Ou, com o script: `scripts/instance.sh upgrade v1.5.0`, que faz os passos 2 a 4.
 

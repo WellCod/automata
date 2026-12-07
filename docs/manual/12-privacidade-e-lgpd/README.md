@@ -199,6 +199,8 @@ Ver [módulo 10](../10-custo-e-orcamento/README.md#exclusão-do-titular-liberava
 - **"Sair" no canal** apaga tudo do número, em todos os canais do mesmo tipo, não só aquele atendimento.
 - **Fora do código:** kit de LGPD (COM-01) e uso aceitável (COM-11) existem só como minutas em `docs/legal/`, dependem de advogado; não há encarregado (DPO) definido nem link de política de privacidade no login.
 
+Com `CONVERSATION_RETENTION_DAYS` configurado, a retenção também expira os detalhes das suítes encerradas. As entradas, respostas e justificativas antigas são removidas. Vereditos, tempos, tokens e custos continuam no histórico. O prazo dos backups é administrado separadamente.
+
 ## 9. Como testar
 
 | Arquivo | O que prova |
