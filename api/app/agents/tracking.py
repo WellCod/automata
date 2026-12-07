@@ -14,6 +14,7 @@ próprios duplicaria o custo no analytics (ADR-0011).
 import asyncio
 import contextlib
 import logging
+import re
 from collections.abc import AsyncIterator
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -38,6 +39,7 @@ from app.agents.member_usage import MemberTotals, MemberUsage, add_costs
 from app.agents.run_cost import COST_LIMIT_MESSAGE, STOP_RUN_COST
 from app.db import get_engine
 from app.guardrails.input import BlockLog
+from app.logging_config import request_id_var
 from app.mcp.client import McpUnavailable, connect_strict
 from app.pricing import answered_by, run_cost
 from app.privacy import EXECUTION_ERROR
@@ -86,6 +88,7 @@ class RunRecord:
     status: str
     duration_ms: int
     error: str | None = None
+    error_type: str | None = None
     input_tokens: int = 0
     output_tokens: int = 0
     total_tokens: int = 0
@@ -120,6 +123,15 @@ class EvalContext:
 current_eval_run: ContextVar[EvalContext | None] = ContextVar("current_eval_run", default=None)
 
 
+def _error_request_id() -> str | None:
+    """Correlaciona IDs UUID sem copiar identificadores arbitrários de cabeçalho."""
+    request_id = request_id_var.get()
+    try:
+        return request_id if str(UUID(request_id)) == request_id.lower() else None
+    except ValueError:
+        return None
+
+
 def persist(record: RunRecord) -> None:
     """Grava o run e o consumo numa transação só; síncrono, roda fora do event loop."""
     with Session(get_engine()) as session:
@@ -129,7 +141,13 @@ def persist(record: RunRecord) -> None:
             run_id=record.run_id,
             status=record.status,
             duration_ms=record.duration_ms,
-            error=EXECUTION_ERROR if record.status == "error" and record.error else record.error,
+            error=EXECUTION_ERROR if record.status == "error" else record.error,
+            error_type=record.error_type
+            if record.status == "error"
+            and record.error_type
+            and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", record.error_type)
+            else None,
+            error_request_id=_error_request_id() if record.status == "error" else None,
             session_id=record.session_id,
             pending_tools=record.pending_tools,
             blocked_by=record.blocked_by,
@@ -279,8 +297,16 @@ class RunTracking:
             members = await self._connect_mcp()
         except McpUnavailable as exc:
             coro.close()
-            output = self._error_output(kwargs, str(exc))
-            record = self._record(kwargs, start, output, output.run_id, "error", str(exc))
+            output = self._error_output(kwargs, EXECUTION_ERROR)
+            record = self._record(
+                kwargs,
+                start,
+                output,
+                output.run_id,
+                "error",
+                EXECUTION_ERROR,
+                error_type=type(exc).__name__,
+            )
             await self._save(record)
             self._fail_step(record)
             return output
@@ -290,7 +316,17 @@ class RunTracking:
             self._schedule(self._record(kwargs, start, None, None, "cancelled", None))
             raise
         except Exception as exc:
-            await self._save(self._record(kwargs, start, None, None, "error", str(exc)))
+            await self._save(
+                self._record(
+                    kwargs,
+                    start,
+                    None,
+                    None,
+                    "error",
+                    EXECUTION_ERROR,
+                    error_type=type(exc).__name__,
+                )
+            )
             raise
         finally:
             await _close_all(members)
@@ -298,7 +334,15 @@ class RunTracking:
             # o Agno não chama o modelo depois do StopAgentRun: a resposta viria vazia
             output.content = COST_LIMIT_MESSAGE
         if isinstance(output, _OUTPUT_TYPES):
-            record = self._record(kwargs, start, output, output.run_id, None, None)
+            record = self._record(
+                kwargs,
+                start,
+                output,
+                output.run_id,
+                None,
+                None,
+                error_type=getattr(output, "error_type", None),
+            )
             await self._save(record)
             self._fail_step(record)
         return output
@@ -309,14 +353,23 @@ class RunTracking:
         run_id: str | None = kwargs.get("run_id")
         session_id: str | None = kwargs.get("session_id")
         last_event: str | None = None
+        error_type: str | None = None
         output: AnyOutput | None = None
         try:
             members = await self._connect_mcp()
         except McpUnavailable as exc:
             await stream.aclose()  # type: ignore[attr-defined]
-            failed = self._error_output(kwargs, str(exc))
-            yield self._error_event(failed, str(exc))
-            record = self._record(kwargs, start, failed, failed.run_id, "error", str(exc))
+            failed = self._error_output(kwargs, EXECUTION_ERROR)
+            yield self._error_event(failed, EXECUTION_ERROR)
+            record = self._record(
+                kwargs,
+                start,
+                failed,
+                failed.run_id,
+                "error",
+                EXECUTION_ERROR,
+                error_type=type(exc).__name__,
+            )
             await self._save(record)
             self._fail_step(record)
             return
@@ -327,6 +380,8 @@ class RunTracking:
                 # eventos de membro chegam no mesmo stream; o desfecho é o do componente
                 if self._is_own_event(event):
                     last_event = getattr(event, "event", None) or last_event
+                    if last_event in _ERROR_EVENTS:
+                        error_type = getattr(event, "error_type", None)
                 if isinstance(event, _OUTPUT_TYPES):
                     output = event
                 yield event
@@ -334,7 +389,17 @@ class RunTracking:
             self._schedule(self._record(kwargs, start, output, run_id, "cancelled", None))
             raise
         except Exception as exc:
-            await self._save(self._record(kwargs, start, output, run_id, "error", str(exc)))
+            await self._save(
+                self._record(
+                    kwargs,
+                    start,
+                    output,
+                    run_id,
+                    "error",
+                    EXECUTION_ERROR,
+                    error_type=type(exc).__name__,
+                )
+            )
             raise
         finally:
             await _close_all(members)
@@ -349,7 +414,7 @@ class RunTracking:
         if self._stopped_by_cost() and run_id:
             yield self._notice_event(run_id, session_id, COST_LIMIT_MESSAGE)
         status = _status_of(output, last_event)
-        record = self._record(kwargs, start, output, run_id, status, None)
+        record = self._record(kwargs, start, output, run_id, status, None, error_type=error_type)
         await self._save(record)
         self._fail_step(record)
 
@@ -376,6 +441,8 @@ class RunTracking:
         run_id: str | None,
         status: str | None,
         error: str | None,
+        *,
+        error_type: str | None = None,
     ) -> RunRecord:
         """Monta o registro do run; `status` None deixa o status sair da saída do Agno."""
         assert self.automata_config_id is not None
@@ -384,8 +451,8 @@ class RunTracking:
         if final_status == "error" and block is not None:
             # guardrail barrou: não é falha do agente e não entra na taxa de erro
             final_status, error = "blocked", block.message
-        if final_status == "error" and error is None and output is not None:
-            error = str(output.content) if output.content is not None else None
+        if final_status == "error":
+            error = EXECUTION_ERROR
         metrics = output.metrics if output is not None else None
         duration = getattr(metrics, "duration", None)
         evaluation = current_eval_run.get()
@@ -406,6 +473,7 @@ class RunTracking:
             status=final_status,
             duration_ms=int((duration if duration is not None else monotonic() - start) * 1000),
             error=error,
+            error_type=error_type,
             input_tokens=int(getattr(metrics, "input_tokens", 0) or 0) + members.input_tokens,
             output_tokens=int(getattr(metrics, "output_tokens", 0) or 0) + members.output_tokens,
             total_tokens=int(getattr(metrics, "total_tokens", 0) or 0) + members.total_tokens,
@@ -622,6 +690,8 @@ class TrackedWorkflow(Workflow):
         status: str,
         error: str | None,
         pending: list[dict[str, Any]] | None = None,
+        *,
+        error_type: str | None = None,
     ) -> RunRecord:
         """Registro do run do workflow: sem modelo nem tokens, que ficam nas etapas."""
         assert self.automata_config_id is not None
@@ -636,6 +706,7 @@ class TrackedWorkflow(Workflow):
             status=status,
             duration_ms=int((monotonic() - start) * 1000),
             error=error,
+            error_type=error_type,
             session_id=kwargs.get("session_id") or (output.session_id if output else None),
             eval_run_id=evaluation.eval_run_id if evaluation else None,
             pending_steps=pending if status == "paused" else None,
@@ -664,10 +735,18 @@ class TrackedWorkflow(Workflow):
         except asyncio.CancelledError:
             RunTracking._schedule(self._record(kwargs, start, None, None, "cancelled", None))
             raise
-        except Exception:
+        except Exception as exc:
             failed = self._failed(kwargs, None, EXECUTION_ERROR)
             await RunTracking._save(
-                self._record(kwargs, start, failed, failed.run_id, "error", EXECUTION_ERROR)
+                self._record(
+                    kwargs,
+                    start,
+                    failed,
+                    failed.run_id,
+                    "error",
+                    EXECUTION_ERROR,
+                    error_type=type(exc).__name__,
+                )
             )
             return failed
         finally:
@@ -710,7 +789,7 @@ class TrackedWorkflow(Workflow):
         except asyncio.CancelledError, GeneratorExit:
             RunTracking._schedule(self._record(kwargs, start, None, run_id, "cancelled", None))
             raise
-        except Exception:
+        except Exception as exc:
             yield WorkflowErrorEvent(
                 workflow_id=self.id,
                 run_id=run_id,
@@ -719,7 +798,15 @@ class TrackedWorkflow(Workflow):
                 error_type="step_failed",
             )
             await RunTracking._save(
-                self._record(kwargs, start, None, run_id, "error", EXECUTION_ERROR)
+                self._record(
+                    kwargs,
+                    start,
+                    None,
+                    run_id,
+                    "error",
+                    EXECUTION_ERROR,
+                    error_type=type(exc).__name__,
+                )
             )
             return
         status = _WORKFLOW_END_EVENTS.get(last_event or "", "success")

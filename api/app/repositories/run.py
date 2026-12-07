@@ -66,6 +66,8 @@ class RunRepository:
         run_id: str | None = None,
         duration_ms: int | None = None,
         error: str | None = None,
+        error_type: str | None = None,
+        error_request_id: str | None = None,
         session_id: str | None = None,
         pending_tools: list[dict[str, Any]] | None = None,
         blocked_by: str | None = None,
@@ -84,6 +86,8 @@ class RunRepository:
             status=status,
             duration_ms=duration_ms,
             error=error,
+            error_type=error_type,
+            error_request_id=error_request_id,
             session_id=session_id,
             pending_tools=pending_tools,
             blocked_by=blocked_by,
@@ -111,6 +115,16 @@ class RunRepository:
             AgentRun.eval_run_id.is_(None),
         )
         return self._session.scalars(stmt).first()
+
+    def error_diagnostics(self, run_id: str, user_id: str) -> tuple[str | None, str | None]:
+        """Diagnóstico do run que corresponde ao sujeito da árvore de execução."""
+        row = self._session.execute(
+            select(AgentRun.error_type, AgentRun.error_request_id)
+            .where(AgentRun.run_id == run_id, AgentRun.user_id == user_id)
+            .order_by(AgentRun.created_at.desc())
+            .limit(1)
+        ).first()
+        return (row.error_type, row.error_request_id) if row else (None, None)
 
     def recorded_cost(self, config_id: UUID, run_id: str) -> float | None:
         """Custo registrado no run e, para workflow, nos runs das etapas."""
@@ -157,6 +171,8 @@ class RunRepository:
         run_id: str | None = None,
         duration_ms: int | None = None,
         error: str | None = None,
+        error_type: str | None = None,
+        error_request_id: str | None = None,
         session_id: str | None = None,
         pending_tools: list[dict[str, Any]] | None = None,
         blocked_by: str | None = None,
@@ -184,6 +200,8 @@ class RunRepository:
                 status=status,
                 duration_ms=duration_ms,
                 error=error,
+                error_type=error_type,
+                error_request_id=error_request_id,
                 session_id=session_id,
                 pending_tools=pending_tools,
                 blocked_by=blocked_by,
@@ -197,6 +215,8 @@ class RunRepository:
             )
         existing.status = status
         existing.error = error
+        existing.error_type = error_type
+        existing.error_request_id = error_request_id
         existing.pending_tools = pending_tools
         existing.pending_steps = pending_steps
         existing.stop_reason = stop_reason

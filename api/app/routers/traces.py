@@ -55,6 +55,8 @@ class RunTrace(BaseModel):
     duration: str
     total_spans: int
     error_count: int
+    error_type: str | None = None
+    error_request_id: str | None = None
     tree: list[TraceSpan]
 
 
@@ -79,6 +81,12 @@ async def get_run_trace(run_id: str, request: Request) -> RunTrace:
     owner = detail.user_id == getattr(request.state, "user_id", None)
     if not sees_everyone(request) and not owner:
         raise HTTPException(status_code=403, detail="Permissão insuficiente")
+    error_type = error_request_id = None
+    if sees_everyone(request) and detail.user_id:
+        with Session(get_engine()) as session:
+            error_type, error_request_id = RunRepository(session).error_diagnostics(
+                run_id, detail.user_id
+            )
     trace_data = detail.model_dump()
     return RunTrace(
         trace_id=trace_data["trace_id"],
@@ -87,6 +95,8 @@ async def get_run_trace(run_id: str, request: Request) -> RunTrace:
         duration=trace_data["duration"],
         total_spans=trace_data["total_spans"],
         error_count=trace_data["error_count"],
+        error_type=error_type,
+        error_request_id=error_request_id,
         tree=[_public_span(node) for node in trace_data["tree"]],
     )
 

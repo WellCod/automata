@@ -45,6 +45,8 @@ class AgentRunResponse(BaseModel):
     status: str
     duration_ms: int | None
     error: str | None
+    error_type: str | None = None
+    error_request_id: str | None = None
     blocked_by: str | None = None
     screened_tools: list[ScreenedTool] = []
     # run encerrado antes do fim sem ser erro, ex.: run_cost_limit (ADR-0031)
@@ -177,6 +179,8 @@ def list_runs(
                 else redact_text(run.error, personal=True)
                 if run.error
                 else run.error,
+                error_type=run.error_type if everyone else None,
+                error_request_id=run.error_request_id if everyone else None,
                 blocked_by=run.blocked_by,
                 screened_tools=[
                     ScreenedTool(

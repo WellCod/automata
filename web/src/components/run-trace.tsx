@@ -96,6 +96,13 @@ export function RunTrace({ runId }: { runId: string }) {
         {data.total_spans} etapas · {data.duration}
         {data.error_count > 0 && ` · ${data.error_count} com erro`}
       </p>
+      {(data.error_type || data.error_request_id) && (
+        <p className="text-muted-foreground text-xs break-all">
+          {[data.error_type, data.error_request_id && "Requisição " + data.error_request_id]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      )}
       <ul className="flex flex-col gap-1" aria-label="Árvore de execução">
         {data.tree.map((span) => (
           <SpanNode key={span.id} span={span} />
