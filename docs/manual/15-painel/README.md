@@ -176,6 +176,13 @@ O `web/Dockerfile` instala o pnpm pelo npm (o Node 26 não traz corepack), monta
 - **Causa:** o refetch ao focar a janela resetava o formulário com os dados do servidor.
 - **Solução:** `dirtyRef` impede o reset enquanto há alteração não salva.
 
+### Marca da instância nunca chegava ao painel
+
+- **Sintoma:** com `APP_NAME` e `APP_LOGO_URL` configurados, o painel seguia mostrando "automata".
+- **Causa:** `lib/instance.ts` chamava `/api/auth/instance`, que caía no proxy genérico: ele exige o cookie, recusa rotas de autenticação e repassava para `/auth/instance`, que não é a rota da API (`/api/v1/auth/instance`). O erro virava a marca padrão sem aviso.
+- **Solução:** route handler próprio em `app/api/auth/instance`, público como o `/api/health`, e o tipo vindo do schema gerado em vez de escrito à mão.
+- **Onde:** achado ao escrever este manual (2026-12-06).
+
 ### Node 26 sem corepack
 
 - **Solução:** pnpm instalado pelo npm na versão do `packageManager`. Na mesma rodada, o Vitest 5 passou a exigir `import "@testing-library/jest-dom/vitest"` no setup.
