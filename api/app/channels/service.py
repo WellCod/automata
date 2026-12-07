@@ -33,7 +33,7 @@ REASON_KEYWORD = "pedido do cliente"
 REASON_PAUSED = "confirmação de tool pendente"
 HANDOFF_TOOL = "transferir_para_atendente"
 LATE_REPLY = "a conversa passou para um atendente antes da resposta"
-EXIT_MESSAGE = "Conversa encerrada. Os seus dados deste atendimento serão apagados."
+EXIT_MESSAGE = "Conversa encerrada. Os seus dados serão apagados."
 FAILED = "Não consegui responder agora. Tente de novo em instantes."
 # mensagens por minuto de uma pessoa num canal: um número não queima o orçamento do agente
 PER_SENDER_LIMIT = 20

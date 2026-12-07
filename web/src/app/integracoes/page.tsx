@@ -75,6 +75,21 @@ function IssuedToken({ issued, onClose }: { issued: Issued; onClose: () => void 
           <pre className="border-border bg-muted text-foreground overflow-x-auto rounded border p-2 text-[12px]">
             {snippet}
           </pre>
+          {!!issued.resources?.length && (
+            <ul
+              className="text-muted-foreground space-y-1 text-xs"
+              aria-label="Recursos liberados no token"
+            >
+              {issued.resources.map((resource) => (
+                <li key={resource.id}>
+                  <span className="text-foreground font-medium">{resource.name}</span>
+                  {" · "}
+                  <code>{resource.id}</code>
+                  <p>{resource.description}</p>
+                </li>
+              ))}
+            </ul>
+          )}
         </>
       )}
       <div className="flex flex-wrap items-center gap-2">

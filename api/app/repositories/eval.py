@@ -33,7 +33,7 @@ class EvalCaseRepository:
 
     def name_taken(self, config_id: UUID, name: str, exclude: UUID | None = None) -> bool:
         stmt = select(EvalCase.id).where(
-            EvalCase.agent_config_id == config_id, EvalCase.name == name
+            EvalCase.agent_config_id == config_id, func.lower(EvalCase.name) == func.lower(name)
         )
         if exclude is not None:
             stmt = stmt.where(EvalCase.id != exclude)

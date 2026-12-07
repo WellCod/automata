@@ -53,10 +53,17 @@ class IntegrationResponse(BaseModel):
     on_current_key: bool
 
 
+class IssuedResource(BaseModel):
+    id: UUID
+    name: str
+    description: str
+
+
 class IssuedIntegration(IntegrationResponse):
     # mostrado uma vez só: a API não guarda o token
     token: str
     mcp_url: str | None
+    resources: list[IssuedResource]
 
 
 def _to_response(integration: IntegrationToken, kid: str | None = None) -> IntegrationResponse:
@@ -76,15 +83,23 @@ def _to_response(integration: IntegrationToken, kid: str | None = None) -> Integ
     )
 
 
-def _check_resources(session: SessionDep, config_ids: list[UUID], kind: ConfigKind) -> None:
+def _check_resources(
+    session: SessionDep, config_ids: list[UUID], kind: ConfigKind
+) -> list[IssuedResource]:
     """Recusa id que não existe, de outro tipo ou ainda sem versão publicada."""
     config_repo = ConfigRepository(session)
-    for config_id in config_ids:
+    resources = []
+    for config_id in dict.fromkeys(config_ids):
         config = config_repo.get_config(config_id)
         if config is None or config.kind != kind.value:
             raise HTTPException(status_code=400, detail=f"{kind.value} {config_id} não existe")
-        if config.current_version_id is None:
+        current = config.current_version
+        if current is None:
             raise HTTPException(status_code=400, detail=f"'{config.name}' não está publicado")
+        resources.append(
+            IssuedResource(id=config_id, name=current.name, description=current.description)
+        )
+    return resources
 
 
 def _check_suites(session: SessionDep, config_ids: list[UUID]) -> None:
@@ -111,8 +126,10 @@ def issue(body: IntegrationInput, session: SessionDep, request: Request) -> Issu
             status_code=400,
             detail="Escolha ao menos um agente, time, suíte de testes ou pedidos do titular",
         )
-    _check_resources(session, body.agent_ids, ConfigKind.agent)
-    _check_resources(session, body.team_ids, ConfigKind.team)
+    resources = [
+        *_check_resources(session, body.agent_ids, ConfigKind.agent),
+        *_check_resources(session, body.team_ids, ConfigKind.team),
+    ]
     _check_suites(session, body.eval_ids)
 
     token_id = uuid4()
@@ -158,6 +175,7 @@ def issue(body: IntegrationInput, session: SessionDep, request: Request) -> Issu
     return IssuedIntegration(
         **_to_response(integration, integration.signing_kid).model_dump(),
         token=token,
+        resources=resources,
         mcp_url=f"{public_base_url.rstrip('/')}/mcp" if public_base_url else None,
     )
 

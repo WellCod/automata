@@ -214,7 +214,7 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 - **Publicar** e canário a partir do rascunho validam pelo catálogo gravado, sem descoberta ao vivo; o runtime barra depois.
 - **Aprovação em bloco:** na página Aprovações, a decisão vale para todas as ferramentas pendentes do run.
 - **Viewer** vê as próprias pendências, mas não pode decidir.
-- **Excluir um servidor** não mostra nem bloqueia os agentes que dependem dele.
+- **Excluir um servidor** é bloqueado quando há recursos vinculados e a interface mostra quais são.
 
 ## 9. Como testar
 

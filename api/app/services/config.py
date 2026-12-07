@@ -518,7 +518,7 @@ class ConfigService:
         if self._servers is None:
             raise RuntimeError("ConfigService sem McpServerRepository para validar mcp_servers")
         server_ids = [binding.server_id for binding in payload.mcp_servers]
-        found = {server.id: server for server in self._servers.get_many(server_ids)}
+        found = {server.id: server for server in self._servers.get_many(server_ids, lock=True)}
         errors: list[str] = []
         for binding in payload.mcp_servers:
             server = found.get(binding.server_id)

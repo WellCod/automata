@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { setSessionCookie } from "@/lib/bff/session-cookie";
 import { API_URL, BROWSER_COOKIE, type SsoError, forwardHeaders, publicUrl } from "@/lib/bff/oidc";
 
 // volta ao login com o motivo e apaga o segredo do navegador, que só vale para uma tentativa
@@ -40,12 +41,6 @@ export async function GET(req: NextRequest) {
 
   const response = NextResponse.redirect(publicUrl(req, "/"));
   response.cookies.delete({ name: BROWSER_COOKIE, path: "/api/auth/oidc" });
-  response.cookies.set("automata_token", callbackBody.access_token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-    maxAge: 60 * 60,
-  });
+  setSessionCookie(response, callbackBody.access_token);
   return response;
 }

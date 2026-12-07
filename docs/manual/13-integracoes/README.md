@@ -35,7 +35,7 @@ Para o MCP há também um **modo OAuth**: tokens curtos emitidos por um provedor
 
 1. Em **Integrações** (owner), clique em **Nova integração**.
 2. Dê um nome, escolha os agentes e times publicados, a validade (até 90 dias) e, se precisar, as suítes de teste e os pedidos de titular.
-3. Copie o token: ele não aparece de novo. Com o modo MCP legado, o painel mostra também o JSON pronto para o Claude Desktop e o Cursor.
+3. Copie o token: ele não aparece de novo. Com o modo MCP legado, o painel mostra também o JSON pronto para o cliente MCP com os IDs, nomes e descrições dos agentes e times liberados.
 4. Para cortar, clique em **Revogar**.
 
 ### Chamar pela API

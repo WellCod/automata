@@ -18,10 +18,13 @@ class McpServerRepository:
     def get(self, server_id: UUID) -> McpServer | None:
         return self._session.get(McpServer, server_id)
 
-    def get_many(self, server_ids: list[UUID]) -> list[McpServer]:
+    def get_many(self, server_ids: list[UUID], *, lock: bool = False) -> list[McpServer]:
         if not server_ids:
             return []
-        return list(self._session.scalars(select(McpServer).where(McpServer.id.in_(server_ids))))
+        stmt = select(McpServer).where(McpServer.id.in_(server_ids)).order_by(McpServer.id)
+        if lock:
+            stmt = stmt.with_for_update(read=True)
+        return list(self._session.scalars(stmt))
 
     def find_conflict(self, name: str, slug: str, exclude: UUID | None = None) -> McpServer | None:
         """Outro servidor com o mesmo nome ou slug; `exclude` tira o próprio na edição."""

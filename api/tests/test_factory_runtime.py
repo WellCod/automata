@@ -266,6 +266,18 @@ def _agent_with_server(client: object, url: str, slug: str, tools: list[str]) ->
     return str(agent["id"]), str(server["id"])  # type: ignore[return-value]
 
 
+def test_servidor_mcp_em_uso_nao_pode_ser_removido(
+    db_url: str, mcp_url: str, mcp_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastapi.testclient import TestClient
+
+    with TestClient(_app_with_model(monkeypatch, ReplayModelForTest())) as client:  # type: ignore[arg-type]
+        _, server_id = _agent_with_server(client, mcp_url, "crmemuso", ["buscar_cliente"])
+        response = client.delete(f"/api/v1/mcp-servers/{server_id}")
+        assert response.status_code == 409
+        assert "agente-crmemuso" in response.json()["detail"]
+
+
 def test_agente_chama_tool_do_servidor_mcp(
     db_url: str, mcp_url: str, mcp_env: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
