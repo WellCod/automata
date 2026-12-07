@@ -124,7 +124,7 @@ O dependabot abre PRs semanais (npm e uv) e mensais (actions e Docker). Ficam ig
 
 ### Demo
 
-`DEMO_REPLAY=true` troca os modelos pelo `ReplayModel`, que devolve respostas gravadas em `api/fixtures/`. A demo não tem servidor no ar e o reset periódico (`demo-reset.yml`) está desligado até haver os secrets `DEMO_*`. Detalhes em [`DEMO.md`](../../../DEMO.md).
+`DEMO_REPLAY=true` troca os modelos pelo `ReplayModel`, que devolve respostas gravadas em `api/fixtures/`. O agendamento do reset (`demo-reset.yml`) fica desligado enquanto o ambiente remoto da demo não estiver configurado. No Compose da demo, o reset manual depende das flags `DEMO_REPLAY=true` e `DEMO_RESET_ALLOWED=true`. Ele limpa as tabelas públicas descobertas, preserva `alembic_version` e recria os dados fictícios. Detalhes em [`DEMO.md`](../../../DEMO.md).
 
 ## 5. Onde está o código
 
@@ -204,10 +204,12 @@ O dependabot abre PRs semanais (npm e uv) e mensais (actions e Docker). Ficam ig
 
 ## 8. Limitações conhecidas
 
+O [ensaio da Fase 55](../../restauracao.md#ensaio-da-fase-55) registra o build local e a verificação da instalação e da recuperação antes da primeira release.
+
 - **Nenhuma tag `v*` publicada ainda:** a publicação nunca rodou, e `AUTOMATA_VERSION=latest` depende de uma imagem que provavelmente não existe no GHCR.
 - **O worker de ingestão não tem healthcheck**, e o `/health` da API não sabe dele.
 - **Backup** depende de um bucket do operador; falha de envio só vai para o log.
-- **Demo** sem servidor, com reset desligado, e o `demo_reset.py` não conhece as tabelas criadas depois de outubro.
+- **Demo remota:** a execução periódica do reset depende de configurar um servidor e as credenciais do workflow. O script local já descobre as tabelas públicas atuais.
 - **Testes locais lentos:** a suíte da API passa de 50 minutos na máquina (um Postgres por módulo), contra 5,5 no CI. Testes que importam `app.main` com o banco em `localhost` travam no Windows.
 
 ### Pegadinhas do ambiente local

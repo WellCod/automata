@@ -18,6 +18,7 @@ O runtime é o [Agno](https://github.com/agno-agi/agno) (AgentOS). O Automata é
 | **Qualidade** | mypy strict · ruff · ~1.380 testes pytest (testcontainers) · 278 testes Vitest · Playwright · evals |
 | **Decisões** | 45 ADRs com contexto, alternativas descartadas e gatilho de reversão |
 | **Manual** | [`docs/manual/`](docs/manual/00-mapa.md): cada módulo explicado passo a passo, com como funciona por dentro e os problemas já resolvidos |
+| **Roadmap** | [Fase 55](docs/roadmap.md#fase-55--correções-do-levantamento-do-manual): entregas integradas e pendências de operação e publicação |
 
 ---
 
@@ -366,7 +367,7 @@ Os casos viram `Case`s do runner de suíte do próprio Agno (`agno.eval.suite`),
 | **Saída** | Servidores MCP, webhooks, destinos de aviso e conectores de conhecimento passam pelo mesmo filtro: só https, sem host que resolva para IP interno, conferido no cadastro e a cada chamada, sem seguir redirect. URLs e segredos ficam cifrados com Fernet. A telemetria do Agno fica desligada. |
 | **Integrações** | Token de consumidor com escopo por recurso: roda só os agentes liberados e, se marcado, a suíte de testes deles, sem acesso a configuração. |
 | **Troca de chaves** | A chave JWT e a chave dos segredos aceitam uma anterior só para ler durante a troca, e um comando recifra os segredos. A página Chaves mostra ao owner os tokens de integração e os segredos que ainda dependem da chave velha. Integrações marca esses tokens. Passo a passo em [docs/rotacao-de-chaves.md](docs/rotacao-de-chaves.md) ([ADR-0026](docs/adr/0026-rotacao-de-chaves.md)). |
-| **Dado pessoal** | Conversas, runs, traces e mensagens de canal apagados depois de `CONVERSATION_RETENTION_DAYS`, com consumo e métricas mantidos sem o id de quem falou ([ADR-0045](docs/adr/0045-prontidao-para-o-primeiro-cliente.md)). Memória do usuário mascarada antes de gravar, lida só pelo agente que guardou, com retenção e exclusão pelo owner e pelo próprio usuário. Credencial de conector e memórias de usuários finais são só do owner. |
+| **Dado pessoal** | Com `CONVERSATION_RETENTION_DAYS` configurado, o conteúdo de conversas e testes encerrados expira. Os resumos dos testes, os registros de runs, o consumo e as métricas são preservados, com pseudonimização onde se aplica ([ADR-0045](docs/adr/0045-prontidao-para-o-primeiro-cliente.md)). Memória do usuário mascarada antes de gravar, lida só pelo agente que guardou, com retenção e exclusão pelo owner e pelo próprio usuário. Credencial de conector e memórias de usuários finais são só do owner. |
 
 ---
 
@@ -510,6 +511,10 @@ A porta 8000 só é publicada pelo override de dev. Em produção, a API fica na
 
 ### Em produção
 
+A primeira release ainda aguarda autorização. No checkout, `docker compose --profile backup build api web backup` constrói as três imagens localmente. O [ensaio da Fase 55](docs/restauracao.md#ensaio-da-fase-55) descreve a validação isolada. Quando houver imagens publicadas, fixe a versão publicada em `AUTOMATA_VERSION` e siga o [guia de atualização](docs/atualizacao.md).
+
+Para uma instância com DNS e bucket já configurados:
+
 ```bash
 cp .env.example .env                       # preencha, com DOMAIN e PUBLIC_URL
 docker compose --profile tls --profile backup up -d --build # com Caddy (TLS) e backup diário
@@ -517,7 +522,9 @@ docker compose --profile tls --profile backup up -d --build # com Caddy (TLS) e 
 
 O `.env` inteiro chega à API (`env_file`), então SSO, OTLP, preços e retenção valem sem mexer no compose. O painel é publicado só em `127.0.0.1:3000`; o perfil `tls` sobe um Caddy nas portas 80 e 443 com certificado do Let's Encrypt para o `DOMAIN` ([`deploy/Caddyfile`](deploy/Caddyfile)). Com outro proxy, aponte-o para `127.0.0.1:3000` e mantenha `CLIENT_IP_HEADER=x-forwarded-for`. O log de cada serviço fica limitado a 5 arquivos de 10 MB.
 
-A versão das imagens vem de `AUTOMATA_VERSION` (tag publicada no GHCR); atualizar e voltar estão em [`docs/atualizacao.md`](docs/atualizacao.md), e `scripts/instance.sh` faz `provision`, `upgrade`, `backup` e `status` sem perguntas, para rodar por SSH. O painel expõe `/api/health` com a versão, a migration, o Redis e a idade da última rodada do poller, para um monitor externo.
+Para expor a integração por REST, MCP ou webhooks de conectores, configure `API_DOMAIN` no mesmo Caddy, com um DNS separado do painel. Se `PUBLIC_BASE_URL` estiver vazio, o Compose usa `https://<API_DOMAIN>`. Veja [como configurar o subdomínio](docs/atualizacao.md#configurar-o-subdomínio-opcional-da-api).
+
+O script `scripts/instance.sh` faz `provision`, `upgrade`, `backup` e `status` sem perguntas, para rodar por SSH. O painel expõe `/api/health` com a versão, a migration, o Redis e a idade da última rodada do poller, para um monitor externo.
 
 Para quem opera o painel: [guia de uso](docs/guia-de-uso.md). Para quem integra: [rotas da integração](docs/api-integracao.md), congeladas por teste. Minutas de DPA, sub-operadores, incidentes e uso aceitável, para revisão jurídica, em [`docs/legal/`](docs/legal/README.md).
 

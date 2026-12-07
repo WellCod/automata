@@ -1742,13 +1742,32 @@ Fica registrado sem PR: tradução do painel (ARQ-06) é custo G e só entra com
 
 ## Fase 55 — Correções do levantamento do manual
 
-ADR-0046. O manual por módulo (`docs/manual/`, #435 a #447) leu código, ADRs e roadmap lado a lado e achou bugs, divergências e pontos sem decisão. Esta fase lista tudo, com um PR sugerido por grupo, para ser aplicado em sequência. Antes de mexer num módulo, ler a página dele no manual; todo PR atualiza a página (comportamento, limites e, quando o bug ensina algo, "Problemas e bugs que resolvemos").
+ADR-0046. O manual por módulo (`docs/manual/`, #435 a #447) leu código, ADRs e roadmap lado a lado e achou bugs, divergências e pontos sem decisão. O fechamento registra as entregas integradas. As seções A a H preservam o plano de implementação e seus critérios de aceite.
 
 - [x] Manual por módulo (#435, #436, #442, #443, #447).
 
-### Já com PR
+### Fechamento
 
-- [x] #451 — `chore(deps)`: filelock 4.3 com os avisos de segurança corrigidos. O `pip-audit` recusava o 4.2.10 e travava todo PR da API. Mergear primeiro.
+A entrega de código da fase entrou na `main` entre os PRs [#454](https://github.com/WellCod/automata/pull/454) e [#465](https://github.com/WellCod/automata/pull/465).
+
+| Frente | PRs integrados |
+|---|---|
+| A. Subdomínio opcional da API | #454 |
+| B. Nome e descrição versionados | #455 |
+| C. Retry, retenção de recusas e aviso OTLP | #456 |
+| D. Diagnóstico de execução para o owner | #457 |
+| E. Titular, dependências MCP, nomes de casos, SSO e retenção seletiva | #458, #465 |
+| F. Retomada de workflows, trilha, escopos do Agno, Slack e canário | #460, #463 |
+| G. CI, configuração da demo e reset | #459, #462, #464 |
+| H. ADRs, README e manual | #461, #465 |
+
+A retenção dos testes segue a opção seletiva do ADR-0046. Os detalhes vencidos são removidos conforme o prazo da instância. As linhas, vereditos, tempos, tokens e custos ficam disponíveis.
+
+O ensaio de operação usa Compose e dados fictícios. Veja o [registro de backup e restauração](restauracao.md#ensaio-da-fase-55).
+
+### Correções integradas antes do fechamento
+
+- [x] #451 — `chore(deps)`: filelock 4.3 com os avisos de segurança corrigidos. O `pip-audit` recusava o 4.2.10 e travava os PRs da API.
 - [x] #448 — `fix(api)`: mensagem de canal tratada sai de `received` e não é respondida de novo pela retomada (o agente respondia duas vezes, e ao devolver a conversa respondia o que era para o atendente).
 - [x] #449 — `fix(web)`: marca da instância pela rota própria do BFF e aprovação de time pela rota de times.
 - [x] #450 — `fix(api)`: período com teto, filtro `running` removido, apagar memória sem carregar todas, orçamento removido na trilha, erro da exclusão do titular genérico, workflow sem orçamento, `seed_owner.py` com política de senha, exceção morta na varredura de scope.
@@ -1926,6 +1945,11 @@ Cada item começa por um teste que reproduz. Se não reproduzir, registrar no ma
 | 0065 | Estatísticas de entrega OTLP |
 | 0066 | Revisão de mudanças nas ferramentas MCP |
 | 0067 | Histórico de aprovação da revisão MCP |
+| 0068 | Nome e descrição por versão de recurso |
+| 0069 | Retry crescente e recusas da fila OTLP |
+| 0070 | Diagnóstico de falhas de execução para o owner |
+| 0071 | Nomes de casos únicos sem diferença de caixa |
+| 0072 | Expiração do conteúdo das execuções de teste |
 
 ### Fica registrado, sem PR
 
