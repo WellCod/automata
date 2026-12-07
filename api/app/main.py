@@ -26,6 +26,7 @@ from app.agents.registry import PublishedAgents
 from app.agents.workflow_factory import make_workflow_factory
 from app.audit import AuditMiddleware
 from app.auth import verification_keys
+from app.authz import AGENT_OS_ROUTE_SCOPES
 from app.background import background_queue
 from app.continue_guard import ContinueGuardMiddleware
 from app.db import get_engine
@@ -243,6 +244,7 @@ def create_app(
         telemetry=False,
         queue=background_queue(settings),
     ).get_app()
+    protected.state.scope_mappings.update(AGENT_OS_ROUTE_SCOPES)
     # o AgentOS acabou de montar o provider global; o OTLP entra como segundo destino
     attach_otlp(settings)
 

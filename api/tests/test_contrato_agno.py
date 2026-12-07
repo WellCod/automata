@@ -83,3 +83,41 @@ def test_tabelas_do_agno_com_user_id_estao_no_mapa_da_exclusao() -> None:
     assert with_user - IGNORED_USER_TABLES == set(COVERED)
     assert set(COVERED.values()) | {"runs"} == set(AGNO_BY_USER)
     assert "user_id" in schemas._get_run_table_schema()
+
+
+def test_rotas_montadas_do_agno_tem_escopo() -> None:
+    import os
+    import re
+    from unittest.mock import patch
+
+    from agno.os.scopes import get_required_scopes_for_route
+    from starlette.routing import Mount
+
+    from app.agents.registry import PublishedAgents
+    from app.settings import get_settings
+
+    env = {
+        "DATABASE_URL": "postgresql+psycopg://teste:teste@127.0.0.1:1/teste?connect_timeout=1",
+        "JWT_PRIVATE_KEY": "fixture",
+        "JWT_PUBLIC_KEY": "fixture",
+        "TRACING_ENABLED": "false",
+        "INGEST_WORKER": "true",
+    }
+    with patch.dict(os.environ, env), patch.object(PublishedAgents, "sync", return_value=0):
+        get_settings.cache_clear()
+        from app.main import create_app
+
+        with patch("app.main._fail_stale_evals"):
+            api = create_app(auto_provision_dbs=False)
+        get_settings.cache_clear()
+    [mounted] = [route.app for route in api.routes if isinstance(route, Mount)]
+    mappings = mounted.state.scope_mappings
+    uncovered = []
+    for path, operations in mounted.openapi()["paths"].items():
+        if path in {"/", "/health", "/info"} or path.startswith("/api/v1/"):
+            continue
+        candidate = re.sub(r"\{[^}]+\}", "example", path)
+        for method in operations:
+            if not get_required_scopes_for_route(mappings, method.upper(), candidate):
+                uncovered.append(f"{method.upper()} {path}")
+    assert not uncovered

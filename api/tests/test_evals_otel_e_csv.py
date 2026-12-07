@@ -933,6 +933,8 @@ def test_workflow_vai_e_volta_por_csv(client: TestClient) -> None:
     }
     created = client.post(f"/api/v1/configs/{source}/eval-cases", json=case)
     assert created.status_code == 201, created.text
+    duplicate = client.post(f"/api/v1/configs/{source}/eval-cases", json={**case, "name": "TROCA"})
+    assert duplicate.status_code == 409
 
     exported = client.get(f"/api/v1/configs/{source}/eval-cases/export").content
     target = _workflow(client, "wf csv destino")

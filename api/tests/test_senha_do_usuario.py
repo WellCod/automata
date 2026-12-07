@@ -96,6 +96,8 @@ def test_senha_do_owner_e_provisoria_e_a_pessoa_troca(client: TestClient) -> Non
     limited = _bearer(str(first["access_token"]))
     # o token provisório não abre nada além de /me
     assert client.get("/api/v1/configs", headers=limited).status_code == 403
+    assert client.get("/queue/stats", headers=limited).status_code == 403
+    assert client.get("/queue/jobs", headers=limited).status_code == 403
     assert client.get("/api/v1/me", headers=limited).status_code == 200
 
     wrong = {"current_password": "Errada1234567", "new_password": SENHA_NOVA}
