@@ -171,7 +171,7 @@ def _keys() -> tuple[str, str]:
 
 @pytest.mark.parametrize(("role", "pode_escrever"), [("viewer", False), ("editor", True)])
 def test_viewer_le_e_editor_escreve(
-    monkeypatch: pytest.MonkeyPatch, role: str, pode_escrever: bool
+    monkeypatch: pytest.MonkeyPatch, role: str, pode_escrever: bool, revocation_db_available: None
 ) -> None:
     from app.auth import issue_token
     from app.main import create_app
@@ -190,8 +190,9 @@ def test_viewer_le_e_editor_escreve(
     headers = {"Authorization": f"Bearer {issue_token(role, ROLE_SCOPES[UserRole(role)])}"}
 
     # sem banco a rota falha depois da autorização: só interessa não ser 401/403
-    assert client.get("/api/v1/knowledge-bases", headers=headers).status_code not in (401, 403)
+    assert client.get("/api/v1/knowledge-bases", headers=headers).status_code not in (401, 403, 503)
     write = client.post("/api/v1/knowledge-bases", json=_BODY, headers=headers).status_code
+    assert write != 503
     assert (write not in (401, 403)) is pode_escrever
     get_settings.cache_clear()
 

@@ -155,7 +155,7 @@ Ver [módulo 09](../09-execucao-e-observabilidade/README.md#o-lifespan-do-agento
 ### Banco fora do ar e a revogação
 
 - **Risco:** consultar o banco a cada requisição somaria um timeout em todas.
-- **Solução:** a lista de revogados fica em cache; com o banco fora, mantém a anterior e só tenta de novo depois do prazo.
+- **Solução:** se a carga inicial falhar ou o cache vencer e o banco estiver indisponível, JWTs com revogação desconhecida recebem `503`. Revogações conhecidas continuam retornando `401`. A consulta é repetida após o intervalo do cache, de 30 segundos por padrão.
 
 ## 8. Limitações conhecidas
 

@@ -22,3 +22,13 @@ def _isolated_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+
+
+@pytest.fixture
+def revocation_db_available(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Simula as consultas de revogação em testes isolados de assinatura e escopo."""
+    from app import integrations
+
+    monkeypatch.setattr(integrations, "_load_revoked", set)
+    monkeypatch.setattr(integrations, "_load_cutoffs", dict)
+    monkeypatch.setattr(integrations, "_load_users", set)

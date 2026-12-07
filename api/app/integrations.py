@@ -98,6 +98,10 @@ def _load_revoked() -> set[str]:
         return set(session.scalars(revoked_integrations)) | set(session.scalars(revoked_sessions))
 
 
+class RevocationUnavailable(Exception):
+    """O banco ainda não confirmou se o token continua válido."""
+
+
 class RevokedTokens:
     """Cache dos jti revogados, dos cortes de sessão e dos usuários, relido a cada TTL."""
 
@@ -106,67 +110,65 @@ class RevokedTokens:
         self._lock = threading.Lock()
         self._revoked: set[str] = set()
         self._cutoffs: dict[str, float] = {}
-        # None até a primeira carga: sem ela, banco fora do ar no boot recusaria todo mundo
-        self._users: set[str] | None = None
+        self._users: set[str] = set()
         self._missing: set[str] = set()
-        self._loaded_at: float | None = None
+        self._checked_at: float | None = None
+        self._available = False
 
     def is_revoked(self, jti: str | None, sub: str | None = None, iat: float | None = None) -> bool:
-        """Recusa por jti revogado, token anterior ao corte do usuário ou usuário removido."""
+        """Recusa por jti, corte ou usuário removido. Exige dados recentes para liberar."""
         with self._lock:
-            stale = self._loaded_at is None or monotonic() - self._loaded_at >= self._ttl
-        if stale:
-            self.refresh()
-        if jti is not None and jti in self._revoked:
-            return True
-        cutoff = self._cutoffs.get(sub) if sub else None
-        # iat é em segundos inteiros: o corte vale até o fim do segundo da mudança, para
-        # nenhum token anterior escapar (login nesse mesmo segundo precisa ser refeito)
-        if cutoff is not None and iat is not None and iat < math.ceil(cutoff):
-            return True
-        return sub is not None and self._removed(sub)
+            if self._checked_at is None or monotonic() - self._checked_at >= self._ttl:
+                self._refresh()
+            if jti is not None and jti in self._revoked:
+                return True
+            cutoff = self._cutoffs.get(sub) if sub else None
+            # iat é inteiro, então o corte vale até o fim do segundo da mudança.
+            if cutoff is not None and iat is not None and iat < math.ceil(cutoff):
+                return True
+            if not self._available:
+                raise RevocationUnavailable
+            return sub is not None and self._removed(sub)
 
     def _removed(self, sub: str) -> bool:
-        """Usuário removido perde o corte junto com a linha: o token dele cai por não existir.
-
-        Id fora do cache (recém-criado ou removido) é conferido no banco pela chave
-        primária; o resultado fica no cache até a próxima recarga.
-        """
-        if not _panel_user(sub):
+        """Consulta usuários fora da última lista e memoriza a resposta até a recarga."""
+        if not _panel_user(sub) or sub in self._users:
             return False
-        with self._lock:
-            if self._users is None or sub in self._users:
-                return False
-            if sub in self._missing:
-                return True
+        if sub in self._missing:
+            return True
         try:
             exists = _user_exists(sub)
         except Exception as exc:
-            logger.warning("falha ao conferir usuário do token", extra={"error": str(exc)})
-            return False
-        with self._lock:
-            (self._users if exists else self._missing).add(sub)
+            logger.warning(
+                "falha ao conferir usuário do token", extra={"error_type": type(exc).__name__}
+            )
+            raise RevocationUnavailable from exc
+        (self._users if exists else self._missing).add(sub)
         return not exists
 
     def refresh(self) -> None:
-        """Relê as três listas do banco de uma vez; falha mantém as anteriores."""
+        """Força a recarga sem sobrescrever revogações registradas durante a consulta."""
+        with self._lock:
+            self._refresh()
+
+    def _refresh(self) -> None:
         try:
             revoked = _load_revoked()
             cutoffs = _load_cutoffs()
             users = _load_users()
         except Exception as exc:
-            # Mantém a última lista e só tenta de novo após o TTL: sem isso, banco
-            # fora do ar somaria um timeout de conexão a cada request com token
-            logger.warning("falha ao carregar tokens revogados", extra={"error": str(exc)})
-            with self._lock:
-                self._loaded_at = monotonic()
-            return
-        with self._lock:
+            # Preserva bloqueios conhecidos. Aguarda o TTL antes de insistir no banco.
+            logger.warning(
+                "falha ao carregar tokens revogados", extra={"error_type": type(exc).__name__}
+            )
+            self._available = False
+        else:
             self._revoked = revoked
             self._cutoffs = cutoffs
             self._users = users
-            self._missing = set()
-            self._loaded_at = monotonic()
+            self._missing.clear()
+            self._available = True
+        self._checked_at = monotonic()
 
     def revoke_now(self, jti: str) -> None:
         """Vale já neste processo, sem esperar a próxima recarga; as outras réplicas, no TTL."""
@@ -193,7 +195,7 @@ def bearer_token(authorization: str) -> str:
 
 
 class RevocationMiddleware(BaseHTTPMiddleware):
-    """Recusa com 401 o token revogado e põe o sub em `current_actor` durante a request."""
+    """Valida a revogação e põe o sub em `current_actor` durante a request."""
 
     def __init__(self, app: object, revoked: RevokedTokens) -> None:
         super().__init__(app)  # type: ignore[arg-type]
@@ -211,12 +213,18 @@ class RevocationMiddleware(BaseHTTPMiddleware):
             jti = claims.get("jti")
             sub = claims.get("sub")
             iat = claims.get("iat")
-            revoked = await run_in_threadpool(
-                self._revoked.is_revoked,
-                jti if isinstance(jti, str) else None,
-                sub if isinstance(sub, str) else None,
-                float(iat) if isinstance(iat, int | float) else None,
-            )
+            try:
+                revoked = await run_in_threadpool(
+                    self._revoked.is_revoked,
+                    jti if isinstance(jti, str) else None,
+                    sub if isinstance(sub, str) else None,
+                    float(iat) if isinstance(iat, int | float) else None,
+                )
+            except RevocationUnavailable:
+                return JSONResponse(
+                    {"detail": "Verificação de sessão temporariamente indisponível"},
+                    status_code=503,
+                )
             if revoked:
                 return JSONResponse({"detail": "Token revogado"}, status_code=401)
             if isinstance(sub, str):

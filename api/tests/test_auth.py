@@ -37,7 +37,9 @@ _ID = "00000000-0000-0000-0000-000000000001"
 
 
 @pytest.fixture
-def client_with_auth(monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient]:
+def client_with_auth(
+    monkeypatch: pytest.MonkeyPatch, revocation_db_available: None
+) -> Generator[TestClient]:
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://u:p@localhost/db")
     monkeypatch.setenv("JWT_PRIVATE_KEY", _PRIVATE_KEY)
     monkeypatch.setenv("JWT_PUBLIC_KEY", _PUBLIC_KEY)
