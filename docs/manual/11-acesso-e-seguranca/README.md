@@ -244,7 +244,7 @@ Do mais externo para o mais interno: bloqueio de WebSocket → request-id → he
 ## 8. Limitações conhecidas
 
 - **Sessão de 1 hora fixa**, sem renovação. Quem é removido no provedor de SSO perde o acesso no próximo login; a sessão aberta dura até 1 hora.
-- **Até 30 s** para outras réplicas enxergarem uma revogação.
+- **Até 30 s** para outras réplicas enxergarem uma revogação. Se a API não conseguir carregar ou renovar a lista de revogações, uma sessão cuja validade não puder ser confirmada recebe `503`.
 - **Um provedor de SSO** por instância; sem SAML, sem SCIM. MFA só pelo provedor.
 - **CSRF só pela `Origin`:** requisição sem `Origin` passa (o cookie é `sameSite=lax`).
 - **CSP** com `'unsafe-inline'` em `script-src`.

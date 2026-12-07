@@ -7,6 +7,7 @@ import pytest
 from alembic.config import Config
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from testcontainers.postgres import PostgresContainer
 
@@ -155,23 +156,54 @@ def test_recusa_recurso_invalido(client: TestClient) -> None:
     )
 
 
-def test_revogados_com_banco_fora_nao_consulta_a_cada_request(
+def test_revogacao_bloqueia_na_queda_e_reavalia_quando_o_banco_volta(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import app.integrations as integrations
+    from app import integrations
 
     chamadas = 0
+    agora = 0.0
+    banco_disponivel = False
 
-    def boom() -> set[str]:
+    def load_revoked() -> set[str]:
         nonlocal chamadas
         chamadas += 1
-        raise RuntimeError("db fora")
+        if not banco_disponivel:
+            raise RuntimeError("banco fictício indisponível")
+        return {"sessao-revogada"}
 
-    monkeypatch.setattr(integrations, "_load_revoked", boom)
-    revoked = integrations.RevokedTokens(ttl_seconds=60)
-    assert not revoked.is_revoked("a")
-    assert not revoked.is_revoked("b")
+    monkeypatch.setattr(integrations, "_load_revoked", load_revoked)
+    monkeypatch.setattr(integrations, "_load_cutoffs", dict)
+    monkeypatch.setattr(integrations, "_load_users", set)
+    monkeypatch.setattr(integrations, "monotonic", lambda: agora)
+    monkeypatch.setattr(integrations, "decode_token", lambda token: {"jti": token, "sub": "owner"})
+
+    app = FastAPI()
+    revoked = integrations.RevokedTokens(ttl_seconds=30)
+    app.add_middleware(integrations.RevocationMiddleware, revoked=revoked)
+
+    @app.get("/protegido")
+    def protegido() -> dict[str, bool]:
+        return {"ok": True}
+
+    test_client = TestClient(app)
+    revogada = {"Authorization": "Bearer sessao-revogada"}
+    ativa = {"Authorization": "Bearer sessao-ativa"}
+
+    assert test_client.get("/protegido", headers=revogada).status_code == 503
+    assert test_client.get("/protegido", headers=ativa).status_code == 503
     assert chamadas == 1
+
+    agora = 31.0
+    banco_disponivel = True
+    assert test_client.get("/protegido", headers=revogada).status_code == 401
+    assert test_client.get("/protegido", headers=ativa).status_code == 200
+
+    agora = 62.0
+    banco_disponivel = False
+    assert test_client.get("/protegido", headers=revogada).status_code == 401
+    assert test_client.get("/protegido", headers=ativa).status_code == 503
+    assert chamadas == 3
 
 
 def test_token_com_suite_roda_e_le_so_a_liberada(client: TestClient) -> None:

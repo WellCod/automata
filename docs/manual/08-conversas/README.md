@@ -137,6 +137,11 @@ flowchart TB
 
 ## 7. Problemas e bugs que resolvemos
 
+### Redis lento no webhook
+
+- **Sintoma:** a espera pelo Redis no limite por IP também atrasava outras requisições da API.
+- **Solução:** o webhook consulta o limitador em uma thread antes de ler o corpo e consultar o canal.
+
 ### Conversas sem memória
 
 - **Sintoma:** "qual era meu pedido?" não via as mensagens anteriores.

@@ -56,17 +56,19 @@ async def _body(request: Request) -> bytes:
     return b"".join(chunks)
 
 
-def _limit_ip(request: Request) -> None:
+async def _limit_ip(request: Request) -> None:
     # sem o IP real todos os provedores cairiam num balde só; a assinatura segura o resto
     ip = known_client_ip(request)
     if ip is not None:
-        request.app.state.rate_limiter.check(f"channel-hook:{ip}", limit=PER_IP_LIMIT)
+        await run_in_threadpool(
+            request.app.state.rate_limiter.check, f"channel-hook:{ip}", limit=PER_IP_LIMIT
+        )
 
 
 @router.get("/{channel_id}", response_class=PlainTextResponse)
 async def verify(channel_id: UUID, request: Request) -> Response:
     """Verificação do webhook do WhatsApp: devolve o `hub.challenge` com o token certo."""
-    _limit_ip(request)
+    await _limit_ip(request)
     channel_info = await run_in_threadpool(_channel, channel_id)
     if channel_info is None or channel_info[0] != "whatsapp":
         raise _not_found()
@@ -84,7 +86,7 @@ async def verify(channel_id: UUID, request: Request) -> Response:
 @router.post("/{channel_id}")
 async def receive(channel_id: UUID, request: Request, background: BackgroundTasks) -> Response:
     """Recebe a mensagem do provedor, confere a assinatura e responde antes de processar."""
-    _limit_ip(request)
+    await _limit_ip(request)
     # o corpo cru é o que o provedor assinou: ler antes de qualquer parse
     body = await _body(request)
     channel_info = await run_in_threadpool(_channel, channel_id)

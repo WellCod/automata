@@ -118,15 +118,17 @@ def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_mcp_e_agentos_aceitam_a_chave_anterior(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_mcp_e_agentos_aceitam_a_chave_anterior(
+    monkeypatch: pytest.MonkeyPatch, revocation_db_available: None
+) -> None:
     _with_previous(monkeypatch)
     from app.main import create_app
 
     app = create_app(auto_provision_dbs=False, enable_auth=True, enable_mcp_server=True)
     with_previous = TestClient(app, raise_server_exceptions=False)
     token = _old_token()
-    assert with_previous.get("/mcp", headers=_auth(token)).status_code not in (401, 403)
-    assert with_previous.get("/agents", headers=_auth(token)).status_code not in (401, 403)
+    assert with_previous.get("/mcp", headers=_auth(token)).status_code not in (401, 403, 503)
+    assert with_previous.get("/agents", headers=_auth(token)).status_code == 200
 
 
 def test_mcp_e_agentos_recusam_a_chave_velha_sem_anterior(client: TestClient) -> None:

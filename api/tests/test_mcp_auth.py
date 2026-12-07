@@ -49,7 +49,7 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> Generator[None]:
 
 
 @pytest.fixture
-def mcp_client() -> Generator[TestClient]:
+def mcp_client(revocation_db_available: None) -> Generator[TestClient]:
     from app.main import create_app
 
     # sem o `with`, o lifespan não roda e o handler MCP do fastmcp lança RuntimeError:
@@ -81,10 +81,10 @@ def test_mcp_com_token_invalido_retorna_401(mcp_client: TestClient) -> None:
 
 
 def test_mcp_com_token_valido_passa_pelo_middleware(mcp_client: TestClient) -> None:
-    """Token válido deve ultrapassar o middleware de auth (código != 401/403)."""
+    """Token válido deve ultrapassar o middleware de auth (código diferente de 401, 403 e 503)."""
     token = _token(scopes=["agent_os:admin"])
     response = mcp_client.get("/mcp", headers={"Authorization": f"Bearer {token}"})
-    assert response.status_code not in (401, 403), (
+    assert response.status_code not in (401, 403, 503), (
         f"/mcp retornou {response.status_code} com token válido"
         " — middleware bloqueando indevidamente"
     )
