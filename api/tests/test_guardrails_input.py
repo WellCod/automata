@@ -282,7 +282,8 @@ def test_moderacao_sem_chave_e_recusada_ao_salvar(
     db_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with TestClient(_app(monkeypatch, CountingModel(id="claude-haiku-4-5"))) as client:
-        monkeypatch.delenv("DEMO_REPLAY", raising=False)
+        monkeypatch.setenv("DEMO_REPLAY", "false")
+        get_settings.cache_clear()
         agent_id = client.post("/api/v1/configs", json={"name": "mod", "description": "x"}).json()[
             "id"
         ]
