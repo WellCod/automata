@@ -317,7 +317,9 @@ class ConfigService:
             errors.append("workflow não tem controle de run próprio")
         if payload.memory.enabled and config.kind == ConfigKind.workflow:
             # a memória é de quem conversa: agente ou líder do time (ADR-0035)
-            errors.append("workflow não guarda memória do usuário; ligue nos agentes das etapas")
+            # as etapas rodam sem memória do usuário (workflow_factory não passa o dono), então
+            # mandar ligar nos agentes das etapas prometia o que não acontece
+            errors.append("workflow não guarda memória do usuário, nem nas etapas")
         if errors:
             raise ValueError("; ".join(errors))
 

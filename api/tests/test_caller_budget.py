@@ -220,3 +220,64 @@ def test_exclusao_do_titular_nao_libera_o_orcamento(client: TestClient) -> None:
     )
     assert blocked.json()["content"] == CALLER_BUDGET_MESSAGE
     assert gastador not in str(client.get("/api/v1/caller-budgets").json())
+
+
+def _audit_details(action_fragment: str) -> list[dict[str, Any]]:
+    from app.db import get_engine
+    from app.models.audit import AuditEvent
+
+    with Session(get_engine()) as session:
+        events = session.scalars(select(AuditEvent).order_by(AuditEvent.created_at)).all()
+        return [dict(event.detail or {}) for event in events if action_fragment in event.action]
+
+
+def test_remover_orcamento_guarda_o_valor_removido_na_trilha(client: TestClient) -> None:
+    subject = _token("trilha")
+    client.put(
+        f"/api/v1/caller-budgets/{subject}", json={"monthly_usd": 7.5, "hard_stop": True}
+    ).raise_for_status()
+    assert client.delete(f"/api/v1/caller-budgets/{subject}").status_code == 204
+    removed = _audit_details("DELETE /api/v1/caller-budgets")[-1]
+    assert removed["before"] == {"monthly_usd": 7.5, "warn_percent": 80, "hard_stop": True}
+    assert removed["after"] is None
+
+
+def test_workflow_recusa_orcamento_que_nada_aplicaria(client: TestClient) -> None:
+    created = client.post(
+        "/api/v1/configs",
+        json={"name": "fluxo sem orçamento", "description": "x", "kind": "workflow"},
+    )
+    workflow_id = created.json()["id"]
+    resp = client.put(f"/api/v1/configs/{workflow_id}/budget", json={"monthly_usd": 10})
+    assert resp.status_code == 422
+    assert "agentes das etapas" in resp.json()["detail"]
+
+
+def test_periodo_enorme_e_filtro_running_nas_execucoes(client: TestClient) -> None:
+    agent = _agent(client, "período enorme")
+    metrics = client.get(f"/api/v1/configs/{agent}/metrics", params={"period": "99999999999d"})
+    assert metrics.status_code == 200
+    assert metrics.json()["period_days"] == 366
+    # o tracking nunca grava `running`: o filtro prometia algo que não existe
+    runs = client.get(f"/api/v1/configs/{agent}/runs", params={"status": "running"})
+    assert runs.status_code == 422
+
+
+def test_falha_da_exclusao_do_titular_nao_grava_a_mensagem_da_excecao(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import data_subjects
+    from app.db import get_engine
+    from app.models.data_subject import DataSubjectRequest
+
+    def failing_erase(user_id: str) -> dict[str, int]:
+        raise RuntimeError(f"falhou com parametros ('{user_id}',)")
+
+    monkeypatch.setattr(data_subjects, "erase", failing_erase)
+    with Session(get_engine()) as session:
+        request_id = data_subjects.new_erase_request(session, "titular-secreto", "owner", "panel")
+    data_subjects.run_erase(request_id, "titular-secreto")
+    with Session(get_engine()) as session:
+        stored = session.get(DataSubjectRequest, request_id)
+    assert stored is not None and stored.status == "failed"
+    assert "titular-secreto" not in (stored.error or "")

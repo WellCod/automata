@@ -11,11 +11,13 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import os
 
+from pydantic import ValidationError
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.models.user import UserRole
 from app.repositories.user import UserRepository
+from app.schemas.user import CreateUserInput
 from app.services.user import UserService
 
 
@@ -28,6 +30,13 @@ def main() -> None:
         password = os.environ.get("SEED_OWNER_PASSWORD", "")
     if not email or not password:
         print("uso: SEED_OWNER_EMAIL=... SEED_OWNER_PASSWORD=... python scripts/seed_owner.py")
+        sys.exit(1)
+    # a política de senha mora nos schemas, não no serviço: sem isto o owner nascia com
+    # qualquer senha, mesmo a curta que o painel recusaria
+    try:
+        CreateUserInput(email=email, password=password, role=UserRole.owner)
+    except ValidationError as error:
+        print("erro: " + "; ".join(str(issue["msg"]) for issue in error.errors()))
         sys.exit(1)
     must_change = os.environ.get("SEED_OWNER_MUST_CHANGE", "").lower() == "true"
     db_url = os.environ.get(

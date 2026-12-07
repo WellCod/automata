@@ -84,7 +84,8 @@ provision() {
   "${COMPOSE[@]}" $(profiles) up -d
   health 40 || die "a instância não ficou saudável; veja docker compose logs api"
   local password
-  password="$(openssl rand -base64 18)"
+  # a política de senha exige maiúscula e dígito; base64 puro às vezes sai sem dígito
+  password="Pv9$(openssl rand -base64 18)"
   "${COMPOSE[@]}" exec -T -e SEED_OWNER_EMAIL="$OWNER_EMAIL" -e SEED_OWNER_PASSWORD="$password" \
     -e SEED_OWNER_MUST_CHANGE=true api python scripts/seed_owner.py
   log "owner $OWNER_EMAIL criado. Senha provisória (troca no primeiro login): $password"

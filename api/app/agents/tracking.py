@@ -5,8 +5,10 @@ nunca chegavam ao agent_run. TrackedAgent e TrackedTeam envolvem
 arun/acontinue_run e gravam o desfecho real (status, duração, erro, tokens)
 numa transação só, fora do event loop.
 
-Em time, só o run do time é gravado: o consumo dele já soma os membros, e
-gravar os membros também duplicaria o custo no analytics (ADR-0011).
+Em time, só o run do time é gravado, com o consumo do líder somado ao dos membros. O
+run do time no Agno não soma os membros (só a sessão soma), então cada membro anota o
+próprio consumo no `MemberUsage` e o tracking soma ao gravar. Gravar os membros como runs
+próprios duplicaria o custo no analytics (ADR-0011).
 """
 
 import asyncio

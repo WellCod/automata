@@ -57,6 +57,13 @@ def update_budget(
 ) -> BudgetResponse:
     """Troca o orçamento do config, com o antes e o depois na trilha de auditoria."""
     config = _config_or_404(session, config_id)
+    if config.kind == "workflow":
+        # o workflow não tem guardrail de orçamento: o consumo das etapas cai no agente de
+        # cada uma, então aceitar o valor daria a impressão de um limite que nada aplica
+        raise HTTPException(
+            status_code=422,
+            detail="Workflow não tem orçamento próprio; defina nos agentes das etapas.",
+        )
     note(
         request,
         before={

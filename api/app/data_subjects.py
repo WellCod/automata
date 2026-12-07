@@ -464,8 +464,13 @@ def run_erase(request_id: UUID, user_id: str) -> None:
         _finish(request_id, status="done", counts=counts)
         logger.info("titular apagado", extra={"request_id": str(request_id)})
     except Exception as exc:
-        logger.warning("exclusão do titular falhou", extra={"request_id": str(request_id)})
-        _finish(request_id, status="failed", error=str(exc)[:500])
+        logger.warning(
+            "exclusão do titular falhou",
+            extra={"request_id": str(request_id), "error_type": type(exc).__name__},
+        )
+        # a mensagem da exceção (SQLAlchemy inclui os parâmetros) pode trazer o id em claro,
+        # que o pedido gravado nunca guarda; a API devolve este campo
+        _finish(request_id, status="failed", error="Não foi possível concluir a exclusão.")
 
 
 DATA_SUBJECT_FAILED = "data_subject.failed"

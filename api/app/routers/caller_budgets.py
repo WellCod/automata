@@ -87,6 +87,17 @@ def list_budgets(session: SessionDep) -> list[CallerBudgetResponse]:
     return [_response(session, budget) for budget in budgets]
 
 
+def _snapshot(budget: CallerBudget | None) -> dict[str, object] | None:
+    """Orçamento como vai para a trilha de auditoria; None quando não havia."""
+    if budget is None:
+        return None
+    return {
+        "monthly_usd": float(budget.monthly_usd),
+        "warn_percent": budget.warn_percent,
+        "hard_stop": budget.hard_stop,
+    }
+
+
 @router.put("/{subject}", response_model=CallerBudgetResponse)
 def put_budget(
     subject: str, body: CallerBudgetInput, session: SessionDep, request: Request
@@ -95,17 +106,7 @@ def put_budget(
     if _label(session, subject) is None:
         raise HTTPException(status_code=404, detail="Usuário ou token de integração não encontrado")
     budget = session.get(CallerBudget, subject)
-    note(
-        request,
-        before={
-            "monthly_usd": float(budget.monthly_usd),
-            "warn_percent": budget.warn_percent,
-            "hard_stop": budget.hard_stop,
-        }
-        if budget is not None
-        else None,
-        after=body.model_dump(mode="json"),
-    )
+    note(request, before=_snapshot(budget), after=body.model_dump(mode="json"))
     if budget is None:
         budget = CallerBudget(subject=subject, updated_by="")
         session.add(budget)
@@ -121,10 +122,12 @@ def put_budget(
 
 
 @router.delete("/{subject}", status_code=204)
-def delete_budget(subject: str, session: SessionDep) -> None:
+def delete_budget(subject: str, session: SessionDep, request: Request) -> None:
+    """Remove o orçamento; a trilha guarda o valor removido, como guarda o antes na troca."""
     budget = session.get(CallerBudget, subject)
     if budget is None:
         raise HTTPException(status_code=404, detail="Orçamento não encontrado")
+    note(request, before=_snapshot(budget), after=None)
     session.delete(budget)
     session.commit()
     forget(subject)

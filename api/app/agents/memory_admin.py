@@ -47,6 +47,18 @@ def delete(memory_ids: list[str], user_id: str | None = None) -> None:
         memory_db().delete_user_memories(memory_ids=memory_ids, user_id=user_id)
 
 
+def one(memory_id: str, user_id: str | None = None) -> UserMemory | None:
+    """Uma memória pelo id, sem carregar as outras; com `user_id`, só se for desse usuário."""
+    memory = memory_db().get_user_memory(memory_id, user_id=user_id)
+    return memory if isinstance(memory, UserMemory) else None
+
+
+def belongs_to(memory: UserMemory, config_id: str, kind: str) -> bool:
+    """A memória é deste agente (agent_id) ou deste time (team_id), ADR-0035."""
+    owner = memory.team_id if kind == "team" else memory.agent_id
+    return owner == config_id
+
+
 def of_config(config_id: str, kind: str, user_id: str | None = None) -> list[UserMemory]:
     """Memórias de um agente (agent_id) ou de um time (team_id), ADR-0035."""
     if kind == "team":
