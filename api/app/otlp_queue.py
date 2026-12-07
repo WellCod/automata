@@ -9,6 +9,7 @@ import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
+from enum import Enum
 
 from google.protobuf.message import DecodeError  # type: ignore[import-untyped]
 from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
@@ -29,12 +30,14 @@ from sqlalchemy.orm import Session
 from app.models.otlp_batch import OtlpBatch, OtlpDeliveryStats, OtlpErasedTrace
 
 logger = logging.getLogger(__name__)
-_RETRY_DELAY = timedelta(seconds=5)
+_RETRY_TTL = timedelta(hours=24)
+_REFUSED_RETRY_DELAY = timedelta(minutes=5)
 # Serializa a revogação com a entrada de novos lotes, sem bloquear outros INSERTs.
 _ERASE_LOCK = 0x4F544C50
 
 
-_RETRYABLE_STATUS = {429, 502, 503, 504}
+_RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+_REFUSED_STATUS = {401, 403, 404}
 _MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 
@@ -59,6 +62,7 @@ def otlp_destination(
     *,
     headers: Mapping[str, str] | None = None,
 ) -> str:
+    """Identifica endpoint, conta e política sem persistir credenciais."""
     # Uma URL pode servir várias contas. A fila e o painel usam os cabeçalhos
     # resolvidos pelo SDK sem gravar a URL, os valores ou a chave do HMAC.
     payload = json.dumps(
@@ -72,6 +76,11 @@ def otlp_destination(
         separators=(",", ":"),
     )
     return hmac.new(destination_key.encode(), payload.encode(), hashlib.sha256).hexdigest()
+
+
+class RetryKind(Enum):
+    temporary = "temporary"
+    refused = "refused"
 
 
 @dataclass(frozen=True)
@@ -96,6 +105,8 @@ def erase_queued_traces(conn: Connection, trace_ids: Sequence[str]) -> int:
 
 
 class PersistentOtlpExporter(SpanExporter):
+    """Grava lotes por destino antes da entrega e preserva a chave de idempotência."""
+
     def __init__(
         self, engine: Engine, endpoint: str, *, include_content: bool, destination_key: str
     ) -> None:
@@ -152,7 +163,7 @@ class PersistentOtlpExporter(SpanExporter):
         self._drain()
         return SpanExportResult.SUCCESS
 
-    def _send(self, batch_id: str, payload: bytes) -> DeliveryResult | None:
+    def _send(self, batch_id: str, payload: bytes) -> DeliveryResult | RetryKind:
         # Adaptador para o SDK fixado no lockfile. Reaproveita TLS, compressão e
         # cabeçalhos configurados, fazendo uma tentativa por vez e sem redirects.
         client = self._exporter._client
@@ -164,7 +175,9 @@ class PersistentOtlpExporter(SpanExporter):
             data=client._compress(payload),
         )
         if result.status_code is None or result.status_code in _RETRYABLE_STATUS:
-            return None
+            return RetryKind.temporary
+        if result.status_code in _REFUSED_STATUS:
+            return RetryKind.refused
         if result.status_code != 200:
             return DeliveryResult(discarded=True)
         body = result.content()
@@ -215,6 +228,7 @@ class PersistentOtlpExporter(SpanExporter):
         )
 
     def _deliver_one(self) -> bool:
+        """Entrega um lote exclusivo ou persiste a próxima tentativa no mesmo destino."""
         # A transação mantém o lote exclusivo até confirmar a entrega. Outra
         # réplica pode trabalhar em outros lotes enquanto este está em trânsito.
         with Session(self._engine) as session, session.begin():
@@ -232,14 +246,35 @@ class PersistentOtlpExporter(SpanExporter):
             if batch is None or batch.payload is None:
                 return False
             result = self._send(batch.batch_id, batch.payload)
-            if result is not None:
+            if isinstance(result, DeliveryResult):
                 self._record_delivery(session, result)
-                # Respostas parciais e erros permanentes também encerram o envio.
+                batch.collector_refused = False
                 batch.payload = None
+                if result.discarded:
+                    batch.discard_reason = "invalid_or_permanent"
                 return True
+
             now = session.scalar(select(func.now()))
             assert now is not None
-            batch.available_at = now + _RETRY_DELAY
+            batch.collector_refused = result is RetryKind.refused
+            if batch.collector_refused:
+                batch.retry_step = 0
+                batch.retry_started_at = None
+                batch.available_at = now + _REFUSED_RETRY_DELAY
+                return False
+
+            started_at = batch.retry_started_at or now
+            expires_at = started_at + _RETRY_TTL
+            if now >= expires_at:
+                self._record_delivery(session, DeliveryResult(discarded=True))
+                batch.discard_reason = "temporary_retry_expired"
+                batch.payload = None
+                return True
+
+            batch.retry_started_at = started_at
+            delay = timedelta(seconds=min(300, 5 * 2 ** min(batch.retry_step, 6)))
+            batch.retry_step = min(batch.retry_step + 1, 6)
+            batch.available_at = min(expires_at, now + delay)
             return False
 
     def _drain(self) -> None:

@@ -1,6 +1,17 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, Index, LargeBinary, String, func, text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    Index,
+    Integer,
+    LargeBinary,
+    String,
+    false,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -27,6 +38,11 @@ class OtlpBatch(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
 
+    retry_step: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    retry_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    collector_refused: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    discard_reason: Mapped[str | None] = mapped_column(String(32))
+
     enqueued_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -41,6 +57,7 @@ class OtlpDeliveryStats(Base):
     partial_batches: Mapped[int] = mapped_column(BigInteger, nullable=False)
     discarded_batches: Mapped[int] = mapped_column(BigInteger, nullable=False)
     last_delivery_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_rejection_alert_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class OtlpErasedTrace(Base):
