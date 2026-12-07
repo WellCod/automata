@@ -79,7 +79,20 @@ def test_reset_limpa_runs_e_tabelas_do_agno(
     assert _count(engine, 'ai."agno_memories"') == 1
     assert _count(engine, 'ai."agno_runs"') == 1
 
+    with engine.begin() as conn:
+        conn.execute(text('CREATE TABLE public."tabela futura" (id int)'))
+        conn.execute(text('INSERT INTO public."tabela futura" VALUES (1)'))
+        revision = conn.execute(text("SELECT version_num FROM public.alembic_version")).scalar_one()
+
     truncated = _load_script().truncate_all(engine)
+
+    assert 'public."tabela futura"' in truncated
+    assert _count(engine, 'public."tabela futura"') == 0
+    with engine.connect() as conn:
+        assert (
+            conn.execute(text("SELECT version_num FROM public.alembic_version")).scalar_one()
+            == revision
+        )
 
     assert 'ai."agno_traces"' in truncated
     assert 'ai."agno_spans"' in truncated
@@ -197,3 +210,11 @@ def test_seed_cria_workflow_de_exemplo_sem_runs_falsos(
         ).all()
         assert len(wf_cases) == 2
         assert all(any(ch["type"] == "steps" for ch in c.checks) for c in wf_cases)
+
+
+def test_reset_recusa_ambiente_sem_permissao_demo(monkeypatch: pytest.MonkeyPatch) -> None:
+    script = _load_script()
+    monkeypatch.setenv("DEMO_REPLAY", "true")
+    monkeypatch.delenv("DEMO_RESET_ALLOWED", raising=False)
+    with pytest.raises(SystemExit, match="somente no container da demo"):
+        script.main()
