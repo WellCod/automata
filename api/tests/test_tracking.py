@@ -9,6 +9,7 @@ from agno.models.response import ModelResponse
 from app.agents import tracking
 from app.agents.replay import ReplayModel
 from app.agents.tracking import RunRecord, TrackedAgent
+from app.privacy import EXECUTION_ERROR
 
 
 class FailingModel(ReplayModel):
@@ -52,8 +53,7 @@ async def test_run_com_erro_registra_erro(records: list[RunRecord]) -> None:
     await agent.arun("oi")
 
     assert [r.status for r in records] == ["error"]
-    assert records[0].error is not None
-    assert "fora do ar" in records[0].error
+    assert records[0].error == EXECUTION_ERROR
 
 
 async def test_stream_com_sucesso(records: list[RunRecord]) -> None:
