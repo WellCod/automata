@@ -19,6 +19,7 @@ export const EVENT_LABELS: Record<AlertEvent, string> = {
   // operação (ADR-0037)
   "job.failed": "Run em background falhou",
   "cost.divergence": "Custo diferente do informado pelo provedor",
+  "otlp.rejected": "Coletor OTLP recusou o envio",
 };
 
 export const ALERT_EVENTS = Object.keys(EVENT_LABELS) as AlertEvent[];

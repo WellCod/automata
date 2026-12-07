@@ -63,6 +63,7 @@ class Collector:
         reject_one: bool = False,
     ) -> None:
         self.requests: list[ExportTraceServiceRequest] = []
+        self.status = 200
         self.paths: list[str] = []
         self.attempts: list[tuple[str | None, bytes]] = []
         accepted_keys: set[str] = set()
@@ -72,6 +73,10 @@ class Collector:
             def do_POST(self) -> None:  # noqa: N802
                 body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
                 collector.paths.append(self.path)
+                if collector.status != 200:
+                    self.send_response(collector.status)
+                    self.end_headers()
+                    return
                 if self.path == "/v1/traces":
                     key = self.headers.get("Idempotency-Key")
                     if lose_first_ack:
@@ -794,6 +799,124 @@ def _workflow(client: TestClient, name: str) -> str:
         {"type": "step", "name": "revisao", "agent_id": revisao},
     ]
     return _publish(client, "workflow", name, {"workflow": {"steps": steps, "history_runs": 2}})
+
+
+def test_otlp_recusa_preserva_lote_e_dispara_um_aviso_por_hora(
+    db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import UTC, timedelta
+
+    from opentelemetry.sdk.trace import ReadableSpan
+    from sqlalchemy import func, select, update
+    from sqlalchemy.orm import Session
+
+    from app import alerts
+    from app.db import get_engine
+    from app.models.otlp_batch import OtlpBatch, OtlpDeliveryStats
+    from app.otlp_queue import PersistentOtlpExporter
+
+    engine = get_engine()
+    collector = Collector()
+    endpoint = f"{collector.url}/v1/traces"
+    sent: list[tuple[str, dict[str, Any], str]] = []
+
+    def force_ready() -> None:
+        with engine.begin() as conn:
+            conn.execute(
+                update(OtlpBatch)
+                .where(OtlpBatch.trace_ids.contains([f"{124:032x}"]))
+                .values(available_at=func.now())
+            )
+
+    def state() -> OtlpBatch:
+        with Session(engine) as session:
+            batch = session.scalar(
+                select(OtlpBatch).where(OtlpBatch.trace_ids.contains([f"{124:032x}"]))
+            )
+            assert batch is not None
+            return batch
+
+    with monkeypatch.context() as patch:
+        patch.setenv("OTEL_EXPORT_ENABLED", "true")
+        patch.setenv("TRACING_ENABLED", "true")
+        patch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", endpoint)
+        patch.setenv("OTEL_EXPORTER_OTLP_TRACES_COMPRESSION", "none")
+        patch.setattr(alerts, "destinations_for", lambda *_: [object()])
+        patch.setattr(
+            alerts, "broadcast", lambda _, event, data, message: sent.append((event, data, message))
+        )
+        get_settings.cache_clear()
+        exporter = PersistentOtlpExporter(
+            engine, endpoint, include_content=False, destination_key=get_settings().jwt_private_key
+        )
+        exporter._closed.set()
+        try:
+            span = ReadableSpan(
+                name="fictício",
+                context=SpanContext(124, 123, False, TraceFlags(TraceFlags.SAMPLED)),
+            )
+            exporter.export([span])
+            collector.status = 401
+            assert not exporter._deliver_one()
+            refused = state()
+            assert refused.collector_refused and refused.payload
+            assert refused.retry_started_at is None
+
+            with Session(engine) as session:
+                now = datetime.now(UTC)
+                alerts.check_otlp_rejections(session, now)
+                alerts.check_otlp_rejections(session, now + timedelta(minutes=59))
+                alerts.check_otlp_rejections(session, now + timedelta(hours=1))
+            assert len(sent) == 2
+            assert all(event == "otlp.rejected" and data == {} for event, data, _ in sent)
+            assert all(endpoint not in message for _, _, message in sent)
+
+            collector.status = 503
+            force_ready()
+            assert not exporter._deliver_one()
+            first = state()
+            assert not first.collector_refused and first.retry_started_at is not None
+            assert first.available_at - first.retry_started_at == timedelta(seconds=5)
+            force_ready()
+            assert not exporter._deliver_one()
+            second = state()
+            assert second.available_at - first.available_at >= timedelta(seconds=5)
+
+            collector.status = 200
+            force_ready()
+            assert exporter._deliver_one()
+            done = state()
+            assert done.payload is None and done.discard_reason is None
+            assert done.batch_id == refused.batch_id
+            assert len(collector.requests) == 1
+            with Session(engine) as session:
+                stats = session.get(OtlpDeliveryStats, done.destination)
+                assert stats is not None and stats.discarded_batches == 0
+
+            other = ReadableSpan(
+                name="expiração fictícia",
+                context=SpanContext(125, 126, False, TraceFlags(TraceFlags.SAMPLED)),
+            )
+            exporter.export([other])
+            collector.status = 500
+            with engine.begin() as conn:
+                conn.execute(
+                    update(OtlpBatch)
+                    .where(OtlpBatch.trace_ids.contains([f"{125:032x}"]))
+                    .values(retry_started_at=now - timedelta(hours=25))
+                )
+            assert exporter._deliver_one()
+            with Session(engine) as session:
+                expired = session.scalar(
+                    select(OtlpBatch).where(OtlpBatch.trace_ids.contains([f"{125:032x}"]))
+                )
+                assert expired is not None and expired.payload is None
+                assert expired.discard_reason == "temporary_retry_expired"
+        finally:
+            exporter.shutdown()
+            collector.close()
+            get_settings.cache_clear()
+    get_settings.cache_clear()
 
 
 def test_workflow_vai_e_volta_por_csv(client: TestClient) -> None:

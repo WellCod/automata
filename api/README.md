@@ -680,3 +680,6 @@ Estado igual não avisa. Execução manual ou por token não avisa. O corpo traz
 
 Cada item traz `regressions`, `previous_run_id` e o resumo da última execução. O painel usa isso na lista de agentes e times e abre a comparação com `base=previous_run_id`. Regressão só é calculada entre execuções agendadas, que têm a mesma origem e o mesmo alvo. Entre uma manual no rascunho e uma agendada na vigente, a diferença não diz nada. A comparação caso a caso saiu do router para o mesmo módulo e serve às duas telas.
 
+### Tentativas de entrega OTLP
+
+O coletor recebe lotes do destino ativo, com a mesma chave de idempotência em cada tentativa. Falhas temporárias usam espera de 5 segundos até 5 minutos e expiram após 24 horas. Respostas 401, 403 e 404 mantêm o lote pendente. O evento `otlp.rejected` avisa sobre a recusa no máximo uma vez por hora se houver um destino inscrito.

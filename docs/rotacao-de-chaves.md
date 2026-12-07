@@ -114,3 +114,7 @@ Senha não é chave e não entra nesta troca. Para uma senha que vazou, entre co
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `VOYAGE_API_KEY`, `COHERE_API_KEY` e as chaves de `EXTRA_MODELS` são uma por instância e lidas no boot (LLM-13). Para trocar: gere a chave nova no console do provedor, ponha no `.env`, rode `docker compose up -d api ingest-worker` e revogue a velha no console depois que o `/api/health` voltar `ok`. Os runs em andamento no reinício falham e a mensagem de canal parada é retomada pelo poller.
 
 Configure no console de cada provedor um teto de gasto mensal e um alerta: o orçamento do Automata barra por agente, usuário e token, mas uma chave vazada fora da instância só o provedor segura.
+
+### Fila OTLP
+
+A identidade de destino da fila é derivada usando `JWT_PRIVATE_KEY`. Rotacionar essa chave isola os lotes pendentes ligados à configuração anterior, mesmo com a mesma URL e credencial do coletor. O painel Analytics mostra esses lotes como isolados.

@@ -20,6 +20,7 @@ AlertEvent = Literal[
     "job.failed",
     # custo estimado longe do informado pelo provedor num dia fechado (ADR-0037)
     "cost.divergence",
+    "otlp.rejected",
 ]
 
 

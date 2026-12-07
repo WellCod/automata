@@ -88,7 +88,7 @@ flowchart LR
 
 - Os mesmos spans do banco vão também para o coletor. O processador é ligado uma vez por processo, porque o `TracerProvider` é global.
 - **Filtro:** sem `OTEL_EXPORT_CONTENT`, só atributos operacionais. Sempre tira usuário e sessão (a sessão vira um HMAC), o texto do erro e os links.
-- **Fila no banco:** o lote filtrado é gravado em `otlp_batch` antes de enviar. Falha temporária (429, 502, 503, 504, sem resposta) tenta de novo em 5 segundos; outro erro descarta o lote. Exclusão de titular e retenção apagam os lotes do trace.
+- **Fila no banco:** o lote filtrado é gravado em `otlp_batch` antes de enviar. Falhas temporárias (429, 500, 502, 503, 504 e rede) são reavaliadas com espera crescente de 5 segundos a 5 minutos, por até 24 horas. Recusas 401, 403 e 404 mantêm os lotes na fila e podem gerar o evento de alerta `otlp.rejected`. Respostas inválidas encerram o lote. Exclusão de titular e retenção apagam os lotes do trace.
 - **Destino:** cada lote leva um HMAC do endpoint, dos cabeçalhos e da política de conteúdo. Lotes de uma configuração anterior ficam **isolados** e não vão para o destino novo, para não mandar dados de uma conta com a credencial de outra.
 
 ### Log, request-id e health
@@ -122,7 +122,7 @@ flowchart LR
 | [0043](../../adr/0043-traces-por-otlp-e-casos-por-csv.md) | OTLP/HTTP como segundo destino, sem conteúdo por padrão | Trocar o banco pelo OTLP (a árvore depende dele); coletor embutido; gRPC |
 | [0011](../../adr/0011-times-versionados.md), [0013](../../adr/0013-guardrails-por-agente.md), [0031](../../adr/0031-controle-de-custo-no-run.md), [0040](../../adr/0040-liberacao-gradual-de-versao.md) | Um run por time; `blocked` fora da taxa de erro; `stop_reason`; `version_id` | — |
 
-A fila do OTLP no banco e o isolamento por destino (#403, #430) ainda não têm ADR.
+A fila do OTLP no banco, o isolamento por destino e o tratamento de recusas estão no [ADR-0043](../../adr/0043-traces-por-otlp-e-casos-por-csv.md).
 
 ## 7. Problemas e bugs que resolvemos
 
@@ -184,7 +184,7 @@ A fila do OTLP no banco e o isolamento por destino (#403, #430) ainda não têm 
 
 - **Diagnóstico de erro quase cego:** desde o #403, o erro gravado no run e na árvore é um texto genérico, os detalhes de exceção não vão para os spans e o log descarta o campo `error`. Para depurar, sobra o `error_type`.
 - **O poller depende da suíte agendada:** sem `EVAL_SCHEDULER_ENABLED`, não há repetição da fila, aviso de falha, prazo de revisão nem retenção, e o `/health` não acusa.
-- **OTLP:** 401 ou 500 do coletor descartam o lote para sempre; o retry não tem teto nem backoff; lote isolado nunca sai pelo painel; trocar a `JWT_PRIVATE_KEY` isola os pendentes; sem retenção ligada, as tabelas da fila crescem sem limite.
+- **OTLP:** o painel mostra lotes isolados; trocar a `JWT_PRIVATE_KEY` isola os pendentes; sem retenção ligada, as tabelas da fila crescem sem limite.
 - **Fila:** só o owner vê; mostra os últimos 50 jobs.
 - **Execuções** por polling de 5 segundos, sem SSE. Workflow não tem aba Desempenho.
 - **Duas janelas na aba Desempenho:** os cards usam janela móvel; os gráficos, dias UTC.

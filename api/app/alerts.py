@@ -215,6 +215,61 @@ def last_cycle_age(now_monotonic: float) -> float | None:
     return None if _last_cycle is None else now_monotonic - _last_cycle
 
 
+def check_otlp_rejections(session: Session, now: datetime) -> None:
+    """Avisa no máximo de hora em hora sobre lotes recusados no destino ativo."""
+    from app.models.otlp_batch import OtlpBatch, OtlpDeliveryStats
+    from app.otlp_queue import otlp_destination, otlp_endpoint
+    from app.settings import get_settings
+
+    settings = get_settings()
+    endpoint = otlp_endpoint()
+    if not endpoint or not settings.otel_export_enabled or not settings.tracing_enabled:
+        return
+    event = "otlp.rejected"
+    if not destinations_for(session, event):
+        return
+
+    destination = otlp_destination(endpoint, settings.otel_export_content, settings.jwt_private_key)
+    refused = session.scalar(
+        select(OtlpBatch.batch_id)
+        .where(
+            OtlpBatch.destination == destination,
+            OtlpBatch.payload.is_not(None),
+            OtlpBatch.collector_refused,
+        )
+        .limit(1)
+    )
+    if refused is None:
+        return
+
+    session.execute(select(func.pg_advisory_xact_lock(0x4F544C51)))
+    last_alert = session.scalar(select(func.max(OtlpDeliveryStats.last_rejection_alert_at)))
+    if last_alert is not None and last_alert > now - timedelta(hours=1):
+        return
+    entry = insert(OtlpDeliveryStats).values(
+        destination=destination,
+        accepted_spans=0,
+        rejected_spans=0,
+        partial_batches=0,
+        discarded_batches=0,
+        last_rejection_alert_at=now,
+    )
+    session.execute(
+        entry.on_conflict_do_update(
+            index_elements=[OtlpDeliveryStats.destination],
+            set_={"last_rejection_alert_at": now},
+        )
+    )
+    session.commit()
+    broadcast(
+        session,
+        event,
+        {},
+        "O coletor OTLP recusou a configuração. Os lotes continuam pendentes. "
+        "A troca de credencial isola os lotes da configuração anterior.",
+    )
+
+
 def poll_once(now: datetime | None = None) -> None:
     """Uma rodada do poller: orçamento e pico de erro. Nunca levanta."""
     moment = now or datetime.now(UTC)
@@ -237,6 +292,7 @@ def poll_once(now: datetime | None = None) -> None:
         check_requests,
         check_jobs,
         check_divergence,
+        check_otlp_rejections,
         purge_daily,
         check_retention,
     )

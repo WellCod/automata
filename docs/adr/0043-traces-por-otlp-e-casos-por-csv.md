@@ -49,3 +49,7 @@ O separador de colunas é `,` ou `;`, detectado no cabeçalho, porque o Excel em
 - Uma dependência nova na API (exportador OTLP por HTTP).
 - Com o conteúdo liberado, a conversa sai da instância para o fornecedor de observabilidade, com a retenção dele.
 - O CSV é um formato a mais para manter compatível com as checagens; checagem nova precisa de coluna.
+
+## Fila persistente
+
+A fila separa lotes por destino e política de conteúdo. Falhas temporárias são reavaliadas com atraso exponencial de 5 segundos até 5 minutos e expiram após 24 horas de falhas. Recusas 401, 403 e 404 mantêm o lote pendente e podem gerar `otlp.rejected` no máximo uma vez por hora. Lotes inválidos são descartados. A chave de idempotência permanece a mesma nas tentativas.

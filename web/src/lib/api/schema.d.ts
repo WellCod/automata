@@ -2971,6 +2971,7 @@ export interface components {
         | "data_subject.due"
         | "job.failed"
         | "cost.divergence"
+        | "otlp.rejected"
       )[];
     };
     /** AlertDestinationIssued */
@@ -3008,6 +3009,7 @@ export interface components {
         | "data_subject.due"
         | "job.failed"
         | "cost.divergence"
+        | "otlp.rejected"
       )[];
       /** Created By */
       created_by: string;
@@ -3058,6 +3060,7 @@ export interface components {
         | "data_subject.due"
         | "job.failed"
         | "cost.divergence"
+        | "otlp.rejected"
       )[];
       /** Created By */
       created_by: string;
@@ -3089,6 +3092,7 @@ export interface components {
         | "data_subject.due"
         | "job.failed"
         | "cost.divergence"
+        | "otlp.rejected"
       )[];
     };
     /** AlertTestResult */
