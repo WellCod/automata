@@ -748,10 +748,9 @@ export function GuardrailsEditor({
             Uma chamada de modelo a mais por resposta, que entra no consumo do agente.
           </span>
         )}
-        <p className="text-[11px] text-amber-400">
-          Com resposta em tempo real (modo teste, chat), o texto já foi entregue quando a regra
-          roda: o run fica marcado como bloqueado. Nas integrações sem stream, a resposta é trocada
-          pela mensagem de bloqueio.
+        <p className={hintCls}>
+          A resposta só sai depois desta checagem, também em tempo real (modo teste, chat): barrada,
+          ela é trocada pela mensagem de bloqueio e o run fica marcado como bloqueado.
         </p>
       </div>
 

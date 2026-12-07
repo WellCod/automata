@@ -76,7 +76,8 @@ describe("GuardrailsEditor", () => {
     fireEvent.change(max, { target: { value: "" } });
     expect(onValue).toHaveBeenLastCalledWith(expect.objectContaining({ max_input_chars: null }));
 
-    expect(screen.getByText(/o texto já foi entregue quando a regra roda/)).toBeInTheDocument();
+    // desde o #403 o stream só publica o conteúdo final, depois do guardrail de saída
+    expect(screen.getByText(/A resposta só sai depois desta checagem/)).toBeInTheDocument();
   });
 
   it("completa payload antigo sem seções", () => {

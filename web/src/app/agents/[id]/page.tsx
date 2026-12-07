@@ -175,6 +175,8 @@ export default function AgentEditPage() {
   const canPublish = useCan("configs:publish");
   const canRunSuite = useCan("evals:run");
   const canRun = useCan("agents:run");
+  // a aba de memórias lê dado pessoal de usuário final: só o owner (memories:admin)
+  const canSeeMemories = useCan("memories:admin");
   const testSection = useRef<HTMLElement>(null);
   const queryClient = useQueryClient();
 
@@ -412,12 +414,14 @@ export default function AgentEditPage() {
       <div className="flex flex-1 flex-col xl:flex-row">
         <Tabs value={tab} onValueChange={setTab} className="min-w-0 flex-1 px-4 pt-2 pb-6 md:px-8">
           <TabsList className="overflow-x-auto">
-            {PAGE_TABS.map(({ id: tid, label, icon: Icon }) => (
-              <TabsTrigger key={tid} value={tid}>
-                <Icon />
-                {label}
-              </TabsTrigger>
-            ))}
+            {PAGE_TABS.filter((pageTab) => pageTab.id !== "memoria" || canSeeMemories).map(
+              ({ id: tid, label, icon: Icon }) => (
+                <TabsTrigger key={tid} value={tid}>
+                  <Icon />
+                  {label}
+                </TabsTrigger>
+              ),
+            )}
           </TabsList>
 
           {/* sempre montada: o botão do cabeçalho submete o form de qualquer aba */}

@@ -44,6 +44,8 @@ export const SOURCE_LABELS: Record<string, string> = {
   panel: "Owner",
   integration: "Integração",
   self: "O próprio usuário",
+  // palavra de saída escrita pelo cliente no WhatsApp ou Slack (ADR-0045)
+  channel: "Canal",
 };
 
 /** Pedido ainda sem resposta depois do prazo legal (ADR-0036). */

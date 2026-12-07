@@ -10,6 +10,7 @@ import { type McpServer, useMcpServers } from "@/components/mcp-tools-selector";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
 import { useDiscoverMcpServer } from "@/lib/api/mcp-servers";
+import { useCan } from "@/lib/api/users";
 import { Button } from "@/components/ui/button";
 
 function formatDate(iso: string | null | undefined): string {
@@ -22,6 +23,9 @@ function ServerCard({ server, onEdit }: { server: McpServer; onEdit: () => void 
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const discover = useDiscoverMcpServer(server.id);
+  // cadastro é do owner (mcp_servers:write); testar a conexão vale para quem edita agentes
+  const canManage = useCan("mcp_servers:write");
+  const canDiscover = useCan("configs:write");
 
   const remove = useMutation({
     mutationFn: async () => {
@@ -41,13 +45,17 @@ function ServerCard({ server, onEdit }: { server: McpServer; onEdit: () => void 
           <span className="text-muted-foreground truncate text-[13px]">{server.url}</span>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button onClick={() => discover.mutate()} disabled={discover.isPending}>
-            {discover.isPending ? "Conectando…" : "Testar conexão"}
-          </Button>
-          <Button onClick={onEdit} variant="muted">
-            Editar
-          </Button>
-          {confirmDelete ? (
+          {canDiscover && (
+            <Button onClick={() => discover.mutate()} disabled={discover.isPending}>
+              {discover.isPending ? "Conectando…" : "Testar conexão"}
+            </Button>
+          )}
+          {canManage && (
+            <Button onClick={onEdit} variant="muted">
+              Editar
+            </Button>
+          )}
+          {!canManage ? null : confirmDelete ? (
             <>
               <Button
                 onClick={() => remove.mutate()}
@@ -142,6 +150,7 @@ export default function McpServersPage() {
   const queryClient = useQueryClient();
   const { data: servers, isPending, isError } = useMcpServers();
   const [editing, setEditing] = useState<McpServer | "new" | null>(null);
+  const canManage = useCan("mcp_servers:write");
 
   const save = useMutation({
     mutationFn: async (body: McpServerBody) => {
@@ -170,9 +179,11 @@ export default function McpServersPage() {
     <div className="flex min-h-screen flex-col">
       <header className="border-border bg-background sticky top-0 z-10 flex h-11 flex-none items-center justify-between border-b px-6">
         <h1 className="text-foreground text-sm font-medium">Servidores MCP</h1>
-        <Button onClick={() => openForm("new")} variant="accent">
-          Novo servidor
-        </Button>
+        {canManage && (
+          <Button onClick={() => openForm("new")} variant="accent">
+            Novo servidor
+          </Button>
+        )}
       </header>
 
       <main className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-6 py-6">

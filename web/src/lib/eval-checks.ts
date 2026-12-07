@@ -129,6 +129,8 @@ export const BLOCK_RULES: BlockRule[] = [
   "moderation",
   "classifier",
   "output_not_allowed",
+  // classificador na resposta (ADR-0034): a API aceita desde a Fase 37
+  "output_classifier",
 ];
 
 // checagem nova com os valores iniciais do formulário; o juiz começa binário com nota 7

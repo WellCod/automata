@@ -35,6 +35,7 @@ import {
 import { useEvalCsv } from "@/components/eval-csv";
 import { Button } from "@/components/ui/button";
 import { Badge, type BadgeTone } from "@/components/ui/status-badge";
+import { useCan } from "@/lib/api/users";
 
 interface VersionRef {
   id: string;
@@ -161,11 +162,13 @@ function CaseItem({
   onEdit,
   onDelete,
   deleting,
+  canEdit,
 }: {
   item: EvalCase;
   onEdit: () => void;
   onDelete: () => void;
   deleting: boolean;
+  canEdit: boolean;
 }) {
   return (
     <li
@@ -179,18 +182,22 @@ function CaseItem({
           {item.checks.map((check) => CHECK_LABEL[check.type]).join(" · ")}
         </span>
       </div>
-      <Button size="icon" variant="ghost" aria-label={`Editar ${item.name}`} onClick={onEdit}>
-        <Pencil aria-hidden />
-      </Button>
-      <Button
-        size="icon"
-        variant="ghost"
-        aria-label={`Remover ${item.name}`}
-        disabled={deleting}
-        onClick={onDelete}
-      >
-        <Trash2 aria-hidden />
-      </Button>
+      {canEdit && (
+        <>
+          <Button size="icon" variant="ghost" aria-label={`Editar ${item.name}`} onClick={onEdit}>
+            <Pencil aria-hidden />
+          </Button>
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label={`Remover ${item.name}`}
+            disabled={deleting}
+            onClick={onDelete}
+          >
+            <Trash2 aria-hidden />
+          </Button>
+        </>
+      )}
     </li>
   );
 }
@@ -349,7 +356,11 @@ export function EvalSuitePanel({
   onFromRunDone,
 }: Props) {
   const { data: cases = [], isPending: loadingCases } = useEvalCases(configId);
-  const csv = useEvalCsv({ configId, hasCases: cases.length > 0 });
+  // o leitor vê a suíte e os resultados; casos, gate e agendamento pedem evals:write e
+  // rodar pede evals:run (a API recusa de qualquer jeito, aqui só não mostra o botão)
+  const canWrite = useCan("evals:write");
+  const canRun = useCan("evals:run");
+  const csv = useEvalCsv({ configId, hasCases: cases.length > 0, canImport: canWrite });
   const { data: runs = [] } = useEvalRuns(configId);
   const { data: settings } = useEvalSettings(configId);
   const { data: judgeModels = [] } = useJudgeModels();
@@ -397,7 +408,7 @@ export function EvalSuitePanel({
           <input
             type="checkbox"
             checked={settings?.require_passing_evals ?? false}
-            disabled={!settings || updateSettings.isPending}
+            disabled={!settings || !canWrite || updateSettings.isPending}
             onChange={(e) => updateSettings.mutate(e.target.checked)}
           />
           Exigir suíte verde no rascunho para publicar
@@ -422,15 +433,17 @@ export function EvalSuitePanel({
           {editing === null && (
             <div className="flex flex-wrap justify-end gap-2">
               {csv.actions}
-              {kind !== "workflow" && !batch && (
+              {canWrite && kind !== "workflow" && !batch && (
                 <Button size="sm" variant="muted" onClick={() => setBatch(true)}>
                   Sugerir das conversas
                 </Button>
               )}
-              <Button size="sm" variant="accent" onClick={() => setEditing("new")}>
-                <Plus aria-hidden />
-                Novo caso
-              </Button>
+              {canWrite && (
+                <Button size="sm" variant="accent" onClick={() => setEditing("new")}>
+                  <Plus aria-hidden />
+                  Novo caso
+                </Button>
+              )}
             </div>
           )}
         </div>
@@ -448,7 +461,7 @@ export function EvalSuitePanel({
             onSave={(body, done) => saveCase.mutate({ body }, { onSuccess: done })}
           />
         )}
-        {fromRun && (
+        {canWrite && fromRun && (
           <SuggestedCase
             configId={configId}
             runId={fromRun}
@@ -499,6 +512,7 @@ export function EvalSuitePanel({
                 key={item.id}
                 item={item}
                 deleting={deleteCase.isPending}
+                canEdit={canWrite}
                 onEdit={() => setEditing(item.id)}
                 onDelete={() => deleteCase.mutate(item.id)}
               />
@@ -541,7 +555,7 @@ export function EvalSuitePanel({
           <Button
             size="sm"
             variant="strong"
-            disabled={cases.length === 0 || !target || busy || startRun.isPending}
+            disabled={cases.length === 0 || !target || busy || !canRun || startRun.isPending}
             onClick={() =>
               startRun.mutate(
                 { version_id: target || null, judge_model: judge || null },
@@ -569,12 +583,15 @@ export function EvalSuitePanel({
         </p>
       </section>
 
-      <EvalScheduleSection
-        configId={configId}
-        needsJudge={needsJudge}
-        judgeModels={judgeModels}
-        lastRun={runs.find((run) => !runActive(run))}
-      />
+      {/* fieldset desligado trava todos os controles do agendamento para quem só lê */}
+      <fieldset disabled={!canWrite} className="min-w-0">
+        <EvalScheduleSection
+          configId={configId}
+          needsJudge={needsJudge}
+          judgeModels={judgeModels}
+          lastRun={runs.find((run) => !runActive(run))}
+        />
+      </fieldset>
 
       {runs.length > 0 && (
         <section aria-label="Resultado" className="flex flex-col gap-2">
