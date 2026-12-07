@@ -1,4 +1,7 @@
 import os
+from collections.abc import Iterator
+
+import pytest
 
 # O tracing do Agno instala um TracerProvider global, uma vez por processo, preso
 # ao banco do primeiro app criado; depois disso os spans dos testes seguintes vão
@@ -7,3 +10,15 @@ import os
 os.environ.setdefault("TRACING_ENABLED", "false")
 # O laço das suítes agendadas sobe junto com o app; os testes chamam o poll_once direto
 os.environ.setdefault("EVAL_SCHEDULER_ENABLED", "false")
+
+
+@pytest.fixture(autouse=True)
+def _isolated_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    from app.settings import get_settings
+
+    for name in ("DATABASE_URL", "JWT_PRIVATE_KEY", "JWT_PUBLIC_KEY"):
+        if name not in os.environ:
+            monkeypatch.setenv(name, "fixture")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
