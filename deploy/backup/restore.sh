@@ -2,6 +2,7 @@
 # Valida ou restaura um dump do bucket. Passo a passo em docs/restauracao.md.
 # Mesmas variáveis do backup.sh; só a restauração precisa de PGDATABASE.
 set -eu
+. "$(dirname "$0")/dump.sh"
 
 mode=restore
 if [ "${1:-}" = "--validate" ]; then
@@ -31,8 +32,7 @@ else
 fi
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE \
   -in "$encrypted_dump" -out "$dump"
-# Gerar o SQL lê também os blocos de dados sem abrir conexão com o destino.
-pg_restore --exit-on-error --file=/dev/null "$dump"
+validate_dump "$dump"
 echo "backup validado: $object"
 if [ "$mode" = validate ]; then
   exit 0

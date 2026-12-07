@@ -4,7 +4,7 @@ O estado de uma instância é o banco Postgres: agentes, versões, bases (com os
 
 ## Backup
 
-O serviço `backup` do `docker-compose.yml` (perfil `backup`) roda `pg_dump -Fc` todo dia na hora `BACKUP_HOUR` (UTC), cifra o arquivo com AES-256 e envia para `BACKUP_BUCKET/daily/`. Aos domingos o mesmo arquivo vai também para `weekly/`. Ficam os 7 diários e os 4 semanais mais recentes (`BACKUP_KEEP_DAILY`, `BACKUP_KEEP_WEEKLY`).
+O serviço `backup` do `docker-compose.yml` (perfil `backup`) roda `pg_dump -Fc` todo dia na hora `BACKUP_HOUR` (UTC), cifra o arquivo com AES-256 e valida o dump completo antes de enviar para `BACKUP_BUCKET/daily/`. Aos domingos o mesmo arquivo vai também para `weekly/`. Ficam os 7 diários e os 4 semanais mais recentes (`BACKUP_KEEP_DAILY`, `BACKUP_KEEP_WEEKLY`).
 
 1. Crie um bucket fora desta máquina (S3, R2, B2, MinIO...) e uma chave com permissão de listar, gravar e apagar só nele.
 2. Preencha no `.env`: `BACKUP_BUCKET`, `BACKUP_ENDPOINT_URL` (vazio na AWS), `BACKUP_ACCESS_KEY_ID`, `BACKUP_SECRET_ACCESS_KEY`, `BACKUP_REGION` e `BACKUP_PASSPHRASE`.
@@ -20,7 +20,7 @@ O serviço `backup` do `docker-compose.yml` (perfil `backup`) roda `pg_dump -Fc`
    docker compose --profile backup run --rm backup once
    ```
 
-O log do serviço mostra cada envio e cada arquivo removido pela retenção. Uma falha não derruba o laço: tenta de novo no dia seguinte e fica no log.
+Se a validação falhar, o serviço registra o erro e interrompe o ciclo antes do envio e da retenção. O log mostra cada envio e cada arquivo removido pela retenção. Uma falha não derruba o laço: tenta de novo no dia seguinte e fica no log.
 
 ## Validar antes de restaurar
 

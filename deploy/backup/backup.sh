@@ -9,6 +9,7 @@
 # BACKUP_KEEP_WEEKLY (4), BACKUP_HOUR (3).
 # O ash da imagem Alpine propaga falhas de qualquer etapa do dump cifrado.
 set -eu -o pipefail
+. "$(dirname "$0")/dump.sh"
 
 : "${BACKUP_BUCKET:?defina BACKUP_BUCKET, por exemplo s3://empresa-backups/automata}"
 : "${BACKUP_PASSPHRASE:?defina BACKUP_PASSPHRASE: o dump tem dado pessoal e sai cifrado}"
@@ -49,6 +50,11 @@ once() (
   # explicitamente, pois o shell desativa set -e nesse contexto.
   pg_dump -Fc --no-owner --no-privileges \
     | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:BACKUP_PASSPHRASE -out "$encrypted_dump" || exit 1
+  if ! openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE \
+    -in "$encrypted_dump" | validate_dump; then
+    log "validação do backup falhou: $name"
+    exit 1
+  fi
   size="$(wc -c <"$encrypted_dump")" || exit 1
   aws_s3 cp --only-show-errors "$encrypted_dump" "$BUCKET/daily/$name" || exit 1
   # domingo também vira semanal
