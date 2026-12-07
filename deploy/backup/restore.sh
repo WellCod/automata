@@ -8,16 +8,18 @@ set -eu
 : "${BACKUP_BUCKET:?defina BACKUP_BUCKET}"
 : "${BACKUP_PASSPHRASE:?defina BACKUP_PASSPHRASE}"
 BUCKET="${BACKUP_BUCKET%/}"
+restore_dir=$(mktemp -d)
+encrypted_dump="$restore_dir/restore.enc"
+dump="$restore_dir/restore.dump"
+trap 'rm -f "$encrypted_dump" "$dump"; rmdir "$restore_dir"' EXIT
 
 if [ -n "${BACKUP_ENDPOINT_URL:-}" ]; then
-  aws --endpoint-url "$BACKUP_ENDPOINT_URL" s3 cp --only-show-errors "$BUCKET/$1" /tmp/restore.enc
+  aws --endpoint-url "$BACKUP_ENDPOINT_URL" s3 cp --only-show-errors "$BUCKET/$1" "$encrypted_dump"
 else
-  aws s3 cp --only-show-errors "$BUCKET/$1" /tmp/restore.enc
+  aws s3 cp --only-show-errors "$BUCKET/$1" "$encrypted_dump"
 fi
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE \
-  -in /tmp/restore.enc -out /tmp/restore.dump
-rm -f /tmp/restore.enc
+  -in "$encrypted_dump" -out "$dump"
 # a extensão do pgvector é criada pelo próprio dump
-pg_restore --no-owner --no-privileges --exit-on-error -d "$PGDATABASE" /tmp/restore.dump
-rm -f /tmp/restore.dump
+pg_restore --no-owner --no-privileges --single-transaction -d "$PGDATABASE" "$dump"
 echo "restaurado $1 em $PGDATABASE"

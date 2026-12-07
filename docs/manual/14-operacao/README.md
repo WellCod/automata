@@ -151,6 +151,11 @@ O dependabot abre PRs semanais (npm e uv) e mensais (actions e Docker). Ficam ig
 
 ## 7. Problemas e bugs que resolvemos
 
+### Backup incompleto e restauração parcial
+
+- **Sintoma:** um dump com erro podia ser enviado como backup válido. Uma restauração interrompida podia deixar parte das tabelas no banco.
+- **Solução:** o backup só envia o arquivo após concluir o dump e a cifra. Uma falha de envio interrompe o ciclo antes da retenção. O PostgreSQL restaura em uma única transação e desfaz todas as alterações em caso de erro.
+
 ### O `.env` não chegava à API
 
 - **Sintoma:** cerca de 25 variáveis (SSO, OTLP, preços, retenção) nunca chegavam ao contêiner, sem erro.

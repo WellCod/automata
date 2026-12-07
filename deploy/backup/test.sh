@@ -1,0 +1,97 @@
+#!/bin/sh
+# Rode na imagem de backup, como postgres, com --network none.
+set -eu
+
+scripts="$(cd "$(dirname "$0")" && pwd)"
+test_dir=$(mktemp -d)
+export TMPDIR="$test_dir/scratch"
+export PGHOST="$test_dir/socket" PGUSER="$(id -un)"
+BACKUP_PASSPHRASE=$(openssl rand -hex 16)
+export BACKUP_BUCKET="s3://fixture" BACKUP_PASSPHRASE
+export FIXTURE_BUCKET="$test_dir/bucket" FIXTURE_CALLS="$test_dir/calls"
+export PATH="$test_dir/bin:$PATH"
+mkdir "$TMPDIR" "$PGHOST" "$FIXTURE_BUCKET" "$test_dir/bin"
+mkdir "$FIXTURE_BUCKET/daily" "$FIXTURE_BUCKET/weekly"
+
+initdb -A trust -D "$test_dir/postgres" >/dev/null
+trap 'pg_ctl -D "$test_dir/postgres" -m fast -w stop >/dev/null' EXIT
+pg_ctl -D "$test_dir/postgres" -o "-k $PGHOST -c listen_addresses=''" -w start >/dev/null
+
+cat >"$test_dir/bin/aws" <<'EOF'
+#!/bin/sh
+set -eu
+printf '%s\n' "$2" >>"$FIXTURE_CALLS"
+case "$2" in
+  cp)
+    case "$4" in
+      s3://fixture/*) cp "$FIXTURE_BUCKET/${4#s3://fixture/}" "$5" ;;
+      *)
+        [ "${FAIL_UPLOAD:-0}" = 0 ] || exit 1
+        cp "$4" "$FIXTURE_BUCKET/${5#s3://fixture/}"
+        ;;
+    esac
+    ;;
+  ls) ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$test_dir/bin/aws"
+
+export PGDATABASE=nao_existe
+if sh "$scripts/backup.sh" once >"$test_dir/output" 2>&1; then
+  echo "O backup aceitou um dump com erro" >&2
+  exit 1
+fi
+[ ! -e "$FIXTURE_CALLS" ]
+! grep -q 'enviado' "$test_dir/output" || exit 1
+
+createdb --maintenance-db=postgres origem
+export PGDATABASE=origem
+psql -X -v ON_ERROR_STOP=1 -q <<'SQL'
+CREATE TABLE a_fixture (mensagem text);
+INSERT INTO a_fixture VALUES ('dado fictício');
+CREATE TABLE z_conflict (mensagem text);
+SQL
+
+# O primeiro sleep dispara um único ciclo. O segundo encerra o teste sem espera real.
+export FIXTURE_SLEEP="$test_dir/sleep"
+cat >"$test_dir/bin/sleep" <<'EOF'
+#!/bin/sh
+[ ! -e "$FIXTURE_SLEEP" ] || exit 1
+touch "$FIXTURE_SLEEP"
+EOF
+chmod +x "$test_dir/bin/sleep"
+export FAIL_UPLOAD=1
+if sh "$scripts/backup.sh" loop >"$test_dir/output" 2>&1; then
+  echo "O ciclo de teste deveria encerrar no segundo sleep" >&2
+  exit 1
+fi
+grep -q 'falhou' "$test_dir/output"
+! grep -q 'enviado' "$test_dir/output" || exit 1
+[ "$(cat "$FIXTURE_CALLS")" = cp ]
+
+unset FAIL_UPLOAD
+sh "$scripts/backup.sh" once
+set -- "$FIXTURE_BUCKET"/daily/*.dump.enc
+backup="daily/$(basename "$1")"
+
+createdb --maintenance-db=postgres destino
+export PGDATABASE=destino
+psql -X -v ON_ERROR_STOP=1 -q <<'SQL'
+CREATE TABLE z_conflict (mensagem text);
+INSERT INTO z_conflict VALUES ('registro preservado');
+SQL
+if sh "$scripts/restore.sh" "$backup" >"$test_dir/output" 2>&1; then
+  echo "A restauração aceitou uma tabela conflitante" >&2
+  exit 1
+fi
+grep -q 'already exists' "$test_dir/output"
+[ "$(psql -XAtc "SELECT to_regclass('public.a_fixture') IS NULL")" = t ]
+[ "$(psql -XAtc 'SELECT mensagem FROM z_conflict')" = 'registro preservado' ]
+
+createdb --maintenance-db=postgres vazio
+export PGDATABASE=vazio
+sh "$scripts/restore.sh" "$backup"
+[ "$(psql -XAtc 'SELECT mensagem FROM a_fixture')" = 'dado fictício' ]
+[ -z "$(ls -A "$TMPDIR")" ]
+echo "Backup e restauração passaram nos cenários de falha e sucesso"

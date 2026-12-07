@@ -55,6 +55,7 @@ jobs:
             # mudança no próprio CI roda tudo: atualização de action sem job nenhum não prova nada
             api:
               - 'api/**'
+              - 'deploy/backup/**'
               - '.github/workflows/**'
             web:
               - 'web/**'
@@ -192,6 +193,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: testa backup e restauração com banco descartável
+        run: |
+          docker build -t automata-backup-test deploy/backup
+          docker run --rm --network none --entrypoint /bin/sh \
+            -v "$PWD/deploy/backup:/checks:ro" automata-backup-test /checks/test.sh
       - name: .env com chaves novas
         run: |
           priv=$(openssl genrsa 2048 2>/dev/null)

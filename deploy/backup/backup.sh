@@ -7,7 +7,8 @@
 # BACKUP_ENDPOINT_URL (vazio = AWS), AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,
 # AWS_DEFAULT_REGION, BACKUP_PASSPHRASE (cifra o arquivo), BACKUP_KEEP_DAILY (7),
 # BACKUP_KEEP_WEEKLY (4), BACKUP_HOUR (3).
-set -eu
+# O ash da imagem Alpine propaga falhas de qualquer etapa do dump cifrado.
+set -eu -o pipefail
 
 : "${BACKUP_BUCKET:?defina BACKUP_BUCKET, por exemplo s3://empresa-backups/automata}"
 : "${BACKUP_PASSPHRASE:?defina BACKUP_PASSPHRASE: o dump tem dado pessoal e sai cifrado}"
@@ -30,31 +31,34 @@ log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) backup: $*"; }
 prune() {
   prefix="$1"
   keep="$2"
-  aws_s3 ls "$BUCKET/$prefix/" | awk '{print $4}' | grep '\.dump\.enc$' | sort -r \
+  listing=$(aws_s3 ls "$BUCKET/$prefix/") || return 1
+  printf '%s\n' "$listing" | awk '$4 ~ /\.dump\.enc$/ {print $4}' | sort -r \
     | tail -n +"$((keep + 1))" | while read -r old; do
-      aws_s3 rm "$BUCKET/$prefix/$old" >/dev/null
+      aws_s3 rm "$BUCKET/$prefix/$old" >/dev/null || return 1
       log "removido $prefix/$old"
     done
 }
 
-once() {
-  stamp="$(date -u +%Y-%m-%dT%H%M%SZ)"
+once() (
+  stamp="$(date -u +%Y-%m-%dT%H%M%SZ)" || exit 1
   name="automata-$stamp.dump.enc"
-  tmp="/tmp/$name"
-  # -Fc: formato do pg_restore, comprimido; a cifra usa a senha do ambiente, nunca a linha
+  backup_dir=$(mktemp -d) || exit 1
+  encrypted_dump="$backup_dir/$name"
+  trap 'rm -f "$encrypted_dump"; rmdir "$backup_dir"' EXIT
+  # O modo agendado chama once em um teste condicional. Verifique cada etapa
+  # explicitamente, pois o shell desativa set -e nesse contexto.
   pg_dump -Fc --no-owner --no-privileges \
-    | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:BACKUP_PASSPHRASE -out "$tmp"
-  size="$(wc -c <"$tmp")"
-  aws_s3 cp --only-show-errors "$tmp" "$BUCKET/daily/$name"
+    | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:BACKUP_PASSPHRASE -out "$encrypted_dump" || exit 1
+  size="$(wc -c <"$encrypted_dump")" || exit 1
+  aws_s3 cp --only-show-errors "$encrypted_dump" "$BUCKET/daily/$name" || exit 1
   # domingo também vira semanal
   if [ "$(date -u +%u)" = "7" ]; then
-    aws_s3 cp --only-show-errors "$tmp" "$BUCKET/weekly/$name"
+    aws_s3 cp --only-show-errors "$encrypted_dump" "$BUCKET/weekly/$name" || exit 1
   fi
-  rm -f "$tmp"
   log "enviado daily/$name ($size bytes)"
-  prune daily "$KEEP_DAILY"
+  prune daily "$KEEP_DAILY" || exit 1
   prune weekly "$KEEP_WEEKLY"
-}
+)
 
 loop() {
   log "agendado para as ${HOUR}h UTC, guardando $KEEP_DAILY diários e $KEEP_WEEKLY semanais"
