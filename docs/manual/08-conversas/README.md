@@ -105,7 +105,7 @@ flowchart TB
 5. O agente é montado com canário, a memória do remetente e a sessão da conversa. Com a passagem ligada, ganha a ferramenta `transferir_para_atendente`.
 6. A resposta passa pela máscara de dados. Se a conversa mudou de estado enquanto o agente pensava, a resposta não sai.
 7. O run pausado por confirmação de ferramenta passa a conversa ao atendente: não há como aprovar pelo canal.
-8. Mensagem presa (API caiu depois do 200): o poller retoma a partir de 2 minutos, com `SKIP LOCKED`; depois de 1 hora vira falha.
+8. Mensagem presa (API caiu depois do 200): o poller retoma a partir de 2 minutos, com `SKIP LOCKED`; depois de 1 hora vira falha. Por isso toda mensagem tratada sai de `received`: `answered` (o agente respondeu), `attendant` (ficou para uma pessoa), `ignored` com o motivo ou `failed`.
 
 ### Atendente
 
@@ -174,6 +174,13 @@ flowchart TB
 - **Causa:** `hmac.compare_digest` com texto levanta `TypeError` fora do ASCII.
 - **Solução:** comparar em bytes.
 - **Onde:** #343.
+
+### Mensagem respondida duas vezes
+
+- **Sintoma:** dois minutos depois de responder, o agente respondia de novo a mesma mensagem; ao devolver uma conversa ao agente, ele respondia o que o cliente tinha escrito para o atendente.
+- **Causa:** a retomada de mensagem presa pega toda mensagem `received` com mais de 2 minutos em conversa com o bot, mas o fluxo normal nunca tirava a mensagem desse status. O teste da retomada não pegava porque a mensagem respondida tinha menos de 2 minutos.
+- **Solução:** toda mensagem tratada ganha um status final (`answered`, `attendant`, `ignored` ou `failed`). No mesmo PR, o limite diário passou a gravar o próprio motivo em vez de "limite por minuto".
+- **Onde:** achado ao escrever este manual (2026-12-06).
 
 ### Mensagem aceita e perdida num deploy
 

@@ -37,6 +37,10 @@ EXIT_MESSAGE = "Conversa encerrada. Os seus dados deste atendimento serão apaga
 FAILED = "Não consegui responder agora. Tente de novo em instantes."
 # mensagens por minuto de uma pessoa num canal: um número não queima o orçamento do agente
 PER_SENDER_LIMIT = 20
+# status da mensagem recebida depois do processamento; a retomada de mensagem presa só pega
+# `received`, então toda mensagem tratada precisa sair desse status
+ANSWERED = "answered"
+WAITING_ATTENDANT = "attendant"
 
 
 @dataclass(frozen=True)
@@ -359,6 +363,8 @@ async def answer(
         await asyncio.to_thread(
             deliver, channel, saved.conversation_id, reply, channel.handoff_message, "system"
         )
+    # sem isto a mensagem ficava `received` e a retomada respondia de novo depois de 2 minutos
+    await asyncio.to_thread(_mark, saved.message_id, ANSWERED)
 
 
 def _load(channel_id: UUID) -> tuple[Channel, AgentConfig] | None:
@@ -375,6 +381,23 @@ def _load(channel_id: UUID) -> tuple[Channel, AgentConfig] | None:
         return channel, config
 
 
+def _over_limit(limiter: Any, channel_id: UUID, sender: str) -> str | None:
+    """Motivo da recusa quando a pessoa passou do limite do canal; None quando pode seguir."""
+    try:
+        limiter.check(f"channel:{channel_id}:{sender}", limit=PER_SENDER_LIMIT)
+    except HTTPException:
+        # só o 429 é limite; outra falha marcava a mensagem com motivo falso (OPS-06)
+        return "limite por minuto"
+    daily = get_settings().channel_daily_limit_per_sender
+    if daily > 0:
+        try:
+            # 20 por minuto ainda davam 28.800 por dia a um número só (LLM-05)
+            limiter.check(f"channel-day:{channel_id}:{sender}", limit=daily, window=86400)
+        except HTTPException:
+            return "limite por dia"
+    return None
+
+
 async def handle(channel_id: UUID, messages: list[providers.Inbound], limiter: Any = None) -> None:
     """Processa as mensagens de um webhook, uma de cada vez, na ordem em que chegaram."""
     loaded = await asyncio.to_thread(_load, channel_id)
@@ -386,17 +409,9 @@ async def handle(channel_id: UUID, messages: list[providers.Inbound], limiter: A
         if saved is None:
             continue
         if limiter is not None:
-            try:
-                limiter.check(f"channel:{channel.id}:{inbound.sender}", limit=PER_SENDER_LIMIT)
-                daily = get_settings().channel_daily_limit_per_sender
-                if daily > 0:
-                    # 20 por minuto ainda davam 28.800 por dia a um número só (LLM-05)
-                    limiter.check(
-                        f"channel-day:{channel.id}:{inbound.sender}", limit=daily, window=86400
-                    )
-            except HTTPException:
-                # só o 429 é limite; outra falha marcava a mensagem com motivo falso (OPS-06)
-                await asyncio.to_thread(_mark, saved.message_id, "ignored", "limite por minuto")
+            limit_reason = _over_limit(limiter, channel.id, inbound.sender)
+            if limit_reason is not None:
+                await asyncio.to_thread(_mark, saved.message_id, "ignored", limit_reason)
                 continue
         if inbound.text is None:
             await asyncio.to_thread(_mark, saved.message_id, "ignored", "não é texto")
@@ -414,7 +429,9 @@ async def handle(channel_id: UUID, messages: list[providers.Inbound], limiter: A
             await asyncio.to_thread(_close_and_erase, channel.id, saved.conversation_id, sender)
             continue
         if saved.status != "bot":
-            # com uma pessoa atendendo, a mensagem só espera na fila de conversas
+            # com uma pessoa atendendo, a mensagem espera na fila de conversas; marcada à
+            # parte para o agente não respondê-la quando a conversa voltar ao bot
+            await asyncio.to_thread(_mark, saved.message_id, WAITING_ATTENDANT)
             continue
         if saved.first and channel.welcome_message.strip():
             await asyncio.to_thread(
@@ -435,6 +452,7 @@ async def handle(channel_id: UUID, messages: list[providers.Inbound], limiter: A
                     channel.handoff_message,
                     "system",
                 )
+            await asyncio.to_thread(_mark, saved.message_id, WAITING_ATTENDANT)
             continue
         await answer(
             channel,
@@ -518,6 +536,6 @@ async def retry_stuck(now: datetime | None = None) -> int:
             await asyncio.to_thread(_mark, message_id, "failed", "canal ou conversa sumiu")
             continue
         channel, config, saved, text, reply, sender = context
+        # o answer marca a mensagem como respondida, ou como falha se o agente falhar
         await answer(channel, config, saved, text, reply, sender=sender)
-        await asyncio.to_thread(_mark, message_id, "answered")
     return len(claimed)
