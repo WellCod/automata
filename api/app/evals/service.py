@@ -135,9 +135,11 @@ def retry_case(
     """Enfileira apenas o caso reprovado, com a entrada e os critérios da suíte original."""
     config = _lock_config(session, config)
     runs = EvalRunRepository(session)
-    source = runs.get(config.id, run_id)
-    if source is None or source.is_case_retry:
+    source = session.get(EvalRun, run_id, with_for_update=True, populate_existing=True)
+    if source is None or source.agent_config_id != config.id or source.is_case_retry:
         raise EvalRunRefused(404, "Execução da suíte não encontrada")
+    if source.content_expired_at is not None:
+        raise EvalRunRefused(409, "O conteúdo deste teste expirou. Rode a suíte novamente.")
     if config.draft_version_id != source.version_id:
         raise EvalRunRefused(409, "O rascunho mudou. Rode a suíte no rascunho atual.")
     if source.status != "completed" or not runs.case_failed(source.id, case_id):

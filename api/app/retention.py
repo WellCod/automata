@@ -12,7 +12,7 @@ import logging
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Table, delete, func, select, update
+from sqlalchemy import Table, delete, func, select, text, update
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
@@ -42,6 +42,41 @@ def _older(table: Table, column: str, cutoff: datetime) -> Any:
     if str(table.c[column].type).upper().startswith("BIGINT"):
         return table.c[column] < int(cutoff.timestamp())
     return table.c[column] < cutoff.isoformat()
+
+
+def _expire_eval_content(session: Session, cutoff: datetime, now: datetime) -> dict[str, int]:
+    """Remove texto e detalhes de suítes encerradas, preservando resultados e consumo."""
+    runs, results = session.execute(
+        text("""
+            WITH expired_runs AS (
+                UPDATE eval_run
+                SET cases = '[]'::jsonb, error = NULL, content_expired_at = :now
+                WHERE status IN ('completed', 'failed')
+                  AND coalesce(finished_at, created_at) < :cutoff
+                  AND content_expired_at IS NULL
+                RETURNING id
+            ),
+            expired_results AS (
+                UPDATE eval_result
+                SET output = NULL, error = NULL, session_id = NULL,
+                    tools_called = '[]'::jsonb,
+                    case_name = 'Caso ' || (position + 1),
+                    checks = coalesce((
+                        SELECT jsonb_agg(jsonb_build_object(
+                            'type', item->'type', 'passed', item->'passed'
+                        ) ORDER BY ordinal)
+                        FROM jsonb_array_elements(eval_result.checks)
+                        WITH ORDINALITY AS checks(item, ordinal)
+                    ), '[]'::jsonb)
+                WHERE eval_run_id IN (SELECT id FROM expired_runs)
+                RETURNING id
+            )
+            SELECT (SELECT count(*) FROM expired_runs),
+                   (SELECT count(*) FROM expired_results)
+        """),
+        {"cutoff": cutoff, "now": now},
+    ).one()
+    return {"eval_runs_expired": runs, "eval_results_expired": results}
 
 
 def purge(now: datetime, days: int) -> dict[str, int]:
@@ -74,6 +109,7 @@ def purge(now: datetime, days: int) -> dict[str, int]:
         counts["traces"] = _delete_in(conn, traces, "trace_id", trace_ids)
 
     with Session(engine) as session:
+        counts.update(_expire_eval_content(session, cutoff, now))
         counts["agent_runs"] = _affected(
             session.execute(
                 update(AgentRun)
@@ -133,8 +169,8 @@ def purge_daily(now: datetime | None = None) -> dict[str, int]:
     now = now or datetime.now(UTC)
     if days <= 0 or _last_run == now.date():
         return {}
-    _last_run = now.date()
     counts = purge(now, days)
+    _last_run = now.date()
     if any(counts.values()):
         logger.info("retenção de conversas aplicada", extra={"days": days, **counts})
     return counts

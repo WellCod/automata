@@ -1467,7 +1467,7 @@ export function PublishPreview({
                   onClearConfirmationOpenChange={onClearConfirmationOpenChange}
                   configId={configId}
                   runId={run.id}
-                  canRetry={!!suiteAction}
+                  canRetry={!!suiteAction && !run.content_expired_at}
                   retryDisabled={busy || stale || !!suiteAction?.starting}
                 />
               )}

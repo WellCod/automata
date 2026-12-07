@@ -210,7 +210,7 @@ Uma linha por caso, separador `;` ou `,` detectado, UTF-8 ou cp1252. A importaç
 - **Aviso:** só de execução agendada, só na mudança de estado, 3 tentativas.
 - **O painel agenda só a vigente e no fuso de São Paulo**; a API aceita rascunho e outro fuso.
 - **O reteste de um caso** vale só para o rascunho e só aparece na tela de publicação.
-- **Sem retenção** para `eval_run` e `eval_result`: as respostas dos casos ficam guardadas indefinidamente.
+- **Retenção:** se `CONVERSATION_RETENTION_DAYS` estiver ligado, os detalhes das execuções encerradas expiram. A limpeza remove entradas, respostas, mensagens de erro e detalhes livres das checagens. Preserva os vereditos, contagens, tempos, tokens e custos. Para retestar depois da expiração, execute a suíte novamente.
 - **Nome de caso:** o formulário diferencia maiúscula de minúscula, a importação CSV não.
 - A máscara troca o valor por um rótulo (`[CPF removido]`): caso que dependia do valor exato precisa de ajuste à mão.
 

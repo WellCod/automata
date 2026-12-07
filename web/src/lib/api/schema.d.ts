@@ -4354,6 +4354,8 @@ export interface components {
       started_at: string | null;
       /** Finished At */
       finished_at: string | null;
+      /** Content Expired At */
+      content_expired_at?: string | null;
       /** Results */
       results: components["schemas"]["EvalResultResponse"][];
     };
@@ -4422,6 +4424,8 @@ export interface components {
       started_at: string | null;
       /** Finished At */
       finished_at: string | null;
+      /** Content Expired At */
+      content_expired_at?: string | null;
     };
     /** EvalScheduleInput */
     EvalScheduleInput: {

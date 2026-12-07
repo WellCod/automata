@@ -472,6 +472,7 @@ def _summary(session: SessionDep, run: EvalRun) -> EvalRunSummary:
         created_at=run.created_at,
         started_at=run.started_at,
         finished_at=run.finished_at,
+        content_expired_at=run.content_expired_at,
     )
 
 

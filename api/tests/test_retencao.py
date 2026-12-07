@@ -289,3 +289,114 @@ def test_lote_otlp_de_trace_excluido_nao_volta_para_fila(
             select(OtlpBatch).where(OtlpBatch.trace_ids.overlap([deleted]))
         ).all()
         assert session.get(OtlpBatch, ("destino-teste", kept)) is not None
+
+
+def test_expira_detalhes_da_suite_sem_apagar_resultados_ou_metricas(client: TestClient) -> None:
+    from uuid import uuid4
+
+    from app.db import get_engine
+    from app.models.config import AgentConfig
+    from app.models.eval import EvalResult, EvalRun
+    from app.models.usage import UsageEvent
+    from app.retention import purge
+
+    config_id = (
+        client.post(
+            "/api/v1/configs", json={"name": "retenção da suíte", "description": "dados fictícios"}
+        )
+        .raise_for_status()
+        .json()["id"]
+    )
+    client.put(
+        f"/api/v1/configs/{config_id}/draft",
+        json={
+            "name": "retenção da suíte",
+            "description": "dados fictícios",
+            "payload": {"model_id": "claude-haiku-4-5"},
+        },
+    ).raise_for_status()
+    case_id = uuid4()
+    snapshot = [{"id": str(case_id), "name": "rótulo fictício", "input": "entrada privada"}]
+    with Session(get_engine()) as session:
+        config = session.get(AgentConfig, config_id)
+        assert config is not None and config.draft_version_id is not None
+        old, recent, running = (
+            EvalRun(
+                agent_config_id=config.id,
+                version_id=config.draft_version_id,
+                cases=snapshot,
+                status=status,
+                total=1,
+                passed=1,
+                cost=0.25,
+                total_tokens=400,
+                created_at=created,
+                finished_at=finished,
+                started_by="teste",
+            )
+            for status, created, finished in (
+                ("completed", OLD, OLD),
+                ("completed", NOW, NOW),
+                ("running", OLD, None),
+            )
+        )
+        session.add_all((old, recent, running))
+        session.flush()
+        old_id, recent_id, running_id = old.id, recent.id, running.id
+        for run in (old, recent):
+            session.add(
+                EvalResult(
+                    eval_run_id=run.id,
+                    case_name="rótulo privado",
+                    status="passed",
+                    checks=[{"type": "judge", "passed": True, "reason": "justificativa privada"}],
+                    output="resposta privada",
+                    error="erro privado",
+                    tools_called=["tool_privada"],
+                    duration_ms=500,
+                    session_id="sessao-privada",
+                )
+            )
+        session.add(
+            UsageEvent(
+                agent_config_id=config.id,
+                user_id="teste",
+                model_id="fixture",
+                eval_run_id=old.id,
+                period="202611",
+                input_tokens=300,
+                output_tokens=100,
+                cost=0.25,
+                created_at=OLD,
+            )
+        )
+        session.commit()
+
+    counts = purge(NOW, 30)
+    assert counts["eval_runs_expired"] == counts["eval_results_expired"] == 1
+    root = f"/api/v1/configs/{config_id}/eval-runs"
+    history = client.get(f"{root}/{old_id}").raise_for_status().json()
+    assert history["content_expired_at"] and history["verdict"] == "passed"
+    assert history["passed"] == 1 and history["total_tokens"] == 400 and history["cost"] == 0.25
+    [result] = history["results"]
+    assert result["status"] == "passed" and result["duration_ms"] == 500
+    assert result["checks"] == [{"type": "judge", "passed": True}]
+    assert result["output"] is None and result["session_id"] is None
+    assert "privad" not in str(result)
+    assert client.post(f"{root}/{old_id}/cases/{case_id}/retry").status_code == 409
+    recent_data = client.get(f"{root}/{recent_id}").raise_for_status().json()
+    assert recent_data["content_expired_at"] is None
+    assert recent_data["results"][0]["output"] == "resposta privada"
+
+    with Session(get_engine()) as session:
+        expired = session.get(EvalRun, old_id)
+        active = session.get(EvalRun, running_id)
+        assert expired is not None and expired.cases == []
+        assert active is not None and active.cases == snapshot and active.content_expired_at is None
+        usage = session.scalars(select(UsageEvent).where(UsageEvent.eval_run_id == old_id)).one()
+        assert (
+            usage.input_tokens == 300
+            and usage.output_tokens == 100
+            and float(usage.cost or 0) == 0.25
+        )
+    assert purge(NOW, 30)["eval_runs_expired"] == 0

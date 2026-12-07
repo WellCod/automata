@@ -52,7 +52,7 @@ Nenhuma tag `v*` foi criada, então o `publish.yml` nunca rodou e `AUTOMATA_VERS
 - **Titular por token:** o token também pode pedir os dados de `integration:<id>:<end_user>` dos próprios usuários finais (mesmo prefixo do token). A documentação já prometia isso, e é o único caminho para o integrador atender o titular dele.
 - **Descoberta pelo MCP:** o token não ganha `config:read` (abriria a configuração inteira da instância). As factories passam a ser registradas com nome e descrição, e o snippet MCP do painel lista os ids e descrições liberados no token.
 - **Nome de caso de teste:** único sem diferença de maiúscula e minúscula também no CRUD, como a importação CSV já faz.
-- **Retenção:** `eval_run` e `eval_result` entram em `CONVERSATION_RETENTION_DAYS`, porque guardam respostas inteiras dos agentes.
+- **Retenção:** `CONVERSATION_RETENTION_DAYS` expira o conteúdo de execuções encerradas. Entradas, respostas, erros e detalhes das checagens são removidos. As linhas, vereditos, contagens, tempos e métricas de uso são preservados.
 
 ## Consequências
 

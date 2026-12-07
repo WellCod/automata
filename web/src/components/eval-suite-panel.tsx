@@ -98,7 +98,7 @@ function usageLine(run: EvalRunSummary): string {
   return parts.join(" · ");
 }
 
-function ResultItem({ result }: { result: EvalResult }) {
+function ResultItem({ result, expired }: { result: EvalResult; expired: boolean }) {
   const [open, setOpen] = useState(result.status !== "passed");
   return (
     <li
@@ -136,7 +136,15 @@ function ResultItem({ result }: { result: EvalResult }) {
                 >
                   {CHECK_LABEL[String(check.type) as keyof typeof CHECK_LABEL]}
                 </span>
-                <span className="text-muted-foreground">{checkSummary(check)}</span>
+                <span className="text-muted-foreground">
+                  {expired
+                    ? check.passed === true
+                      ? "Passou"
+                      : check.passed === false
+                        ? "Falhou"
+                        : "Não avaliado"
+                    : checkSummary(check)}
+                </span>
               </li>
             ))}
           </ul>
@@ -622,9 +630,18 @@ export function EvalSuitePanel({
                       (detail.not_evaluated ? ` · ${detail.not_evaluated} não avaliados` : "") +
                       ` · ${usageLine(detail)}`}
               </p>
+              {detail.content_expired_at && (
+                <p className="text-muted-foreground text-xs">
+                  Os detalhes expiraram. O resumo e o consumo continuam disponíveis.
+                </p>
+              )}
               <ul className="flex flex-col gap-1.5">
                 {detail.results.map((result) => (
-                  <ResultItem key={result.id} result={result} />
+                  <ResultItem
+                    key={result.id}
+                    result={result}
+                    expired={!!detail.content_expired_at}
+                  />
                 ))}
               </ul>
             </>
