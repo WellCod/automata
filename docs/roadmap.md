@@ -1,4 +1,4 @@
-# Roadmap — Fases 4 a 54
+# Roadmap — Fases 4 a 55
 
 As Fases 4 a 7 vêm da auditoria técnica e de segurança de 2026-08-12: vulnerabilidades críticas primeiro, depois estabilidade, observabilidade e qualidade. Da Fase 8 em diante, cada fase tem ADR próprio.
 
@@ -1731,3 +1731,186 @@ As Fases 51 a 54 seguem os horizontes da auditoria: 51 fecha os bloqueadores peq
 Fica registrado sem PR: tradução do painel (ARQ-06) é custo G e só entra com cliente fora do Brasil pedindo; até lá os textos seguem fixos em português.
 
 **Critério de aceite:** viewer não vê botão que a API recusa; o financeiro baixa o consumo do mês em CSV; um modelo novo da OpenAI entra pelo `.env` sem release.
+
+## Fase 55 — Correções do levantamento do manual
+
+ADR-0046. O manual por módulo (`docs/manual/`, #435 a #447) leu código, ADRs e roadmap lado a lado e achou bugs, divergências e pontos sem decisão. Esta fase lista tudo, com um PR sugerido por grupo, para ser aplicado em sequência. Antes de mexer num módulo, ler a página dele no manual; todo PR atualiza a página (comportamento, limites e, quando o bug ensina algo, "Problemas e bugs que resolvemos").
+
+### Já com PR
+
+- [ ] #451 — `chore(deps)`: filelock 4.3 com os avisos de segurança corrigidos. O `pip-audit` recusava o 4.2.10 e travava todo PR da API. Mergear primeiro.
+- [ ] #448 — `fix(api)`: mensagem de canal tratada sai de `received` e não é respondida de novo pela retomada (o agente respondia duas vezes, e ao devolver a conversa respondia o que era para o atendente).
+- [ ] #449 — `fix(web)`: marca da instância pela rota própria do BFF e aprovação de time pela rota de times.
+- [ ] #450 — `fix(api)`: período com teto, filtro `running` removido, apagar memória sem carregar todas, orçamento removido na trilha, erro da exclusão do titular genérico, workflow sem orçamento, `seed_owner.py` com política de senha, exceção morta na varredura de scope.
+- [ ] #452 — `fix(web)`: botões conforme o papel no `/mcp`, na suíte, no orçamento e nas memórias, `output_classifier` na checagem de bloqueio, mês em UTC, textos de titular e do guardrail de saída.
+
+### PR A — `feat(infra)`: api pública num subdomínio próprio (ADR-0046, decisão 1)
+
+- `deploy/Caddyfile`: segundo site `{$API_DOMAIN}` com `encode zstd gzip` e `reverse_proxy api:8000`. Sem `API_DOMAIN` o site não pode existir: o Caddy não aceita bloco com nome vazio, então usar um arquivo importado só quando a variável existe, ou um padrão inofensivo como `api.localhost`.
+- `docker-compose.yml`: `API_DOMAIN` no `environment` do `caddy`. `.env.example`: `API_DOMAIN` comentado ao lado de `DOMAIN` e `PUBLIC_BASE_URL`.
+- `scripts/instance.sh provision`: com `API_DOMAIN`, grava `PUBLIC_BASE_URL=https://<API_DOMAIN>`.
+- Painel: a URL do webhook de conector (página da base) e o snippet MCP (`web/src/lib/mcp-snippet.ts`, que usa o `mcp_url` devolvido pela API) saem de `PUBLIC_BASE_URL`. Conferir se a API devolve a URL pronta ou se o painel monta.
+- Docs: `docs/api-integracao.md` (de onde chamar), `docs/atualizacao.md` e manual 04, 13 e 14.
+- **Aceite:** com `API_DOMAIN` apontado:
+  - `GET https://<API_DOMAIN>/health` responde;
+  - `POST /agents/{id}/runs` com token de integração roda;
+  - o `initialize` do `/mcp` responde;
+  - `POST /api/v1/knowledge-connectors/{id}/webhook` assinado chega.
+
+  Sem `API_DOMAIN`, nada muda. Fecha os achados "REST e `/mcp` inalcançáveis de fora" e "webhook de conector que não chega à API".
+
+### PR B — `feat(api)`: nome e descrição na versão (ADR-0046, decisão 2)
+
+- Migration: `agent_config_version.name` e `description`, preenchidas com os valores atuais de `agent_config`.
+- `ConfigService`: rascunho e publicação copiam `name` e `description` para a versão. Leem os da versão: `load_version`, `load_team`, a factory (o `role` de cada membro do time vem da descrição) e o catálogo.
+- `make_agent_factory` registra `AgentFactory(id=..., name=..., description=...)` com os da versão publicada, o que dá nome e descrição ao `get_agentos_config` do MCP.
+- Painel: o diff de versões mostra nome e descrição.
+- **Aceite:** editar a descrição no rascunho não muda a delegação do time publicado; publicar muda; o rollback volta a descrição antiga.
+
+### PR C — `fix(api)`: fila do OTLP com retry crescente e lote recusado guardado (ADR-0046, decisão 3)
+
+- `api/app/otlp_queue.py` (`_deliver_one`, `_retry`):
+  - **Falha temporária:** a espera por lote (`available_at`) dobra de 5 s até 5 min. Depois de 24 h sem sucesso, o lote é descartado com o motivo.
+  - **401, 403 e 404:** o lote fica pendente e dispara `otlp.rejected`, uma vez por hora. O evento é novo em `AlertEvent` e em `web/src/lib/alert-events.ts`.
+  - **Lote inválido** (400, 413, protobuf ruim, corpo acima do teto): descarta, como hoje.
+- Docstrings nas funções não triviais do módulo (`PersistentOtlpExporter`, `_deliver_one`, `otlp_destination`), que entraram sem elas.
+- Docs: seção da fila no ADR-0043 e no `api/README.md`. `docs/rotacao-de-chaves.md` passa a dizer que trocar a `JWT_PRIVATE_KEY` isola os lotes pendentes. Manual 09.
+- **Aceite:** coletor com 401 não perde lote e avisa; com 503, o intervalo cresce; quando volta a 200, entrega.
+
+### PR D — `feat(api)`: tipo do erro no run para o owner (ADR-0046, decisão 4)
+
+- Migration: `agent_run.error_type` (string 64). O tracking grava `type(exc).__name__` quando o run termina em erro, inclusive `mcp_unavailable` e falha do provedor. Nunca a mensagem.
+- `GET /configs/{id}/runs` e a árvore devolvem `error_type` só para quem `sees_everyone`. O painel mostra o tipo ao lado de "Não foi possível concluir a execução.", com o `request_id` quando houver.
+- Docs: manual 09 (tirar "diagnóstico quase cego" das limitações) e `api/README.md`.
+- **Aceite:** run com servidor MCP fora mostra `McpUnavailable` para o owner e só a mensagem genérica para o editor.
+
+### PR E — `fix`: titular por usuário final, servidor MCP com dependentes, casos sem diferença de caixa e retenção da suíte
+
+- **Titular** (`api/app/routers/data_subjects.py`, `_own_subject`): aceitar `integration:<id>:<qualquer coisa>` além de `integration:<id>`. Teste: o token pede o `end_user` dele e recebe 202; o de outro token recebe 403.
+- **Texto do "sair"** (`api/app/channels/service.py`, `EXIT_MESSAGE`): "Os seus dados serão apagados.", porque a exclusão apaga tudo do número, não só o atendimento.
+- **Servidor MCP com dependentes** (`api/app/routers/mcp_servers.py`): `DELETE` responde 409 com os agentes e times que o usam (`services/dependencies`), como o ADR-0010 pedia. O painel mostra a lista.
+- **Nome de caso** (`api/app/repositories/eval.py` e migration): índice único em `(agent_config_id, lower(name))`, conferindo duplicatas antes. O CRUD compara sem diferença de caixa, como o CSV.
+- **Retenção** (`api/app/retention.py`): `eval_run` e `eval_result` mais velhos que `CONVERSATION_RETENTION_DAYS` saem. O gate usa só a execução do rascunho atual, então não quebra.
+- **Snippet MCP** (`web/src/app/integracoes/page.tsx`): lista os agentes e times liberados no token, com id e descrição.
+- **Cookie do SSO** (`web/src/app/api/auth/oidc/callback/route.ts`): usar `setSessionCookie` em vez de repetir as opções.
+- **Aceite:** um teste por item.
+
+### PR F — `fix`: investigações com reprodução antes da correção
+
+Cada item começa por um teste que reproduz. Se não reproduzir, registrar no manual que foi conferido.
+
+- **Continue de workflow pausado retoma na versão vigente**, não na do run (manual 03). Pausar um workflow, publicar outra versão e aprovar; conferir qual versão roda. Correção: mandar o `version_id` do run no continue.
+- **Modo teste não mostra o nó do roteador** no progresso do workflow (manual 03, `web/src/lib/workflow-progress.ts`).
+- **Remover base de conhecimento não confere a versão em canário** (manual 04): uma base usada só pela versão canário pode ser removida.
+- **Limite de runs conta pelo `sub` sem conferir a assinatura** (`api/app/run_limit.py`): um token forjado com o `sub` de outra pessoa gastaria o limite dela. Contar depois da verificação, ou conferir a assinatura no middleware.
+- **`POST /api/v1/auth/users` grava na trilha sem autor**: roda no app externo, fora do middleware JWT que preenche `request.state.user_id`.
+- **Rotas do AgentOS fora do mapa de scopes aceitam qualquer token válido**, inclusive o token sem scope da senha provisória. Listar as rotas montadas e cobrir as que faltam, como o #393 fez com `/compactions`.
+- **Slack com `message` e `app_mention` assinados** pode processar a mesma menção duas vezes, porque o dedupe é por `event_id`.
+- **Membro de time com compactação ligada**: conferir se o Agno compacta dentro da delegação.
+
+### PR G — `chore`: CI, scripts de dev e demo
+
+- **CI** (`.github/workflows/ci.yml`): o job `web` roda também quando muda `api/**`. Depois do `gen-api.mjs` e do prettier, `git diff --exit-code web/src/lib/api/schema.d.ts`, para que um schema comitado desatualizado falhe.
+- **Bootstrap** (`scripts/bootstrap.sh` passo 7, e `migrate` no `justfile`):
+  - tirar o `alembic upgrade head` no host: o banco não publica porta, e o `|| true` imprimia "ok" mesmo falhando;
+  - dizer que a migração roda no boot da API.
+- **Pre-commit** (`.pre-commit-config.yaml`): trocar o `mirrors-eslint` com ESLint 10 por um hook local `pnpm --filter web lint`.
+- **Demo:**
+  - `docker-compose.demo.yml`: API com 1 CPU (como em produção, #300), imagens por `AUTOMATA_VERSION` e o serviço `ingest-worker`;
+  - `api/scripts/demo_reset.py`: truncar por introspecção todas as tabelas do schema público, menos `alembic_version`, em vez da lista fixa que parou em outubro.
+- **`DEMO_REPLAY` no `Settings`**: hoje é lido direto do ambiente e fica fora do teste que garante o `.env.example` completo.
+- **`components.json`**: o alias `hooks` aponta para `@/hooks`, que não existe; usar `@/lib`.
+- **Teste com rótulo trocado**: em `web/src/test/mcp.test.tsx`, "liga o servidor sem nenhuma tool" usa o rótulo LLM-06, mas o teste é do #417.
+
+### PR H — `docs`: documentação em dia com o código
+
+**ADRs**
+
+- **0001:** pnpm é workspace na raiz, com o lock da raiz.
+- **0004:** o modo teste é código próprio, não fork do `agent-ui`.
+- **0008:** status "Aceito" e qual modelo de demo vale (Railway/Vercel ou VM com SSH).
+- **0009:**
+  - status "Aceito";
+  - OAuth do MCP (#413) com data;
+  - `get_agentos_config` exige `config:read`.
+- **0010:**
+  - `tools: null` é recusado desde o #417;
+  - revisão de contrato (#422–#427);
+  - pino de IP no cliente MCP (#403).
+- **0013 e 0034:** a saída em stream só sai depois do guardrail (#403).
+- **0018:** o `rotate_secrets` recifra os webhooks.
+- **0022:** token de integração não vale para workflow.
+- **0025:**
+  - o time tem memória (ADR-0035);
+  - a retenção pega todo agente e time.
+- **0026:** são seis colunas cifradas, em cinco tabelas.
+- **0032:**
+  - a exclusão passa o orçamento para o pseudônimo;
+  - limpa também `pending_tools`, `pending_steps` e `error`.
+- **0036:**
+  - a seção de consequências contradiz a revisão da Fase 43;
+  - `due_at` é da migration 0046.
+- **0041 e 0042:**
+  - o login entra na trilha desde o #355;
+  - algoritmos aceitos no `id_token`: RS256/384/512, PS256 e ES256/384.
+- **0044:**
+  - o autor da resposta é `attendant:<id>`;
+  - encerrar põe a conversa em `closed`.
+- **0045:**
+  - o integrador manda `end_user`, não `user_id`;
+  - a retenção mantém o `agent_run`, sem conteúdo;
+  - os padrões seguros incluem `prompt_injection` (#417).
+- **0019 e 0025:** a recusa responde 400, não 422.
+
+**`api/README.md`**
+
+- Papéis: o editor tem `conversations:handle`; tirar os scopes `service_accounts:*`.
+- Rotas públicas completas: `/auth/oidc*`, `/auth/password/*` e `/auth/instance`.
+- MCP:
+  - `tools: null`;
+  - cliente MCP com pino de IP;
+  - confirmação por padrão;
+  - rotas novas: `approve-tool-change`, `tool-impact`, `tool-review-history`, `tool-review-approvers` e `versions/{id}/mcp-check`.
+- Guardrails:
+  - lista de `blocked_by` com `output_not_allowed`, `output_classifier` e `budget_exceeded`, e checagem `blocked` com `output_classifier`;
+  - padrões seguros com `prompt_injection` e o piso forçado por fontes externas (`for_payload`);
+  - o conteúdo real de `screened_tools`;
+  - o piso responde 422.
+- Suíte:
+  - scopes do reteste, do agendamento, do webhook, do `eval-status`, do CSV e das sugestões;
+  - caso de workflow aceita `context` quando o histórico está ligado;
+  - execução presa vira falha depois de 15 min sem batimento.
+- Corpo do `POST /integrations` com `data_subjects`.
+- Seção do titular sem "só owner" no início.
+
+**Outros documentos**
+
+- `README.md`: 67 migrations; o job `secrets` (gitleaks) é exigido pelo gate.
+- `docs/manual/00-mapa.md`: contagem de fases atual.
+- `docs/guia-de-uso.md`: juntar os dois tópicos de ferramentas MCP.
+- `DESIGN.md`:
+  - barra lateral de 240 px;
+  - rodapé e grupo "Minha conta";
+  - itens de owner em Configurações;
+  - caixa de entrada com `CatalogHeader`.
+
+**Comentários no código**
+
+- Docstring de `McpServerBinding.confirmacao_dentro_das_liberadas`.
+- Comentário de `_check_tool_citations` em `linter/prompt.py` (`tools=None`).
+- `_LOOKUP_ATTRIBUTES` em `trace_storage.py`.
+- Docstring de `alerts.poll_once`, que roda dez checagens.
+- Docstring de `delete_user` em `routers/users.py`.
+
+**Roadmap**
+
+- Registrar #403–#447 nas fases certas e as migrations 0062–0067.
+
+### Fica registrado, sem PR
+
+- **HSTS no painel em todo build de produção**, mesmo servido por HTTP: aceito, porque produção sempre fica atrás do Caddy com TLS.
+- **O `/mcp` conta abertura de sessão e listagem de ferramentas no limite por minuto:** aceito, porque o limite é por chamador e folgado.
+- **`useCan` libera tudo enquanto o `/me` carrega:** aceito, porque quem garante a permissão é a API.
+- **Publicar `v0.1.0`** (ADR-0046, decisão 6) depois que esta fase entrar, com o OK do usuário.
+
+**Critério de aceite da fase:** cada item acima fechado ou registrado como conferido no manual; `git log origin/main` com todos os PRs; o manual sem "suspeita" nem "não verificado" para os itens desta lista.
