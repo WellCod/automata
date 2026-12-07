@@ -11,7 +11,7 @@ A primeira inclinação foi separar em `automata-api` e `automata-web`, pelo arg
 
 ## Decisão
 
-Repositório único `automata`, com `api/` e `web/` na raiz. Sem ferramenta de monorepo — `uv` e `pnpm` ancorados cada um na sua pasta.
+Repositório único `automata`, com `api/` e `web/` na raiz. O Python usa uv em api/ com uv.lock próprio. O pnpm usa o workspace e o lock na raiz.
 
 ## Alternativas descartadas
 

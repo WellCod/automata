@@ -2441,7 +2441,7 @@ export interface paths {
     post?: never;
     /**
      * Delete User
-     * @description Remove o usuário; o serviço recusa apagar a si mesmo e o último owner.
+     * @description Remove uma conta desativada, respeitando as restrições de owner.
      */
     delete: operations["delete_user_api_v1_users__user_id__delete"];
     options?: never;

@@ -56,7 +56,7 @@ Webhooks de entrada de Slack, Microsoft Teams e Discord leem `text`, ou `content
 ## Consequências
 
 - Quem cuida do agente fica sabendo da regressão no canal do time, minutos depois do horário agendado.
-- A URL e o segredo ficam cifrados com a mesma chave dos servidores MCP. Rotacionar `MCP_SECRETS_KEY` exige recadastrar os webhooks, como os servidores.
+- A URL e o segredo ficam cifrados com a mesma chave dos servidores MCP. O comando `python -m app.rotate_secrets` recifra os webhooks durante a rotação, como os servidores MCP.
 - A API passa a fazer chamadas de saída por conta própria, e não só para servidores MCP. A proteção é a mesma, e host interno só entra pela allowlist.
 - Execução manual ou por token de integração não avisa. O aviso é do agendamento, que tem origem e alvo fixos e um histórico comparável.
 - Uma migration: colunas do webhook no `eval_schedule`.

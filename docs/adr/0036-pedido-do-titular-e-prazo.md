@@ -22,11 +22,11 @@ O ADR-0032 deu ao owner a consulta, a exportação e a exclusão dos dados de um
 
 Ele vê e baixa só os pedidos que ele mesmo fez (`requested_by = integration:<id>`).
 
-**Revisão da Fase 43.** O token só pede pelo próprio titular, `integration:<id>`. A premissa original era que o `user_id` vinha do sistema da empresa, mas com `user_isolation` o Agno grava todo run de integração com o `sub` do token. Aceitar qualquer id dava ao token as conversas de outras integrações e do painel. Para separar os clientes finais de uma integração, cada sistema precisa de um token próprio.
+**Revisão da Fase 43.** O token só pede pelo próprio titular, `integration:<id>`. A premissa original era que o `user_id` vinha do sistema da empresa, mas com `user_isolation` o Agno grava todo run de integração com o `sub` do token. Aceitar qualquer id dava ao token as conversas de outras integrações e do painel. Com o ADR-0045 e o ajuste da Fase 55, o token também pode pedir dados de usuários finais do próprio namespace (`integration:<id>:<end_user>`).
 
 **Pedido pelo próprio usuário do painel.** `GET /api/v1/me/data` conta o que há do usuário logado. `POST /api/v1/me/data/export` e `POST /api/v1/me/data/erase` pedem a exportação e a exclusão. A exclusão exige o e-mail do usuário repetido. Os pedidos dele aparecem em `GET /api/v1/me/data/requests`, e o download só serve ao dono do pedido. A conta do painel continua existindo: o que sai é o dado de conversa, memória e consumo, como no ADR-0032.
 
-**Prazo e aviso.** O pedido ganha `source` (`panel`, `integration` ou `self`) e `due_at`, que é a criação mais `DATA_SUBJECT_DEADLINE_DAYS` (15 por padrão), na migration 0045. O poller de alertas avisa nos destinos da instância (ADR-0021):
+**Prazo e aviso.** O pedido ganha `source` (`panel`, `integration` ou `self`) e `due_at`, que é a criação mais `DATA_SUBJECT_DEADLINE_DAYS` (15 por padrão), na migration 0046. O poller de alertas avisa nos destinos da instância (ADR-0021):
 
 - `data_subject.failed`: o pedido falhou. A exclusão não guarda o id, então o aviso pede para refazer o pedido;
 - `data_subject.due`: o pedido segue na fila ou rodando a 2 dias do prazo, ou depois dele.

@@ -32,7 +32,7 @@ No código atual:
 - `instructions`, até 500 caracteres: o que vale lembrar, por exemplo "preferências de entrega e tamanho";
 - `retention_days`, de 1 a 365, padrão 90.
 
-Como a compactação, a memória é comportamento do agente: passa por rascunho, publicação e suíte. Time recusa a seção na escrita (422), porque a memória do líder e a dos membros se misturariam. Fica para quando houver um uso claro.
+Como a compactação, a memória é comportamento do agente: passa por rascunho, publicação e suíte. O líder do time tem memória própria desde o ADR-0035. A rotina de retenção considera os agentes e times com memória configurada.
 
 **Memória de um agente é só dele.** O factory usa um `MemoryManager` próprio que lê pelo par usuário e agente (`get_user_memories(user_id, agent_id)`). Uma memória guardada pelo agente de cobrança nunca vai para o contexto do agente de vendas.
 

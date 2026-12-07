@@ -9,6 +9,7 @@ from app.privacy import redact_data, redact_text
 
 # O Agno precisa desses identificadores para localizar o trace, autorizar leitura e apagar
 # dados de um titular. O conteúdo retornado a quem consulta passa por outro filtro.
+# Identificadores usados para busca e exclusão local por titular ou sessão.
 _LOOKUP_ATTRIBUTES = {"user.id", "session.id", "agno.user.id", "agno.session.id"}
 _ERROR_ATTRIBUTES = {"exception.message", "exception.stacktrace"}
 

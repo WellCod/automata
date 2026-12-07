@@ -39,7 +39,7 @@ O comportamento da conversa é parte do agente: entra na versão como instruçõ
 
 **O resumo usa o modelo do próprio agente.** Isso dispensa outra escolha de modelo e outra chave, e o custo sai no consumo do agente. Um modelo próprio para o resumo fica para depois, se o custo pedir.
 
-**Só agente nesta fase.** Time recusa a seção na validação de escrita (422), porque o `Team` do Agno não aceita compactação. Os membros de um time são agentes, mas rodam dentro da delegação do líder e não guardam sessão própria. O líder segue com a janela de 5 turnos.
+**Só agente nesta fase.** Time recusa a seção na validação de escrita (400), porque o `Team` do Agno não aceita compactação. Os membros de um time são agentes, mas rodam dentro da delegação do líder e não guardam sessão própria. O líder segue com a janela de 5 turnos.
 
 **Sem compactação, nada muda.** O agente continua com `HISTORY_RUNS`.
 

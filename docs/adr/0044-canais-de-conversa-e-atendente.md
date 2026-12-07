@@ -31,6 +31,8 @@ O que existe e serve:
 
 **Conversa.** Tabelas `channel_conversation` e `channel_message`. A conversa é achada pelo canal e por quem fala (o número no WhatsApp; no Slack, o canal e a thread). O `session_id` do agente é o id da conversa, então histórico, memória e canário seguem a conversa. O `user_id` do run é `whatsapp:<número>` ou `slack:<usuário>`, que entra nos pedidos do titular (ADR-0032) junto com as mensagens do canal.
 
+**Atendimento humano.** A mensagem do atendente usa o autor `attendant:<id>`. Encerrar a conversa muda seu estado para `closed`.
+
 **Resposta.** O agente roda pelo mesmo `agent_from`/`team_from` da rota, com a versão escolhida pelo canário (`canary=True`), guardrails, orçamento e memória. A resposta sai pela API do provedor via `guarded_client`, cortada no limite de cada um (4.096 caracteres no WhatsApp). Erro do agente ou do envio fica na mensagem, com o motivo.
 
 **Atendente humano.** A conversa tem estado `bot`, `human` ou `closed`. Ela passa para `human` em quatro casos:

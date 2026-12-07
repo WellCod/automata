@@ -1,6 +1,6 @@
 # ADR-0009 — Superfície de integração: MCP server mode e REST, com descrição de agente como contrato
 
-**Status:** Proposto — não confirmado
+**Status:** Aceito
 **Data:** 2026-08-06
 
 ## Contexto
@@ -16,7 +16,7 @@ O AgentOS expõe quatro superfícies, verificadas na documentação:
 
 Vale distinguir de `MCPTools`, que é a direção inversa: nossos agentes **consumindo** tools de servidores MCP externos. As duas coexistem, e a documentação descreve o AgentOS como hub de integração exatamente por isso.
 
-## Decisão proposta
+## Decisão
 
 Habilitar **REST** e **MCP server mode**. A2A e AG-UI ficam fora do escopo inicial.
 
@@ -54,7 +54,7 @@ Consequência tratada como requisito, não como detalhe: **nome e descrição de
 
 Conferido no Agno 2.8.7 instalado e no código do projeto:
 
-- **`/mcp` aplica as permissões da rota REST equivalente.** No modo legado, o `JWTMCPAuth` valida tokens da API. No modo OAuth, o Automata valida tokens curtos com audiência exclusiva do MCP e usa os escopos configurados localmente por cliente. [Configuração do OAuth](../api-integracao.md#configurar-oauth-no-servidor-mcp). Cada tool embutida (`run_agent`, `run_team`, `run_workflow`, `get_sessions`…) exige os scopes da rota REST equivalente (`agno/os/mcp.py`, `_require_tool_scopes`), então `agents:<id>:run` limita o que um token invoca. `get_agentos_config` filtra a lista pelos scopes do chamador.
+- **`/mcp` aplica as permissões da rota REST equivalente.** No modo legado, o `JWTMCPAuth` valida tokens da API. No modo OAuth, o Automata valida tokens curtos com audiência exclusiva do MCP e usa os escopos configurados localmente por cliente. [Configuração do OAuth](../api-integracao.md#configurar-oauth-no-servidor-mcp). Cada tool embutida (`run_agent`, `run_team`, `run_workflow`, `get_sessions`…) exige os scopes da rota REST equivalente (`agno/os/mcp.py`, `_require_tool_scopes`), então `agents:<id>:run` limita o que um token invoca. `get_agentos_config` exige `config:read` e filtra a lista pelos scopes do chamador. O OAuth com audiência exclusiva do MCP foi integrado em 2026-12-01 no PR #413.
 - **Reconexão de `MCPTools`.** Existe `refresh_connection=True`, que testa a sessão (`is_alive`) e reconecta antes de cada run. A pegadinha verificada é outra: falha de conexão é silenciosa e o agente roda sem as tools. Tratado no ADR-0010.
 - **Restrição de `reload=True`.** Vale para `MCPTools` estáticos no lifespan do AgentOS. Os nossos são criados por request na factory, então não se aplica.
 - **Política de token por consumidor.** Tokens de integração são emitidos pelo painel (só owner), com scopes por recurso (`agents:<id>:run`, `teams:<id>:run`), validade máxima de 90 dias e `jti` registrado em tabela. A API recusa `jti` revogado antes do middleware do Agno. O painel lista quem pode chamar o quê.

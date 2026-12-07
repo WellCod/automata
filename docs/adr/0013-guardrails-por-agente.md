@@ -49,6 +49,10 @@ O run bloqueado ganha status próprio, `blocked`, e o motivo (`blocked_by`: `pii
 
 **Contar o bloqueio como `error`.** O analytics passaria a mostrar o guardrail funcionando como taxa de falha do agente, e o alerta de falha dispararia por tentativa de injeção.
 
+## Saída em streaming
+
+O runtime mantém a resposta em memória até o guardrail de saída liberar o conteúdo (#403). Eventos de progresso seguros podem sair antes da resposta.
+
 ## Consequências
 
 - `ConfigPayload` ganha `guardrails` com padrão desligado. Agentes existentes não mudam até alguém publicar uma versão com regras. `schema_version` continua 2 (campo novo com padrão).

@@ -20,7 +20,7 @@ Verificado no Agno 3.1.8 instalado:
 - `get_sessions(user_id=...)` lista as sessões de um usuário, e `delete_session` apaga a sessão com os runs e as transcrições dela (`db/postgres/postgres.py:1401`).
 - `get_user_memories(user_id=...)` e `delete_user_memories(ids, user_id=...)` cobrem a memória.
 - Também guardam `user_id` as tabelas `agno_approvals`, `agno_tool_results`, `agno_traces`, `agno_jobs`, `agno_eval_runs`, `agno_learnings` e `agno_metrics`. Os spans (`agno_spans`) ficam ligados ao trace. Não há método de exclusão por usuário para todas elas.
-- Do lado do projeto, `agent_run` e `usage_event` guardam o `user_id`. `agent_run` também guarda conteúdo da conversa em `review_log`, `screened_tools` e `block_detail`.
+- Do lado do projeto, `agent_run` e `usage_event` guardam o `user_id`. `agent_run` também guarda conteúdo da conversa em `review_log`, `screened_tools`, `block_detail`, `pending_tools`, `pending_steps` e `error`.
 
 ## Decisão
 
@@ -34,7 +34,7 @@ Verificado no Agno 3.1.8 instalado:
 
 - apaga por SQL, numa transação, as sessões com os runs, as transcrições e as compactações delas, na ordem que o `delete_session` do Agno usa. O Agno não tem exclusão por usuário para todas as tabelas, e uma transação só evita deixar o titular pela metade;
 - apaga, com o `user_id`, as memórias, as aprovações, os resultados de tool, os traces (com os spans deles), os jobs da fila, os runs de suíte, os aprendizados e as métricas do Agno;
-- troca o `user_id` em `agent_run` e `usage_event` por `apagado:` mais os primeiros 16 caracteres do sha256 dele, e limpa `review_log`, `screened_tools` e `block_detail`. Contagem, latência e custo continuam batendo nas métricas e no orçamento;
+- troca o `user_id` em `agent_run` e `usage_event` por `apagado:` mais os primeiros 16 caracteres do sha256 dele, e limpa `review_log`, `screened_tools`, `block_detail`, `pending_tools`, `pending_steps` e `error`. Contagem, latência e custo continuam batendo nas métricas e no orçamento;
 - tira a ligação (`source_run_id`) dos casos de teste criados de conversas dele (ADR-0016). O texto do caso já foi mascarado na criação;
 - remove o orçamento por quem chama (ADR-0031) daquele `user_id`.
 
@@ -53,6 +53,8 @@ O padrão vira um regex montado pelo código, sem regex livre do usuário. Um re
 - **Apagar `agent_run` e `usage_event` do titular.** As métricas, o custo do mês e o orçamento do agente mudariam para trás. O hash tira a pessoa e mantém o número.
 - **Exportação síncrona.** Um titular com meses de conversa gera um arquivo grande. Em background, o pedido não segura a request.
 - **Regex livre na máscara.** É flexível, mas um padrão ruim trava a API, e quem configura o agente não é quem responde pelo incidente.
+
+O orçamento individual acompanha o pseudônimo do titular. Os gastos anteriores continuam valendo para os limites do período.
 
 ## Consequências
 

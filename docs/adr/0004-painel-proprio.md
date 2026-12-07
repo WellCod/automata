@@ -14,7 +14,7 @@ O produto precisa de um painel de gestão white-label, entregue ao cliente final
 
 ## Decisão
 
-Painel próprio para todas as telas de gestão. O `agent-ui` é forkado apenas para a superfície de chat e modo teste. O Control Plane fica como ferramenta interna, conectada às nossas instâncias.
+Painel próprio para todas as telas de gestão. O chat e o modo teste usam uma interface própria integrada ao painel e ao BFF. O Control Plane fica como ferramenta interna, conectada às nossas instâncias.
 
 ## Alternativas descartadas
 
@@ -22,12 +22,11 @@ Painel próprio para todas as telas de gestão. O `agent-ui` é forkado apenas p
 
 **Customizar o `agent-ui` até virar o painel.** Não é um ponto de partida para a tela de edição: ele não tem lista de agentes, formulário, versionamento nem comparação. Não se chega a essas telas partindo dele; são artefatos diferentes.
 
-**Construir o chat do zero.** Streaming resiliente, render de tool call, reasoning steps e multimodal já estão resolvidos no `agent-ui`, na mesma stack que adotamos. Reescrever seria desperdício deliberado.
+**Usar o `agent-ui` como base do chat.** O template foi avaliado como referência para a interface própria.
 
 ## Consequências
 
 - Telas de lista, edição e versões são código nosso, do zero.
-- Fork do `agent-ui` mantém histórico de git para permitir puxar upstream depois.
 - A stack do painel é ditada pelo fork: Next.js, TypeScript, Tailwind, shadcn/ui. Isso é uma restrição aceita, não uma preferência estética.
 - Observabilidade não precisa ser reimplementada: cada instância pode ser conectada como um OS separado no nosso Control Plane, e o cliente nunca vê. Duas ressalvas: o Control Plane conecta do browser ao runtime, então instância em VPC fechada não é alcançável; e não foi verificado se o plano da Agno limita o número de OS conectados.
 - O `agent-ui` autentica com um único bearer token, incluindo via variável `NEXT_PUBLIC_*`, que é embutida no bundle do browser. Isso é escopo do template, não defeito — mas inviabiliza usá-lo como base de autenticação. Ver ADR-0005.

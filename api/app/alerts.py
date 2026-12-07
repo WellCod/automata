@@ -271,7 +271,7 @@ def check_otlp_rejections(session: Session, now: datetime) -> None:
 
 
 def poll_once(now: datetime | None = None) -> None:
-    """Uma rodada do poller: orçamento e pico de erro. Nunca levanta."""
+    """Executa as checagens periódicas, isolando falhas por checagem."""
     moment = now or datetime.now(UTC)
     from app.agents.review_timeout import expire_reviews
     from app.audit import purge_daily

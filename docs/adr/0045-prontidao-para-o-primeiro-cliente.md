@@ -23,10 +23,12 @@ A auditoria de 2026-11-16 (Fase 51 do roadmap) concluiu que o código está pert
 
 **Aviso no canal.** Cada canal tem uma mensagem de primeiro contato, enviada uma vez por conversa antes da primeira resposta, e palavras de saída que encerram a conversa e abrem um pedido de exclusão do titular.
 
+A retenção de conversas mantém a linha de `agent_run` para métricas e limpa os campos com conteúdo. Os padrões seguros incluem `prompt_injection` desde o PR #417.
+
 ## Consequências
 
 - Agente criado depois do merge se comporta diferente de um criado antes; os antigos não mudam até o owner editar.
-- O integrador precisa mandar `user_id` para ter memória por pessoa; sem ele o comportamento fica mais restrito, não mais aberto.
+- O integrador precisa mandar `factory_input.end_user` para ter memória por pessoa; sem ele o comportamento fica mais restrito, não mais aberto.
 - A retenção apaga dado de forma irreversível; o padrão desligado evita surpresa em instância já em uso.
 - O backup depende de um bucket do operador; sem ele o serviço não sobe e o `/health` não muda.
 

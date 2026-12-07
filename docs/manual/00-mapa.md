@@ -91,7 +91,7 @@ Todo módulo segue o mesmo roteiro (o modelo está em [_modelo-de-modulo.md](_mo
 | **Guardrail** | Regra que barra ou mascara algo antes ou depois do modelo. |
 | **Replay** | Modo de demonstração: respostas gravadas no lugar do modelo, sem chave de LLM. |
 | **ADR** | Architecture Decision Record: o registro de uma decisão, com as alternativas descartadas. |
-| **Fase** | Um bloco de trabalho do roadmap (são 54 até aqui). |
+| **Fase** | Um bloco de trabalho do roadmap (o roadmap chega à Fase 55). |
 
 ## Outras fontes, e quando usar cada uma
 

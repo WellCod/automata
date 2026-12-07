@@ -1608,6 +1608,8 @@ Decisão em [ADR-0043](adr/0043-traces-por-otlp-e-casos-por-csv.md). Os spans de
 - [x] `feat(web)`: importação por CSV com prévia e exportação na aba de testes
 - [x] `test(api)`: evals da exportação por OTLP e do CSV
 
+- [x] Fila OTLP persistente e isolada (#403, #430, #431), métricas, CSV e saúde da entrega (#421), lotes isolados (#432–#434) e controles do limiar com confirmação e atalhos (#438–#441, #444–#446).
+
 **Critério de aceite da fase:**
 
 - Com `OTEL_EXPORT_ENABLED=true`, um run chega ao endpoint OTLP com `service.name`, modelo, tokens e duração, e sem `input.value` nem mensagens do modelo.
@@ -1705,6 +1707,8 @@ As Fases 51 a 54 seguem os horizontes da auditoria: 51 fecha os bloqueadores peq
 - [x] `feat`: aviso de primeiro contato e palavra de saída nos canais, remetente certo no slack e assinatura fora do ascii (COM-05, LLM-04, LLM-12, SEC-09)
 - [x] `feat(infra)`: imagem por tag, versão e migration no health, health do painel, lock na migração e guia de atualização (OPS-04, OPS-05, OPS-10)
 
+- [x] Rollback e migrations OTLP (#405, #409), dependências do CI (#406–#408) e login seguro antes da hidratação (#428).
+
 **Critério de aceite:** restauração de um dump real num banco vazio com o painel funcionando; conversa mais velha que o prazo some com a sessão do Agno; usuário troca a própria senha e o owner não a conhece mais; a primeira mensagem do WhatsApp recebe o aviso antes da resposta.
 
 ## Fase 53 — Operação e segurança dos agentes
@@ -1716,6 +1720,8 @@ As Fases 51 a 54 seguem os horizontes da auditoria: 51 fecha os bloqueadores peq
 - [x] `feat(api)`: usuário final identificado pelo integrador no token de integração (LLM-02)
 - [x] `fix(api)`: bloqueio de membro registrado, erro de provedor sem detalhe interno e checagem da tool com confirmação ao publicar etapa (LLM-09, LLM-10, LLM-11)
 - [x] `test(api)`: contrato dos internos do agno, httpx fixado, varredura de scope por rota e smoke do compose no ci (ARQ-01, ARQ-03, ARQ-04, OPS-10)
+
+- [x] Proteções do runtime e conexões MCP (#403, #404, #417), ferramentas no canário (#418–#420), revisão de contratos MCP (#422, #424–#427), gate de segredos (#429) e custo dos integrantes do time (#437).
 
 **Critério de aceite:** com o Redis parado o login responde; aprovar uma tool com argumentos trocados dá 409; um token de integração passa do limite por minuto e recebe 429.
 
@@ -1730,19 +1736,23 @@ As Fases 51 a 54 seguem os horizontes da auditoria: 51 fecha os bloqueadores peq
 
 Fica registrado sem PR: tradução do painel (ARQ-06) é custo G e só entra com cliente fora do Brasil pedindo; até lá os textos seguem fixos em português.
 
+- [x] Navegação, busca e caixa de entrada (#410), Analytics e CSV por recurso (#411, #412), OAuth do MCP e demo (#413–#415), criação de agentes (#416) e aviso sobre desenvolvimento no README (#423).
+
 **Critério de aceite:** viewer não vê botão que a API recusa; o financeiro baixa o consumo do mês em CSV; um modelo novo da OpenAI entra pelo `.env` sem release.
 
 ## Fase 55 — Correções do levantamento do manual
 
 ADR-0046. O manual por módulo (`docs/manual/`, #435 a #447) leu código, ADRs e roadmap lado a lado e achou bugs, divergências e pontos sem decisão. Esta fase lista tudo, com um PR sugerido por grupo, para ser aplicado em sequência. Antes de mexer num módulo, ler a página dele no manual; todo PR atualiza a página (comportamento, limites e, quando o bug ensina algo, "Problemas e bugs que resolvemos").
 
+- [x] Manual por módulo (#435, #436, #442, #443, #447).
+
 ### Já com PR
 
-- [ ] #451 — `chore(deps)`: filelock 4.3 com os avisos de segurança corrigidos. O `pip-audit` recusava o 4.2.10 e travava todo PR da API. Mergear primeiro.
-- [ ] #448 — `fix(api)`: mensagem de canal tratada sai de `received` e não é respondida de novo pela retomada (o agente respondia duas vezes, e ao devolver a conversa respondia o que era para o atendente).
-- [ ] #449 — `fix(web)`: marca da instância pela rota própria do BFF e aprovação de time pela rota de times.
-- [ ] #450 — `fix(api)`: período com teto, filtro `running` removido, apagar memória sem carregar todas, orçamento removido na trilha, erro da exclusão do titular genérico, workflow sem orçamento, `seed_owner.py` com política de senha, exceção morta na varredura de scope.
-- [ ] #452 — `fix(web)`: botões conforme o papel no `/mcp`, na suíte, no orçamento e nas memórias, `output_classifier` na checagem de bloqueio, mês em UTC, textos de titular e do guardrail de saída.
+- [x] #451 — `chore(deps)`: filelock 4.3 com os avisos de segurança corrigidos. O `pip-audit` recusava o 4.2.10 e travava todo PR da API. Mergear primeiro.
+- [x] #448 — `fix(api)`: mensagem de canal tratada sai de `received` e não é respondida de novo pela retomada (o agente respondia duas vezes, e ao devolver a conversa respondia o que era para o atendente).
+- [x] #449 — `fix(web)`: marca da instância pela rota própria do BFF e aprovação de time pela rota de times.
+- [x] #450 — `fix(api)`: período com teto, filtro `running` removido, apagar memória sem carregar todas, orçamento removido na trilha, erro da exclusão do titular genérico, workflow sem orçamento, `seed_owner.py` com política de senha, exceção morta na varredura de scope.
+- [x] #452 — `fix(web)`: botões conforme o papel no `/mcp`, na suíte, no orçamento e nas memórias, `output_classifier` na checagem de bloqueio, mês em UTC, textos de titular e do guardrail de saída.
 
 ### PR A — `feat(infra)`: api pública num subdomínio próprio (ADR-0046, decisão 1)
 
@@ -1905,6 +1915,17 @@ Cada item começa por um teste que reproduz. Se não reproduzir, registrar no ma
 **Roadmap**
 
 - Registrar #403–#447 nas fases certas e as migrations 0062–0067.
+
+### Revisões recentes do banco
+
+| Revisão | Mudança |
+|---|---|
+| 0062 | Reteste individual de caso |
+| 0063 | Fila persistente OTLP |
+| 0064 | Exclusão de lotes OTLP associados ao titular |
+| 0065 | Estatísticas de entrega OTLP |
+| 0066 | Revisão de mudanças nas ferramentas MCP |
+| 0067 | Histórico de aprovação da revisão MCP |
 
 ### Fica registrado, sem PR
 
