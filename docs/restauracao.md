@@ -22,6 +22,17 @@ O serviço `backup` do `docker-compose.yml` (perfil `backup`) roda `pg_dump -Fc`
 
 O log do serviço mostra cada envio e cada arquivo removido pela retenção. Uma falha não derruba o laço: tenta de novo no dia seguinte e fica no log.
 
+## Validar antes de restaurar
+
+Com o bucket e a frase secreta configurados, rode:
+
+```bash
+docker compose --profile backup run --rm --no-deps --entrypoint restore.sh backup \
+  --validate daily/automata-2026-11-16T030000Z.dump.enc
+```
+
+O comando baixa e descriptografa o arquivo, lê o dump completo e devolve erro se houver falha nessas etapas. Ele funciona sem iniciar o PostgreSQL e remove os arquivos temporários ao terminar. A compatibilidade com o banco de destino pode ser confirmada em uma restauração de teste.
+
 ## Restauração
 
 Num banco vazio, na mesma versão da imagem da API que gerou o dump ou mais nova:
