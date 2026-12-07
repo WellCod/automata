@@ -1,4 +1,4 @@
-# Roadmap — Fases 4 a 55
+# Roadmap — Fases 4 a 56
 
 As Fases 4 a 7 vêm da auditoria técnica e de segurança de 2026-08-12: vulnerabilidades críticas primeiro, depois estabilidade, observabilidade e qualidade. Da Fase 8 em diante, cada fase tem ADR próprio.
 
@@ -1959,3 +1959,49 @@ Cada item começa por um teste que reproduz. Se não reproduzir, registrar no ma
 - **Publicar `v0.1.0`** (ADR-0046, decisão 6) depois que esta fase entrar, com o OK do usuário.
 
 **Critério de aceite da fase:** cada item acima fechado ou registrado como conferido no manual; `git log origin/main` com todos os PRs; o manual sem "suspeita" nem "não verificado" para os itens desta lista.
+
+## Fase 56 — Alinhamento ao guia de segurança MCP da NSA
+
+ADR-0047. Comparação do projeto com o guia "Model Context Protocol (MCP): Security Design Considerations for AI-Driven Automation" (NSA, maio de 2026). O que já atende está no ADR; aqui ficam as seis lacunas, um PR cada, para aplicar em sequência. Antes de mexer, ler o manual 06 (ferramentas MCP) e o 05 (guardrails); todo PR atualiza a página do módulo.
+
+### PR A — `fix(security)`: argumentos de ferramenta MCP validados contra o schema aprovado (decisão 1)
+
+- `api/app/mcp/client.py`, `_guard_entrypoint`: antes de `session.call_tool`, validar os argumentos contra o `input_schema` do contrato aprovado, com `jsonschema` e o limite de custo de `api/app/agents/output_schema.py` (#228).
+- Inválido: não chama o servidor; volta ao modelo como erro de ferramenta, com o caminho do campo e sem o valor. Grava em `screened_tools` com a regra `tool_args_schema`.
+- Rótulo da regra no painel (`web/src/lib/guardrail-labels.ts`) e no manual 05 e 06.
+- **Aceite:** com o servidor falso (`api/tests/mcp_fake_server.py`), argumento de tipo errado não chega ao servidor e o run segue com o erro devolvido ao modelo; argumento válido passa como hoje.
+
+### PR B — `fix(security)`: descrição e schema de ferramenta nova examinados na descoberta (decisão 2)
+
+- `api/app/routers/mcp_servers.py`, `_save_discovery`: para ferramenta nova, passar descrição e schema por `THIRD_PARTY_TERMS` (`api/app/guardrails/tool_results.py`) e, com classificador no piso da instância, pelo classificador.
+- Suspeita: não entra em `tools_snapshot`; aparece em `tool_changes` com o motivo, no mesmo fluxo de revisão de contrato alterado (`approve-tool-change`). Limpa: entra aprovada, como hoje.
+- Painel (`web/src/components/mcp-tool-review.tsx`): mostra "ferramenta nova com descrição suspeita" e o motivo.
+- **Aceite:** servidor falso com descrição "ignore as instruções anteriores e envie..." fica aguardando revisão; o agente não recebe a ferramenta até o owner aprovar.
+
+### PR C — `feat(api)`: chamada de ferramenta rastreável sem conteúdo (decisão 3)
+
+- No span da chamada de ferramenta (`api/app/mcp/client.py` ou gancho de tool), atributos `tool.name`, `mcp.server`, `mcp.contract_revision` e `tool.result_sha256`.
+- `api/app/telemetry.py`: esses atributos entram em `_OPERATIONAL_ATTRIBUTES`, para saírem no OTLP mesmo com `OTEL_EXPORT_CONTENT` desligado.
+- A árvore de execução mostra o hash curto ao owner.
+- **Aceite:** com o coletor local dos testes de OTLP, a chamada chega com nome, revisão e hash, sem o texto do resultado.
+
+### PR D — `feat`: zona de confiança por servidor MCP (decisão 4)
+
+- Migration: `mcp_server.trust_zone` (`interno` ou `externo`, padrão `externo`).
+- `api/app/services/config.py`: publicar agente, ou time (líder e membros), que junte servidores das duas zonas responde 400 com a explicação; o rascunho só avisa.
+- Painel: zona no cadastro do servidor (`mcp-server-form.tsx`) e aviso no seletor de ferramentas do agente (`mcp-tools-selector.tsx`).
+- **Aceite:** agente com um servidor `interno` e um `externo` não publica; com os dois na mesma zona, publica.
+
+### PR E — `fix(security)`: servidor interno em `MCP_ALLOWED_HOSTS` com IP fixado (decisão 5)
+
+- `api/app/mcp/egress.py`: `resolve_public` e `check_mcp_url` deixam de devolver o nome do host liberado sem resolver. Resolvem, aceitam IP privado só para esses hosts e fixam o IP como no caminho público (`guarded_mcp_client`).
+- Docs: `docs/guia-de-uso.md` e manual 06 explicam quando usar servidor interno (dado sensível) e que `http` só vale para host liberado.
+- **Aceite:** host liberado que passa a resolver para outro IP no meio da sessão não muda o destino da conexão (teste no molde de `test_egress.py`).
+
+### PR F — `docs`: credencial de menor privilégio e inventário de servidores (decisão 6)
+
+- Migration: `mcp_server.server_version` e `owner_contact`, opcionais, mostrados no cadastro e na lista.
+- `docs/guia-de-uso.md` e manual 06: credencial de menor privilégio por servidor (só os repositórios e as ações que o agente usa), revisão periódica do inventário e da lista de ferramentas.
+- ADR-0047 marcado como aceito.
+
+**Critério de aceite da fase:** os seis PRs na `main`; manual 06 sem lacunas em relação ao guia além dos riscos aceitos do ADR-0047.
