@@ -8,12 +8,14 @@ import time
 import uuid
 from collections.abc import Generator
 from datetime import UTC, datetime
+from threading import get_ident
 from typing import Any
 
 import httpx
 import pytest
 from alembic.config import Config
 from cryptography.fernet import Fernet
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -218,6 +220,33 @@ def test_cadastro_confere_credencial_e_agente_publicado(client: TestClient) -> N
     assert resp.status_code == 200, resp.text
     assert resp.json()["handoff_keywords"] == ["pessoa"]
     assert resp.json()["credential_fields"] == sorted(WA)
+
+
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_limite_do_webhook_roda_fora_do_loop(method: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.routers import channel_hooks
+
+    threads: dict[str, int] = {}
+
+    def known_client_ip(_request: Request) -> str:
+        threads["request"] = get_ident()
+        return "192.0.2.1"
+
+    class Limiter:
+        def check(self, key: str, limit: int) -> None:
+            assert key == "channel-hook:192.0.2.1"
+            assert limit == channel_hooks.PER_IP_LIMIT
+            threads["check"] = get_ident()
+
+    monkeypatch.setattr(channel_hooks, "known_client_ip", known_client_ip)
+    monkeypatch.setattr(channel_hooks, "_channel", lambda _channel_id: None)
+    app = FastAPI()
+    app.state.rate_limiter = Limiter()
+    app.include_router(channel_hooks.router)
+
+    response = TestClient(app).request(method, f"/hooks/channels/{uuid.uuid4()}")
+    assert response.status_code == 404
+    assert threads["request"] != threads["check"]
 
 
 def test_verificacao_do_webhook_do_whatsapp(client: TestClient) -> None:
