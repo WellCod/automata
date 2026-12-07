@@ -61,7 +61,7 @@ describe("McpToolsSelector", () => {
     vi.mocked(client.GET).mockResolvedValue({ data: [crm], error: undefined } as never);
   });
 
-  it("liga o servidor sem nenhuma tool e o owner escolhe (LLM-06)", async () => {
+  it("liga o servidor sem nenhuma tool e o owner escolhe (#417)", async () => {
     const onValue = vi.fn();
     const user = userEvent.setup();
     render(<Harness onValue={onValue} />, { wrapper });

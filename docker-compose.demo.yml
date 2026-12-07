@@ -52,14 +52,14 @@ services:
           memory: 128M
 
   api:
-    image: ghcr.io/wellcod/automata-api:latest
+    image: ghcr.io/wellcod/automata-api:${AUTOMATA_VERSION:-latest}
     container_name: automata-demo-api
     restart: unless-stopped
     logging: *logging
     env_file:
       - path: .env
         required: false
-    environment:
+    environment: &api-environment
       DATABASE_URL: ${DATABASE_URL}
       JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY}
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
@@ -86,6 +86,7 @@ services:
       KNOWLEDGE_DEFAULT_EMBEDDER: ${KNOWLEDGE_DEFAULT_EMBEDDER:-voyage}
       KNOWLEDGE_MAX_UPLOAD_MB: ${KNOWLEDGE_MAX_UPLOAD_MB:-20}
       DEMO_REPLAY: "true"
+      INGEST_WORKER: "true"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5)"]
       interval: 30s
@@ -100,14 +101,33 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "0.5"
+          cpus: "1"
           # parada, a API ocupa de 440 a 490 MB (Agno 3.2, SDKs novos, Python 3.14); o
           # seed do owner por `exec` no mesmo container soma 270 MB de pico (o argon2 usa
           # 64 MB por hash). Com 512 MB o kernel matava o seed e qualquer pico derrubava a API
           memory: 1G
 
+  ingest-worker:
+    image: ghcr.io/wellcod/automata-api:${AUTOMATA_VERSION:-latest}
+    entrypoint: ["python", "-m", "app.knowledge.worker"]
+    command: []
+    restart: unless-stopped
+    logging: *logging
+    env_file:
+      - path: .env
+        required: false
+    environment: *api-environment
+    depends_on:
+      api:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 768M
+
   web:
-    image: ghcr.io/wellcod/automata-web:latest
+    image: ghcr.io/wellcod/automata-web:${AUTOMATA_VERSION:-latest}
     container_name: automata-demo-web
     restart: unless-stopped
     logging: *logging

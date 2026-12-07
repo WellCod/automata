@@ -13,11 +13,11 @@ repos:
       - id: ruff-format
         files: ^api/
 
-  - repo: https://github.com/pre-commit/mirrors-eslint
-    rev: v10.8.0
+  - repo: local
     hooks:
-      - id: eslint
+      - id: web-lint
+        name: lint do painel
+        entry: pnpm --filter web lint
+        language: system
         files: ^web/
-        types_or: [javascript, jsx, ts, tsx]
-        additional_dependencies:
-          - eslint@10.8.0
+        pass_filenames: false

@@ -110,9 +110,7 @@ step "postgres (docker)"
 docker compose up db -d --wait --quiet-pull 2>/dev/null
 ok
 
-step "alembic upgrade head"
-(cd api && uv run alembic upgrade head 2>&1 | grep -v "^$" || true)
-ok
+echo "A API aplica as migrations no boot do container."
 
 # ── 8. próximos passos ───────────────────────────────────────────────────────
 echo
