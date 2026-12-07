@@ -1,9 +1,8 @@
 # Automata
 
 [![CI](https://github.com/WellCod/automata/actions/workflows/ci.yml/badge.svg)](https://github.com/WellCod/automata/actions/workflows/ci.yml)
-[![Publish](https://github.com/WellCod/automata/actions/workflows/publish.yml/badge.svg)](https://github.com/WellCod/automata/actions/workflows/publish.yml)
 
-> **Status:** em desenvolvimento ativo. Ainda não há versão publicada para uso externo; a API e o painel podem mudar entre commits.
+> **Em desenvolvimento ativo, com a Fase 55 concluída.** A primeira release pública está pendente. Para experimentar, rode a [demo local com respostas gravadas](DEMO.md).
 
 Plataforma para operar agentes de IA em produção. Com ela, quem não programa cria, versiona, testa e publica agentes, times multi-agente e workflows, liberando a versão nova aos poucos para uma parte das conversas. Também liga bases de conhecimento (RAG) que acompanham o GitHub, o S3, o SharePoint, o Google Drive e o Cloud Storage, ferramentas via MCP, guardrails com piso da instância e memória do usuário entre conversas. Roda suítes de teste por agente, time e workflow antes de publicar e de forma agendada, pausa o workflow para aprovação humana onde for preciso e acompanha execução, latência e custo de cada um, com orçamento mensal, conciliação com a fatura do provedor e aviso no canal do time ou por e-mail. Cada mudança que afeta produção fica numa trilha de auditoria, e o login pode vir do SSO da empresa.
 
@@ -15,8 +14,8 @@ O runtime é o [Agno](https://github.com/agno-agi/agno) (AgentOS). O Automata é
 |---|---|
 | **Backend** | Python 3.14 · FastAPI · Agno 3.2.1 · PostgreSQL 17 + pgvector · Redis · Alembic |
 | **Frontend** | Next.js 16 · React 19 · TypeScript strict · Tailwind 4 · shadcn/ui · TanStack Query |
-| **Qualidade** | mypy strict · ruff · ~1.380 testes pytest (testcontainers) · 278 testes Vitest · Playwright · evals |
-| **Decisões** | 45 ADRs com contexto, alternativas descartadas e gatilho de reversão |
+| **Qualidade** | mypy strict · Ruff · pytest com Testcontainers · Vitest · Playwright · evals |
+| **Decisões** | 46 ADRs com contexto, alternativas descartadas e gatilho de reversão |
 | **Manual** | [`docs/manual/`](docs/manual/00-mapa.md): cada módulo explicado passo a passo, com como funciona por dentro e os problemas já resolvidos |
 | **Roadmap** | [Fase 55](docs/roadmap.md#fase-55--correções-do-levantamento-do-manual): entregas integradas e pendências de operação e publicação |
 
@@ -186,6 +185,8 @@ Caso novo não precisa nascer do zero. No histórico de execuções, **Virar cas
 
 Catálogo de servidores MCP externos, com credenciais cifradas e teste de conexão que descobre as tools. Em cada agente, escolhe-se quais tools ele usa e quais **pedem confirmação**. Uma tool sensível pausa a execução até alguém aprovar ou rejeitar, no modo teste ou na página Aprovações, vendo nome e argumentos da ação.
 
+Se o contrato de uma ferramenta mudar, a revisão mostra os campos alterados e quais recursos usam a ferramenta. A execução fica bloqueada até o novo contrato ser aprovado. O histórico registra quem aprovou e permite filtrar por aprovador.
+
 Clientes MCP também podem executar agentes, times e workflows do Automata. Com **OAuth** ativado, o servidor aceita tokens de curta duração, com audiência exclusiva da URL `/mcp`. O Automata define quais ferramentas e recursos cada cliente pode usar. Veja a [configuração do OAuth para MCP](docs/api-integracao.md#configurar-oauth-no-servidor-mcp). O sistema integrado pode dizer quem é o usuário final de cada conversa (`end_user`), e a memória fica separada por pessoa, não somada no token. Cada token nasce com um orçamento mensal padrão (`DEFAULT_INTEGRATION_BUDGET_USD`), e as rotas de run têm limite por minuto para cada usuário e cada token (`RUN_RATE_LIMIT_PER_MINUTE`). As rotas e o formato das respostas estão em [docs/api-integracao.md](docs/api-integracao.md). Por REST, um sistema pode pedir o run em **background**: o pedido entra numa fila durável no Postgres e sobrevive a deploy e a crash. A página **Fila** mostra ao owner o que está esperando, rodando e falhou, e devolve à fila o job que falhou.
 
 ### WhatsApp, Slack e atendente humano
@@ -197,6 +198,8 @@ Quando o cliente pede uma pessoa ("quero falar com um atendente"), quando o agen
 ### Analytics e rastreamento
 
 Conversas, taxa de falha, bloqueios, latência p50 e p95, tokens e custo, com gráficos diários e uso por agente. Cada execução abre como **árvore**, com time, agentes, chamadas de modelo e tools, e mostra duração, entrada, saída e erro de cada nó. Os mesmos traces também podem sair por **OpenTelemetry (OTLP)** para o Datadog, o Grafana ou o Honeycomb da empresa, sem o texto da conversa por padrão e com a sessão em hash ([ADR-0043](docs/adr/0043-traces-por-otlp-e-casos-por-csv.md)).
+
+A fila OTLP persiste os lotes, aumenta o intervalo entre tentativas em falhas temporárias e mantém separados os lotes de configurações anteriores do coletor. O painel mostra a fila ativa, lotes isolados e a idade do lote isolado mais antigo, com um limite de aviso configurável. Para investigar uma falha, o owner pode consultar o tipo do erro e o ID da requisição na execução.
 
 O custo sai da tabela de preços de cada modelo quando o provedor só informa tokens, que é o caso da Anthropic e da OpenAI. Cada agente pode ter um **orçamento mensal**, com aviso num percentual e, se ligado, bloqueio dos runs seguintes quando estoura, sem chamar o modelo. Os **destinos de aviso** da instância recebem orçamento perto do limite ou estourado, pico de erro, mudança de estado das suítes agendadas, pedido de titular falho ou perto do prazo, run em background que falhou e diferença de custo. O destino é um webhook assinado com HMAC, pronto para Slack, Teams ou Discord, ou e-mail pelo SMTP da instância.
 
@@ -269,7 +272,7 @@ rascunho ──publicar──▶ v3 (publicada, imutável) ◀── current_ver
                        v1 (publicada)            rollback = mover o ponteiro
 ```
 
-- **Publicar nunca faz UPDATE.** Cria uma versão nova a partir do rascunho e move o ponteiro. Rollback só aceita versão publicada do mesmo config.
+- **Publicar cria uma versão nova.** Nome e descrição ficam gravados na versão, junto à configuração. Editar o rascunho preserva o catálogo da versão ativa, e o rollback restaura os metadados da versão escolhida.
 - **O payload tem `schema_version`.** Formatos antigos são convertidos na leitura, por um validator do pydantic, sem migração de dados.
 - **O agente não é um objeto em código.** `AgentFactory`, `TeamFactory` e `WorkflowFactory` do Agno reconstroem tudo a cada request a partir da versão vigente: modelo, instruções, tools MCP, buscas nas bases e guardrails como `pre_hooks` e `post_hooks`. Com `version_id` no `factory_input`, a mesma factory roda um rascunho, que é como o modo teste funciona. A versão precisa pertencer ao config, senão um rascunho de B rodaria com o custo contado em A.
 - **Publicar não exige restart.** O AgentOS lê listas mutáveis de agentes, times e workflows a cada request. Publicar registra a factory na hora, e outros workers sincronizam por um middleware com TTL de 5 s.
@@ -375,9 +378,9 @@ Os casos viram `Case`s do runner de suíte do próprio Agno (`agno.eval.suite`),
 
 | Camada | Ferramenta | Cobertura |
 |---|---|---|
-| API | pytest + testcontainers | ~1.380 testes contra Postgres com pgvector real, sem mock de banco. Gate de cobertura de 70%. |
+| API | pytest + testcontainers | Testes de integração com Postgres e pgvector em contêiner. Gate de cobertura de 70%. |
 | Tipos | mypy strict + plugin pydantic · ruff | Rodam em todo PR. |
-| Web | Vitest + Testing Library | 278 testes de componente e de lógica, inclusive o redutor de eventos do workflow, a suíte de testes, a revisão humana, o canário, as rotas do SSO e a troca de senha. |
+| Web | Vitest + Testing Library | Testes de componente e de lógica, inclusive o redutor de eventos do workflow, a suíte de testes, a revisão humana, o canário, as rotas do SSO e a troca de senha. |
 | E2E | Playwright | Login → editar agente → publicar → rollback. |
 | Contrato | openapi-typescript · pytest | Os tipos do painel são gerados do OpenAPI da API, nunca escritos à mão. As rotas de integração têm o formato congelado por teste (`test_contrato_integracao.py`), e os internos do Agno que o app usa, também (`test_contrato_agno.py`). |
 
@@ -464,6 +467,7 @@ Cada decisão relevante está em [`docs/adr/`](docs/adr/), com contexto, alterna
 | [0043](docs/adr/0043-traces-por-otlp-e-casos-por-csv.md) | Traces por OTLP sem o conteúdo da conversa por padrão e casos de teste por CSV (Fase 48) |
 | [0044](docs/adr/0044-canais-de-conversa-e-atendente.md) | Canais de conversa (WhatsApp e Slack) e passagem para atendente humano (Fase 50) |
 | [0045](docs/adr/0045-prontidao-para-o-primeiro-cliente.md) | Prontidão para o primeiro cliente: padrões seguros, retenção, senha própria, backup e aviso no canal (Fases 51 a 54) |
+| [0046](docs/adr/0046-correcoes-do-levantamento-do-manual.md) | Subdomínio opcional da API, metadados versionados, fila OTLP e diagnóstico para o owner (Fase 55) |
 
 O histórico de fases, com os problemas encontrados em auditoria e o critério de aceite de cada uma, está em [`docs/roadmap.md`](docs/roadmap.md).
 
