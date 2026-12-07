@@ -68,6 +68,11 @@ def _load(db: Any, run_id: str) -> TraceDetail | None:
     return TraceDetail.from_trace_and_spans(trace, db.get_spans(trace_id=trace.trace_id))
 
 
+def _load_error_diagnostics(run_id: str, user_id: str) -> tuple[str | None, str | None]:
+    with Session(get_engine()) as session:
+        return RunRepository(session).error_diagnostics(run_id, user_id)
+
+
 @router.get("/{run_id}/trace", response_model=RunTrace)
 async def get_run_trace(run_id: str, request: Request) -> RunTrace:
     """Árvore de execução do run para o painel; 404 com o tracing desligado."""
@@ -83,10 +88,9 @@ async def get_run_trace(run_id: str, request: Request) -> RunTrace:
         raise HTTPException(status_code=403, detail="Permissão insuficiente")
     error_type = error_request_id = None
     if sees_everyone(request) and detail.user_id:
-        with Session(get_engine()) as session:
-            error_type, error_request_id = RunRepository(session).error_diagnostics(
-                run_id, detail.user_id
-            )
+        error_type, error_request_id = await run_in_threadpool(
+            _load_error_diagnostics, run_id, detail.user_id
+        )
     trace_data = detail.model_dump()
     return RunTrace(
         trace_id=trace_data["trace_id"],
