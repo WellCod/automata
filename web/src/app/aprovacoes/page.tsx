@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { decideWorkflowStep, type StepDecision, usePendingApprovals } from "@/lib/api/approvals";
-import { setWorkspaceParam, useWorkspaceParam } from "@/lib/workspace-url";
+import { resourceLink, setWorkspaceParam, useWorkspaceParam } from "@/lib/workspace-url";
 import type { components } from "@/lib/api/schema.d.ts";
 import { ReviewHistory } from "@/components/review-history";
 import { StepReviewActions } from "@/components/step-review-actions";
@@ -116,10 +116,15 @@ function ApprovalCard({ item }: { item: ApprovalItem }) {
       );
       form.append("session_id", item.session_id ?? "");
       form.append("stream", "false");
-      const response = await fetch(`/api/agents/${item.agent_id}/runs/${item.run_id}/continue`, {
-        method: "POST",
-        body: form,
-      });
+      // time pausa pela rota de times do AgentOS; mandar para /agents dava 404
+      const component = item.kind === "team" ? "teams" : "agents";
+      const response = await fetch(
+        `/api/${component}/${item.agent_id}/runs/${item.run_id}/continue`,
+        {
+          method: "POST",
+          body: form,
+        },
+      );
       if (!response.ok) throw new Error(`Falha ao registrar a decisão (HTTP ${response.status})`);
     },
     onSuccess: () => {
@@ -132,7 +137,7 @@ function ApprovalCard({ item }: { item: ApprovalItem }) {
     <li className="border-border bg-card flex flex-col gap-3 rounded border p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <Link
-          href={`/agents/${item.agent_id}`}
+          href={resourceLink(item.kind, item.agent_id)}
           className="text-foreground hover:text-accent text-sm font-medium"
         >
           {item.agent_name || item.agent_id}

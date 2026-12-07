@@ -194,6 +194,13 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 - **Solução:** descoberta ao vivo no rollback e no canário.
 - **Onde:** #418–#420.
 
+### Aprovação de time dava 404
+
+- **Sintoma:** na página Aprovações, aprovar ou recusar a ferramenta de um time falhava.
+- **Causa:** o cartão mandava o continue sempre para `/agents/{id}/runs/{run_id}/continue`; time pausa pela rota de times do AgentOS.
+- **Solução:** o cartão escolhe `/teams` ou `/agents` pelo tipo da pendência, e o link vai para a página certa.
+- **Onde:** achado ao escrever este manual (2026-12-06).
+
 ### Ferramenta com o mesmo nome e outro comportamento
 
 - **Sintoma:** o servidor mudava o schema de uma ferramenta e o agente seguia chamando sem revisão.
@@ -209,7 +216,6 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 - **Viewer** vê as próprias pendências, mas não pode decidir.
 - **Excluir um servidor** não mostra nem bloqueia os agentes que dependem dele.
 - **O painel `/mcp` não esconde** Editar, Excluir e Aprovar de quem não é owner; a API responde 403.
-- **Suspeita a confirmar:** o cartão da página Aprovações envia o continue sempre para `/api/agents/...`, mesmo quando a pendência é de um time.
 
 ## 9. Como testar
 

@@ -214,3 +214,51 @@ describe("Aprovações com etapa de workflow", () => {
     expect(screen.queryByRole("button", { name: "Aprovar" })).toBeNull();
   });
 });
+
+describe("Aprovações de tool de time", () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ status: "COMPLETED" })));
+    vi.mocked(client.GET).mockResolvedValue({
+      data: [
+        {
+          run_id: "r3",
+          agent_id: "t1",
+          agent_name: "Time de suporte",
+          kind: "team",
+          session_id: "s3",
+          user_id: "u1",
+          requested_by: "ana@cliente.com",
+          created_at: "2026-12-06T10:00:00Z",
+          tools: [
+            {
+              tool_call_id: "c1",
+              tool_name: "crm_estornar",
+              tool_args: { pedido: "123" },
+              tool_execution: { tool_call_id: "c1", tool_name: "crm_estornar" },
+            },
+          ],
+          steps: [],
+        },
+      ],
+      error: undefined,
+    } as never);
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("manda a decisão para a rota de times e liga para a página do time", async () => {
+    const user = userEvent.setup();
+    render(<ApprovalsPage />, { wrapper });
+    expect(await screen.findByRole("link", { name: "Time de suporte" })).toHaveAttribute(
+      "href",
+      "/times/t1",
+    );
+    await user.click(screen.getByRole("button", { name: "Aprovar" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/teams/t1/runs/r3/continue");
+  });
+});
