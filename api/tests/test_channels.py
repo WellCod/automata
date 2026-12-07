@@ -708,3 +708,111 @@ def test_mensagem_sem_resposta_no_deploy_e_retomada(
     with Session(get_engine()) as session:
         assert session.get(ChannelMessage, stuck_id).status == "answered"  # type: ignore[union-attr]
         assert session.get(ChannelMessage, old_id).status == "failed"  # type: ignore[union-attr]
+
+
+def _backdate(external_id: str, minutes: int = 5) -> uuid.UUID:
+    """Envelhece a mensagem recebida para a retomada de mensagem presa enxergá-la."""
+    from datetime import timedelta
+
+    from app.db import get_engine
+    from app.models.channel import ChannelMessage
+
+    with Session(get_engine()) as session:
+        message = session.scalars(
+            select(ChannelMessage).where(ChannelMessage.external_id == external_id)
+        ).one()
+        message.created_at = datetime.now(UTC) - timedelta(minutes=minutes)
+        session.commit()
+        return message.id
+
+
+def _message_status(message_id: uuid.UUID) -> str:
+    from app.db import get_engine
+    from app.models.channel import ChannelMessage
+
+    with Session(get_engine()) as session:
+        return session.get(ChannelMessage, message_id).status  # type: ignore[union-attr]
+
+
+def test_mensagem_respondida_nao_e_respondida_de_novo_pela_retomada(
+    client: TestClient, fake: FakeProviders
+) -> None:
+    import asyncio
+
+    from app.channels.service import retry_stuck
+
+    channel = _channel(client, "whatsapp", _agent(client, "sem repetir"), WA)
+    _wa_post(client, channel, _wa_body("5511900010001", "oi", "wamid.respondida"))
+    answered = _backdate("wamid.respondida")
+    assert _message_status(answered) == "answered"
+
+    fake.sent.clear()
+    asyncio.run(retry_stuck())
+    assert all(s[1].get("to") != "5511900010001" for s in fake.sent)
+
+
+def test_mensagem_que_esperava_atendente_nao_vai_ao_agente_ao_devolver(
+    client: TestClient, fake: FakeProviders
+) -> None:
+    import asyncio
+
+    from app.channels.service import handoff, retry_stuck
+    from app.db import get_engine
+    from app.models.channel import ChannelConversation
+
+    channel = _channel(client, "whatsapp", _agent(client, "devolver"), WA)
+    _wa_post(client, channel, _wa_body("5511900010002", "oi", "wamid.antes"))
+    with Session(get_engine()) as session:
+        conversation_id = session.scalars(
+            select(ChannelConversation.id).where(
+                ChannelConversation.user_id == "whatsapp:5511900010002"
+            )
+        ).one()
+    assert handoff(conversation_id, "teste")
+    _wa_post(client, channel, _wa_body("5511900010002", "ainda aí?", "wamid.com-pessoa"))
+    waiting = _backdate("wamid.com-pessoa")
+    assert _message_status(waiting) == "attendant"
+
+    # o atendente devolve a conversa ao agente
+    with Session(get_engine()) as session:
+        conversation = session.get(ChannelConversation, conversation_id)
+        conversation.status = "bot"  # type: ignore[union-attr]
+        session.commit()
+    fake.sent.clear()
+    asyncio.run(retry_stuck())
+    assert all(s[1].get("to") != "5511900010002" for s in fake.sent)
+
+
+def test_limite_diario_grava_o_motivo_certo(client: TestClient, fake: FakeProviders) -> None:
+    import asyncio
+
+    from fastapi import HTTPException
+
+    from app.channels import providers, service
+
+    class DailyLimitReached:
+        """Limitador que só recusa a conta diária."""
+
+        def check(self, key: str, limit: int, window: int = 60) -> None:
+            if key.startswith("channel-day:"):
+                raise HTTPException(status_code=429)
+
+    channel = _channel(client, "whatsapp", _agent(client, "limite diário"), WA)
+    inbound = providers.Inbound(
+        sender="5511900010003",
+        text="oi",
+        external_id="wamid.diario",
+        conversation_key="5511900010003",
+        reply_to={"to": "5511900010003"},
+    )
+    asyncio.run(service.handle(uuid.UUID(channel), [inbound], limiter=DailyLimitReached()))
+
+    from app.db import get_engine
+    from app.models.channel import ChannelMessage
+
+    with Session(get_engine()) as session:
+        message = session.scalars(
+            select(ChannelMessage).where(ChannelMessage.external_id == "wamid.diario")
+        ).one()
+    assert message.status == "ignored"
+    assert message.error == "limite por dia"
