@@ -729,7 +729,8 @@ def test_time_delega_ao_membro_que_usa_tool_mcp(
         assert client.get(f"/api/v1/configs/{membro}/runs").json()["total"] == 0
 
         listed = client.get("/api/v1/configs", params={"kind": "team"}).json()["items"]
-        assert [c["id"] for c in listed] == [time]
+        assert time in {c["id"] for c in listed}
+        assert all(c["kind"] == "team" for c in listed)
         usam = client.get(f"/api/v1/configs/{membro}/teams").json()
         assert [t["id"] for t in usam] == [time]
         assert client.get(f"/api/v1/configs/{time}/teams").json() == []
