@@ -9,6 +9,8 @@ export PGHOST="$test_dir/socket" PGUSER="$(id -un)"
 BACKUP_PASSPHRASE=$(openssl rand -hex 16)
 export BACKUP_BUCKET="s3://fixture" BACKUP_PASSPHRASE
 export FIXTURE_BUCKET="$test_dir/bucket" FIXTURE_CALLS="$test_dir/calls"
+FIXTURE_REAL_PG_RESTORE=$(command -v pg_restore)
+export FIXTURE_REAL_PG_RESTORE FIXTURE_RESTORE_STEPS="$test_dir/restore-steps"
 export PATH="$test_dir/bin:$PATH"
 mkdir "$TMPDIR" "$PGHOST" "$FIXTURE_BUCKET" "$test_dir/bin"
 mkdir "$FIXTURE_BUCKET/daily" "$FIXTURE_BUCKET/weekly"
@@ -36,6 +38,19 @@ case "$2" in
 esac
 EOF
 chmod +x "$test_dir/bin/aws"
+
+cat >"$test_dir/bin/pg_restore" <<'EOF'
+#!/bin/sh
+set -eu
+for option do
+  case "$option" in
+    --file=/dev/null) echo validar >>"$FIXTURE_RESTORE_STEPS" ;;
+    -d|--dbname|--dbname=*) echo banco >>"$FIXTURE_RESTORE_STEPS" ;;
+  esac
+done
+exec "$FIXTURE_REAL_PG_RESTORE" "$@"
+EOF
+chmod +x "$test_dir/bin/pg_restore"
 
 export PGDATABASE=nao_existe
 if sh "$scripts/backup.sh" once >"$test_dir/output" 2>&1; then
@@ -91,7 +106,9 @@ grep -q 'already exists' "$test_dir/output"
 
 createdb --maintenance-db=postgres vazio
 export PGDATABASE=vazio
+: >"$FIXTURE_RESTORE_STEPS"
 sh "$scripts/restore.sh" "$backup"
+[ "$(cat "$FIXTURE_RESTORE_STEPS")" = "$(printf '%s\n' validar banco)" ]
 [ "$(psql -XAtc 'SELECT mensagem FROM a_fixture')" = 'dado fictício' ]
 
 # Use um destino sem conflitos com a origem: a falha precisa vir do arquivo
@@ -121,6 +138,7 @@ assert_refused() {
   object="$2"
   expected_error="$3"
   shift 3
+  : >"$FIXTURE_RESTORE_STEPS"
   if sh "$scripts/restore.sh" "$@" "$object" >"$test_dir/output" 2>&1; then
     echo "A operação aceitou: $scenario" >&2
     exit 1
@@ -133,8 +151,12 @@ assert_refused() {
     echo "A operação falhou em uma etapa inesperada: $scenario" >&2
     exit 1
   fi
+  if grep -Fxq banco "$FIXTURE_RESTORE_STEPS"; then
+    echo "A operação tentou conectar ao destino: $scenario" >&2
+    exit 1
+  fi
   assert_destination_unchanged "$scenario"
-  echo "Operação recusada e destino intacto: $scenario"
+  echo "Operação recusada antes de conectar e destino intacto: $scenario"
 }
 
 snapshot_destination >"$test_dir/antes.sql"
@@ -153,11 +175,13 @@ BACKUP_PASSPHRASE="outra-$BACKUP_PASSPHRASE" \
     'bad decrypt|pg_restore: error:'
 
 # Sem banco configurado e sem um socket acessível, um backup válido ainda passa.
+: >"$FIXTURE_RESTORE_STEPS"
 (
   unset PGDATABASE
   PGHOST="$test_dir/sem-postgres" sh "$scripts/restore.sh" --validate "$backup"
 ) >"$test_dir/output" 2>&1
 grep -Fxq "backup validado: $backup" "$test_dir/output"
+[ "$(cat "$FIXTURE_RESTORE_STEPS")" = validar ]
 assert_destination_unchanged 'validar backup válido'
 
 assert_refused 'validar backup criptografado truncado' daily/truncado.dump.enc \
@@ -178,6 +202,9 @@ openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:BACKUP_PASSPHRASE 
   -in "$test_dir/sem-dados.dump" -out "$FIXTURE_BUCKET/daily/sem-dados.dump.enc"
 assert_refused 'validar dump com catálogo legível e dados truncados' daily/sem-dados.dump.enc \
   'pg_restore: error:' --validate
+assert_refused 'restaurar dump com catálogo legível e dados truncados' daily/sem-dados.dump.enc \
+  'pg_restore: error:'
+[ "$(cat "$FIXTURE_RESTORE_STEPS")" = validar ]
 
 [ -z "$(ls -A "$TMPDIR")" ]
 echo "Backup, validação e restauração passaram nos cenários de falha e sucesso"

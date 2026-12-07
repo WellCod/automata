@@ -50,7 +50,7 @@ Num banco vazio, na mesma versão da imagem da API que gerou o dump ou mais nova
    docker compose --profile backup run --rm --entrypoint restore.sh backup daily/automata-2026-11-16T030000Z.dump.enc
    ```
 
-   O `restore.sh` baixa o arquivo, decifra com a `BACKUP_PASSPHRASE` e roda `pg_restore` no `POSTGRES_DB`. A extensão do pgvector e o schema `ai` do Agno vêm do próprio dump.
+   O `restore.sh` baixa e decifra o backup com a `BACKUP_PASSPHRASE`, valida o dump inteiro e só então abre a conexão com o `POSTGRES_DB`. Se a validação falhar, o comando encerra com erro antes de conectar ao destino. A extensão do pgvector e o schema `ai` do Agno vêm do próprio dump.
 
 3. Ponha no `.env` as mesmas `JWT_PRIVATE_KEY`, `JWT_PUBLIC_KEY` e `MCP_SECRETS_KEY` da instância original e suba o resto:
 
