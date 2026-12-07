@@ -244,5 +244,25 @@ assert_invalid_backup_blocked() {
 assert_invalid_backup_blocked once
 assert_invalid_backup_blocked loop
 
+# Um bucket separado distingue o envio agendado do arquivo gerado no modo manual.
+export PGDATABASE=origem FIXTURE_BUCKET="$test_dir/bucket-agendado"
+mkdir -p "$FIXTURE_BUCKET/daily" "$FIXTURE_BUCKET/weekly"
+rm -f "$FIXTURE_SLEEP"
+: >"$FIXTURE_CALLS"
+: >"$FIXTURE_RESTORE_STEPS"
+if sh "$scripts/backup.sh" loop >"$test_dir/output" 2>&1; then
+  echo "O ciclo de teste deveria encerrar no segundo sleep" >&2
+  exit 1
+fi
+grep -q 'backup: enviado daily/' "$test_dir/output"
+! grep -q 'backup: falhou;' "$test_dir/output" || exit 1
+[ "$(head -n 2 "$FIXTURE_RESTORE_STEPS")" = "$(printf '%s\n' validar upload)" ]
+[ "$(tail -n 2 "$FIXTURE_CALLS")" = "$(printf '%s\n' ls ls)" ]
+set -- "$FIXTURE_BUCKET"/daily/*.dump.enc
+[ "$#" -eq 1 ]
+[ -s "$1" ]
+sh "$scripts/restore.sh" --validate "daily/$(basename "$1")"
+echo "Backup válido no modo agendado: validado e enviado ao bucket simulado"
+
 [ -z "$(ls -A "$TMPDIR")" ]
 echo "Backup, validação e restauração passaram nos cenários de falha e sucesso"
