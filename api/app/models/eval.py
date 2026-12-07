@@ -101,6 +101,7 @@ class EvalRun(Base):
     )
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    content_expired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class EvalResult(Base):

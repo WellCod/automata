@@ -1800,7 +1800,7 @@ ADR-0046. O manual por módulo (`docs/manual/`, #435 a #447) leu código, ADRs e
 - **Texto do "sair"** (`api/app/channels/service.py`, `EXIT_MESSAGE`): "Os seus dados serão apagados.", porque a exclusão apaga tudo do número, não só o atendimento.
 - **Servidor MCP com dependentes** (`api/app/routers/mcp_servers.py`): `DELETE` responde 409 com os agentes e times que o usam (`services/dependencies`), como o ADR-0010 pedia. O painel mostra a lista.
 - **Nome de caso** (`api/app/repositories/eval.py` e migration): índice único em `(agent_config_id, lower(name))`, conferindo duplicatas antes. O CRUD compara sem diferença de caixa, como o CSV.
-- **Retenção** (`api/app/retention.py`): `eval_run` e `eval_result` mais velhos que `CONVERSATION_RETENTION_DAYS` saem. O gate usa só a execução do rascunho atual, então não quebra.
+- **Retenção** (`api/app/retention.py`): depois de `CONVERSATION_RETENTION_DAYS`, expira o conteúdo de suítes encerradas. Vereditos, tempos, linhas de resultado e consumo continuam disponíveis.
 - **Snippet MCP** (`web/src/app/integracoes/page.tsx`): lista os agentes e times liberados no token, com id e descrição.
 - **Cookie do SSO** (`web/src/app/api/auth/oidc/callback/route.ts`): usar `setSessionCookie` em vez de repetir as opções.
 - **Aceite:** um teste por item.

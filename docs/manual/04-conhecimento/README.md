@@ -225,7 +225,7 @@ flowchart LR
 - **Worker fora do ar** para a ingestão, e o `/health` da API não sabe dele.
 - **Sem versão do conteúdo:** não dá para saber que texto estava na base quando uma resposta foi dada.
 - **Webhook da origem:** com `API_DOMAIN` no perfil `tls`, use a URL do subdomínio da API exibida ao gerar o segredo. Sem uma origem pública configurada, o painel mostra apenas o caminho.
-- **Remoção de base e canário:** a remoção confere a versão vigente e o rascunho, mas não a versão em canário; a aba Dependências não lista times.
+- **Remoção de base:** a API recusa excluir bases usadas pela versão vigente, pelo rascunho ou pelo canário. A aba Dependências ainda lista apenas agentes.
 
 ## 9. Como testar
 

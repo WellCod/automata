@@ -131,7 +131,7 @@ Nas ações de produção (publicar, rollback, canário, usuários, piso), a rot
 
 ### Ordem dos middlewares
 
-Do mais externo para o mais interno: bloqueio de WebSocket → request-id → headers de segurança → trilha → revogação → filtro do stream → guarda do continue → limite de runs → sessão → sincronização de agentes publicados → rotas. A ordem importa: a trilha precisa ver a resposta final, e a revogação precisa rodar antes de qualquer rota.
+Do mais externo para o mais interno: bloqueio de WebSocket → request-id → headers de segurança → trilha → revogação → filtro do stream → guarda do continue → limite de runs → sessão → sincronização de agentes publicados → rotas. A trilha registra a resposta final, inclusive o autor da criação de usuário em `/api/v1/auth/users`. A revogação verifica o JWT antes de atribuir a identidade ao limitador de runs. O inventário de rotas do AgentOS verifica os escopos das operações de retomada, sessões e fila.
 
 ## 5. Onde está o código
 

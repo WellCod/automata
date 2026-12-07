@@ -232,6 +232,7 @@ class EvalRunSummary(BaseModel):
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+    content_expired_at: datetime | None = None
 
 
 class EvalResultResponse(BaseModel):

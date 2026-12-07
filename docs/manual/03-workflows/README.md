@@ -221,8 +221,8 @@ sequenceDiagram
 - **Saída editada** de uma etapa com saída estruturada segue como texto, sem revalidação.
 - **Regras por texto puro:** "não quero reembolso" casa com "contém reembolso", e "reembolsado" depende da grafia.
 - **Etapa bloqueada por guardrail** faz o run do workflow ficar `error`, não `blocked`; o run da etapa fica `blocked`.
-- **Retomada de rascunho no modo teste:** o `continue` não manda a versão do run, então a retomada usa a versão vigente. Provável problema, ainda não reproduzido.
-- **Roteador no modo teste:** o progresso mostra a etapa escolhida, mas não o nó do roteador.
+- **Retomada:** o `continue` usa a versão registrada na execução pausada, inclusive quando outra versão foi publicada depois de a revisão começar.
+- **Roteador no modo teste:** o progresso mostra o roteador e, abaixo dele, a etapa escolhida.
 - **Editor:** lista até 100 agentes e 100 times como executores.
 
 ## 9. Como testar
