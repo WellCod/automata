@@ -15,7 +15,7 @@ lint:
     cd web && pnpm lint
 
 migrate:
-    cd api && uv run alembic upgrade head
+    docker compose exec -T api alembic upgrade head
 
 gen-api:
     node web/scripts/gen-api.mjs
