@@ -71,3 +71,4 @@ A última seção é a que importa mais. Decisão sem critério de reversão é 
 | [0043](0043-traces-por-otlp-e-casos-por-csv.md) | Traces por OTLP e casos de teste por CSV | Aceito |
 | [0044](0044-canais-de-conversa-e-atendente.md) | Canais de conversa e passagem para atendente | Aceito |
 | [0045](0045-prontidao-para-o-primeiro-cliente.md) | Prontidão para o primeiro cliente: padrões seguros, retenção, senha, backup e aviso no canal | Aceito |
+| [0046](0046-correcoes-do-levantamento-do-manual.md) | Correções do levantamento do manual: API num subdomínio, nome e descrição na versão, fila do OTLP e tipo do erro | Aceito |
