@@ -131,8 +131,8 @@ def load_version(
         payload.guardrails = for_payload(instance_floor(), payload)
         bases_with_limits = _bases_for(session, payload)
         return ResolvedVersion(
-            name=config.name,
-            description=config.description,
+            name=version.name,
+            description=version.description,
             payload=payload,
             mcp_tools=_mcp_tools_for(session, payload),
             bases=[base for base, _ in bases_with_limits],

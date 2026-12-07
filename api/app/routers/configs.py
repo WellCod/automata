@@ -218,6 +218,8 @@ def list_versions(config_id: UUID, session: SessionDep) -> list[AgentConfigVersi
             status=version.status,
             author=version.author,
             created_at=version.created_at,
+            name=version.name,
+            description=version.description,
             payload=ConfigPayload.model_validate(version.payload),
         )
         for version in versions
@@ -336,6 +338,7 @@ def _activate_rollback(
         raise HTTPException(status_code=500, detail="Estado inválido após rollback")
     current_summary = _to_version_summary(config.current_version)
     session.commit()
+    request.app.state.published_agents.sync()
     note(request, current_before=previous_version_id, current_after=version_id)
     logger.info(
         "config rolled back",

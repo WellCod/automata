@@ -421,6 +421,8 @@ class DraftInput(BaseModel):
 
 
 class AgentConfigVersionDetail(AgentConfigVersionSummary):
+    name: str
+    description: str
     payload: ConfigPayload
 
 

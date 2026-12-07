@@ -90,6 +90,8 @@ class ConfigService:
         self._validate(config, payload)
         version = self._repo.create_version(
             config_id=config_id,
+            name=config.name,
+            description=config.description,
             payload=payload,
             author=author,
             status=ConfigPayloadStatus.draft,
@@ -109,6 +111,8 @@ class ConfigService:
         self._validate_mcp_permissions(payload)
         version = self._repo.create_version(
             config_id=config_id,
+            name=draft.name,
+            description=draft.description,
             payload=payload,
             author=author,
             status=ConfigPayloadStatus.published,
@@ -144,6 +148,8 @@ class ConfigService:
                 )
         published = self._repo.create_version(
             config_id=config_id,
+            name=draft.name,
+            description=draft.description,
             payload=payload,
             author=author,
             status=ConfigPayloadStatus.published,
@@ -250,6 +256,8 @@ class ConfigService:
         self._repo.update_config(config, name=name, description=description)
         version = self._repo.create_version(
             config_id=config_id,
+            name=config.name,
+            description=config.description,
             payload=payload,
             author=author,
             status=ConfigPayloadStatus.draft,

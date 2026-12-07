@@ -393,7 +393,11 @@ export function VersionsPanel({
           {versions.map((version) => {
             const diffs =
               version.status === "draft" && current
-                ? diffPayload(current.payload, version.payload)
+                ? [
+                    ...(current.name !== version.name ? ["nome"] : []),
+                    ...(current.description !== version.description ? ["descrição"] : []),
+                    ...diffPayload(current.payload, version.payload),
+                  ]
                 : [];
 
             return (

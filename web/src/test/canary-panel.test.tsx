@@ -30,6 +30,8 @@ function version(id: string, n: number, status: "draft" | "published") {
     status,
     author: "panel",
     created_at: "2026-11-01T10:00:00Z",
+    name: "Agente",
+    description: "Descrição fictícia",
     payload,
   };
 }

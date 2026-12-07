@@ -89,6 +89,9 @@ class ConfigRepository:
         payload: ConfigPayload,
         author: str,
         status: ConfigPayloadStatus = ConfigPayloadStatus.draft,
+        *,
+        name: str,
+        description: str,
     ) -> AgentConfigVersion:
         """Grava uma versão nova com o próximo número; versão existente nunca muda."""
         # a linha do config serializa quem cria versão do mesmo config (OPS-11)
@@ -107,6 +110,8 @@ class ConfigRepository:
         version = AgentConfigVersion(
             config_id=config_id,
             version_number=next_number,
+            name=name,
+            description=description,
             status=status,
             payload=payload.model_dump(mode="json"),
             author=author,
