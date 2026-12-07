@@ -543,6 +543,27 @@ describe("VersionsPanel com suíte", () => {
     });
   });
 
+  it("mantém o resumo sem oferecer detalhes de testes expirados", async () => {
+    mockGet(
+      settings({
+        draft_run: {
+          id: "run-v3",
+          status: "completed",
+          passed: 1,
+          failed: 1,
+          total: 2,
+          content_expired_at: "2026-12-07T00:00:00Z",
+        },
+      }),
+    );
+    render(<VersionsPanel agentId={AGENT_ID} currentVersionId="v2" suite />, { wrapper });
+    await userEvent.click(await screen.findByRole("button", { name: "Prévia de publicação" }));
+    const preview = within(await screen.findByRole("dialog", { name: "Prévia de publicação" }));
+    expect(await preview.findByText(/Os detalhes expiraram/)).toBeVisible();
+    expect(preview.getByRole("status")).toHaveTextContent("1 de 2");
+    expect(preview.queryByRole("list", { name: "Testes com falha" })).toBeNull();
+  });
+
   async function checkRetryShortcuts({
     platform,
     modifier,

@@ -1458,7 +1458,12 @@ export function PublishPreview({
                   running={runActive(run ?? undefined)}
                 />
               )}
-              {run?.status === "completed" && run.failed > 0 && (
+              {run?.content_expired_at && (
+                <p className="text-muted-foreground text-xs">
+                  Os detalhes expiraram. Rode a suíte novamente para ver as respostas.
+                </p>
+              )}
+              {run?.status === "completed" && run.failed > 0 && !run.content_expired_at && (
                 <DraftTestFailures
                   popupRef={popupRef}
                   scrollAreaRef={scrollAreaRef}
@@ -1467,7 +1472,7 @@ export function PublishPreview({
                   onClearConfirmationOpenChange={onClearConfirmationOpenChange}
                   configId={configId}
                   runId={run.id}
-                  canRetry={!!suiteAction && !run.content_expired_at}
+                  canRetry={!!suiteAction}
                   retryDisabled={busy || stale || !!suiteAction?.starting}
                 />
               )}
