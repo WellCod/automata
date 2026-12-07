@@ -20,6 +20,11 @@ from tests.trace_scenario import TEST_CPF, TEST_PHONE, TEST_USER_ID
 _NOW = datetime(2026, 10, 15, tzinfo=UTC)
 
 
+@pytest.fixture(autouse=True)
+def _mock_run_diagnostics(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.routers.traces._load_error_diagnostics", lambda *_: (None, None))
+
+
 class FakeDb:
     def __init__(self, user_id: str | None = "dono", input_value: str | None = None) -> None:
         self.user_id = user_id
