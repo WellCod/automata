@@ -1,10 +1,10 @@
 #!/bin/sh
 # Rode na imagem de backup, como postgres, com --network none.
-set -eu
+set -eu -o pipefail
 
 scripts="$(cd "$(dirname "$0")" && pwd)"
 test_dir=$(mktemp -d)
-export TMPDIR="$test_dir/scratch"
+export TMPDIR="$test_dir/scratch" LC_ALL=C
 export PGHOST="$test_dir/socket" PGUSER="$(id -un)"
 BACKUP_PASSPHRASE=$(openssl rand -hex 16)
 export BACKUP_BUCKET="s3://fixture" BACKUP_PASSPHRASE
@@ -93,5 +93,59 @@ createdb --maintenance-db=postgres vazio
 export PGDATABASE=vazio
 sh "$scripts/restore.sh" "$backup"
 [ "$(psql -XAtc 'SELECT mensagem FROM a_fixture')" = 'dado fictício' ]
+
+# Use um destino sem conflitos com a origem: a falha precisa vir do arquivo
+# ou da frase secreta. O destino tem esquema e dados próprios para comparar.
+createdb --maintenance-db=postgres preservacao
+export PGDATABASE=preservacao
+psql -X -v ON_ERROR_STOP=1 -q <<'SQL'
+CREATE TABLE registros (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, mensagem text NOT NULL);
+INSERT INTO registros (mensagem) VALUES ('registro fictício A'), ('registro fictício B');
+SQL
+
+snapshot_destination() {
+  # O pg_dump gera um token novo para \restrict e \unrestrict a cada execução.
+  pg_dump | sed -e '/^\\restrict /d' -e '/^\\unrestrict /d'
+}
+
+assert_restore_refused() {
+  scenario="$1"
+  object="$2"
+  expected_error="$3"
+  if sh "$scripts/restore.sh" "$object" >"$test_dir/output" 2>&1; then
+    echo "A restauração aceitou: $scenario" >&2
+    exit 1
+  fi
+  if grep -q '^restaurado ' "$test_dir/output"; then
+    echo "A restauração registrou sucesso: $scenario" >&2
+    exit 1
+  fi
+  if ! grep -Eq "$expected_error" "$test_dir/output"; then
+    echo "A restauração falhou em uma etapa inesperada: $scenario" >&2
+    exit 1
+  fi
+  snapshot_destination >"$test_dir/depois.sql"
+  if ! cmp -s "$test_dir/antes.sql" "$test_dir/depois.sql"; then
+    echo "A restauração alterou o destino: $scenario" >&2
+    exit 1
+  fi
+  echo "Restauração recusada e destino intacto: $scenario"
+}
+
+snapshot_destination >"$test_dir/antes.sql"
+encrypted_size=$(wc -c <"$FIXTURE_BUCKET/$backup")
+head -c "$((encrypted_size - 1))" "$FIXTURE_BUCKET/$backup" \
+  >"$FIXTURE_BUCKET/daily/truncado.dump.enc"
+printf '%s\n' 'conteúdo fictício sem formato de dump' \
+  | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:BACKUP_PASSPHRASE \
+    -out "$FIXTURE_BUCKET/daily/invalido.dump.enc"
+
+assert_restore_refused 'backup criptografado truncado' daily/truncado.dump.enc \
+  'bad decrypt|wrong final block length'
+assert_restore_refused 'arquivo criptografado com dump inválido' daily/invalido.dump.enc 'pg_restore: error:'
+BACKUP_PASSPHRASE="outra-$BACKUP_PASSPHRASE" \
+  assert_restore_refused 'backup válido com frase secreta incorreta' "$backup" \
+    'bad decrypt|pg_restore: error:'
+
 [ -z "$(ls -A "$TMPDIR")" ]
 echo "Backup e restauração passaram nos cenários de falha e sucesso"
