@@ -100,7 +100,7 @@ flowchart TB
 
 1. A API não tem porta publicada, então o webhook entra pelo painel, que repassa o corpo cru e os cabeçalhos de assinatura.
 2. A API confere a assinatura (WhatsApp por `X-Hub-Signature-256`; Slack `v0`, com no máximo 5 minutos), extrai as mensagens, agenda o processamento e responde 200 na hora.
-3. Cada mensagem é gravada com o id do provedor, único: reenvio é descartado.
+3. Cada mensagem usa uma chave de deduplicação. No Slack, eventos `message` e `app_mention` com o mesmo canal e horário da mensagem contam uma vez.
 4. Limites de 20 por minuto e 200 por dia por remetente; mídia recebe um aviso de "só texto".
 5. O agente é montado com canário, a memória do remetente e a sessão da conversa. Com a passagem ligada, ganha a ferramenta `transferir_para_atendente`.
 6. A resposta passa pela máscara de dados. Se a conversa mudou de estado enquanto o agente pensava, a resposta não sai.

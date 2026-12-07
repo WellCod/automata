@@ -224,8 +224,8 @@ flowchart LR
 - **Upload aceita menos tipos que os conectores:** o upload não aceita HTML.
 - **Worker fora do ar** para a ingestão, e o `/health` da API não sabe dele.
 - **Sem versão do conteúdo:** não dá para saber que texto estava na base quando uma resposta foi dada.
-- **Webhook da origem atrás do painel:** a API não tem porta publicada, e o painel não repassa essa rota como faz com a dos canais. A chamada vinda de fora provavelmente não chega à API. Inferido do código, a confirmar.
-- **Remoção de base e canário:** a remoção confere a versão vigente e o rascunho, mas não a versão em canário; a aba Dependências não lista times.
+- **Webhook da origem:** com `API_DOMAIN` configurado, envie o webhook assinado ao subdomínio da API. Sem esse host, a implantação padrão expõe apenas o painel.
+- **Remoção de base:** a API recusa excluir bases usadas pela versão vigente, pelo rascunho ou pelo canário. A aba Dependências ainda lista apenas agentes.
 
 ## 9. Como testar
 

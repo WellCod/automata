@@ -105,7 +105,9 @@ Para ver uma resposta diferente, envie outra mensagem. O modelo cicla pelas resp
 
 | Variável | Valor | Efeito |
 |----------|-------|--------|
-| `DEMO_REPLAY` | `true` | Substitui todos os modelos por ReplayModel |
+| `DEMO_REPLAY` | `true` | Usa respostas gravadas e embeddings locais |
+
+O reset manual do container da demo exige `DEMO_REPLAY=true` e `DEMO_RESET_ALLOWED=true`. Ele limpa o schema `public`, preserva `alembic_version`, limpa os dados de execução do Agno selecionados pelo script e recria a demo pelo seed. O Compose da demo fornece as duas flags.
 | `SEED_OWNER_EMAIL` | qualquer e-mail | Login do owner criado pelo seed |
 | `SEED_OWNER_PASSWORD` | senha segura | Senha do owner (mín. 12 chars) |
 
