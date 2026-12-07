@@ -139,6 +139,13 @@ function RunItem({
           {workflowUsage(run)}
         </p>
       )}
+      {(run.error_type || run.error_request_id) && (
+        <p className="text-muted-foreground text-xs break-all">
+          {[run.error_type, run.error_request_id && "Requisição " + run.error_request_id]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      )}
       {run.error && (
         <p
           title={run.error}

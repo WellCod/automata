@@ -334,7 +334,7 @@ def test_servidor_fora_do_ar_vira_run_com_erro(
         resp = client.post(f"/agents/{agent_id}/runs", data={"message": "oi", "stream": "false"})
         assert resp.status_code == 200, resp.text
         assert resp.json()["status"] == "ERROR"
-        assert "crm3" in resp.json()["content"]
+        assert resp.json()["content"] == "Não foi possível concluir a execução."
 
         stream = client.post(f"/agents/{agent_id}/runs", data={"message": "oi", "stream": "true"})
         assert "RunError" in stream.text
@@ -342,6 +342,69 @@ def test_servidor_fora_do_ar_vira_run_com_erro(
         runs = client.get(f"/api/v1/configs/{agent_id}/runs").json()["items"]
         assert [r["status"] for r in runs] == ["error", "error"]
         assert runs[0]["error"] == "Não foi possível concluir a execução."
+        assert runs[0]["error_type"] == "McpUnavailable"
+        assert runs[0]["error_request_id"] == stream.headers["X-Request-ID"]
+        assert runs[1]["error_type"] == "McpUnavailable"
+        assert runs[1]["error_request_id"] == resp.headers["X-Request-ID"]
+        assert "crm3" not in stream.text
+
+
+def test_diagnostico_da_execucao_so_aparece_para_owner(
+    publicados: tuple[ConfigService, Session],
+) -> None:
+    from uuid import uuid4
+
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+
+    from app.logging_config import request_id_var
+    from app.routers import runs
+
+    svc, session = publicados
+    config = svc.create_config("Auditoria", "Fictício")
+    config_id = config.id
+    session.commit()
+    request_id = str(uuid4())
+    context = request_id_var.set(request_id)
+    try:
+        persist(
+            RunRecord(
+                agent_config_id=config_id,
+                model_id="gpt-4o",
+                user_id="editor",
+                run_id="ficticio",
+                status="error",
+                duration_ms=1,
+                error="informação fictícia da exceção",
+                error_type="McpUnavailable",
+            )
+        )
+    finally:
+        request_id_var.reset(context)
+
+    app = FastAPI()
+    app.state.enforce_scopes = True
+    app.include_router(runs.router)
+
+    @app.middleware("http")
+    async def fixtures(request: Request, call_next):  # type: ignore[no-untyped-def]
+        request.state.user_id = "editor"
+        request.state.scopes = (
+            ["agent_os:admin"]
+            if request.headers.get("X-Test-Role") == "owner"
+            else ["metrics:read"]
+        )
+        return await call_next(request)
+
+    with TestClient(app) as client:
+        path = f"/api/v1/configs/{config_id}/runs"
+        editor = client.get(path).raise_for_status().json()["items"][0]
+        owner = (
+            client.get(path, headers={"X-Test-Role": "owner"}).raise_for_status().json()["items"][0]
+        )
+    assert editor["error_type"] is None and editor["error_request_id"] is None
+    assert owner["error_type"] == "McpUnavailable" and owner["error_request_id"] == request_id
+    assert owner["error"] == editor["error"] == "Não foi possível concluir a execução."
 
 
 def ReplayModelForTest() -> object:  # noqa: N802

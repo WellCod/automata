@@ -51,6 +51,8 @@ class AgentRun(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False)
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_type: Mapped[str | None] = mapped_column(String(64))
+    error_request_id: Mapped[str | None] = mapped_column(String(36))
     # ToolExecution.to_dict() das tools aguardando confirmação; só em run pausado
     pending_tools: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB, nullable=True)
     # etapas do workflow esperando revisão humana (ADR-0023); resumo, não o requisito do Agno

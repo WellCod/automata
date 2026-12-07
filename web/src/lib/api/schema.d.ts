@@ -2901,6 +2901,10 @@ export interface components {
       duration_ms: number | null;
       /** Error */
       error: string | null;
+      /** Error Type */
+      error_type?: string | null;
+      /** Error Request Id */
+      error_request_id?: string | null;
       /** Blocked By */
       blocked_by?: string | null;
       /**
@@ -5802,6 +5806,10 @@ export interface components {
       total_spans: number;
       /** Error Count */
       error_count: number;
+      /** Error Type */
+      error_type?: string | null;
+      /** Error Request Id */
+      error_request_id?: string | null;
       /** Tree */
       tree: components["schemas"]["TraceSpan"][];
     };

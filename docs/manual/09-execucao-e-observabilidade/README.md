@@ -182,7 +182,7 @@ A fila do OTLP no banco, o isolamento por destino e o tratamento de recusas est�
 
 ## 8. Limitações conhecidas
 
-- **Diagnóstico de erro quase cego:** desde o #403, o erro gravado no run e na árvore é um texto genérico, os detalhes de exceção não vão para os spans e o log descarta o campo `error`. Para depurar, sobra o `error_type`.
+- **Diagnóstico de erro:** o histórico e a árvore mostram ao owner o tipo da falha e o ID de requisição quando for um UUID. A mensagem permanece genérica para todos os papéis.
 - **O poller depende da suíte agendada:** sem `EVAL_SCHEDULER_ENABLED`, não há repetição da fila, aviso de falha, prazo de revisão nem retenção, e o `/health` não acusa.
 - **OTLP:** o painel mostra lotes isolados; trocar a `JWT_PRIVATE_KEY` isola os pendentes; sem retenção ligada, as tabelas da fila crescem sem limite.
 - **Fila:** só o owner vê; mostra os últimos 50 jobs.

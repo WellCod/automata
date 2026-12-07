@@ -683,3 +683,5 @@ Cada item traz `regressions`, `previous_run_id` e o resumo da última execução
 ### Tentativas de entrega OTLP
 
 O coletor recebe lotes do destino ativo, com a mesma chave de idempotência em cada tentativa. Falhas temporárias usam espera de 5 segundos até 5 minutos e expiram após 24 horas. Respostas 401, 403 e 404 mantêm o lote pendente. O evento `otlp.rejected` avisa sobre a recusa no máximo uma vez por hora se houver um destino inscrito.
+
+O diagnóstico de falhas no histórico e na árvore inclui o nome da classe do erro e o ID de requisição em formato UUID somente para o owner. A mensagem persistida continua genérica.

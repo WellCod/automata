@@ -92,6 +92,7 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
                 "method": request.method,
                 "path": request.url.path,
                 "status": response.status_code,
+                "request_id": request_id,
             },
         )
         return response
