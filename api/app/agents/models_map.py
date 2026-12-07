@@ -7,7 +7,7 @@ from agno.models.openai import OpenAIChat
 
 from app.agents.extra_models import ExtraModel, extra_models
 from app.schemas.config import CapabilityFlags
-from app.settings import get_settings
+from app.settings import demo_replay as demo_replay
 
 # matriz fixa: id do painel e classe do Agno que fala com o provedor
 _SUPPORTED: dict[str, type[Model]] = {
@@ -48,11 +48,6 @@ def _thinking(model_name: str) -> dict[str, Any]:
 # Com 120 s e uma nova tentativa, o pior caso fica em 4 min e o erro aparece
 PROVIDER_TIMEOUT_SECONDS = 120.0
 PROVIDER_SDK_RETRIES = 1
-
-
-def demo_replay() -> bool:
-    """Modo demo: respostas gravadas no lugar do provedor (ADR-0008)."""
-    return get_settings().demo_replay
 
 
 def resolve_model(model_id: str, capabilities: CapabilityFlags | None = None) -> Model:
