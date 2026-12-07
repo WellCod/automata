@@ -81,6 +81,8 @@ scripts/instance.sh status
 
 O `.env` inteiro chega à API por `env_file`, e um teste garante que toda variável do `Settings` está no `.env.example`.
 
+No perfil `tls`, `DOMAIN` serve o painel e `API_DOMAIN` pode servir a API em um host separado. O novo host usa o mesmo Caddy, e a API continua sem porta publicada pelo Compose. Veja [Atualização](../../atualizacao.md#configurar-o-subdomínio-opcional-da-api).
+
 Recursos em produção: API com 1 CPU e 1 GB, worker com 768 MB, banco com 512 MB, painel com 384 MB. O log de todos os serviços é limitado a 10 MB × 5 arquivos.
 
 ### Boot e migrações

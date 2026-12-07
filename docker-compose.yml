@@ -70,7 +70,7 @@ services:
       MCP_SECRETS_KEY: ${MCP_SECRETS_KEY:-}
       MCP_SECRETS_PREVIOUS_KEY: ${MCP_SECRETS_PREVIOUS_KEY:-}
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
-      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-${API_DOMAIN:+https://${API_DOMAIN}}}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
@@ -202,11 +202,14 @@ services:
     logging: *logging
     environment:
       DOMAIN: ${DOMAIN:-localhost}
+      API_DOMAIN: ${API_DOMAIN:-}
+      API_SITE: ${API_DOMAIN:+enabled}
     ports:
       - "80:80"
       - "443:443"
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./deploy/api-sites:/etc/caddy/api-sites:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:

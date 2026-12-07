@@ -165,7 +165,7 @@ Ver [módulo 09](../09-execucao-e-observabilidade/README.md#o-lifespan-do-agento
 - **No modo legado,** o `/mcp` aceita também o JWT de sessão do painel.
 - **Workflow** não entra em token de integração (o OAuth aceita).
 - **O token não acompanha o config:** liberar mais agentes exige outro token.
-- **Exposição no compose de produção:** a API não tem porta publicada e o proxy do painel só aceita o cookie de sessão. Confirmar como o integrador alcança a API e o `/mcp` numa instância real.
+- **Exposição no Compose:** defina `API_DOMAIN` no perfil `tls` para receber REST e `/mcp` no subdomínio da API. O proxy do painel continua usando somente a sessão do navegador.
 
 ## 9. Como testar
 

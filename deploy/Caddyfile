@@ -6,3 +6,6 @@
 	# último hop (CLIENT_IP_HEADER=x-forwarded-for)
 	reverse_proxy web:3000
 }
+
+# Sem API_DOMAIN, o glob não encontra site algum.
+import api-sites/{$API_SITE}_*.caddy
