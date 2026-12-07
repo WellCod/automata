@@ -1,10 +1,21 @@
 #!/bin/sh
-# Restaura um dump do bucket num banco vazio. Passo a passo em docs/restauracao.md.
-#   restore.sh daily/automata-2026-11-16T030000Z.dump.enc
-# Mesmas variáveis do backup.sh; PGDATABASE precisa existir e estar vazio.
+# Valida ou restaura um dump do bucket. Passo a passo em docs/restauracao.md.
+# Mesmas variáveis do backup.sh; só a restauração precisa de PGDATABASE.
 set -eu
 
-: "${1:?informe o caminho do dump no bucket, por exemplo daily/automata-....dump.enc}"
+mode=restore
+if [ "${1:-}" = "--validate" ]; then
+  mode=validate
+  shift
+fi
+if [ "$#" -ne 1 ] || [ -z "$1" ]; then
+  echo "uso: restore.sh [--validate] caminho-do-dump-no-bucket" >&2
+  exit 2
+fi
+object="$1"
+if [ "$mode" = restore ]; then
+  : "${PGDATABASE:?informe um banco de destino vazio em PGDATABASE}"
+fi
 : "${BACKUP_BUCKET:?defina BACKUP_BUCKET}"
 : "${BACKUP_PASSPHRASE:?defina BACKUP_PASSPHRASE}"
 BUCKET="${BACKUP_BUCKET%/}"
@@ -14,12 +25,18 @@ dump="$restore_dir/restore.dump"
 trap 'rm -f "$encrypted_dump" "$dump"; rmdir "$restore_dir"' EXIT
 
 if [ -n "${BACKUP_ENDPOINT_URL:-}" ]; then
-  aws --endpoint-url "$BACKUP_ENDPOINT_URL" s3 cp --only-show-errors "$BUCKET/$1" "$encrypted_dump"
+  aws --endpoint-url "$BACKUP_ENDPOINT_URL" s3 cp --only-show-errors "$BUCKET/$object" "$encrypted_dump"
 else
-  aws s3 cp --only-show-errors "$BUCKET/$1" "$encrypted_dump"
+  aws s3 cp --only-show-errors "$BUCKET/$object" "$encrypted_dump"
 fi
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE \
   -in "$encrypted_dump" -out "$dump"
+if [ "$mode" = validate ]; then
+  # Gerar o SQL lê também os blocos de dados do arquivo, sem abrir conexão.
+  pg_restore --exit-on-error --file=/dev/null "$dump"
+  echo "backup validado: $object"
+  exit 0
+fi
 # a extensão do pgvector é criada pelo próprio dump
 pg_restore --no-owner --no-privileges --single-transaction -d "$PGDATABASE" "$dump"
-echo "restaurado $1 em $PGDATABASE"
+echo "restaurado $object em $PGDATABASE"

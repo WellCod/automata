@@ -108,28 +108,33 @@ snapshot_destination() {
   pg_dump | sed -e '/^\\restrict /d' -e '/^\\unrestrict /d'
 }
 
-assert_restore_refused() {
+assert_destination_unchanged() {
+  snapshot_destination >"$test_dir/depois.sql"
+  if ! cmp -s "$test_dir/antes.sql" "$test_dir/depois.sql"; then
+    echo "O destino foi alterado: $1" >&2
+    exit 1
+  fi
+}
+
+assert_refused() {
   scenario="$1"
   object="$2"
   expected_error="$3"
-  if sh "$scripts/restore.sh" "$object" >"$test_dir/output" 2>&1; then
-    echo "A restauração aceitou: $scenario" >&2
+  shift 3
+  if sh "$scripts/restore.sh" "$@" "$object" >"$test_dir/output" 2>&1; then
+    echo "A operação aceitou: $scenario" >&2
     exit 1
   fi
-  if grep -q '^restaurado ' "$test_dir/output"; then
-    echo "A restauração registrou sucesso: $scenario" >&2
+  if grep -Eq '^(restaurado |backup validado: )' "$test_dir/output"; then
+    echo "A operação registrou sucesso: $scenario" >&2
     exit 1
   fi
   if ! grep -Eq "$expected_error" "$test_dir/output"; then
-    echo "A restauração falhou em uma etapa inesperada: $scenario" >&2
+    echo "A operação falhou em uma etapa inesperada: $scenario" >&2
     exit 1
   fi
-  snapshot_destination >"$test_dir/depois.sql"
-  if ! cmp -s "$test_dir/antes.sql" "$test_dir/depois.sql"; then
-    echo "A restauração alterou o destino: $scenario" >&2
-    exit 1
-  fi
-  echo "Restauração recusada e destino intacto: $scenario"
+  assert_destination_unchanged "$scenario"
+  echo "Operação recusada e destino intacto: $scenario"
 }
 
 snapshot_destination >"$test_dir/antes.sql"
@@ -140,12 +145,39 @@ printf '%s\n' 'conteúdo fictício sem formato de dump' \
   | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:BACKUP_PASSPHRASE \
     -out "$FIXTURE_BUCKET/daily/invalido.dump.enc"
 
-assert_restore_refused 'backup criptografado truncado' daily/truncado.dump.enc \
+assert_refused 'restaurar backup criptografado truncado' daily/truncado.dump.enc \
   'bad decrypt|wrong final block length'
-assert_restore_refused 'arquivo criptografado com dump inválido' daily/invalido.dump.enc 'pg_restore: error:'
+assert_refused 'restaurar arquivo criptografado com dump inválido' daily/invalido.dump.enc 'pg_restore: error:'
 BACKUP_PASSPHRASE="outra-$BACKUP_PASSPHRASE" \
-  assert_restore_refused 'backup válido com frase secreta incorreta' "$backup" \
+  assert_refused 'restaurar backup válido com frase secreta incorreta' "$backup" \
     'bad decrypt|pg_restore: error:'
 
+# Sem banco configurado e sem um socket acessível, um backup válido ainda passa.
+(
+  unset PGDATABASE
+  PGHOST="$test_dir/sem-postgres" sh "$scripts/restore.sh" --validate "$backup"
+) >"$test_dir/output" 2>&1
+grep -Fxq "backup validado: $backup" "$test_dir/output"
+assert_destination_unchanged 'validar backup válido'
+
+assert_refused 'validar backup criptografado truncado' daily/truncado.dump.enc \
+  'bad decrypt|wrong final block length' --validate
+assert_refused 'validar arquivo criptografado com dump inválido' daily/invalido.dump.enc \
+  'pg_restore: error:' --validate
+BACKUP_PASSPHRASE="outra-$BACKUP_PASSPHRASE" \
+  assert_refused 'validar backup com frase secreta incorreta' "$backup" \
+    'bad decrypt|pg_restore: error:' --validate
+
+# O catálogo ainda pode ser listado mesmo quando falta parte dos dados no fim.
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE \
+  -in "$FIXTURE_BUCKET/$backup" -out "$test_dir/inteiro.dump"
+dump_size=$(wc -c <"$test_dir/inteiro.dump")
+head -c "$((dump_size - 24))" "$test_dir/inteiro.dump" >"$test_dir/sem-dados.dump"
+pg_restore --list "$test_dir/sem-dados.dump" >/dev/null
+openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:BACKUP_PASSPHRASE \
+  -in "$test_dir/sem-dados.dump" -out "$FIXTURE_BUCKET/daily/sem-dados.dump.enc"
+assert_refused 'validar dump com catálogo legível e dados truncados' daily/sem-dados.dump.enc \
+  'pg_restore: error:' --validate
+
 [ -z "$(ls -A "$TMPDIR")" ]
-echo "Backup e restauração passaram nos cenários de falha e sucesso"
+echo "Backup, validação e restauração passaram nos cenários de falha e sucesso"

@@ -97,6 +97,8 @@ As tabelas do Automata têm migrations Alembic em `api/alembic/versions/`. As do
 
 ### Backup
 
+Use [`restore.sh --validate`](../../restauracao.md#validar-antes-de-restaurar) para conferir se o backup pode ser descriptografado e lido sem conectar ao PostgreSQL.
+
 `backup.sh loop` roda uma vez por dia no `BACKUP_HOUR` (UTC): `pg_dump -Fc`, cifra com AES-256, envia para `daily/`, copia para `weekly/` aos domingos e mantém 7 diários e 4 semanais. O backup **não** guarda as chaves (`JWT_PRIVATE_KEY`, `MCP_SECRETS_KEY`, `BACKUP_PASSPHRASE`): elas ficam fora da VM.
 
 ### Publicação
