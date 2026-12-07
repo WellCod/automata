@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from agno.knowledge.embedder.base import Embedder
 
+from app.agents.models_map import demo_replay
 from app.settings import get_settings
 
 EmbedderName = Literal["voyage", "openai"]
@@ -38,10 +39,6 @@ def embedding_cost(model: str, tokens: int) -> float | None:
         if spec.model == model:
             return tokens * spec.price_per_mtok / 1_000_000
     return None
-
-
-def demo_replay() -> bool:
-    return os.environ.get("DEMO_REPLAY", "").lower() in ("1", "true")
 
 
 def is_configured(spec: EmbedderSpec) -> bool:

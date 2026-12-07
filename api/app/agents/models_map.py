@@ -7,6 +7,7 @@ from agno.models.openai import OpenAIChat
 
 from app.agents.extra_models import ExtraModel, extra_models
 from app.schemas.config import CapabilityFlags
+from app.settings import get_settings
 
 # matriz fixa: id do painel e classe do Agno que fala com o provedor
 _SUPPORTED: dict[str, type[Model]] = {
@@ -51,7 +52,7 @@ PROVIDER_SDK_RETRIES = 1
 
 def demo_replay() -> bool:
     """Modo demo: respostas gravadas no lugar do provedor (ADR-0008)."""
-    return os.environ.get("DEMO_REPLAY", "").lower() in ("1", "true")
+    return get_settings().demo_replay
 
 
 def resolve_model(model_id: str, capabilities: CapabilityFlags | None = None) -> Model:

@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     # "development" liga /docs, /redoc e /openapi.json; qualquer outro valor os desliga
     app_env: str = "production"
+    demo_replay: bool = False
     redis_url: str | None = Field(default=None, repr=False)
     # pool do SQLAlchemy por processo; multiplique pelas réplicas e compare com o
     # max_connections do Postgres
