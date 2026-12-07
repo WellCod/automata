@@ -2,11 +2,9 @@
 
 import { useQuery } from "@tanstack/react-query";
 
-export type InstanceInfo = {
-  app_name: string;
-  app_logo: string | null;
-  brl_per_usd: number | null;
-};
+import type { components } from "@/lib/api/schema";
+
+export type InstanceInfo = components["schemas"]["InstanceInfo"];
 
 // marca padrão enquanto a consulta não volta ou quando ela falha
 const DEFAULT_INSTANCE: InstanceInfo = { app_name: "automata", app_logo: null, brl_per_usd: null };
@@ -14,7 +12,12 @@ const DEFAULT_INSTANCE: InstanceInfo = { app_name: "automata", app_logo: null, b
 export function useInstance(): InstanceInfo {
   const { data } = useQuery({
     queryKey: ["instance"],
-    queryFn: async (): Promise<InstanceInfo> => (await fetch("/api/auth/instance")).json(),
+    // rota própria do BFF (app/api/auth/instance), pública porque o login também mostra a marca
+    queryFn: async (): Promise<InstanceInfo> => {
+      const response = await fetch("/api/auth/instance");
+      if (!response.ok) throw new Error("Falha ao carregar a marca da instância");
+      return response.json();
+    },
     staleTime: 10 * 60_000,
   });
   return data ?? DEFAULT_INSTANCE;
