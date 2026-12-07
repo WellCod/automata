@@ -55,10 +55,16 @@ def _is_admin(request: Request) -> bool:
 def _own_subject(request: Request, user_id: str) -> None:
     """Token de integração só pede pelo próprio titular (ADR-0036, revisto na Fase 43).
 
-    Com `user_isolation`, o Agno grava todo run do token como `integration:<id>`; aceitar
-    outro id dava a ele as conversas de outras integrações e do painel.
+    O token pode solicitar seu próprio titular e seus usuários finais separados por prefixo.
     """
-    if not _is_admin(request) and user_id != _actor(request):
+    actor = _actor(request)
+    prefix = actor + ":"
+    own_end_user = (
+        actor.startswith("integration:")
+        and user_id.startswith(prefix)
+        and len(user_id) > len(prefix)
+    )
+    if not _is_admin(request) and user_id != actor and not own_end_user:
         raise HTTPException(status_code=403, detail="O token só pede pelo próprio titular")
 
 

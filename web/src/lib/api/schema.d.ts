@@ -4840,6 +4840,20 @@ export interface components {
       token: string;
       /** Mcp Url */
       mcp_url: string | null;
+      /** Resources */
+      resources: components["schemas"]["IssuedResource"][];
+    };
+    /** IssuedResource */
+    IssuedResource: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Name */
+      name: string;
+      /** Description */
+      description: string;
     };
     /**
      * JudgeCheck

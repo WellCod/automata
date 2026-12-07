@@ -124,13 +124,16 @@ def agents_using_base(repo: ConfigRepository, base_id: UUID) -> list[DependencyL
     return list(agents.values())
 
 
-def mcp_tool_impact(repo: ConfigRepository, server_id: UUID, tool_name: str) -> list[McpToolImpact]:
+def mcp_tool_impact(
+    repo: ConfigRepository, server_id: UUID, tool_name: str | None
+) -> list[McpToolImpact]:
     """Versões em uso ou rascunho, incluindo etapas e membros fixados em versões anteriores."""
 
     def uses_tool(version: AgentConfigVersion) -> bool:
         payload = ConfigPayload.model_validate(version.payload)
         if any(
-            binding.server_id == server_id and tool_name in (binding.tools or [])
+            binding.server_id == server_id
+            and (tool_name is None or tool_name in (binding.tools or []))
             for binding in payload.mcp_servers
         ):
             return True

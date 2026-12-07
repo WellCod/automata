@@ -185,7 +185,14 @@ def update_server(
 @router.delete("/{server_id}", status_code=204, dependencies=_WRITE)
 def delete_server(server_id: UUID, session: SessionDep) -> None:
     server_repo = McpServerRepository(session)
-    server_repo.delete(_get_or_404(server_repo, server_id))
+    server = session.get(McpServer, server_id, with_for_update=True)
+    if server is None:
+        raise HTTPException(status_code=404, detail="Servidor MCP não encontrado")
+    dependents = mcp_tool_impact(ConfigRepository(session), server_id, None)
+    if dependents:
+        names = ", ".join(item.name for item in dependents)
+        raise HTTPException(status_code=409, detail=f"Servidor MCP em uso por: {names}")
+    server_repo.delete(server)
     session.commit()
     logger.info("mcp server removido", extra={"server_id": str(server_id)})
 

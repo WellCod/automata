@@ -309,6 +309,7 @@ def import_cases(
 
     Síncrona: o banco é síncrono e rodava no event loop, travando a API num arquivo
     grande (Fase 49). O FastAPI leva a rota para o threadpool."""
+    session.get(AgentConfig, config_id, with_for_update=True)
     config = _config_or_404(session, config_id)
     # um byte além do teto basta para o parse recusar o arquivo grande demais
     raw_csv = file.file.read(csv_cases.MAX_BYTES + 1)
@@ -375,6 +376,7 @@ def create_case(
     config_id: UUID, body: EvalCaseInput, request: Request, session: SessionDep
 ) -> EvalCaseResponse:
     """Cria o caso no fim da suíte, respeitando o teto de casos e o nome único."""
+    session.get(AgentConfig, config_id, with_for_update=True)
     _fits(_config_or_404(session, config_id), body, session)
     case_repo = EvalCaseRepository(session)
     if case_repo.count(config_id) >= MAX_CASES:
@@ -402,6 +404,7 @@ def create_case(
 def update_case(
     config_id: UUID, case_id: UUID, body: EvalCaseInput, request: Request, session: SessionDep
 ) -> EvalCaseResponse:
+    session.get(AgentConfig, config_id, with_for_update=True)
     _fits(_config_or_404(session, config_id), body, session)
     case_repo = EvalCaseRepository(session)
     case = _case_or_404(case_repo, config_id, case_id)

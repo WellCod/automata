@@ -13,7 +13,7 @@ from fastapi import HTTPException
 
 from app.integrations import integration_scopes
 from app.models.user import UserRole
-from app.routers.data_subjects import _is_admin, _source, require_subject_access
+from app.routers.data_subjects import _is_admin, _own_subject, _source, require_subject_access
 from app.schemas.user import ROLE_SCOPES
 
 
@@ -85,3 +85,22 @@ def test_padrao_do_prazo_e_15_dias() -> None:
     from app.settings import Settings
 
     assert Settings.model_fields["data_subject_deadline_days"].default == 15
+
+
+@pytest.mark.parametrize(
+    ("subject", "allowed"),
+    [
+        ("integration:ana", True),
+        ("integration:ana:cliente", True),
+        ("integration:ana:", False),
+        ("integration:anabela:cliente", False),
+    ],
+)
+def test_token_so_alcanca_o_proprio_titular(subject: str, allowed: bool) -> None:
+    request = _request(TOKEN_COM, user_id="integration:ana")
+    if allowed:
+        _own_subject(request, subject)
+    else:
+        with pytest.raises(HTTPException) as exc:
+            _own_subject(request, subject)
+        assert exc.value.status_code == 403

@@ -26,13 +26,16 @@ class EvalCase(Base):
     """Caso de teste de agente ou time (ADR-0015), fora da versão: o rascunho não mexe no teste."""
 
     __tablename__ = "eval_case"
-    __table_args__ = (UniqueConstraint("agent_config_id", "name", name="uq_eval_case_nome"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     agent_config_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("agent_config.id", ondelete="CASCADE"), nullable=False
     )
     name: Mapped[str] = mapped_column(String(80), nullable=False)
+    __table_args__ = (
+        UniqueConstraint("agent_config_id", "name", name="uq_eval_case_nome"),
+        Index("uq_eval_case_nome_folded", agent_config_id, func.lower(name), unique=True),
+    )
     input: Mapped[str] = mapped_column(Text, nullable=False)
     # mensagens anteriores, rodadas na mesma sessão antes de `input` (ADR-0016)
     context: Mapped[list[str]] = mapped_column(
