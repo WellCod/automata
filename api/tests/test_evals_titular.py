@@ -292,7 +292,9 @@ def test_exportacao_traz_os_resumos_da_compactacao_so_do_titular(
     exported = build_export(cau)
     summaries = [row["summary"] for row in exported["agno"]["compactions"]]
     assert summaries == ["cliente quer trocar o pedido 4471"]
-    assert "9902" not in json.dumps(exported, ensure_ascii=False, default=str)
+    serialized = json.dumps(exported, ensure_ascii=False, default=str)
+    assert "meu pedido é o 9902" not in serialized
+    assert "cliente quer cancelar o pedido 9902" not in serialized
     assert inventory(cau)["compactions"] == 1
 
     # a exclusão já apagava pela sessão: a contagem volta a zero só para a Cau

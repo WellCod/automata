@@ -87,6 +87,7 @@ def test_demo_replay_libera_embedder_sem_chave(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("DEMO_REPLAY", "true")
+    get_settings.cache_clear()
     resp = client.post(
         "/api/v1/knowledge-bases",
         json={**_BODY, "name": "Demo", "slug": "demo", "embedder": "openai"},
