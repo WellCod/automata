@@ -309,6 +309,10 @@ def test_slack_responde_na_thread_e_ignora_bot(client: TestClient, fake: FakePro
     assert sent == {"channel": "C1", "thread_ts": "1700000000.000100", "text": REPLY}
     assert _runs(agent)[0][1] == "slack:U1"
 
+    duplicate = {**event, "event_id": "EvOther", "event": {**event["event"], "type": "message"}}
+    assert _slack_post(client, channel, duplicate).status_code == 200
+    assert len(_runs(agent)) == 1
+
     bot = {**event, "event_id": "Ev2", "event": {**event["event"], "bot_id": "B1"}}
     _slack_post(client, channel, bot)
     assert len(_runs(agent)) == 1

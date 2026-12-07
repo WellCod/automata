@@ -74,7 +74,7 @@ def test_edicao_guarda_antes_e_depois_mascarados_e_limitados() -> None:
     assert len(entry["after"]) <= REVIEW_TEXT_CHARS
 
 
-def test_middleware_guarda_quem_fez_a_request() -> None:
+def test_middleware_guarda_quem_fez_a_request(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.integrations import RevocationMiddleware, current_actor
 
     revoked: Any = SimpleNamespace(is_revoked=lambda jti, sub, iat: False)
@@ -85,13 +85,22 @@ def test_middleware_guarda_quem_fez_a_request() -> None:
     def quem() -> dict[str, str | None]:
         return {"actor": current_actor.get()}
 
-    import jwt
+    from jwt import InvalidTokenError
 
-    token = jwt.encode({"sub": "ana", "jti": "j1", "iat": 1}, "segredo", algorithm="HS256")
+    def verify(token: str) -> dict[str, object]:
+        if token != "fixture-verificada":
+            raise InvalidTokenError()
+        return {"sub": "ana", "jti": "j1", "iat": 1}
+
+    monkeypatch.setattr("app.integrations.decode_token", verify)
+    token = "fixture-verificada"
     client = TestClient(app)
     assert client.get("/quem", headers={"Authorization": f"Bearer {token}"}).json() == {
         "actor": "ana"
     }
+    assert (
+        client.get("/quem", headers={"Authorization": "Bearer fixture-recusada"}).status_code == 401
+    )
     assert client.get("/quem").json() == {"actor": None}
     # fora da request o valor não vaza
     assert current_actor.get() is None

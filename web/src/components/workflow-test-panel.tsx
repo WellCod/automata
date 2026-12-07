@@ -39,6 +39,7 @@ const KIND_ICON: Record<ProgressKind, typeof Bot> = {
   step: Bot,
   parallel: Split,
   condition: GitBranch,
+  router: GitBranch,
   loop: Repeat,
 };
 

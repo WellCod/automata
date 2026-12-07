@@ -42,7 +42,7 @@ def _email_ref(email: str) -> str:
     return hashlib.sha256(email.strip().lower().encode()).hexdigest()[:12]
 
 
-def _require_admin(authorization: str = Header(...)) -> None:
+def _require_admin(request: Request, authorization: str = Header(...)) -> None:
     """Só deixa passar token com `agent_os:admin` (criação de usuário pela rota antiga)."""
     token = bearer_token(authorization)
     try:
@@ -51,6 +51,7 @@ def _require_admin(authorization: str = Header(...)) -> None:
         raise HTTPException(status_code=401, detail="Token inválido") from exc
     if "agent_os:admin" not in payload.get("scopes", []):
         raise HTTPException(status_code=403, detail="Permissão insuficiente")
+    request.state.user_id = payload.get("sub")
 
 
 def _audit_login(
