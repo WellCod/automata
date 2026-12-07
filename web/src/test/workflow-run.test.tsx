@@ -34,6 +34,19 @@ const atendimento = [
 ];
 
 describe("applyEvent", () => {
+  it("mostra o roteador e indenta o caminho executado", () => {
+    const p = run([
+      ev("RouterExecutionStarted", { step_name: "triagem" }),
+      ev("StepStarted", { step_name: "atendimento" }),
+      ev("StepCompleted", { step_name: "atendimento" }),
+      ev("RouterExecutionCompleted", { step_name: "triagem" }),
+    ]);
+    expect(p.steps.map(({ name, kind, depth, status }) => [name, kind, depth, status])).toEqual([
+      ["triagem", "router", 0, "done"],
+      ["atendimento", "step", 1, "done"],
+    ]);
+  });
+
   it("monta etapas, paralelo indentado e condição que pulou", () => {
     const p = run(atendimento);
     expect(p.status).toBe("done");

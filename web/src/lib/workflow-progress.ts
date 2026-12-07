@@ -6,7 +6,7 @@
 import { CHECK_ERROR_TYPES } from "@/lib/guardrail-labels";
 import type { SseEvent } from "@/lib/sse";
 
-export type ProgressKind = "step" | "parallel" | "condition" | "loop";
+export type ProgressKind = "step" | "parallel" | "condition" | "loop" | "router";
 export type ProgressStatus = "running" | "done" | "error" | "blocked";
 
 export interface StepProgress {
@@ -58,6 +58,7 @@ const CONTAINERS: Record<string, ProgressKind> = {
   Parallel: "parallel",
   Condition: "condition",
   Loop: "loop",
+  Router: "router",
 };
 
 // campos do evento chegam como unknown; só texto interessa ao progresso
@@ -183,7 +184,7 @@ export function applyEvent(
   }
   if (!name) return next;
 
-  const container = /^(Parallel|Condition|Loop)Execution(Started|Completed)$/.exec(event);
+  const container = /^(Parallel|Condition|Loop|Router)Execution(Started|Completed)$/.exec(event);
   if (container) {
     const kind = CONTAINERS[container[1]];
     if (container[2] === "Started") {

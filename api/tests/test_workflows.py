@@ -462,6 +462,29 @@ def test_revisao_da_saida_pausa_lista_e_segue_ao_aprovar(client: TestClient) -> 
     assert not [i for i in client.get("/api/v1/approvals").json() if i["agent_id"] == wf]
 
 
+def test_retomada_usa_versao_em_que_o_workflow_pausou(client: TestClient) -> None:
+    wf, _ = _review_workflow(client, "aprovação com nova publicação", {"when": "after"})
+    out = _run(client, wf, "quero reembolso")
+    paused = _workflow_run(wf)
+    assert out["status"] == "PAUSED" and paused.version_id is not None
+
+    replacement = _agent(client, "nova resposta", "claude-haiku-4-5")
+    client.put(
+        f"/api/v1/configs/{wf}/draft",
+        json={
+            "name": "aprovação com nova publicação",
+            "description": "novo fluxo",
+            "payload": {"workflow": {"steps": [_step("nova etapa", replacement)]}},
+        },
+    ).raise_for_status()
+    client.post(f"/api/v1/configs/{wf}/publish").raise_for_status()
+
+    done = _decide(client, wf, out, confirmed=True)
+    assert done["status"] == "COMPLETED", done
+    assert done["content"] == "consolidado: pronto"
+    assert _workflow_run(wf).version_id == paused.version_id
+
+
 def test_recusa_cancela_ou_refaz_a_etapa(client: TestClient) -> None:
     wf, _ = _review_workflow(
         client, "reembolso recusado", {"when": "before", "on_reject": "cancel"}

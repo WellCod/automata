@@ -18,6 +18,9 @@ from agno.workflow import Condition, Loop, OnError, Parallel, Router, Step, Step
 from agno.workflow.factory import WorkflowFactory
 from agno.workflow.types import HumanReview, OnReject, OnTimeout, StepType
 from agno.workflow.workflow import STEP_TYPE_MAPPING
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.agents.factory import (
     FactoryInput,
@@ -30,6 +33,8 @@ from app.agents.factory import (
     team_from,
 )
 from app.agents.tracking import RunTracking, TrackedWorkflow
+from app.db import get_engine
+from app.models.run import AgentRun
 from app.schemas.workflow import (
     STEP_REF,
     ConditionNode,
@@ -346,12 +351,46 @@ def build_nodes(nodes: list[WorkflowNode], resolved: ResolvedWorkflow) -> list[A
     return built
 
 
+def _paused_version(
+    config_id: UUID, run_id: str, session_id: str | None, user_id: str
+) -> UUID | None:
+    with Session(get_engine()) as session:
+        run = session.scalars(
+            select(AgentRun)
+            .where(
+                AgentRun.agent_config_id == config_id,
+                AgentRun.run_id == run_id,
+                AgentRun.session_id == session_id,
+                AgentRun.user_id == user_id,
+                AgentRun.status == "paused",
+            )
+            .order_by(AgentRun.created_at.desc())
+            .limit(1)
+        ).first()
+        if run is None:
+            raise HTTPException(status_code=404, detail="Execução pausada não encontrada")
+        return run.version_id
+
+
 def make_workflow_factory(config_id: UUID, db: BaseDb | AsyncBaseDb) -> WorkflowFactory:
     """Workflow por request, montado do zero a partir da versão vigente ou da pedida."""
 
     async def build(ctx: RequestContext) -> TrackedWorkflow:
-
-        version_id = requested_version(ctx)
+        request = ctx.request
+        if (
+            request
+            and request.method == "POST"
+            and request.url.path.rstrip("/").endswith("/continue")
+        ):
+            version_id = await asyncio.to_thread(
+                _paused_version,
+                config_id,
+                request.path_params["run_id"],
+                ctx.session_id,
+                ctx.user_id or "anonymous",
+            )
+        else:
+            version_id = requested_version(ctx)
         resolved = await asyncio.to_thread(load_workflow, config_id, version_id)
         workflow = TrackedWorkflow(
             id=str(config_id),

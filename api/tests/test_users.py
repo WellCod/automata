@@ -13,11 +13,12 @@ from alembic.config import Config
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from testcontainers.postgres import PostgresContainer
 
 from alembic import command
+from app.models.audit import AuditEvent
 from app.models.user import UserRole
 from app.repositories.user import UserRepository
 from app.schemas.user import ROLE_SCOPES
@@ -226,7 +227,7 @@ def test_criar_usuario_sem_scope_admin_retorna_403(client: TestClient) -> None:
     assert resp.status_code == 403
 
 
-def test_criar_usuario_com_admin_retorna_201(client: TestClient) -> None:
+def test_criar_usuario_com_admin_retorna_201(client: TestClient, session: Session) -> None:
     resp = client.post(
         "/api/v1/auth/users",
         json={"email": "novo@x.com", "password": "Senha12345678", "role": "editor"},
@@ -236,6 +237,13 @@ def test_criar_usuario_com_admin_retorna_201(client: TestClient) -> None:
     data = resp.json()
     assert data["email"] == "novo@x.com"
     assert data["role"] == "editor"
+    audit = session.scalars(
+        select(AuditEvent)
+        .where(AuditEvent.action == "POST /api/v1/auth/users", AuditEvent.status_code == 201)
+        .order_by(AuditEvent.created_at.desc())
+        .limit(1)
+    ).one()
+    assert audit.actor == "admin"
 
 
 def test_criar_usuario_email_duplicado_retorna_409(client: TestClient) -> None:

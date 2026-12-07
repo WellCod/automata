@@ -41,7 +41,7 @@ class KnowledgeBaseRepository:
         return self._session.scalars(stmt).first()
 
     def used_by(self, base_id: UUID) -> list[str]:
-        """Agentes e times cuja versão vigente ou rascunho consulta a base."""
+        """Agentes e times cuja versão vigente, em canário ou rascunho consulta a base."""
         stmt = (
             select(AgentConfig.name)
             .join(
@@ -49,6 +49,7 @@ class KnowledgeBaseRepository:
                 or_(
                     AgentConfigVersion.id == AgentConfig.current_version_id,
                     AgentConfigVersion.id == AgentConfig.draft_version_id,
+                    AgentConfigVersion.id == AgentConfig.canary_version_id,
                 ),
             )
             .where(AgentConfigVersion.payload["knowledge"].contains([{"base_id": str(base_id)}]))

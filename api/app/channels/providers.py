@@ -163,7 +163,8 @@ def slack_messages(payload: dict[str, Any]) -> list[Inbound]:
     if not user or not channel:
         return []
     is_dm = event.get("channel_type") == "im"
-    thread = str(event.get("thread_ts") or event.get("ts") or "")
+    message_ts = event.get("ts")
+    thread = str(event.get("thread_ts") or message_ts or "")
     # mensagem direta é uma conversa só; em canal, cada thread é uma conversa
     conversation_key = str(channel) if is_dm else f"{channel}:{thread}"
     reply_target: dict[str, str] = {"channel": str(channel)}
@@ -171,8 +172,12 @@ def slack_messages(payload: dict[str, Any]) -> list[Inbound]:
         reply_target["thread_ts"] = thread
     return [
         Inbound(
-            # o Slack reenvia com o mesmo event_id quando não recebe 200 em 3 segundos
-            external_id=str(payload.get("event_id") or event.get("client_msg_id") or thread),
+            # message e app_mention da mesma mensagem compartilham canal e ts.
+            external_id=(
+                f"{channel}:{message_ts}"
+                if message_ts
+                else str(payload.get("event_id") or event.get("client_msg_id") or thread)
+            ),
             conversation_key=conversation_key,
             sender=str(user),
             text=str(text) if text else None,
