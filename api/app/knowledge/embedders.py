@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from agno.knowledge.embedder.base import Embedder
 
-from app.agents.models_map import demo_replay
+from app.agents.models_map import demo_replay as demo_replay
 from app.settings import get_settings
 
 EmbedderName = Literal["voyage", "openai"]
