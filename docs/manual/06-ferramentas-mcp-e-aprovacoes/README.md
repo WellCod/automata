@@ -208,7 +208,6 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 - **Aprovação em bloco:** na página Aprovações, a decisão vale para todas as ferramentas pendentes do run.
 - **Viewer** vê as próprias pendências, mas não pode decidir.
 - **Excluir um servidor** não mostra nem bloqueia os agentes que dependem dele.
-- **O painel `/mcp` não esconde** Editar, Excluir e Aprovar de quem não é owner; a API responde 403.
 - **Suspeita a confirmar:** o cartão da página Aprovações envia o continue sempre para `/api/agents/...`, mesmo quando a pendência é de um time.
 
 ## 9. Como testar

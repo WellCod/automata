@@ -211,7 +211,6 @@ Uma linha por caso, separador `;` ou `,` detectado, UTF-8 ou cp1252. A importaç
 - **O painel agenda só a vigente e no fuso de São Paulo**; a API aceita rascunho e outro fuso.
 - **O reteste de um caso** vale só para o rascunho e só aparece na tela de publicação.
 - **Sem retenção** para `eval_run` e `eval_result`: as respostas dos casos ficam guardadas indefinidamente.
-- **O painel da suíte não esconde os botões do viewer**; a API responde 403.
 - **Nome de caso:** o formulário diferencia maiúscula de minúscula, a importação CSV não.
 - A máscara troca o valor por um rótulo (`[CPF removido]`): caso que dependia do valor exato precisa de ajuste à mão.
 

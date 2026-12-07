@@ -11,11 +11,13 @@ import { cn } from "@/lib/utils";
 interface Props {
   configId: string;
   hasCases: boolean;
+  // importar grava casos (evals:write); exportar só lê e vale para todos
+  canImport?: boolean;
 }
 
 /** Exportar e importar a suíte por CSV (ADR-0043), com a prévia antes de gravar.
  * Devolve os botões, para o cabeçalho, e a prévia, para baixo dele. */
-export function useEvalCsv({ configId, hasCases }: Props) {
+export function useEvalCsv({ configId, hasCases, canImport = true }: Props) {
   const queryClient = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -76,21 +78,25 @@ export function useEvalCsv({ configId, hasCases }: Props) {
           Exportar CSV
         </a>
       )}
-      <Button size="sm" variant="muted" disabled={busy} onClick={() => input.current?.click()}>
-        <Upload aria-hidden />
-        Importar CSV
-      </Button>
-      <input
-        ref={input}
-        type="file"
-        accept=".csv,text/csv"
-        className="hidden"
-        aria-label="Planilha de casos"
-        onChange={(e) => {
-          const picked = e.target.files?.[0];
-          if (picked) void preview(picked);
-        }}
-      />
+      {canImport && (
+        <>
+          <Button size="sm" variant="muted" disabled={busy} onClick={() => input.current?.click()}>
+            <Upload aria-hidden />
+            Importar CSV
+          </Button>
+          <input
+            ref={input}
+            type="file"
+            accept=".csv,text/csv"
+            className="hidden"
+            aria-label="Planilha de casos"
+            onChange={(e) => {
+              const picked = e.target.files?.[0];
+              if (picked) void preview(picked);
+            }}
+          />
+        </>
+      )}
     </>
   );
 

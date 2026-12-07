@@ -250,7 +250,7 @@ Do mais externo para o mais interno: bloqueio de WebSocket → request-id → he
 - **CSP** com `'unsafe-inline'` em `script-src`.
 - **A trilha não é imutável** e o pseudônimo do titular é sha256 sem chave (riscos aceitos).
 - **Durante uma troca de chave**, um token roubado assinado com a chave velha vale até vencer.
-- **`useCan` libera tudo** enquanto o `/me` carrega; os painéis de MCP e da suíte ainda não o usam.
+- **`useCan` libera tudo** enquanto o `/me` carrega; quem garante a permissão é a API.
 - **Rotas do AgentOS fora do mapa de scopes** do Agno aceitam qualquer token válido.
 - **A varredura de scope** cobre só as escritas das rotas próprias; um GET novo sem scope não é pego.
 - **O script `seed_owner.py`** não aplica a política de complexidade de senha, que só existe nos schemas.

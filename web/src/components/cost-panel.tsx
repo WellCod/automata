@@ -11,10 +11,11 @@ interface Props {
   agentId: string;
 }
 
+// mês em UTC, como a API grava o período; o mês local do navegador errava na virada
 function currentPeriod(): string {
   const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const year = now.getUTCFullYear();
+  const month = String(now.getUTCMonth() + 1).padStart(2, "0");
   return `${year}${month}`;
 }
 

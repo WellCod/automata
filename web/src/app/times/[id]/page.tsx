@@ -147,6 +147,8 @@ export default function TeamEditPage() {
   const canWrite = useCan("configs:write");
   const canPublish = useCan("configs:publish");
   const canRunSuite = useCan("evals:run");
+  // a aba de memórias lê dado pessoal de usuário final: só o owner (memories:admin)
+  const canSeeMemories = useCan("memories:admin");
   const canRun = useCan("teams:run");
   const { id } = useParams<{ id: string }>();
   const { data: floor } = useGuardrailFloor(id);
@@ -501,24 +503,26 @@ export default function TeamEditPage() {
 
         <aside className="border-border bg-background w-full flex-none border-t lg:sticky lg:top-11 lg:max-h-[calc(100vh-2.75rem)] lg:w-[400px] lg:overflow-y-auto lg:border-t-0 lg:border-l">
           <div className="border-border flex border-b" role="tablist" aria-label="Painéis do time">
-            {PANEL_TABS.map(({ id: pid, label, icon: Icon }) => (
-              <button
-                key={pid}
-                type="button"
-                role="tab"
-                aria-selected={activePanel === pid}
-                onClick={() => setActivePanel(pid)}
-                className={cn(
-                  "flex flex-1 flex-col items-center gap-1 px-1 py-2.5 text-[11px] font-medium transition-colors",
-                  activePanel === pid
-                    ? "border-accent text-accent border-b"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <Icon className="h-3.5 w-3.5" aria-hidden />
-                {label}
-              </button>
-            ))}
+            {PANEL_TABS.filter((panelTab) => panelTab.id !== "memoria" || canSeeMemories).map(
+              ({ id: pid, label, icon: Icon }) => (
+                <button
+                  key={pid}
+                  type="button"
+                  role="tab"
+                  aria-selected={activePanel === pid}
+                  onClick={() => setActivePanel(pid)}
+                  className={cn(
+                    "flex flex-1 flex-col items-center gap-1 px-1 py-2.5 text-[11px] font-medium transition-colors",
+                    activePanel === pid
+                      ? "border-accent text-accent border-b"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" aria-hidden />
+                  {label}
+                </button>
+              ),
+            )}
           </div>
           <div className="p-4" role="tabpanel">
             {/* o teste fica montado: trocar de aba não apaga a conversa */}

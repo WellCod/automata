@@ -425,3 +425,20 @@ it("mostra somente as revisões da conta aprovadora selecionada", async () => {
   expect(await screen.findByText(/ana@example.com ·/)).toBeVisible();
   expect(screen.getByText(/bruno@example.com ·/)).toBeVisible();
 });
+
+it("leitor vê os servidores sem os botões de cadastro nem de teste de conexão", async () => {
+  vi.mocked(client.GET).mockImplementation((async (path: string) => {
+    if (path === "/api/v1/me")
+      return {
+        data: { id: "v", email: "v@x.com", role: "viewer", scopes: ["mcp_servers:read"] },
+      };
+    if (path === "/api/v1/mcp-servers") return { data: [crm] };
+    return { data: [] };
+  }) as never);
+  render(<McpServersPage />, { wrapper });
+  expect(await screen.findByText("CRM")).toBeVisible();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Editar" })).toBeNull());
+  expect(screen.queryByRole("button", { name: "Excluir" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Testar conexão" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Novo servidor" })).toBeNull();
+});

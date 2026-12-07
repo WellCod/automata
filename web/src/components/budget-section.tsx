@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
 import type { components } from "@/lib/api/schema.d.ts";
+import { useCan } from "@/lib/api/users";
 
 type Budget = components["schemas"]["BudgetResponse"];
 
@@ -59,6 +60,7 @@ export function BudgetSection({ configId }: { configId: string }) {
 }
 
 function BudgetCard({ configId, data }: { configId: string; data: Budget }) {
+  const canEdit = useCan("configs:write");
   const queryClient = useQueryClient();
   const [limit, setLimit] = useState(data.monthly_usd != null ? String(data.monthly_usd) : "");
   const [alertPercent, setAlertPercent] = useState(data.alert_percent);
@@ -106,50 +108,53 @@ function BudgetCard({ configId, data }: { configId: string; data: Budget }) {
         </div>
       )}
       <p className="text-muted-foreground text-[11px]">
-        Custo estimado pela tabela de preços do modelo, somando conversas, testes e busca com HyDE.
-        Mudar o limite não pede nova versão.
+        Custo estimado pela tabela de preços do modelo, somando conversas, testes, membros de time e
+        chamadas auxiliares (HyDE, classificadores, juiz). Mudar o limite não pede nova versão.
       </p>
-      <form
-        className="text-muted-foreground flex flex-wrap items-center gap-3 text-[12px]"
-        onSubmit={(e) => {
-          e.preventDefault();
-          save.mutate();
-        }}
-      >
-        <label className="flex items-center gap-1">
-          Limite em US$
-          <input
-            inputMode="decimal"
-            value={limit}
-            onChange={(e) => setLimit(e.target.value)}
-            placeholder="sem limite"
-            className={inputCls}
-          />
-        </label>
-        <label className="flex items-center gap-1">
-          Avisar em
-          <input
-            type="number"
-            min={1}
-            max={99}
-            value={alertPercent}
-            onChange={(e) => setAlertPercent(Number(e.target.value))}
-            className={`${inputCls} w-16`}
-          />
-          %
-        </label>
-        <label className="flex items-center gap-1">
-          <input
-            type="checkbox"
-            checked={hardStop}
-            onChange={(e) => setHardStop(e.target.checked)}
-          />
-          Barrar runs ao estourar
-        </label>
-        <Button size="xs" variant="strong" type="submit" disabled={save.isPending}>
-          {save.isPending ? "Salvando…" : "Salvar orçamento"}
-        </Button>
-      </form>
+      {/* trocar o limite pede configs:write; quem só lê vê o gasto, sem o formulário */}
+      {canEdit && (
+        <form
+          className="text-muted-foreground flex flex-wrap items-center gap-3 text-[12px]"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate();
+          }}
+        >
+          <label className="flex items-center gap-1">
+            Limite em US$
+            <input
+              inputMode="decimal"
+              value={limit}
+              onChange={(e) => setLimit(e.target.value)}
+              placeholder="sem limite"
+              className={inputCls}
+            />
+          </label>
+          <label className="flex items-center gap-1">
+            Avisar em
+            <input
+              type="number"
+              min={1}
+              max={99}
+              value={alertPercent}
+              onChange={(e) => setAlertPercent(Number(e.target.value))}
+              className={`${inputCls} w-16`}
+            />
+            %
+          </label>
+          <label className="flex items-center gap-1">
+            <input
+              type="checkbox"
+              checked={hardStop}
+              onChange={(e) => setHardStop(e.target.checked)}
+            />
+            Barrar runs ao estourar
+          </label>
+          <Button size="xs" variant="strong" type="submit" disabled={save.isPending}>
+            {save.isPending ? "Salvando…" : "Salvar orçamento"}
+          </Button>
+        </form>
+      )}
       {hardStop && (
         <p className="text-muted-foreground text-[11px]">
           Estourado, o agente responde com a mensagem de orçamento esgotado até o mês virar ou o

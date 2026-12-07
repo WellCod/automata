@@ -190,7 +190,6 @@ flowchart TB
 - **Canal só texto**, só agente e time, sem template do WhatsApp: resposta do atendente fora da janela de 24 horas falha.
 - **Sem aprovação pelo canal:** run pausado vai sempre para o atendente.
 - **Titular em thread do Slack:** as mensagens de B numa thread aberta por A ficam na conversa de A.
-- **Aba Memória** aparece para todos os papéis; quem não é owner recebe 403.
 
 ## 9. Como testar
 
