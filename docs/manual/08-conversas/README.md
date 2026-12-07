@@ -191,7 +191,7 @@ flowchart TB
 ## 8. Limitações conhecidas
 
 - **Time sem compactação**; membros de time sem memória própria.
-- **Workflow sem memória**, nem nas etapas, embora a mensagem de recusa diga para ligar nos agentes das etapas.
+- **Workflow sem memória**, nem nas etapas: a factory do workflow não passa o dono da memória aos agentes delas.
 - **Prazo da memória** pela versão vigente: config só com rascunho nunca expira; o prazo conta da última atualização, e ler não renova.
 - **Encerrar não abre conversa nova:** a próxima mensagem volta ao agente com a mesma sessão e o mesmo histórico. Só "SAIR" apaga.
 - **Canal só texto**, só agente e time, sem template do WhatsApp: resposta do atendente fora da janela de 24 horas falha.

@@ -107,7 +107,10 @@ def list_integrations(session: SessionDep) -> list[IntegrationResponse]:
 def issue(body: IntegrationInput, session: SessionDep, request: Request) -> IssuedIntegration:
     """Emite o token com os scopes dos agentes, times e suítes escolhidos; mostrado uma vez."""
     if not (body.agent_ids or body.team_ids or body.eval_ids or body.data_subjects):
-        raise HTTPException(status_code=400, detail="Escolha ao menos um agente ou time")
+        raise HTTPException(
+            status_code=400,
+            detail="Escolha ao menos um agente, time, suíte de testes ou pedidos do titular",
+        )
     _check_resources(session, body.agent_ids, ConfigKind.agent)
     _check_resources(session, body.team_ids, ConfigKind.team)
     _check_suites(session, body.eval_ids)

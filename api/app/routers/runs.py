@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
+from app.analytics_range import parse_period
 from app.authz import Scope, require_scopes, sees_everyone
 from app.db import SessionDep
 from app.privacy import EXECUTION_ERROR, redact_text
@@ -79,8 +80,9 @@ class AgentMetricsResponse(BaseModel):
 
 
 def _parse_period(period: str) -> int:
-    """Dias de um período como `30d`; o formato já vem conferido pelo pattern da query."""
-    return int(period[:-1])
+    """Dias de um período como `30d`, com o mesmo teto do analytics: um número enorme
+    estourava o `timedelta` e respondia 500."""
+    return parse_period(period)
 
 
 def _to_metrics_response(
@@ -125,7 +127,9 @@ def list_runs(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),  # noqa: B008
     status: str | None = Query(  # noqa: B008
-        default=None, pattern=r"^(success|error|paused|blocked|cancelled|running)$"
+        # `running` não entra: o tracking grava o run só quando ele termina ou pausa
+        default=None,
+        pattern=r"^(success|error|paused|blocked|cancelled)$",
     ),
     since: datetime | None = Query(default=None),  # noqa: B008
     until: datetime | None = Query(default=None),  # noqa: B008

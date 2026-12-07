@@ -159,7 +159,7 @@ Ver [módulo 02](../02-times/README.md#o-run-do-time-contava-só-o-líder) (#437
 - **Teto aproximado:** usa o preço do modelo principal e deixa de fora reserva, compressão, classificador, HyDE e membros. Sem ferramenta, não há checagem. Modelo sem preço nunca para.
 - **Orçamento checado antes do run:** um run longo passa do limite. O cache de 30 segundos é por réplica.
 - **Custo parcial sem marca:** entradas sem preço são ignoradas, e o run mostra só a soma das conhecidas.
-- **Workflow sem orçamento efetivo:** a API aceita, mas nada barra; o consumo cai no agente de cada etapa.
+- **Workflow sem orçamento próprio:** a API recusa com 422 e o consumo cai no orçamento do agente de cada etapa.
 - **Conciliação** só para modelos com prefixo da Anthropic ou da OpenAI, e só bate com chave exclusiva da instância.
 - **Avisos dependem do poller** da suíte (`EVAL_SCHEDULER_ENABLED`).
 - **Clientes MCP por OAuth** não podem ter orçamento próprio.

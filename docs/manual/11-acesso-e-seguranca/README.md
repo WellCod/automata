@@ -253,7 +253,7 @@ Do mais externo para o mais interno: bloqueio de WebSocket → request-id → he
 - **`useCan` libera tudo** enquanto o `/me` carrega; os painéis de MCP e da suíte ainda não o usam.
 - **Rotas do AgentOS fora do mapa de scopes** do Agno aceitam qualquer token válido.
 - **A varredura de scope** cobre só as escritas das rotas próprias; um GET novo sem scope não é pego.
-- **O script `seed_owner.py`** não aplica a política de complexidade de senha, que só existe nos schemas.
+- **A política de senha mora nos schemas:** o `seed_owner.py` a confere antes de criar o owner, mas o seed da demo (`app/seed.py`) não.
 
 ## 9. Como testar
 

@@ -77,12 +77,9 @@ def list_agent_memories(
 def delete_agent_memory(config_id: UUID, memory_id: str, session: SessionDep) -> Response:
     """Apaga uma memória, só se ela pertence a este agente ou time."""
     kind = _agent_or_404(session, config_id)
-    matching = [
-        memory
-        for memory in memory_admin.of_config(str(config_id), kind)
-        if memory.memory_id == memory_id
-    ]
-    if not matching:
+    # busca só esta memória: listar todas as do agente para achar uma pesava a cada clique
+    memory = memory_admin.one(memory_id)
+    if memory is None or not memory_admin.belongs_to(memory, str(config_id), kind):
         raise HTTPException(status_code=404, detail="Memória não encontrada")
     memory_admin.delete([memory_id])
     return Response(status_code=204)
@@ -124,7 +121,7 @@ def list_my_memories(request: Request, session: SessionDep) -> list[MemoryItem]:
 def delete_my_memory(memory_id: str, request: Request) -> Response:
     """Apaga uma memória do próprio usuário; a de outro responde como inexistente."""
     user_id = _me(request)
-    if not any(memory.memory_id == memory_id for memory in memory_admin.memories(user_id=user_id)):
+    if memory_admin.one(memory_id, user_id=user_id) is None:
         raise HTTPException(status_code=404, detail="Memória não encontrada")
     memory_admin.delete([memory_id], user_id=user_id)
     return Response(status_code=204)

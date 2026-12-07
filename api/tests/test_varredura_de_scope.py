@@ -16,8 +16,6 @@ EXCEPTIONS = {
     ("POST", "/api/v1/me/password"),
     ("DELETE", "/api/v1/me/memories/{memory_id}"),
     ("DELETE", "/api/v1/me/memories"),
-    # lint é leitura com corpo: não grava nada
-    ("POST", "/api/v1/lint"),
     # titular: a rota decide entre owner, token pelo próprio id e o próprio usuário
     # (`_is_admin`, `_own_subject`, ADR-0036), com teste próprio em test_data_subjects
     ("POST", "/api/v1/data-subjects/{user_id}/export"),
@@ -53,6 +51,12 @@ def test_toda_escrita_tem_scope_ou_esta_na_lista_de_excecoes() -> None:
     assert len(routes) > 50
     open_routes = {(m, p) for m, p, guarded in routes if not guarded}
     assert open_routes - EXCEPTIONS == set()
+
+
+def test_toda_excecao_aponta_para_uma_rota_que_existe() -> None:
+    # exceção de rota renomeada ou removida fica morta e esconde a próxima rota com o nome
+    paths = {(method, path) for method, path, _ in _routes()}
+    assert EXCEPTIONS - paths == set()
 
 
 def test_flag_ausente_confere_scope() -> None:

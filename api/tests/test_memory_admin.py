@@ -173,3 +173,23 @@ def test_retencao_apaga_o_que_venceu(client: TestClient) -> None:
     ids = {m.memory_id for m in memory_admin.memories(user_id="carla")}
     assert velha not in ids
     assert {nova, guardada} <= ids
+
+
+def test_apagar_memoria_de_outro_agente_responde_inexistente(client: TestClient) -> None:
+    loja = _agent(client, "loja outra")
+    cobranca = _agent(client, "cobrança outra")
+    memory_id = _remember(loja, "cliente-9", "Prefere boleto")
+    owner = _auth(*OWNER)
+
+    # o id existe, mas é da loja: pela cobrança não apaga
+    other_agent = client.delete(f"/api/v1/configs/{cobranca}/memories/{memory_id}", headers=owner)
+    assert other_agent.status_code == 404
+    missing = client.delete(f"/api/v1/configs/{loja}/memories/nao-existe", headers=owner)
+    assert missing.status_code == 404
+    assert client.get(f"/api/v1/configs/{loja}/memories", headers=owner).json()[0]["memory_id"] == (
+        memory_id
+    )
+    assert (
+        client.delete(f"/api/v1/configs/{loja}/memories/{memory_id}", headers=owner).status_code
+        == 204
+    )
