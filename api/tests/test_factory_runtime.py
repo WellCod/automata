@@ -17,7 +17,7 @@ from app.db import get_engine
 from app.models.run import AgentRun
 from app.models.usage import UsageEvent
 from app.repositories.config import ConfigRepository
-from app.schemas.config import CapabilityFlags, ConfigPayload
+from app.schemas.config import CapabilityFlags, ConfigKind, ConfigPayload
 from app.services.config import ConfigService
 from app.settings import get_settings
 
@@ -68,6 +68,46 @@ def test_versao_vigente_e_carregada(publicados: tuple[ConfigService, Session]) -
     assert resolved.description == "Use para vigente"
 
 
+def test_catalogo_e_time_usam_metadados_da_versao_vigente(
+    publicados: tuple[ConfigService, Session],
+) -> None:
+    from app.agents.factory import load_team
+
+    svc, session = publicados
+    agent = svc.create_config("Original", "Papel original")
+    payload = ConfigPayload(model_id="gpt-4o")
+    svc.save_draft(agent.id, payload, "autor")
+    original = svc.publish(agent.id, "autor")
+    team = svc.create_config("Time", "Líder", ConfigKind.team)
+    svc.save_draft(
+        team.id,
+        ConfigPayload.model_validate(
+            {"model_id": "gpt-4o", "team": {"members": [{"agent_id": agent.id}]}}
+        ),
+        "autor",
+    )
+    svc.publish(team.id, "autor")
+    session.commit()
+
+    def assert_versions(name: str, description: str) -> None:
+        _, member = load_team(team.id, None).members[0]
+        assert (member.name, member.description) == (name, description)
+        assert (agent.id, "agent", name, description) in published_configs()
+
+    draft = svc.update_draft(agent.id, "Novo", "Papel novo", payload, "autor")
+    session.commit()
+    assert load_version(agent.id, draft.id).description == "Papel novo"
+    assert_versions("Original", "Papel original")
+
+    svc.publish(agent.id, "autor")
+    session.commit()
+    assert_versions("Novo", "Papel novo")
+
+    svc.rollback(agent.id, original.id)
+    session.commit()
+    assert_versions("Original", "Papel original")
+
+
 def test_registro_inclui_rascunho_e_deixa_de_fora_config_vazio(
     publicados: tuple[ConfigService, Session],
 ) -> None:
@@ -78,7 +118,7 @@ def test_registro_inclui_rascunho_e_deixa_de_fora_config_vazio(
     vazio = svc.create_config("vazio", description="nada salvo")
     session.commit()
 
-    ids = [i for i, _ in published_configs()]
+    ids = [config_id for config_id, *_ in published_configs()]
     assert config.id in ids  # type: ignore[attr-defined]
     # o modo teste roda o rascunho antes da primeira publicação (UX-01)
     assert rascunho.id in ids
@@ -689,7 +729,8 @@ def test_time_delega_ao_membro_que_usa_tool_mcp(
         assert client.get(f"/api/v1/configs/{membro}/runs").json()["total"] == 0
 
         listed = client.get("/api/v1/configs", params={"kind": "team"}).json()["items"]
-        assert [c["id"] for c in listed] == [time]
+        assert time in {c["id"] for c in listed}
+        assert all(c["kind"] == "team" for c in listed)
         usam = client.get(f"/api/v1/configs/{membro}/teams").json()
         assert [t["id"] for t in usam] == [time]
         assert client.get(f"/api/v1/configs/{time}/teams").json() == []

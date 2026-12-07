@@ -199,7 +199,13 @@ def test_numero_de_versao_e_unico_por_config(svc: tuple[ConfigService, Session])
     # dois editores no mesmo instante: o banco recusa o número repetido (OPS-11)
     session.add(
         AgentConfigVersion(
-            config_id=config.id, version_number=2, status="draft", payload={}, author="outro"
+            config_id=config.id,
+            version_number=2,
+            name="versoes",
+            description="x",
+            status="draft",
+            payload={},
+            author="outro",
         )
     )
     with pytest.raises(sqlalchemy.exc.IntegrityError):

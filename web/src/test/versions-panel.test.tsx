@@ -31,6 +31,8 @@ const mockVersions = [
     status: "draft",
     author: "panel",
     created_at: "2025-06-03T10:00:00Z",
+    name: "Nome do rascunho",
+    description: "Descrição do rascunho",
     payload: { ...basePayload, model_id: "claude-opus-4-7" },
   },
   {
@@ -40,6 +42,8 @@ const mockVersions = [
     status: "published",
     author: "panel",
     created_at: "2025-06-02T10:00:00Z",
+    name: "Nome publicado",
+    description: "Descrição publicada",
     payload: basePayload,
   },
   {
@@ -119,6 +123,12 @@ describe("VersionsPanel", () => {
     await waitFor(() => {
       expect(screen.getByText(/modelo:/i)).toBeInTheDocument();
     });
+    await userEvent.click(screen.getByRole("button", { name: "Prévia de publicação" }));
+    const preview = screen.getByRole("dialog");
+    expect(within(preview).getByText("Nome publicado")).toBeInTheDocument();
+    expect(within(preview).getByText("Nome do rascunho")).toBeInTheDocument();
+    expect(within(preview).getByText("Descrição publicada")).toBeInTheDocument();
+    expect(within(preview).getByText("Descrição do rascunho")).toBeInTheDocument();
   });
 
   it("exibe botão reverter em versão publicada anterior", async () => {

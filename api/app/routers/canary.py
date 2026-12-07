@@ -350,6 +350,7 @@ def _promote_canary(
     ConfigRepository(session).set_current_version(config, promoted)
     stop_canary(config)
     session.commit()
+    request.app.state.published_agents.sync()
     logger.info(
         "canário promovido", extra={"config_id": str(config_id), "version_id": str(promoted)}
     )

@@ -292,7 +292,10 @@ export interface paths {
      */
     put: operations["put_budget_api_v1_caller_budgets__subject__put"];
     post?: never;
-    /** Delete Budget */
+    /**
+     * Delete Budget
+     * @description Remove o orçamento; a trilha guarda o valor removido, como guarda o antes na troca.
+     */
     delete: operations["delete_budget_api_v1_caller_budgets__subject__delete"];
     options?: never;
     head?: never;
@@ -2818,6 +2821,10 @@ export interface components {
        * Format: date-time
        */
       created_at: string;
+      /** Name */
+      name: string;
+      /** Description */
+      description: string;
       payload: components["schemas"]["ConfigPayload"];
     };
     /** AgentConfigVersionSummary */

@@ -58,7 +58,15 @@ function Changes({ current, draft }: { current?: Version; draft: Version }) {
   if (!current) {
     return <p className="text-muted-foreground">Esta será a primeira versão em produção.</p>;
   }
-  const changes = versionChanges(current.payload, draft.payload);
+  const changes = [
+    ...(
+      [
+        ["Nome", current.name, draft.name],
+        ["Descrição", current.description, draft.description],
+      ] as const
+    ).flatMap(([label, before, after]) => (before === after ? [] : [{ label, before, after }])),
+    ...versionChanges(current.payload, draft.payload),
+  ];
   if (changes.length === 0) {
     return (
       <p className="text-muted-foreground">A configuração versionada é igual à da versão ativa.</p>

@@ -17,25 +17,37 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.db import get_engine
-from app.models.config import AgentConfig
+from app.models.config import AgentConfig, AgentConfigVersion
 
 logger = logging.getLogger(__name__)
 
 
-def published_configs() -> list[tuple[UUID, str]]:
-    """(id, kind) dos configs com versão vigente ou rascunho.
+CatalogEntry = tuple[UUID, str, str | None, str | None]
+
+
+def published_configs() -> list[CatalogEntry]:
+    """Identidade e metadados publicados dos configs com versão vigente ou rascunho.
 
     Com só rascunho, o modo teste roda pela versão pedida (`configs:write`); sem versão
     pedida a factory recusa com 400 (Fase 51).
     """
     with Session(get_engine()) as session:
-        stmt = select(AgentConfig.id, AgentConfig.kind).where(
-            or_(
-                AgentConfig.current_version_id.is_not(None),
-                AgentConfig.draft_version_id.is_not(None),
+        stmt = (
+            select(
+                AgentConfig.id,
+                AgentConfig.kind,
+                AgentConfigVersion.name,
+                AgentConfigVersion.description,
+            )
+            .outerjoin(AgentConfigVersion, AgentConfig.current_version_id == AgentConfigVersion.id)
+            .where(
+                or_(
+                    AgentConfig.current_version_id.is_not(None),
+                    AgentConfig.draft_version_id.is_not(None),
+                )
             )
         )
-        return [(row.id, row.kind) for row in session.execute(stmt)]
+        return [(row.id, row.kind, row.name, row.description) for row in session.execute(stmt)]
 
 
 class PublishedAgents:
@@ -55,7 +67,7 @@ class PublishedAgents:
         workflows: list[Any] | None = None,
         make_workflow_factory: Callable[[UUID], Any] | None = None,
         ttl_seconds: float = 5.0,
-        load: Callable[[], list[tuple[UUID, str]]] = published_configs,
+        load: Callable[[], list[CatalogEntry]] = published_configs,
     ) -> None:
         # Listas passadas ao AgentOS (agents=, teams=): mutadas no lugar
         self._entries = entries
@@ -82,7 +94,7 @@ class PublishedAgents:
         return self._workflows
 
     def sync(self) -> int:
-        """Registra factories de configs publicados que ainda não estão nas listas."""
+        """Registra factories e atualiza os metadados da versão vigente no catálogo."""
         try:
             published = self._load()
         except Exception as exc:
@@ -94,23 +106,26 @@ class PublishedAgents:
         added = 0
         with self._lock:
             registered = [*self._entries, *self._teams, *self._workflows]
-            known = {str(component.id) for component in registered}
-            for config_id, kind in published:
-                if str(config_id) in known:
-                    continue
-                if kind == "workflow":
-                    if self._make_workflow_factory is None:
-                        continue
-                    self._workflows.append(self._make_workflow_factory(config_id))
+            known = {str(component.id): component for component in registered}
+            for config_id, kind, name, description in published:
+                factory = known.get(str(config_id))
+                if factory is None:
+                    if kind == "workflow":
+                        if self._make_workflow_factory is None:
+                            continue
+                        factory = self._make_workflow_factory(config_id)
+                        self._workflows.append(factory)
+                    elif kind == "team":
+                        if self._make_team_factory is None:
+                            continue
+                        factory = self._make_team_factory(config_id)
+                        self._teams.append(factory)
+                    else:
+                        factory = self._make_factory(config_id)
+                        self._entries.append(factory)
                     added += 1
-                    continue
-                if kind == "team":
-                    if self._make_team_factory is None:
-                        continue
-                    self._teams.append(self._make_team_factory(config_id))
-                else:
-                    self._entries.append(self._make_factory(config_id))
-                added += 1
+                factory.name = name
+                factory.description = description
             self._synced_at = monotonic()
         if added:
             logger.info("componentes registrados", extra={"count": added})

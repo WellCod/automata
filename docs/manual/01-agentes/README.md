@@ -79,10 +79,10 @@ flowchart LR
     V4["v4 · rascunho antigo"]
 ```
 
-- `agent_config` é a identidade estável: nome, descrição, tipo (`kind`: agente, time ou workflow) e dois ponteiros.
+- `agent_config` guarda os dados exibidos no editor e os ponteiros. O runtime e o catálogo usam o nome e a descrição gravados na versão. Salvar o rascunho não muda esses valores em produção, e a reversão recupera os da versão selecionada.
 - `agent_config_version` guarda cada versão: o `payload` (toda a configuração, em JSONB), o número e o status (`draft` ou `published`).
 - **Salvar rascunho** cria uma linha nova e move `draft_version_id` para ela.
-- **Publicar** cria **outra** linha nova, com status `published`, copiando o payload do rascunho; move `current_version_id` para ela e limpa o rascunho.
+- **Publicar** cria **outra** linha nova, com status `published`, copiando o payload, o nome e a descrição do rascunho; move `current_version_id` para ela e limpa o rascunho.
 - **Rollback** só move `current_version_id` para uma versão publicada do mesmo agente.
 
 Por isso os números de versão têm "buracos" aparentes: rascunhos também consomem número, e a primeira versão publicada costuma ser a v2.

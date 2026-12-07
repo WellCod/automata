@@ -43,6 +43,8 @@ class AgentConfigVersion(Base):
         UUID(as_uuid=True), ForeignKey("agent_config.id"), nullable=False
     )
     version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
     label: Mapped[str | None] = mapped_column(String(255), nullable=True)
     status: Mapped[ConfigPayloadStatus] = mapped_column(
         Enum(ConfigPayloadStatus), nullable=False, default=ConfigPayloadStatus.draft
