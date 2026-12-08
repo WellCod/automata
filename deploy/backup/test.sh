@@ -97,16 +97,6 @@ cat >"$test_dir/bin/sleep" <<'EOF'
 touch "$FIXTURE_SLEEP"
 EOF
 chmod +x "$test_dir/bin/sleep"
-export FAIL_UPLOAD=1
-if sh "$scripts/backup.sh" loop >"$test_dir/output" 2>&1; then
-  echo "O ciclo de teste deveria encerrar no segundo sleep" >&2
-  exit 1
-fi
-grep -q 'falhou' "$test_dir/output"
-! grep -q 'enviado' "$test_dir/output" || exit 1
-[ "$(cat "$FIXTURE_CALLS")" = cp ]
-
-unset FAIL_UPLOAD
 : >"$FIXTURE_RESTORE_STEPS"
 sh "$scripts/backup.sh" once
 [ "$(head -n 2 "$FIXTURE_RESTORE_STEPS")" = "$(printf '%s\n' validar upload)" ]
@@ -248,6 +238,28 @@ snapshot_bucket() {
   sha256sum "$FIXTURE_BUCKET"/daily/* "$FIXTURE_BUCKET"/weekly/*
 }
 snapshot_bucket >"$test_dir/bucket-antes"
+
+assert_failed_upload_preserves_backups() {
+  backup_mode="$1"
+  rm -f "$FIXTURE_SLEEP"
+  : >"$FIXTURE_CALLS"
+  : >"$FIXTURE_RESTORE_STEPS"
+  if FAIL_UPLOAD=1 sh "$scripts/backup.sh" "$backup_mode" >"$test_dir/output" 2>&1; then
+    echo "O backup aceitou um upload com erro no modo $backup_mode" >&2
+    exit 1
+  fi
+  if [ "$backup_mode" = loop ]; then
+    grep -q 'backup: falhou;' "$test_dir/output"
+  fi
+  ! grep -q 'backup: enviado ' "$test_dir/output" || exit 1
+  [ "$(cat "$FIXTURE_RESTORE_STEPS")" = "$(printf '%s\n' validar upload)" ]
+  [ "$(cat "$FIXTURE_CALLS")" = cp ]
+  snapshot_bucket | cmp -s "$test_dir/bucket-antes" -
+  echo "Upload de backup válido falhou sem executar retenção no modo $backup_mode"
+}
+
+assert_failed_upload_preserves_backups once
+assert_failed_upload_preserves_backups loop
 
 assert_invalid_backup_blocked() {
   backup_mode="$1"
