@@ -73,7 +73,7 @@ flowchart TB
 
 ### Consulta
 
-Conta, por SQL, as tabelas do Agno que têm `user_id` (sessões, runs, memórias, aprovações, traces, métricas por usuário e outras), as transcrições e compactações pelas sessões do titular, e ainda `agent_run`, `usage_event` e as mensagens de canal. Os nomes das tabelas do Agno vêm do próprio `PostgresDb`.
+Conta, por SQL, as tabelas do Agno que têm `user_id` (sessões, runs, memórias, aprovações, traces, metas, métricas por usuário e outras), as transcrições e compactações pelas sessões do titular, e ainda `agent_run`, `usage_event` e as mensagens de canal. Os nomes das tabelas do Agno vêm do próprio `PostgresDb`.
 
 ### Exportação
 

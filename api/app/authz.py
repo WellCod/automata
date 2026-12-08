@@ -121,6 +121,7 @@ AGENT_OS_ROUTE_SCOPES: dict[str, list[str]] = {
     "POST /agents/{agent_id}/sessions/{session_id}/fork": ["sessions:write"],
     "POST /agents/{agent_id}/sessions/{session_id}/compact": ["sessions:write"],
     "POST /teams/{team_id}/sessions/{session_id}/fork": ["sessions:write"],
+    "POST /teams/{team_id}/sessions/{session_id}/compact": ["sessions:write"],
     "GET /queue/jobs": ["agent_os:admin"],
     "GET /queue/jobs/{job_id}": ["agent_os:admin"],
     "POST /queue/jobs/{job_id}/requeue": ["agent_os:admin"],

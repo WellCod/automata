@@ -151,6 +151,15 @@ def test_rota_protegida_com_scope_correto_retorna_200(client_with_auth: TestClie
     assert response.status_code == 200
 
 
+def test_rotas_novas_do_agno_respeitam_a_politica_do_automata(client_with_auth: TestClient) -> None:
+    owner = {"Authorization": f"Bearer {_token('admin', ['agent_os:admin'])}"}
+    assert client_with_auth.get("/authz/roles", headers=owner).status_code == 404
+
+    reader = {"Authorization": f"Bearer {_token('u1', ['sessions:read'])}"}
+    response = client_with_auth.post("/teams/team/sessions/session/compact", headers=reader)
+    assert response.status_code == 403
+
+
 def test_admin_scope_acessa_qualquer_rota(client_with_auth: TestClient) -> None:
     token = _token("admin", scopes=["agent_os:admin"])
     response = client_with_auth.get("/agents", headers={"Authorization": f"Bearer {token}"})
