@@ -35,7 +35,13 @@ case "$2" in
         ;;
     esac
     ;;
-  ls) ;;
+  ls)
+    for object in "$FIXTURE_BUCKET/${3#s3://fixture/}"*; do
+      [ -f "$object" ] || continue
+      printf '2000-01-01 00:00:00 %s %s\n' "$(wc -c <"$object")" "$(basename "$object")"
+    done
+    ;;
+  rm) rm "$FIXTURE_BUCKET/${3#s3://fixture/}" ;;
   *) exit 1 ;;
 esac
 EOF
@@ -224,6 +230,25 @@ assert_refused 'restaurar dump com catálogo legível e dados truncados' daily/s
   'pg_restore: error:'
 [ "$(cat "$FIXTURE_RESTORE_STEPS")" = validar ]
 
+# O bucket começa acima dos limites para expor qualquer execução indevida da retenção.
+export PGDATABASE=origem FIXTURE_BUCKET="$test_dir/bucket-retencao"
+export BACKUP_KEEP_DAILY=2 BACKUP_KEEP_WEEKLY=3
+mkdir -p "$FIXTURE_BUCKET/daily" "$FIXTURE_BUCKET/weekly"
+oldest="automata-2000-01-01T000000Z.dump.enc"
+older="automata-2000-01-02T000000Z.dump.enc"
+latest="automata-2000-01-03T000000Z.dump.enc"
+for prefix in daily weekly; do
+  for object in "$oldest" "$older" "$latest"; do
+    openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:BACKUP_PASSPHRASE \
+      -in "$test_dir/inteiro.dump" -out "$FIXTURE_BUCKET/$prefix/$object"
+  done
+done
+
+snapshot_bucket() {
+  sha256sum "$FIXTURE_BUCKET"/daily/* "$FIXTURE_BUCKET"/weekly/*
+}
+snapshot_bucket >"$test_dir/bucket-antes"
+
 assert_invalid_backup_blocked() {
   backup_mode="$1"
   rm -f "$FIXTURE_SLEEP"
@@ -238,15 +263,25 @@ assert_invalid_backup_blocked() {
   ! grep -q 'enviado' "$test_dir/output" || exit 1
   [ "$(cat "$FIXTURE_RESTORE_STEPS")" = validar ]
   [ ! -s "$FIXTURE_CALLS" ]
-  echo "Backup com dados truncados bloqueado antes do upload e da retenção no modo $backup_mode"
+  snapshot_bucket | cmp -s "$test_dir/bucket-antes" -
+  echo "Backup corrompido bloqueado e backups anteriores preservados no modo $backup_mode"
 }
 
 assert_invalid_backup_blocked once
 assert_invalid_backup_blocked loop
 
-# Um bucket separado distingue o envio agendado do arquivo gerado no modo manual.
-export PGDATABASE=origem FIXTURE_BUCKET="$test_dir/bucket-agendado"
-mkdir -p "$FIXTURE_BUCKET/daily" "$FIXTURE_BUCKET/weekly"
+# Simula domingo só para a decisão da cópia semanal.
+FIXTURE_REAL_DATE=$(command -v date)
+export FIXTURE_REAL_DATE
+cat >"$test_dir/bin/date" <<'EOF'
+#!/bin/sh
+if [ "$*" = '-u +%u' ]; then
+  echo 7
+else
+  exec "$FIXTURE_REAL_DATE" "$@"
+fi
+EOF
+chmod +x "$test_dir/bin/date"
 rm -f "$FIXTURE_SLEEP"
 : >"$FIXTURE_CALLS"
 : >"$FIXTURE_RESTORE_STEPS"
@@ -257,12 +292,22 @@ fi
 grep -q 'backup: enviado daily/' "$test_dir/output"
 ! grep -q 'backup: falhou;' "$test_dir/output" || exit 1
 [ "$(head -n 2 "$FIXTURE_RESTORE_STEPS")" = "$(printf '%s\n' validar upload)" ]
-[ "$(tail -n 2 "$FIXTURE_CALLS")" = "$(printf '%s\n' ls ls)" ]
-set -- "$FIXTURE_BUCKET"/daily/*.dump.enc
-[ "$#" -eq 1 ]
-[ -s "$1" ]
-sh "$scripts/restore.sh" --validate "daily/$(basename "$1")"
-echo "Backup válido no modo agendado: validado e enviado ao bucket simulado"
+[ "$(cat "$FIXTURE_CALLS")" = "$(printf '%s\n' cp cp ls rm rm ls rm)" ]
+
+set -- "$FIXTURE_BUCKET"/daily/*
+[ "$#" -eq 2 ]
+[ "$(basename "$1")" = "$latest" ]
+new_backup=$(basename "$2")
+[ -s "$2" ]
+
+set -- "$FIXTURE_BUCKET"/weekly/*
+[ "$#" -eq 3 ]
+[ "$(basename "$1")" = "$older" ]
+[ "$(basename "$2")" = "$latest" ]
+[ "$(basename "$3")" = "$new_backup" ]
+cmp -s "$FIXTURE_BUCKET/daily/$new_backup" "$3"
+sh "$scripts/restore.sh" --validate "daily/$new_backup"
+echo "Backup válido enviado e somente os arquivos mais antigos acima dos limites foram removidos"
 
 [ -z "$(ls -A "$TMPDIR")" ]
 echo "Backup, validação e restauração passaram nos cenários de falha e sucesso"
