@@ -53,6 +53,10 @@ case "$2" in
         echo "falha simulada na listagem diária" >&2
         exit 1
       fi
+      if [ "$3" = s3://fixture/weekly/ ] && [ "$listed" -eq "${FAIL_WEEKLY_LIST_AFTER:-0}" ]; then
+        echo "falha simulada na listagem semanal" >&2
+        exit 1
+      fi
     done
     ;;
   rm) rm "$FIXTURE_BUCKET/${3#s3://fixture/}" ;;
@@ -390,6 +394,44 @@ set -- "$FIXTURE_BUCKET"/weekly/*
 cmp -s "$FIXTURE_BUCKET/daily/$new_backup" "$3"
 sh "$scripts/restore.sh" --validate "daily/$new_backup"
 echo "Backup válido enviado e somente os arquivos mais antigos acima dos limites foram removidos"
+
+# O quarto semanal antigo faz a resposta parcial exceder o limite semanal.
+seed="$FIXTURE_BUCKET/daily/$new_backup"
+export FIXTURE_BUCKET="$test_dir/bucket-falha-listagem-semanal"
+mkdir -p "$FIXTURE_BUCKET/daily" "$FIXTURE_BUCKET/weekly"
+for prefix in daily weekly; do
+  for object in "$oldest" "$older" "$latest"; do
+    cp "$seed" "$FIXTURE_BUCKET/$prefix/$object"
+  done
+done
+cp "$seed" "$FIXTURE_BUCKET/weekly/automata-1999-12-31T000000Z.dump.enc"
+sha256sum "$FIXTURE_BUCKET"/weekly/* >"$test_dir/semanais-antes"
+
+: >"$FIXTURE_CALLS"
+: >"$FIXTURE_RESTORE_STEPS"
+if FAIL_WEEKLY_LIST_AFTER=4 sh "$scripts/backup.sh" once \
+  >"$test_dir/falha-listagem-semanal.log" 2>&1; then
+  echo "O comando terminou com sucesso após falha de listagem semanal" >&2
+  exit 1
+fi
+grep -q 'backup: enviado daily/' "$test_dir/falha-listagem-semanal.log"
+grep -q 'falha simulada na listagem semanal' "$test_dir/falha-listagem-semanal.log"
+[ "$(cat "$FIXTURE_CALLS")" = "$(printf '%s\n' cp cp ls rm rm ls)" ]
+[ "$(cat "$FIXTURE_RESTORE_STEPS")" = "$(printf '%s\n' validar upload upload)" ]
+
+set -- "$FIXTURE_BUCKET"/daily/*
+[ "$#" -eq 2 ]
+[ "$(basename "$1")" = "$latest" ]
+new_backup=$(basename "$2")
+[ -s "$2" ]
+sha256sum -c "$test_dir/semanais-antes" >/dev/null
+set -- "$FIXTURE_BUCKET"/weekly/*
+[ "$#" -eq 5 ]
+[ "$(basename "$5")" = "$new_backup" ]
+cmp -s "$FIXTURE_BUCKET/daily/$new_backup" "$FIXTURE_BUCKET/weekly/$new_backup"
+sh "$scripts/restore.sh" --validate "daily/$new_backup"
+sh "$scripts/restore.sh" --validate "weekly/$new_backup"
+echo "Falha na listagem semanal após retenção diária: quatro semanais anteriores intactos, novas cópias válidas"
 
 [ -z "$(ls -A "$TMPDIR")" ]
 echo "Backup, validação e restauração passaram nos cenários de falha e sucesso"
