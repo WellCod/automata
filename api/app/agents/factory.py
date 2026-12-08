@@ -357,8 +357,9 @@ def agent_from(
         # o histórico sai do banco da sessão, que o AgentFactory injeta no agente
         add_history_to_context=True,
         num_history_runs=HISTORY_RUNS,
-        # com compactação, a janela vai até o limite e o num_history_runs deixa de valer
-        compaction=compaction_for(payload),
+        # A compactação do agente vale nas conversas próprias. No Agno 3.3 um
+        # membro também consegue compactar na sessão compartilhada se estiver habilitado.
+        compaction=compaction_for(payload) if member_usage is None else None,
         tool_call_limit=payload.run.tool_call_limit,
         tool_hooks=tool_hooks_for(config_id, payload, blocks),
         compression_manager=compression_for(payload),

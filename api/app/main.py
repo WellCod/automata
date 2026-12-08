@@ -9,7 +9,7 @@ from agno.agent import Agent
 from agno.agent.factory import AgentFactory
 from agno.agent.protocol import AgentProtocol
 from agno.agent.remote import RemoteAgent
-from agno.os.authz import Authorization
+from agno.os.authz import Authorization, ScopeAuthorizationProvider
 from agno.os.config import MCPConfig
 from agno.team import RemoteTeam, Team
 from agno.team.factory import TeamFactory
@@ -194,10 +194,14 @@ def create_app(
         base.include_router(router)
     base.state.enforce_scopes = enable_auth
 
-    # verificação do JWT RS256 emitido pela API; sem papéis gerenciados pelo Agno, os scopes
-    # vêm do token (ADR-0005). O AuthorizationConfig solto foi descontinuado na v3
+    # Mantém a política no JWT do Automata (ADR-0005). O Agno 3.3 habilita o
+    # cadastro de papéis no banco e monta /authz quando não há provedor explícito.
     authorization: Authorization | bool = (
-        Authorization(verification_keys=verification_keys(), algorithm="RS256")
+        Authorization(
+            verification_keys=verification_keys(),
+            algorithm="RS256",
+            authorization_provider=ScopeAuthorizationProvider(),
+        )
         if enable_auth
         else False
     )

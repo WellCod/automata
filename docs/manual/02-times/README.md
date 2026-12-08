@@ -135,7 +135,7 @@ O mesmo time é montado também pela suíte de testes, pelos canais (WhatsApp e 
 - **Teto de custo por run olha só o líder:** o consumo dos membros entra no run e no orçamento, mas não no teto.
 - **Membro que termina em erro ou é cancelado** não anota o consumo parcial no run do time.
 - **Sem time dentro de time.**
-- **Compactação:** o líder mantém a janela de 5 turnos. Na verificação local da Fase 55, o membro com compactação ligada também não recebeu resumo ao longo de oito delegações na mesma sessão. A compactação segue disponível na conversa direta do agente.
+- **Compactação:** o líder mantém a janela de 5 turnos. A configuração de compactação de um agente vale nas conversas diretas dele. Dentro de um time, o membro segue sem compactar a sessão compartilhada.
 - **Membros não têm orçamento, canário, memória nem run próprio** dentro do time.
 - **Configurações do membro valem dentro do time:** limite de ferramentas, teto, reservas e saída estruturada da versão do membro são aplicados quando ele roda no time.
 - **Rollback e canário do time** revalidam as ferramentas MCP do líder, não as dos membros.

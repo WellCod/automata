@@ -31,6 +31,7 @@ COVERED = {
     "JOBS_TABLE_SCHEMA": "jobs",
     "EVAL_TABLE_SCHEMA": "eval_runs",
     "LEARNINGS_TABLE_SCHEMA": "learnings",
+    "GOALS_TABLE_SCHEMA": "goals",
     "METRICS_TABLE_SCHEMA": "metrics",
     "AGGREGATE_METRICS_TABLE_SCHEMA": "aggregate_metrics",
     "COMPONENT_METRICS_TABLE_SCHEMA": "component_metrics",
@@ -112,8 +113,13 @@ def test_rotas_montadas_do_agno_tem_escopo() -> None:
         get_settings.cache_clear()
     [mounted] = [route.app for route in api.routes if isinstance(route, Mount)]
     mappings = mounted.state.scope_mappings
+    paths = mounted.openapi()["paths"]
+    assert "/authz/roles" not in paths
+    assert get_required_scopes_for_route(mappings, "POST", "/teams/team/sessions/s1/compact") == [
+        "sessions:write"
+    ]
     uncovered = []
-    for path, operations in mounted.openapi()["paths"].items():
+    for path, operations in paths.items():
         if path in {"/", "/health", "/info"} or path.startswith("/api/v1/"):
             continue
         candidate = re.sub(r"\{[^}]+\}", "example", path)

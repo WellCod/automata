@@ -178,6 +178,7 @@ def _numbers(client: TestClient, agent_id: str) -> tuple[Any, ...]:
 
 
 def test_exclusao_completa_isolada_e_sem_mudar_os_numeros(client: TestClient, db_url: str) -> None:
+    from app.data_subjects import build_export, pseudonym
     from app.db import get_engine
     from app.models.caller_budget import CallerBudget
     from app.models.run import AgentRun
@@ -188,6 +189,8 @@ def test_exclusao_completa_isolada_e_sem_mudar_os_numeros(client: TestClient, db
     agno = PostgresDb(db_url=db_url)
     agno.upsert_user_memory(UserMemory(memory="ana prefere a tarde", user_id=ANA))
     agno.upsert_user_memory(UserMemory(memory="bia mora em Recife", user_id=BIA))
+    for owner, goal_id in ((ANA, "meta-ana"), (BIA, "meta-bia")):
+        agno.create_goal({"id": goal_id, "user_id": owner, "created_at": int(time.time())})
     with Session(get_engine()) as session:
         ana_run = session.scalars(select(AgentRun.run_id).where(AgentRun.user_id == ANA)).first()
         session.add(CallerBudget(subject=ANA, monthly_usd=Decimal("5"), updated_by="t"))
@@ -208,6 +211,8 @@ def test_exclusao_completa_isolada_e_sem_mudar_os_numeros(client: TestClient, db
     bia_before = client.get(f"/api/v1/data-subjects/{BIA}").json()
     ana = client.get(f"/api/v1/data-subjects/{ANA}").json()
     assert ana["counts"]["sessions"] >= 1 and ana["counts"]["memories"] == 1
+    assert ana["counts"]["goals"] == 1
+    assert [goal["id"] for goal in build_export(ANA)["agno"]["goals"]] == ["meta-ana"]
 
     erased = client.post(f"/api/v1/data-subjects/{ANA}/erase", json={"confirm": ANA})
     assert erased.status_code == 202, erased.text
@@ -219,9 +224,9 @@ def test_exclusao_completa_isolada_e_sem_mudar_os_numeros(client: TestClient, db
     cases = client.get(f"/api/v1/configs/{agent_id}/eval-cases").json()
     [kept] = [c for c in cases if c["id"] == case.json()["id"]]
     assert kept["source_run_id"] is None
+    assert agno.get_goal("meta-ana", include_deleted=True) is None
+    assert agno.get_goal("meta-bia", user_id=BIA) is not None
     with Session(get_engine()) as session:
-        from app.data_subjects import pseudonym
-
         # o orçamento fica, com o pseudônimo no lugar do id (Fase 43)
         assert session.get(CallerBudget, ANA) is None
         kept_budget = session.get(CallerBudget, pseudonym(ANA))

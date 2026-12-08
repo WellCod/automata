@@ -75,7 +75,7 @@ flowchart LR
 
 ### Permissão nas rotas
 
-- **Rotas do AgentOS:** o próprio Agno exige o scope pelo mapa dele.
+- **Rotas do AgentOS:** o Agno exige o escopo pelo mapa de rotas. A compactação nativa de sessão exige `sessions:write` para agentes e times. O Automata usa o provedor de escopos do JWT, mantendo a gestão de papéis no painel e o `/authz` do Agno fora da API.
 - **Rotas próprias** (`/api/v1`): cada router declara `require_scopes(...)` (`api/app/authz.py`). `require_resource_scope` aceita o scope global ou um por recurso, como `evals:<id>:run` dos tokens de integração.
 - **Painel:** `useCan(scope)` esconde botões que o papel não permite. É só conforto; quem garante é a API.
 
