@@ -44,9 +44,15 @@ case "$2" in
     esac
     ;;
   ls)
+    listed=0
     for object in "$FIXTURE_BUCKET/${3#s3://fixture/}"*; do
       [ -f "$object" ] || continue
       printf '2000-01-01 00:00:00 %s %s\n' "$(wc -c <"$object")" "$(basename "$object")"
+      listed=$((listed + 1))
+      if [ "$3" = s3://fixture/daily/ ] && [ "$listed" -eq "${FAIL_DAILY_LIST_AFTER:-0}" ]; then
+        echo "falha simulada na listagem diária" >&2
+        exit 1
+      fi
     done
     ;;
   rm) rm "$FIXTURE_BUCKET/${3#s3://fixture/}" ;;
@@ -290,18 +296,44 @@ assert_invalid_backup_blocked() {
 assert_invalid_backup_blocked once
 assert_invalid_backup_blocked loop
 
-# Simula domingo só para a decisão da cópia semanal.
+# Fixa o dia da semana para controlar a cópia semanal.
 FIXTURE_REAL_DATE=$(command -v date)
 export FIXTURE_REAL_DATE
 cat >"$test_dir/bin/date" <<'EOF'
 #!/bin/sh
 if [ "$*" = '-u +%u' ]; then
-  echo 7
+  echo "${FIXTURE_WEEKDAY:-7}"
 else
   exec "$FIXTURE_REAL_DATE" "$@"
 fi
 EOF
 chmod +x "$test_dir/bin/date"
+
+# A listagem diária devolve entradas, mas termina com erro após receber o backup.
+: >"$FIXTURE_CALLS"
+: >"$FIXTURE_RESTORE_STEPS"
+if FIXTURE_WEEKDAY=2 FAIL_DAILY_LIST_AFTER=3 \
+  sh "$scripts/backup.sh" once >"$test_dir/falha-listagem.log" 2>&1; then
+  echo "O comando terminou com sucesso após falha de listagem" >&2
+  exit 1
+fi
+grep -q 'backup: enviado daily/' "$test_dir/falha-listagem.log"
+grep -q 'falha simulada na listagem diária' "$test_dir/falha-listagem.log"
+[ "$(cat "$FIXTURE_CALLS")" = "$(printf '%s\n' cp ls)" ]
+[ "$(cat "$FIXTURE_RESTORE_STEPS")" = "$(printf '%s\n' validar upload)" ]
+sha256sum -c "$test_dir/bucket-antes" >/dev/null
+
+set -- "$FIXTURE_BUCKET"/daily/*
+[ "$#" -eq 4 ]
+new_list_failure_path="$4"
+[ -s "$new_list_failure_path" ]
+set -- "$FIXTURE_BUCKET"/weekly/*
+[ "$#" -eq 3 ]
+sh "$scripts/restore.sh" --validate "daily/$(basename "$new_list_failure_path")"
+echo "Falha na listagem diária: nenhuma exclusão, seis backups anteriores intactos e novo diário válido"
+
+rm "$new_list_failure_path"
+snapshot_bucket | cmp -s "$test_dir/bucket-antes" -
 
 # Aceita o upload diário e recusa só a cópia semanal.
 rm -f "$FIXTURE_SLEEP"
