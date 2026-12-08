@@ -31,6 +31,14 @@ case "$2" in
       *)
         echo upload >>"$FIXTURE_RESTORE_STEPS"
         [ "${FAIL_UPLOAD:-0}" = 0 ] || exit 1
+        case "$5" in
+          s3://fixture/weekly/*)
+            if [ "${FAIL_WEEKLY_UPLOAD:-0}" = 1 ]; then
+              echo "falha simulada na cópia semanal" >&2
+              exit 1
+            fi
+            ;;
+        esac
         cp "$4" "$FIXTURE_BUCKET/${5#s3://fixture/}"
         ;;
     esac
@@ -294,6 +302,36 @@ else
 fi
 EOF
 chmod +x "$test_dir/bin/date"
+
+# Aceita o upload diário e recusa só a cópia semanal.
+rm -f "$FIXTURE_SLEEP"
+: >"$FIXTURE_CALLS"
+: >"$FIXTURE_RESTORE_STEPS"
+if FAIL_WEEKLY_UPLOAD=1 sh "$scripts/backup.sh" loop >"$test_dir/falha-semanal.log" 2>&1; then
+  echo "O backup aceitou uma falha de envio semanal" >&2
+  exit 1
+fi
+grep -q 'falha simulada na cópia semanal' "$test_dir/falha-semanal.log"
+grep -q 'backup: falhou;' "$test_dir/falha-semanal.log"
+! grep -q 'backup: enviado ' "$test_dir/falha-semanal.log" || exit 1
+[ "$(cat "$FIXTURE_CALLS")" = "$(printf '%s\n' cp cp)" ]
+[ "$(cat "$FIXTURE_RESTORE_STEPS")" = "$(printf '%s\n' validar upload upload)" ]
+sha256sum -c "$test_dir/bucket-antes" >/dev/null
+
+set -- "$FIXTURE_BUCKET"/daily/*
+[ "$#" -eq 4 ]
+new_daily_path="$4"
+new_daily=$(basename "$new_daily_path")
+[ -s "$new_daily_path" ]
+[ ! -e "$FIXTURE_BUCKET/weekly/$new_daily" ]
+set -- "$FIXTURE_BUCKET"/weekly/*
+[ "$#" -eq 3 ]
+sh "$scripts/restore.sh" --validate "daily/$new_daily"
+echo "Cópia semanal recusada depois do diário: sem retenção, seis anteriores intactos e novo diário válido"
+
+# Repõe o estado inicial do bucket simulado para o cenário de sucesso.
+rm "$new_daily_path"
+snapshot_bucket | cmp -s "$test_dir/bucket-antes" -
 rm -f "$FIXTURE_SLEEP"
 : >"$FIXTURE_CALLS"
 : >"$FIXTURE_RESTORE_STEPS"
