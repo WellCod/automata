@@ -223,14 +223,7 @@ Com a chave admin da Anthropic ou da OpenAI, a **conciliação** lê de hora em 
 
 ![Destinos de aviso por webhook e e-mail](docs/img/alertas.png)
 
-![Analytics no tema escuro com resumo do período e gráficos de uso](docs/img/analytics.png)
-
-<details>
-<summary>Ver Analytics no tema claro</summary>
-
-![O mesmo painel de Analytics no tema claro](docs/img/analytics-claro.png)
-
-</details>
+![Analytics no tema escuro com resumo do período, gráficos de uso e tabela por recurso](docs/img/analytics.png)
 
 ---
 
