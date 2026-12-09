@@ -1,4 +1,4 @@
-# Roadmap — Fases 4 a 57
+# Roadmap — Fases 4 a 58
 
 As Fases 4 a 7 vêm da auditoria técnica e de segurança de 2026-08-12: vulnerabilidades críticas primeiro, depois estabilidade, observabilidade e qualidade. Da Fase 8 em diante, cada fase tem ADR próprio.
 
@@ -2050,6 +2050,40 @@ Sem isto, ligar o cache faz o custo, o orçamento, o teto por run e a conciliaç
 ### Fica registrado
 
 - **O cache só acerta acima do mínimo do provedor** (cerca de mil tokens de prefixo nos modelos maiores; mais nos menores). Agente de instruções curtas, sem ferramentas, não ganha nada. A taxa de acerto no painel mostra isso.
-- **Liberar o texto incremental no stream quando o agente não tem guardrail de saída:** é outra forma de reduzir a espera percebida. Mexe na decisão de segurança do #403 (o filtro do stream só publica o conteúdo final) e pede ADR próprio antes de qualquer PR. Fora desta fase.
+- **Liberar o texto incremental no stream quando o agente não tem guardrail de saída:** é outra forma de reduzir a espera percebida. Mexe na decisão de segurança do #403 (o filtro do stream só publica o conteúdo final) e pede ADR próprio antes de qualquer PR. Planejado na Fase 58 (ADR-0048).
 
 **Critério de aceite da fase:** um agente Claude com instruções longas e ferramentas MCP mostra leitura de cache a partir do segundo turno; o custo gravado bate com a tabela da Anthropic; a conciliação do dia não acusa divergência por causa do cache.
+
+## Fase 58 — Texto incremental no stream para agente sem guardrail de saída
+
+ADR-0048 (proposto). Desde o #403 o stream só publica a resposta inteira, depois do guardrail de saída. Para o agente que não tem regra de saída não há o que esperar. Esta fase devolve o "digitando" a esse caso, sem perder a remoção de credencial que vale para todo agente. Ler antes o manual 05 (seção Saída) e o 09 (SSE).
+
+### PR A — `feat(api)`: texto incremental liberado pela factory para agente sem regra de saída
+
+- **Decisão na factory** (`api/app/agents/factory.py`, onde o agente do run é montado a partir do `load_version`): com o guardrail efetivo (já combinado com o piso pelo `for_payload`), a saída está livre quando `output` não tem regra ligada (`pii`, `blocked_terms`, `classifier`). Só para `kind=agent`; time e workflow ficam como hoje.
+- **Marca na requisição:** a decisão vai ao filtro por uma marca no `scope` da requisição, como o `request.state.session_id` que o `SessionIdMiddleware` usa (`api/app/session_id.py`). Conferir na doc do Agno 3.2.1 como a factory recebe a requisição (o `ctx` do `AgentFactory`); se não receber, usar uma chave no `scope` preenchida por um middleware antes do AgentOS, lida depois de a factory resolver a versão. Sem marca, o filtro segura (falha fechada).
+- **Filtro do stream** (`api/app/runtime_privacy.py`, `_public_frame` e `_public_stream`):
+  - Com a marca, os eventos de `_DELTAS` do agente deixam de ser descartados. Seguem descartados: `IntermediateRunContent` de time e `StepOutput` de workflow.
+  - Estado por run (o `unfinished` já é por run): o texto acumulado e o quanto já foi publicado.
+  - Cada pedaço novo entra no acumulado. Publica-se só o trecho entre o que já saiu e `len(acumulado) - 256`, depois de `redact_text` sobre o acumulado inteiro, para pegar credencial partida entre pedaços.
+  - Se o acumulado contiver `-----BEGIN` ou outro começo de padrão longo do `privacy.py`, o filtro para de liberar até o fim do run.
+  - O `RunCompleted` com `RunContent` continua levando a resposta inteira, já filtrada pelo `protect_run_output`.
+  - Teto do acumulado igual a `_MAX_FRAME`; passou, volta a segurar.
+- **Pausa e erro:** em `RunPaused`, `RunCancelled` e `RunError`, nada do que estava retido sai, como hoje.
+- **Testes:**
+  - agente sem regra de saída: o stream traz pedaços antes do `RunCompleted`;
+  - com qualquer regra de saída, ou com o piso da instância impondo uma: não traz;
+  - chave de API partida entre dois pedaços não aparece em nenhum evento;
+  - chave PEM no meio da resposta segura o resto;
+  - time e workflow seguem sem pedaços;
+  - versão em canário com regra de saída, numa sessão sorteada para ela, segura.
+- **Aceite:** os testes acima e o `test_stream_retem_o_texto_bloqueado_antes_de_enviar` (`api/tests/test_guardrail_output.py`) continuam passando.
+
+### PR B — `feat(web)`: modo teste mostra o texto chegando e o editor avisa
+
+- **Modo teste** (`web/src/components/test-panel.tsx`, `web/src/lib/sse.ts`): somar os `RunContent` na mensagem do agente enquanto chegam. No `RunCompleted`, trocar o texto montado pelo conteúdo final, que é o que fica na sessão.
+- **Editor de guardrails** (`web/src/components/guardrails-editor.tsx`): na seção de saída, explicar que ligar qualquer regra faz a resposta chegar de uma vez, depois da checagem. Sem regra de saída, dizer também que a resposta deste agente chega aos poucos.
+- **Docs:** manual 05 (Saída) e 09 (SSE), `api/README.md` (filtro do stream) e ADR-0048 aceito.
+- **Aceite:** teste do painel com stream falso mostra o texto crescendo e o final substituindo; o aviso aparece só sem regra de saída.
+
+**Critério de aceite da fase:** no modo teste, um agente sem regra de saída mostra a primeira palavra antes de a resposta terminar; um agente com qualquer regra de saída segue mostrando a resposta inteira no fim; nenhum teste de credencial ou de bloqueio da saída regride.
