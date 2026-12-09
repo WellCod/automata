@@ -147,6 +147,45 @@ test.describe("Lista de agentes", () => {
     await expect(page.getByText("Rascunho", { exact: true })).toBeVisible();
   });
 
+  test("fecha a criação com Esc e abre o editor depois de criar no celular", async ({ page }) => {
+    test.setTimeout(60_000);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.addInitScript(() => localStorage.setItem("automata-theme", "dark"));
+    let body: unknown;
+    await page.route("**/api/v1/configs", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      body = route.request().postDataJSON();
+      await route.fulfill({ status: 201, json: { id: AGENT_ID } });
+    });
+    // Compila o editor antes da navegação para evitar recarga do HMR durante o submit.
+    await page.goto(`/agents/${AGENT_ID}`);
+    await expect(page.getByRole("tablist", { name: "Campos do prompt" })).toBeVisible();
+    await page.goto("/");
+    const trigger = page.getByRole("button", { name: "Novo agente" });
+    const dialog = page.getByRole("dialog", { name: "Novo agente" });
+    const name = dialog.getByRole("textbox", { name: "Nome do agente" });
+    await trigger.click();
+    await expect(name).toBeFocused();
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    await name.fill("Rascunho cancelado");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+    expect(body).toBeUndefined();
+
+    await trigger.click();
+    await expect(name).toHaveValue("");
+    await name.fill("Atendimento de pedidos");
+    await dialog.getByRole("button", { name: "Continuar para configuração" }).click();
+    await expect(page).toHaveURL(`/agents/${AGENT_ID}`, { timeout: 25_000 });
+    await expect(page.getByRole("tablist", { name: "Campos do prompt" })).toBeVisible();
+    expect(body).toMatchObject({
+      name: "Atendimento de pedidos",
+      description: "Atendimento de pedidos",
+      kind: "agent",
+    });
+  });
+
   test("o atalho de teste leva ao chat no celular após carregar o agente", async ({ page }) => {
     test.setTimeout(60_000);
     await page.setViewportSize({ width: 390, height: 844 });

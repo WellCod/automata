@@ -112,24 +112,24 @@ describe("AgentEditPage", () => {
     expect(screen.getByDisplayValue("Sou um assistente")).toBeInTheDocument();
   });
 
-  it("leva do básico ao prompt e mantém as instruções ao trocar de seção", async () => {
+  it("edita identidade e prompt no mesmo painel e mantém as instruções ao trocar de aba", async () => {
     const user = userEvent.setup();
     render(<AgentEditPage />, { wrapper });
     const tabs = await screen.findByRole("tablist", { name: "Seções da configuração" });
-    await user.click(screen.getByRole("button", { name: "Ir para o prompt" }));
-    expect(within(tabs).getByRole("tab", { name: "Prompt" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    const prompt = screen.getByRole("tablist", { name: "Campos do prompt" });
+    expect(screen.getByRole("textbox", { name: /Nome/ })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Persona" })).toHaveValue("Sou um assistente");
 
+    await user.click(within(prompt).getByRole("tab", { name: "Objetivo" }));
     const objective = screen.getByRole("textbox", { name: "Objetivo" });
     await user.type(objective, "Informe o prazo do pedido.");
-    await user.click(screen.getByText("Prévia das instruções"));
+    await user.click(within(prompt).getByRole("tab", { name: "Prévia" }));
     expect(screen.getByText(/Sou um assistente\s+Informe o prazo do pedido\./)).toBeVisible();
 
     await user.click(within(tabs).getByRole("tab", { name: "Recursos" }));
     expect(screen.getByRole("heading", { name: "Fontes e ferramentas" })).toBeVisible();
-    await user.click(within(tabs).getByRole("tab", { name: "Prompt" }));
+    await user.click(within(tabs).getByRole("tab", { name: "Editor" }));
+    await user.click(within(prompt).getByRole("tab", { name: "Objetivo" }));
     expect(screen.getByRole("textbox", { name: "Objetivo" })).toHaveValue(
       "Informe o prazo do pedido.",
     );
@@ -152,7 +152,7 @@ describe("AgentEditPage", () => {
     );
   });
 
-  it("mostra o modelo obrigatório no básico antes de testar o primeiro rascunho", async () => {
+  it("volta ao editor e foca o modelo obrigatório ao salvar pela aba de recursos", async () => {
     const get = vi.mocked(client.GET).getMockImplementation();
     vi.mocked(client.GET).mockImplementation(async (...args) => {
       if (args[0] === "/api/v1/configs/{config_id}") {
@@ -165,10 +165,10 @@ describe("AgentEditPage", () => {
     expect(await screen.findByText(/Salve um rascunho para testar uma resposta/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Enviar" })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Ir para o prompt" }));
-    await user.click(screen.getByRole("button", { name: "Salvar rascunho" }));
     const tabs = screen.getByRole("tablist", { name: "Seções da configuração" });
-    expect(within(tabs).getByRole("tab", { name: "Básico" })).toHaveAttribute(
+    await user.click(within(tabs).getByRole("tab", { name: "Recursos" }));
+    await user.click(screen.getByRole("button", { name: "Salvar rascunho" }));
+    expect(within(tabs).getByRole("tab", { name: "Editor" })).toHaveAttribute(
       "aria-selected",
       "true",
     );

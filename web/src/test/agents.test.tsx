@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import AgentsPage from "@/app/page";
@@ -77,23 +77,49 @@ describe("AgentsPage", () => {
     const user = userEvent.setup();
     render(<AgentsPage />, { wrapper });
     await user.click(screen.getByRole("button", { name: "Novo agente" }));
-    await user.type(screen.getByLabelText("Nome do agente"), "Atendimento");
-    await user.type(screen.getByLabelText(/Descrição/), "Acompanha entregas");
-    await user.click(screen.getByRole("button", { name: "Continuar para configuração" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Novo agente" }));
+    await user.type(dialog.getByLabelText("Nome do agente"), "Atendimento");
+    await user.type(dialog.getByLabelText(/Descrição/), "Acompanha entregas");
+    await user.click(dialog.getByRole("button", { name: "Continuar para configuração" }));
     await waitFor(() => expect(push).toHaveBeenCalledWith("/agents/novo"));
     expect(client.POST).toHaveBeenCalledWith("/api/v1/configs", {
       body: { name: "Atendimento", description: "Acompanha entregas", kind: "agent" },
     });
   });
 
+  it("mantém o nome e a descrição para tentar criar novamente após erro", async () => {
+    vi.mocked(client.POST)
+      .mockResolvedValueOnce({ error: { detail: "Serviço temporariamente indisponível" } } as never)
+      .mockResolvedValueOnce({ data: { id: "apos-erro" } } as never);
+    const user = userEvent.setup();
+    render(<AgentsPage />, { wrapper });
+    await user.click(screen.getByRole("button", { name: "Novo agente" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Novo agente" }));
+    const name = dialog.getByLabelText("Nome do agente");
+    const description = dialog.getByLabelText(/Descrição/);
+    const submit = dialog.getByRole("button", { name: "Continuar para configuração" });
+    await user.type(name, "Atendimento");
+    await user.type(description, "Resolve dúvidas");
+    await user.click(submit);
+    expect(await dialog.findByRole("alert")).toHaveTextContent(
+      "Serviço temporariamente indisponível",
+    );
+    expect(name).toHaveValue("Atendimento");
+    expect(description).toHaveValue("Resolve dúvidas");
+    await user.click(submit);
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/agents/apos-erro"));
+  });
+
   it("renderiza lista de agentes", async () => {
     vi.mocked(client.GET).mockResolvedValue({ data: mockPage, error: undefined } as never);
     render(<AgentsPage />, { wrapper });
 
-    await waitFor(() => {
-      expect(screen.getByText("Agente Alpha")).toBeInTheDocument();
-    });
-    expect(screen.getByText("Agente Beta")).toBeInTheDocument();
+    const list = await screen.findByRole("table", { name: "Lista de agentes" });
+    expect(within(list).getByRole("link", { name: "Abrir Agente Alpha" })).toHaveAttribute(
+      "href",
+      "/agents/11111111-1111-1111-1111-111111111111",
+    );
+    expect(within(list).getByRole("link", { name: "Abrir Agente Beta" })).toBeInTheDocument();
   });
 
   it("exibe badge da versão publicada", async () => {

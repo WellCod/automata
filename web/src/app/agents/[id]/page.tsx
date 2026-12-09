@@ -8,11 +8,11 @@ import {
   Brain,
   Activity,
   ArrowLeft,
-  ArrowRight,
   FlaskConical,
   History,
   ListChecks,
   Network,
+  Save,
   Settings2,
   TrendingUp,
 } from "lucide-react";
@@ -117,8 +117,7 @@ const schema = z.object({
 type FormValues = z.infer<typeof schema>;
 
 const CONFIG_SECTIONS = [
-  { id: "basico", label: "Básico" },
-  { id: "prompt", label: "Prompt" },
+  { id: "basico", label: "Editor" },
   { id: "recursos", label: "Recursos" },
   { id: "avancado", label: "Avançado" },
 ] as const;
@@ -197,6 +196,12 @@ export default function AgentEditPage() {
   });
 
   const agentReady = Boolean(data);
+  useEffect(() => {
+    if (agentReady && tab === "config" && sectionParam === "prompt") {
+      document.getElementById("agent-prompt-heading")?.scrollIntoView?.({ block: "start" });
+    }
+  }, [agentReady, sectionParam, tab]);
+
   useEffect(() => {
     if (!agentReady || !canRun) return;
     const { hash, search } = window.location;
@@ -395,6 +400,7 @@ export default function AgentEditPage() {
           )}
           {canWrite ? (
             <Button type="submit" form="agent-form" variant="strong" disabled={mutation.isPending}>
+              <Save aria-hidden />
               {mutation.isPending ? "Salvando…" : "Salvar rascunho"}
             </Button>
           ) : (
@@ -412,7 +418,7 @@ export default function AgentEditPage() {
         </p>
       )}
       <div className="flex flex-1 flex-col xl:flex-row">
-        <Tabs value={tab} onValueChange={setTab} className="min-w-0 flex-1 px-4 pt-2 pb-6 md:px-8">
+        <Tabs value={tab} onValueChange={setTab} className="min-w-0 flex-1 px-4 pt-2 pb-6 md:px-6">
           <TabsList className="overflow-x-auto">
             {PAGE_TABS.filter((pageTab) => pageTab.id !== "memoria" || canSeeMemories).map(
               ({ id: tid, label, icon: Icon }) => (
@@ -452,7 +458,7 @@ export default function AgentEditPage() {
                   },
                 )(event);
               }}
-              className="mx-auto flex max-w-3xl flex-col gap-4"
+              className="mx-auto flex max-w-5xl flex-col gap-4"
             >
               <Tabs
                 value={section}
@@ -469,7 +475,7 @@ export default function AgentEditPage() {
                   ))}
                 </TabsList>
 
-                <TabsContent value="basico" keepMounted className="pt-4">
+                <TabsContent value="basico" keepMounted className="space-y-4 pt-4">
                   <section className={sectionCard} aria-labelledby="agent-basics-heading">
                     <div>
                       <h2
@@ -478,12 +484,11 @@ export default function AgentEditPage() {
                       >
                         Identidade e modelo
                       </h2>
-                      <p className="text-muted-foreground mt-1 text-sm">
-                        Dê um nome ao agente, descreva para que ele serve e escolha o modelo que vai
-                        responder.
-                      </p>
                     </div>
-                    <fieldset disabled={!canWrite} className="flex min-w-0 flex-col gap-5">
+                    <fieldset
+                      disabled={!canWrite}
+                      className="grid min-w-0 items-start gap-5 lg:grid-cols-2"
+                    >
                       <FieldGroup>
                         <Field data-invalid={!!form.formState.errors.name}>
                           <FieldLabel htmlFor="agent-name" className="gap-0.5">
@@ -555,37 +560,15 @@ export default function AgentEditPage() {
                         )}
                       />
                     </fieldset>
-                    <div className="border-border flex justify-end border-t pt-4">
-                      <Button
-                        type="button"
-                        variant="muted"
-                        onClick={() => {
-                          setSection("prompt");
-                          requestAnimationFrame(() =>
-                            document.getElementById("agent-prompt-heading")?.focus(),
-                          );
-                        }}
-                      >
-                        Ir para o prompt <ArrowRight aria-hidden />
-                      </Button>
-                    </div>
                   </section>
-                </TabsContent>
-
-                <TabsContent value="prompt" keepMounted className="pt-4">
                   <section className={sectionCard} aria-labelledby="agent-prompt-heading">
                     <div>
                       <h2
                         id="agent-prompt-heading"
-                        tabIndex={-1}
-                        className="text-foreground text-base font-semibold"
+                        className="text-foreground scroll-mt-20 text-base font-semibold"
                       >
-                        Instruções do agente
+                        Prompt
                       </h2>
-                      <p className="text-muted-foreground mt-1 text-sm">
-                        Comece pelo objetivo e pela persona. Acrescente contexto, tom e limites
-                        quando ajudarem a orientar a resposta.
-                      </p>
                     </div>
                     <AgentPromptEditor
                       instructions={instructions}
