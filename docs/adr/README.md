@@ -73,3 +73,4 @@ A última seção é a que importa mais. Decisão sem critério de reversão é 
 | [0045](0045-prontidao-para-o-primeiro-cliente.md) | Prontidão para o primeiro cliente: padrões seguros, retenção, senha, backup e aviso no canal | Aceito |
 | [0046](0046-correcoes-do-levantamento-do-manual.md) | Correções do levantamento do manual: API num subdomínio, nome e descrição na versão, fila do OTLP e tipo do erro | Aceito |
 | [0047](0047-alinhamento-ao-guia-de-seguranca-mcp.md) | Alinhamento ao guia de segurança MCP da NSA: schema dos argumentos, descrição examinada, hash do resultado e zonas de confiança | Proposto |
+| [0048](0048-texto-incremental-sem-guardrail-de-saida.md) | Texto incremental no stream para agente sem guardrail de saída, com retenção no fim para a remoção de credencial | Proposto |
