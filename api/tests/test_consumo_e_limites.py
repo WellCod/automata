@@ -80,6 +80,40 @@ def test_limite_de_agentes_do_plano(client: TestClient, monkeypatch: pytest.Monk
         get_settings.cache_clear()
 
 
+def test_cria_agente_com_primeiro_rascunho(client: TestClient) -> None:
+    initial = {
+        "model_id": "gpt-4o",
+        "persona": "Atenda clientes fictícios.",
+        "objective": "Informe o prazo do pedido.",
+    }
+    response = client.post(
+        "/api/v1/configs",
+        json={"name": "Criado com rascunho", "description": "Descrição", "initial_draft": initial},
+    )
+    assert response.status_code == 201
+    created = response.json()
+    assert created["current_version"] is None
+    assert created["draft_version"]["version_number"] == 1
+
+    detail = client.get(f"/api/v1/configs/{created['id']}").json()
+    payload = detail["payload"]
+    assert payload["model_id"] == initial["model_id"]
+    assert payload["instructions"]["persona"] == initial["persona"]
+    assert payload["instructions"]["objective"] == initial["objective"]
+    assert payload["run"]["tool_call_limit"] == 15
+    assert detail["draft_version"]["id"] == created["draft_version"]["id"]
+
+
+def test_modelo_invalido_na_criacao_nao_deixa_agente_vazio(client: TestClient) -> None:
+    name = "Agente com modelo inválido"
+    response = client.post(
+        "/api/v1/configs",
+        json={"name": name, "description": "Descrição", "initial_draft": {"model_id": "inválido"}},
+    )
+    assert response.status_code == 400
+    assert client.get("/api/v1/configs", params={"q": name}).json()["total"] == 0
+
+
 def test_execucoes_filtradas_por_status_e_periodo(client: TestClient) -> None:
     from app.db import get_engine
     from app.models.run import AgentRun

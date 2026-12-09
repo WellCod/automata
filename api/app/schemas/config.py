@@ -435,7 +435,20 @@ class RollbackInput(BaseModel):
     version_id: UUID
 
 
+class InitialAgentDraft(BaseModel):
+    model_id: str = Field(min_length=1)
+    persona: str = ""
+    objective: str = ""
+
+
 class CreateConfigInput(BaseModel):
     name: str
     description: str = Field(min_length=1)
     kind: ConfigKind = ConfigKind.agent
+    initial_draft: InitialAgentDraft | None = None
+
+    @model_validator(mode="after")
+    def initial_draft_is_only_for_agents(self) -> CreateConfigInput:
+        if self.initial_draft is not None and self.kind != ConfigKind.agent:
+            raise ValueError("O rascunho inicial é aceito somente para agentes")
+        return self

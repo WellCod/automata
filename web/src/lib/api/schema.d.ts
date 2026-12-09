@@ -317,7 +317,7 @@ export interface paths {
     put?: never;
     /**
      * Create Config
-     * @description Cria o config vazio, respeitando o limite de plano da instância.
+     * @description Cria o config e, se enviado, o primeiro rascunho do agente na mesma transação.
      */
     post: operations["create_config_api_v1_configs_post"];
     delete?: never;
@@ -3910,6 +3910,7 @@ export interface components {
       description: string;
       /** @default agent */
       kind: components["schemas"]["ConfigKind"];
+      initial_draft?: components["schemas"]["InitialAgentDraft"] | null;
     };
     /** CreateUserInput */
     CreateUserInput: {
@@ -4693,6 +4694,21 @@ export interface components {
     HTTPValidationError: {
       /** Detail */
       detail?: components["schemas"]["ValidationError"][];
+    };
+    /** InitialAgentDraft */
+    InitialAgentDraft: {
+      /** Model Id */
+      model_id: string;
+      /**
+       * Persona
+       * @default
+       */
+      persona: string;
+      /**
+       * Objective
+       * @default
+       */
+      objective: string;
     };
     /** InstanceGuardrailsInput */
     InstanceGuardrailsInput: {

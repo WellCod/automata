@@ -176,13 +176,21 @@ test.describe("Lista de agentes", () => {
     await trigger.click();
     await expect(name).toHaveValue("");
     await name.fill("Atendimento de pedidos");
-    await dialog.getByRole("button", { name: "Continuar para configuração" }).click();
+    await dialog.getByRole("combobox", { name: "Modelo" }).selectOption("claude-sonnet-4-6");
+    await dialog.getByRole("textbox", { name: /Persona/ }).fill("Atendente da loja");
+    await dialog.getByRole("textbox", { name: /Objetivo/ }).fill("Informe o prazo");
+    await dialog.getByRole("button", { name: "Salvar rascunho" }).click();
     await expect(page).toHaveURL(`/agents/${AGENT_ID}`, { timeout: 25_000 });
     await expect(page.getByRole("tablist", { name: "Campos do prompt" })).toBeVisible();
     expect(body).toMatchObject({
       name: "Atendimento de pedidos",
       description: "Atendimento de pedidos",
       kind: "agent",
+      initial_draft: {
+        model_id: "claude-sonnet-4-6",
+        persona: "Atendente da loja",
+        objective: "Informe o prazo",
+      },
     });
   });
 

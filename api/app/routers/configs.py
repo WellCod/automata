@@ -27,6 +27,7 @@ from app.schemas.config import (
     CreateConfigInput,
     DraftInput,
     GuardrailSettings,
+    InstructionSections,
     PublishInput,
     RollbackInput,
 )
@@ -89,15 +90,29 @@ def _to_response(config: AgentConfig) -> AgentConfigResponse:
     dependencies=[Depends(require_scopes(Scope.CONFIGS_WRITE))],
 )
 def create_config(body: CreateConfigInput, session: SessionDep) -> AgentConfigResponse:
-    """Cria o config vazio, respeitando o limite de plano da instância."""
+    """Cria o config e, se enviado, o primeiro rascunho do agente na mesma transação."""
     config_repo = ConfigRepository(session)
     service = ConfigService(
         config_repo, McpServerRepository(session), KnowledgeBaseRepository(session)
     )
     try:
         config = service.create_config(name=body.name, description=body.description, kind=body.kind)
+        if initial := body.initial_draft:
+            service.save_draft(
+                config.id,
+                ConfigPayload(
+                    model_id=initial.model_id,
+                    instructions=InstructionSections(
+                        persona=initial.persona, objective=initial.objective
+                    ),
+                ),
+                author="panel",
+            )
     except PlanLimitError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        session.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     created_config = _to_response(config)
     session.commit()
     return created_config
