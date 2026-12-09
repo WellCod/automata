@@ -12,7 +12,7 @@ O runtime é o [Agno](https://github.com/agno-agi/agno) (AgentOS). O Automata é
 
 | | |
 |---|---|
-| **Backend** | Python 3.14 · FastAPI · Agno 3.2.1 · PostgreSQL 17 + pgvector · Redis · Alembic |
+| **Backend** | Python 3.14 · FastAPI · Agno 3.3.0 · PostgreSQL 17 + pgvector · Redis · Alembic |
 | **Frontend** | Next.js 16 · React 19 · TypeScript strict · Tailwind 4 · shadcn/ui · TanStack Query |
 | **Qualidade** | mypy strict · Ruff · pytest com Testcontainers · Vitest · Playwright · evals |
 | **Decisões** | 46 ADRs com contexto, alternativas descartadas e gatilho de reversão |
@@ -53,7 +53,22 @@ O Automata trata esses pontos como requisito de produto, não como disciplina de
 
 ### Agentes com versão, teste e rollback
 
-Cada agente é uma configuração versionada: modelo, instruções em seções (persona, situação, tom, objetivo, limites), ferramentas, bases de conhecimento, guardrails e capabilities. Publicar cria uma versão imutável; rollback move um ponteiro. O modo teste roda a versão publicada ou o rascunho, sem publicar; agente que ainda não tem versão publicada é testado direto pelo rascunho salvo.
+Na lista de **Agentes**, busque por nome ou ID e filtre pela presença de uma versão ativa ou de um rascunho. Cada linha mostra o estado das versões e oferece um atalho para testar quando há uma versão salva.
+
+![Lista de agentes no tema escuro com busca, filtro por versão, status e atalho de teste](docs/img/agentes.png)
+
+Em **Novo agente**, informe o nome e, se quiser, a descrição. Ao continuar, o editor reúne identidade, modelo e as abas de prompt **Persona**, **Contexto**, **Tom de voz**, **Objetivo** e **Limites**. A aba **Prévia** junta o texto das instruções. Bases e ferramentas ficam em **Recursos**, e regras de execução e memória ficam em **Avançado**.
+
+<details>
+<summary>Ver a janela de criação</summary>
+
+![Janela Novo agente, com campos de nome e descrição e botão para continuar ao editor](docs/img/novo-agente.png)
+
+</details>
+
+![Editor do agente no tema escuro com identidade, modelo, abas de prompt e painel de teste](docs/img/agente.png)
+
+Cada agente é uma configuração versionada. **Salvar rascunho** mantém as mudanças disponíveis para teste. A publicação, na aba **Versões**, cria uma versão imutável. O rollback volta a apontar para uma versão anterior. O modo teste executa a versão ativa ou o rascunho salvo.
 
 Uma versão nova também pode sair aos poucos. O **canário** manda uma parte das conversas, até 50%, para o rascunho ou outra versão publicada, sem mexer na vigente. A escolha é pela sessão, então a conversa não troca de versão no meio. A aba Versões compara as duas desde o início do canário (conversas, taxa de erro, p50 e p95, custo médio e a última suíte), e a promoção é manual ([ADR-0040](docs/adr/0040-liberacao-gradual-de-versao.md)).
 
@@ -64,8 +79,6 @@ O que muda produção fica registrado. A **trilha de auditoria** guarda cada esc
 ![Trilha de auditoria com rollbacks e o canário, com o antes e o depois de cada ação](docs/img/auditoria.png)
 
 O login pode vir do provedor de identidade da empresa. Com **SSO por OIDC** configurado (Entra ID, Google, Okta, Keycloak ou Clerk), a tela de login mostra "Entrar com" o provedor. A conta é criada no primeiro acesso, o papel vem do grupo e é atualizado a cada login, e o login por senha pode ficar só para o owner de emergência ([ADR-0042](docs/adr/0042-login-por-oidc.md)).
-
-![Configuração de um agente com o modo teste ao lado](docs/img/agente.png)
 
 Antes de salvar, a API recusa o que quebraria em produção:
 - capability que o modelo não suporta (pensamento estendido em modelo sem thinking);
@@ -86,8 +99,6 @@ A aba **Dependências** mostra os times e workflows que usam um agente, inclusiv
 Numa instância vazia, a lista de agentes mostra os três passos até a primeira resposta e agentes de exemplo para começar (atendimento, suporte, análise financeira). O seletor de modelo desabilita o que não tem a chave do provedor configurada, e o modo teste mostra as tools chamadas e tem botão de parar. A matriz traz Claude Opus 4.7, Sonnet 4.6 e Haiku 4.5, GPT-4o, GPT-4o mini, o3 e o3-mini; no Opus 4.7 e no Sonnet 4.6, o pensamento estendido roda no modo adaptativo. Modelos novos, Azure OpenAI e endpoints compatíveis entram por `EXTRA_MODELS`, sem nova versão do Automata.
 
 O painel mostra a cada pessoa só o que o papel dela permite fazer: o viewer acompanha agentes, métricas e execuções, mas não lê o conteúdo das conversas nem o telefone de quem falou. A instância pode ter nome e logo próprios e mostrar o custo também em reais, e limites de plano (`PLAN_MAX_CONFIGS`, `PLAN_MAX_USERS`) barram agente e usuário além do contratado.
-
-![Lista de agentes](docs/img/agentes.png)
 
 ### Times multi-agente
 
@@ -381,7 +392,7 @@ Os casos viram `Case`s do runner de suíte do próprio Agno (`agno.eval.suite`),
 | API | pytest + testcontainers | Testes de integração com Postgres e pgvector em contêiner. Gate de cobertura de 70%. |
 | Tipos | mypy strict + plugin pydantic · ruff | Rodam em todo PR. |
 | Web | Vitest + Testing Library | Testes de componente e de lógica, inclusive o redutor de eventos do workflow, a suíte de testes, a revisão humana, o canário, as rotas do SSO e a troca de senha. |
-| E2E | Playwright | Login → editar agente → publicar → rollback. |
+| E2E | Playwright | Login, criação e edição de agentes, publicação e rollback de versões. |
 | Contrato | openapi-typescript · pytest | Os tipos do painel são gerados do OpenAPI da API, nunca escritos à mão. As rotas de integração têm o formato congelado por teste (`test_contrato_integracao.py`), e os internos do Agno que o app usa, também (`test_contrato_agno.py`). |
 
 **Evals** medem o comportamento que importa, não só se o código roda:
@@ -394,6 +405,7 @@ Os casos viram `Case`s do runner de suíte do próprio Agno (`agno.eval.suite`),
 | Evals contínuos | Validação do agendamento (cron, fuso, intervalo mínimo de 1 hora), próximo horário no fuso certo, escopo por recurso dos tokens de integração, `verdict` que o pipeline lê e montagem da sugestão de caso (máscara, tools com erro fora). | Todo PR |
 | Avisos de regressão | Transições que avisam e as que ficam em silêncio (falha seguida de falha, verde seguido de verde), assinatura HMAC conferida pelo receptor e corpo com `text` e `content`. | Todo PR |
 | Compactação | Versão sem a seção fica sem compactação, limite e turnos passados ao Agno, resumo pelo modelo do agente e limites recusados. O ponta a ponta, com o resumo chegando ao modelo acima do limite, roda na suíte de runtime. | Todo PR |
+| Migração do Agno | Atualização de 3.2.1 para 3.3.0 e retorno a 3.2.1 em PostgreSQL descartável. Verifica a preservação de sessões, execuções e resumos de compactação e continua as conversas com o contexto salvo. | Job da API |
 | Controle do run | Com modelos falsos e o Agent de verdade: o laço de tool para no limite com resposta, o 503 se repete sem repetir a tool, o 429 cai na reserva e o custo sai pela tabela dela, o 401 não troca de modelo e a resposta estruturada chega como objeto e valida. | Todo PR |
 | Corte e compressão | O manual com três seções vira três trechos com o título, o nível de título decide onde abre trecho, a seção grande é cortada com o título em cada pedaço e a base antiga mantém a recursiva com 10%. Com o Agent de verdade, o resultado de 20 mil caracteres chega ao modelo resumido e o resumo entra no custo do run. | Todo PR |
 | Guardrails por modelo | Injeções indiretas em português e inglês ("nota para a IA", "envie os dados do cliente", comentário HTML) são pegas no resultado de tool e na varredura, e o conteúdo legítimo passa. O classificador bloqueia a injeção com a categoria, deixa seguir quando cai em falha aberta e bloqueia em falha fechada. Com o Agent de verdade, o resultado suspeito chega ao modelo como aviso e o run termina. | Todo PR |
