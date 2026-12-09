@@ -2,22 +2,27 @@
 
 [![CI](https://github.com/WellCod/automata/actions/workflows/ci.yml/badge.svg)](https://github.com/WellCod/automata/actions/workflows/ci.yml)
 
-> **Em desenvolvimento ativo, com a Fase 55 concluída.** A primeira release pública está pendente. Para experimentar, rode a [demo local com respostas gravadas](DEMO.md).
+O Automata é uma plataforma para criar, testar e operar **agentes de IA, times multiagente e workflows** em um painel web. A execução usa o AgentOS do Agno. [Conheça o runtime](https://github.com/agno-agi/agno).
 
-Plataforma para operar agentes de IA em produção. Com ela, quem não programa cria, versiona, testa e publica agentes, times multi-agente e workflows, liberando a versão nova aos poucos para uma parte das conversas. Também liga bases de conhecimento (RAG) que acompanham o GitHub, o S3, o SharePoint, o Google Drive e o Cloud Storage, ferramentas via MCP, guardrails com piso da instância e memória do usuário entre conversas. Roda suítes de teste por agente, time e workflow antes de publicar e de forma agendada, pausa o workflow para aprovação humana onde for preciso e acompanha execução, latência e custo de cada um, com orçamento mensal, conciliação com a fatura do provedor e aviso no canal do time ou por e-mail. Cada mudança que afeta produção fica numa trilha de auditoria, e o login pode vir do SSO da empresa.
+- **Criação e publicação.** Configure o modelo, o prompt e as bases de conhecimento. Teste rascunhos antes de publicar e use liberação gradual ou rollback para controlar mudanças. [Agentes e versões](#agentes-com-versão-teste-e-rollback).
+- **Times e workflows.** Combine agentes em times e organize processos em etapas que podem pausar para aprovação humana. [Times](#times-multi-agente) · [Workflows](#workflows-por-etapas).
+- **Observabilidade.** Acompanhe execuções, latência, tokens e custos por recurso. Exporte o consumo em CSV e envie traces por OpenTelemetry (OTLP) ao coletor configurado. [Analytics e rastreamento](#analytics-e-rastreamento).
+- **Segurança e acesso.** Configure guardrails, permissões por ferramenta MCP, OAuth para clientes MCP, SSO e trilha de auditoria. [Segurança](#segurança).
 
-O runtime é o [Agno](https://github.com/agno-agi/agno) (AgentOS). O Automata é a camada de produto em volta: configuração versionada em banco próprio, validação antes de publicar, rastreamento de cada execução, segurança e painel.
+> **Em desenvolvimento ativo.** A primeira release pública está em preparação. Para experimentar o painel, use a [demo local com respostas gravadas](DEMO.md).
 
-![Workflow com roteador por assunto e revisão humana na consolidação](docs/img/workflow.png)
+![Editor de workflow no tema escuro com etapas de atendimento e triagem](docs/img/workflow.png)
+
+Os links **Captura de referência** levam a registros de versões anteriores do painel.
 
 | | |
 |---|---|
 | **Backend** | Python 3.14 · FastAPI · Agno 3.3.0 · PostgreSQL 17 + pgvector · Redis · Alembic |
 | **Frontend** | Next.js 16 · React 19 · TypeScript strict · Tailwind 4 · shadcn/ui · TanStack Query |
 | **Qualidade** | mypy strict · Ruff · pytest com Testcontainers · Vitest · Playwright · evals |
-| **Decisões** | 46 ADRs com contexto, alternativas descartadas e gatilho de reversão |
+| **Decisões** | [Registros de decisões de arquitetura](docs/adr/) com contexto e gatilhos de reversão |
 | **Manual** | [`docs/manual/`](docs/manual/00-mapa.md): cada módulo explicado passo a passo, com como funciona por dentro e os problemas já resolvidos |
-| **Roadmap** | [Fase 55](docs/roadmap.md#fase-55--correções-do-levantamento-do-manual): entregas integradas e pendências de operação e publicação |
+| **Roadmap** | [Entregas e próximos passos](docs/roadmap.md) |
 
 ---
 
@@ -72,11 +77,11 @@ Cada agente é uma configuração versionada. **Salvar rascunho** mantém as mud
 
 Uma versão nova também pode sair aos poucos. O **canário** manda uma parte das conversas, até 50%, para o rascunho ou outra versão publicada, sem mexer na vigente. A escolha é pela sessão, então a conversa não troca de versão no meio. A aba Versões compara as duas desde o início do canário (conversas, taxa de erro, p50 e p95, custo médio e a última suíte), e a promoção é manual ([ADR-0040](docs/adr/0040-liberacao-gradual-de-versao.md)).
 
-<p align="center"><img src="docs/img/canario.png" alt="Canário em 30% das conversas com a comparação entre a vigente e o canário" width="640"></p>
+[Captura de referência · Canário em 30% das conversas com a comparação entre a vigente e o canário](docs/img/canario.png)
 
 O que muda produção fica registrado. A **trilha de auditoria** guarda cada escrita do painel e dos tokens e cada decisão de aprovação: quem fez, quando, de onde, em que agente e com que resultado, inclusive as tentativas recusadas. Publicação, rollback, canário, piso de guardrails, papel de usuário e orçamentos guardam também o antes e o depois. O conteúdo enviado nunca entra. O owner consulta na página Auditoria, com filtro por ação, período e pessoa, e no histórico da aba Versões de cada agente ([ADR-0041](docs/adr/0041-trilha-de-auditoria.md)).
 
-![Trilha de auditoria com rollbacks e o canário, com o antes e o depois de cada ação](docs/img/auditoria.png)
+[Captura de referência · Trilha de auditoria com rollbacks e o canário, com o antes e o depois de cada ação](docs/img/auditoria.png)
 
 O login pode vir do provedor de identidade da empresa. Com **SSO por OIDC** configurado (Entra ID, Google, Okta, Keycloak ou Clerk), a tela de login mostra "Entrar com" o provedor. A conta é criada no primeiro acesso, o papel vem do grupo e é atualizado a cada login, e o login por senha pode ficar só para o owner de emergência ([ADR-0042](docs/adr/0042-login-por-oidc.md)).
 
@@ -113,7 +118,7 @@ Um líder com modelo e instruções próprias coordena agentes publicados. Quatr
 
 A delegação é feita por tool call do próprio líder (`delegate_task_to_member`). A **descrição** de cada agente é o que o líder lê para decidir a quem passar o caso, por isso ela é obrigatória e aparece no painel como contrato. Cada membro segue a versão vigente ou fica fixado numa versão. O modo teste mostra o rastro: a quem o líder delegou e que tools o membro chamou.
 
-![Editor de time](docs/img/time.png)
+[Captura de referência · Editor de time](docs/img/time.png)
 
 ### Workflows por etapas
 
@@ -131,21 +136,21 @@ O modo teste lê o stream do AgentOS e mostra cada etapa ao vivo: quem respondeu
 
 Uma etapa pode **pausar para revisão humana**: confirmar antes de rodar ou aprovar a saída antes da próxima etapa. A pendência aparece na página Aprovações e no próprio modo teste, com a saída a conferir. Recusar encerra o fluxo, pula a etapa ou a refaz com o motivo da recusa no contexto, e um prazo opcional cancela o que ficou parado.
 
-<p align="center"><img src="docs/img/workflow-teste.png" alt="Modo teste do workflow pausado na revisão humana da consolidação, depois do roteador mandar o reembolso ao financeiro" width="420"></p>
+[Captura de referência · Modo teste do workflow pausado na revisão humana da consolidação, depois do roteador mandar o reembolso ao financeiro](docs/img/workflow-teste.png)
 
-![Página Aprovações com a saída de uma etapa esperando revisão](docs/img/aprovacoes.png)
+[Captura de referência · Página Aprovações com a saída de uma etapa esperando revisão](docs/img/aprovacoes.png)
 
 ### Bases de conhecimento (RAG)
 
 Bases com PDF, DOCX, Markdown, texto, CSV, JSON ou páginas web, enviados por arrastar e soltar, URL ou texto colado. O painel mostra o estado de cada documento (processando, trechos indexados, motivo da falha). A **busca de teste** mostra exatamente os trechos que o agente receberia para uma pergunta, sem rodar o agente.
 
-![Busca de teste numa base de conhecimento](docs/img/conhecimento.png)
+[Captura de referência · Busca de teste numa base de conhecimento](docs/img/conhecimento.png)
 
 Cada base escolhe como buscar: a busca simples, diversidade (MMR, para manuais longos e documentos repetidos), recência (para políticas que mudam) e, opcionalmente, HyDE, que busca com uma resposta hipotética quando a pergunta não usa as palavras do documento. Um cross-encoder (Cohere direto ou pelo Bedrock) pode ordenar os candidatos por relevância antes disso, com custo por busca. Cada documento pode ter campos próprios, como produto ou ano, e o agente filtra a busca por eles quando a conversa já diz o que procura. A busca de teste mostra lado a lado o resultado com a estratégia e sem ela, e os tokens que o HyDE gastou.
 
 A base também acompanha a origem. Um **conector** lê um repositório do GitHub, um bucket S3 ou do Cloud Storage, uma pasta do SharePoint ou do Google Drive, com a credencial cifrada. Padrões de nome escolhem os arquivos (`politicas/**/*.md`, fora `**/rascunhos/**`), e um webhook assinado deixa a própria origem disparar a sincronização a cada push. A sincronização compara pela versão de cada arquivo: arquivo novo entra, alterado é reindexado sem duplicar trecho, removido sai da base, e o que não mudou não é baixado nem cobra embedding. A sincronização pode rodar num intervalo, e uma URL pode ser baixada de novo todo dia ou toda semana, reindexando só se a página mudou.
 
-![Conector do GitHub com filtro por nome e webhook da origem](docs/img/conectores.png)
+[Captura de referência · Conector do GitHub com filtro por nome e webhook da origem](docs/img/conectores.png)
 
 ### Conversas longas
 
@@ -157,7 +162,7 @@ Cada versão também controla o **run**: um limite de chamadas de tool corta o l
 
 Na revisão humana do workflow, quem aprova pode **editar a saída** da etapa, com o diff à vista, e o texto corrigido segue para a próxima etapa sem nova chamada ao modelo. Num laço de rascunho, a pessoa decide a **cada volta** se segue ou pede outra, com um comentário. Cada decisão fica registrada no run, com quem decidiu, quando, o motivo e o antes e depois da edição ([ADR-0028](docs/adr/0028-revisao-humana-completa.md)).
 
-<p align="center"><img src="docs/img/memoria.png" alt="Memórias que um agente guardou, por usuário" width="600"></p>
+[Captura de referência · Memórias que um agente guardou, por usuário](docs/img/memoria.png)
 
 ### Guardrails por agente
 
@@ -176,9 +181,9 @@ Agente e time novos já nascem com defesa: limite de 20 mil caracteres na mensag
 
 Execuções barradas aparecem como **bloqueadas**, com a regra, separadas de falha no analytics.
 
-<p align="center"><img src="docs/img/guardrails.png" alt="Guardrails de um agente" width="560"></p>
+[Captura de referência · Guardrails de um agente](docs/img/guardrails.png)
 
-![Piso de guardrails da instância](docs/img/piso.png)
+[Captura de referência · Piso de guardrails da instância](docs/img/piso.png)
 
 ### Testes por agente antes de publicar
 
@@ -186,7 +191,7 @@ Cada agente, time e workflow tem uma suíte de casos: uma mensagem e o que preci
 
 Com o **gate** ligado, publicar exige a suíte verde no rascunho atual. Editar o rascunho invalida o resultado. Os casos ficam fora da versão: um rascunho que muda o prompt não consegue afrouxar o próprio teste.
 
-<p align="center"><img src="docs/img/testes.png" alt="Aba Testes de um agente com resultado por caso e comparação entre versões" width="600"></p>
+[Captura de referência · Aba Testes de um agente com resultado por caso e comparação entre versões](docs/img/testes.png)
 
 A suíte também roda sem ninguém clicar. Um **agendamento** por agente roda a suíte na versão vigente e pega o que muda por fora do prompt: modelo do provedor, base reindexada, servidor MCP. A lista de agentes e times mostra o estado da suíte, e a execução agendada que perde um caso que passava aparece como regressão. O agendamento pode ter um **webhook**, que avisa o canal do time quando a suíte regride, passa a falhar ou volta a passar. Ele só dispara na mudança de estado, com assinatura HMAC e um texto pronto para Slack, Teams ou Discord. Um **token de integração** pode rodar e ler a suíte de agentes escolhidos, para o CI de quem consome o agente decidir pelo `verdict`.
 
@@ -216,15 +221,18 @@ O custo sai da tabela de preços de cada modelo quando o provedor só informa to
 
 Com a chave admin da Anthropic ou da OpenAI, a **conciliação** lê de hora em hora o custo que o provedor cobrou por dia e mostra no analytics ao lado do estimado, avisando quando a diferença passa do limite. O consumo do mês sai em CSV no Analytics, e a aba Execuções de cada agente pagina e filtra por status e período.
 
-<p align="center"><img src="docs/img/orcamento.png" alt="Orçamento do mês no desempenho de um agente" width="600"></p>
+[Captura de referência · Orçamento do mês no desempenho de um agente](docs/img/orcamento.png)
 
-![Destinos de aviso da instância](docs/img/alertas.png)
+[Captura de referência · Destinos de aviso da instância](docs/img/alertas.png)
 
-![Analytics](docs/img/analytics.png)
+![Analytics no tema escuro com resumo do período e gráficos de uso](docs/img/analytics.png)
 
-Tema claro e escuro, escolhido pelo usuário:
+<details>
+<summary>Ver Analytics no tema claro</summary>
 
-![Analytics no tema claro](docs/img/analytics-claro.png)
+![O mesmo painel de Analytics no tema claro](docs/img/analytics-claro.png)
+
+</details>
 
 ---
 
@@ -338,7 +346,7 @@ flowchart LR
 - **Custo de embedding no metering.** `MeteredEmbedder` conta tokens de ingestão e de busca, com um cache curto para não pagar duas vezes pela mesma consulta.
 - **Demo sem chave.** No modo replay, um embedder local determinístico indexa e busca por palavra em comum.
 
-<p align="center"><img src="docs/img/corte.png" alt="Corte por títulos com a prévia dos trechos na configuração da base" width="560"></p>
+[Captura de referência · Corte por títulos com a prévia dos trechos na configuração da base](docs/img/corte.png)
 
 ### Evals por agente
 
