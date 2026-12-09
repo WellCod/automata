@@ -57,12 +57,12 @@ Na lista de **Agentes**, busque por nome ou ID e filtre pela presença de uma ve
 
 ![Lista de agentes no tema escuro com busca, filtro por versão, status e atalho de teste](docs/img/agentes.png)
 
-Em **Novo agente**, informe o nome e, se quiser, a descrição. Ao continuar, o editor reúne identidade, modelo e as abas de prompt **Persona**, **Contexto**, **Tom de voz**, **Objetivo** e **Limites**. A aba **Prévia** junta o texto das instruções. Bases e ferramentas ficam em **Recursos**, e regras de execução e memória ficam em **Avançado**.
+Em **Novo agente**, informe o nome e escolha o modelo. Você também pode preencher **Descrição**, **Persona** e **Objetivo** na própria janela. **Salvar rascunho** cria o agente e abre o editor com esses dados preenchidos. No editor, a aba **Prévia** reúne as instruções do prompt. Bases e ferramentas ficam em **Recursos**, e regras de execução e memória ficam em **Avançado**.
 
 <details>
 <summary>Ver a janela de criação</summary>
 
-![Janela Novo agente, com campos de nome e descrição e botão para continuar ao editor](docs/img/novo-agente.png)
+![Janela Novo agente com modelo, persona e objetivo preenchidos e o botão Salvar rascunho](docs/img/novo-agente.png)
 
 </details>
 

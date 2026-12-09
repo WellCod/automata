@@ -64,7 +64,17 @@ const mockPage = {
 
 describe("AgentsPage", () => {
   beforeEach(() => {
-    vi.mocked(client.GET).mockResolvedValue({ data: emptyPage, error: undefined } as never);
+    vi.mocked(client.GET).mockImplementation(async (path) => {
+      if (path === "/api/v1/models/capabilities") {
+        return {
+          data: { "gpt-4o": { extended_thinking: false, structured_output: true, vision: true } },
+        } as never;
+      }
+      if (path === "/api/v1/models/availability") {
+        return { data: { "gpt-4o": true } } as never;
+      }
+      return { data: emptyPage, error: undefined } as never;
+    });
   });
 
   it("exibe estado de carregamento", () => {
@@ -72,7 +82,7 @@ describe("AgentsPage", () => {
     expect(screen.getByText("Carregando…")).toBeInTheDocument();
   });
 
-  it("cria com nome e descrição e segue para o editor de configuração", async () => {
+  it("cria com modelo e instruções e segue para o editor de configuração", async () => {
     vi.mocked(client.POST).mockResolvedValue({ data: { id: "novo" } } as never);
     const user = userEvent.setup();
     render(<AgentsPage />, { wrapper });
@@ -80,10 +90,25 @@ describe("AgentsPage", () => {
     const dialog = within(screen.getByRole("dialog", { name: "Novo agente" }));
     await user.type(dialog.getByLabelText("Nome do agente"), "Atendimento");
     await user.type(dialog.getByLabelText(/Descrição/), "Acompanha entregas");
-    await user.click(dialog.getByRole("button", { name: "Continuar para configuração" }));
+    const submit = dialog.getByRole("button", { name: "Salvar rascunho" });
+    expect(submit).toBeDisabled();
+    await dialog.findByRole("option", { name: "gpt-4o" });
+    await user.selectOptions(dialog.getByRole("combobox", { name: "Modelo" }), "gpt-4o");
+    await user.type(dialog.getByLabelText(/Persona/), "Atendente da loja");
+    await user.type(dialog.getByLabelText(/Objetivo/), "Informe o prazo");
+    await user.click(submit);
     await waitFor(() => expect(push).toHaveBeenCalledWith("/agents/novo"));
     expect(client.POST).toHaveBeenCalledWith("/api/v1/configs", {
-      body: { name: "Atendimento", description: "Acompanha entregas", kind: "agent" },
+      body: {
+        name: "Atendimento",
+        description: "Acompanha entregas",
+        kind: "agent",
+        initial_draft: {
+          model_id: "gpt-4o",
+          persona: "Atendente da loja",
+          objective: "Informe o prazo",
+        },
+      },
     });
   });
 
@@ -97,15 +122,22 @@ describe("AgentsPage", () => {
     const dialog = within(screen.getByRole("dialog", { name: "Novo agente" }));
     const name = dialog.getByLabelText("Nome do agente");
     const description = dialog.getByLabelText(/Descrição/);
-    const submit = dialog.getByRole("button", { name: "Continuar para configuração" });
+    const model = dialog.getByRole("combobox", { name: "Modelo" });
+    const persona = dialog.getByLabelText(/Persona/);
+    const submit = dialog.getByRole("button", { name: "Salvar rascunho" });
     await user.type(name, "Atendimento");
     await user.type(description, "Resolve dúvidas");
+    await dialog.findByRole("option", { name: "gpt-4o" });
+    await user.selectOptions(model, "gpt-4o");
+    await user.type(persona, "Atendente da loja");
     await user.click(submit);
     expect(await dialog.findByRole("alert")).toHaveTextContent(
       "Serviço temporariamente indisponível",
     );
     expect(name).toHaveValue("Atendimento");
     expect(description).toHaveValue("Resolve dúvidas");
+    expect(model).toHaveValue("gpt-4o");
+    expect(persona).toHaveValue("Atendente da loja");
     await user.click(submit);
     await waitFor(() => expect(push).toHaveBeenCalledWith("/agents/apos-erro"));
   });

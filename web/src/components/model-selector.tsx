@@ -12,10 +12,11 @@ export type CapabilityFlags = {
 
 interface Props {
   value: string;
-  capabilities: CapabilityFlags;
+  capabilities?: CapabilityFlags;
   onChange: (modelId: string, caps: CapabilityFlags) => void;
   error?: string;
   inputRef?: Ref<HTMLSelectElement>;
+  showCapabilities?: boolean;
 }
 
 const CAP_LABELS: Record<keyof CapabilityFlags, string> = {
@@ -33,7 +34,14 @@ const EMPTY_CAPS: CapabilityFlags = {
 const selectCls =
   "w-full rounded border border-border bg-[var(--input)] px-3 py-1.5 text-[13px] text-foreground transition-colors focus:border-accent focus:outline-none disabled:opacity-40";
 
-export function ModelSelector({ value, capabilities, onChange, error, inputRef }: Props) {
+export function ModelSelector({
+  value,
+  capabilities = EMPTY_CAPS,
+  onChange,
+  error,
+  inputRef,
+  showCapabilities = true,
+}: Props) {
   const inputId = useId();
   const { data: models, isPending } = useQuery({
     queryKey: ["models:capabilities"],
@@ -108,7 +116,7 @@ export function ModelSelector({ value, capabilities, onChange, error, inputRef }
         )}
       </div>
 
-      {supported && (
+      {showCapabilities && supported && (
         <fieldset className="border-border bg-muted rounded border px-4 py-3">
           <legend className="text-muted-foreground px-1 text-[11px] font-medium">
             Capabilities
