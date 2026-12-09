@@ -1,4 +1,4 @@
-# Roadmap — Fases 4 a 56
+# Roadmap — Fases 4 a 57
 
 As Fases 4 a 7 vêm da auditoria técnica e de segurança de 2026-08-12: vulnerabilidades críticas primeiro, depois estabilidade, observabilidade e qualidade. Da Fase 8 em diante, cada fase tem ADR próprio.
 
@@ -2005,3 +2005,51 @@ ADR-0047. Comparação do projeto com o guia "Model Context Protocol (MCP): Secu
 - ADR-0047 marcado como aceito.
 
 **Critério de aceite da fase:** os seis PRs na `main`; manual 06 sem lacunas em relação ao guia além dos riscos aceitos do ADR-0047.
+
+## Fase 57 — Prompt caching do provedor
+
+Cada turno de conversa reenvia ao modelo o mesmo começo: instruções do agente, definição das ferramentas (MCP, busca na base, delegação do time) e o histórico. O cache de prompt da Anthropic guarda esse prefixo por alguns minutos. A chamada seguinte lê do cache, com menos latência até o primeiro token e cerca de 10% do preço de entrada nos tokens lidos. Hoje o projeto não liga isso em lugar nenhum: nada em `api/app` configura o cache do modelo Claude.
+
+Antes de abrir os PRs, confirmar na doc do Agno da versão fixada (hoje 3.2.1) os nomes dos parâmetros. Os que valem nessa versão, lidos em `agno/models/anthropic/claude.py`:
+
+- `cache_system_prompt`: marca o prompt de sistema (as instruções) para cache;
+- `cache_tools`: marca a última ferramenta, o que guarda a lista inteira de ferramentas;
+- `extended_cache_time`: troca o prazo de 5 minutos por 1 hora, com escrita mais cara.
+
+O consumo de cache chega separado, em `RunMetrics.cache_read_tokens` e `cache_write_tokens`. O `input_tokens` do Agno vem **sem** esses tokens (é o `input_tokens` cru da Anthropic).
+
+### PR A — `feat(api)`: custo dos tokens de cache (antes de ligar o cache)
+
+Sem isto, ligar o cache faz o custo, o orçamento, o teto por run e a conciliação ficarem abaixo do real, porque os tokens lidos e gravados no cache somem da conta.
+
+- **Preços:** `api/app/pricing.py` ganha o preço de leitura e de escrita de cache por modelo:
+  - leitura: 0,1 × entrada;
+  - escrita de 5 minutos: 1,25 × entrada;
+  - escrita de 1 hora: 2 × entrada.
+
+  Os multiplicadores são os da tabela pública da Anthropic: confirmar no dia. `MODEL_PRICES` e `EXTRA_MODELS` aceitam sobrescrever os dois.
+- **Custo:** `estimate_cost` e `run_cost` somam os tokens de cache de cada entrada do `RunMetrics.details`, pelo preço do modelo que respondeu.
+- **Gravação:** `usage_event` e `agent_run` gravam `cache_read_tokens` e `cache_write_tokens` (migration; podem ficar só em `usage_event` se o painel não precisar no run). `total_tokens` continua sem eles, para não inflar as métricas atuais.
+- **Teto por run** (`api/app/agents/run_cost.py`): soma o cache também.
+- **OpenAI:** o cache dela é automático e o `prompt_tokens` já inclui os tokens em cache. Conferir se o Agno preenche `cache_read_tokens` para a OpenAI. Se preencher, não somar duas vezes; aplicar só o desconto, ou deixar a estimativa como está e registrar que ela fica um pouco acima do real.
+- **Aceite:** run com `cache_read_tokens` e `cache_write_tokens` falsos (modelo falso dos testes) grava o custo com os dois preços. Orçamento e teto contam o cache. A conciliação com a Anthropic (`reconciliation.py`) passa a bater num dia com cache ligado.
+
+### PR B — `feat(api)`: cache de prompt ligado por agente, na seção `run` do payload
+
+- **Payload:** `run.prompt_cache` no payload versionado, com `off`, `5m` e `1h`. Ausente equivale a `off` nas versões já publicadas. O primeiro rascunho de agente ou time novo nasce com `5m` (padrão seguro na criação, como no ADR-0045).
+- **Montagem:** `api/app/agents/models_map.py`, onde o `Claude(...)` é montado (as três chamadas), passa `cache_system_prompt=True` e `cache_tools=True` quando o cache está ligado, e `extended_cache_time=True` com `1h`. Vale para o líder do time, para os membros (cada um com a própria versão), para o modelo reserva Claude e para o resumo da compactação. O classificador e o juiz ficam sem cache: o prompt deles é curto.
+- **Validação** (`api/app/services/config.py`): o cache só existe para modelo Claude. Com outro provedor, a escrita recusa `5m` e `1h` com a mensagem de que a OpenAI faz cache sozinha.
+- **Ordem do prompt:** conferir em `build_instructions` (`api/app/agents/factory.py`) que nada que muda a cada turno entra no prompt de sistema antes do texto fixo, como data, hora ou memória do usuário. Se entrar, o cache nunca acerta. A memória do usuário e o aviso de resultado de ferramenta precisam ficar depois das instruções fixas, ou sair do prompt de sistema.
+- **Painel:** opção em "Controle do run" (agente e time), com a explicação curta: "guarda as instruções e as ferramentas por alguns minutos; turnos seguidos respondem mais rápido e pagam menos". Mostrar no desempenho a taxa de acerto do cache: lidos ÷ (lidos + entrada).
+- **Docs:** ADR novo (cache por agente no payload, padrão `5m` só em agente novo, custo com os dois preços), `api/README.md` (controle do run) e manual 01, 09 e 10.
+- **Aceite:**
+  - com o cache ligado, o segundo turno da mesma conversa tem `cache_read_tokens` maior que zero (teste com o Agent de verdade e o provedor falso que devolve o `usage` com cache);
+  - versão publicada antes do PR roda igual;
+  - agente com modelo da OpenAI recusa `5m`.
+
+### Fica registrado
+
+- **O cache só acerta acima do mínimo do provedor** (cerca de mil tokens de prefixo nos modelos maiores; mais nos menores). Agente de instruções curtas, sem ferramentas, não ganha nada. A taxa de acerto no painel mostra isso.
+- **Liberar o texto incremental no stream quando o agente não tem guardrail de saída:** é outra forma de reduzir a espera percebida. Mexe na decisão de segurança do #403 (o filtro do stream só publica o conteúdo final) e pede ADR próprio antes de qualquer PR. Fora desta fase.
+
+**Critério de aceite da fase:** um agente Claude com instruções longas e ferramentas MCP mostra leitura de cache a partir do segundo turno; o custo gravado bate com a tabela da Anthropic; a conciliação do dia não acusa divergência por causa do cache.
