@@ -83,6 +83,7 @@ describe("AgentsPage", () => {
   });
 
   it("cria com modelo e instruções e segue para o editor de configuração", async () => {
+    vi.mocked(client.POST).mockClear();
     vi.mocked(client.POST).mockResolvedValue({ data: { id: "novo" } } as never);
     const user = userEvent.setup();
     render(<AgentsPage />, { wrapper });
@@ -92,10 +93,19 @@ describe("AgentsPage", () => {
     await user.type(dialog.getByLabelText(/Descrição/), "Acompanha entregas");
     const submit = dialog.getByRole("button", { name: "Salvar rascunho" });
     expect(submit).toBeDisabled();
+    const preview = dialog.getByText("Prévia do prompt");
+    expect(preview.closest("details")).not.toHaveAttribute("open");
+    await user.click(preview);
+    expect(dialog.getByText("Preencha a persona ou o objetivo para ver a prévia.")).toBeVisible();
     await dialog.findByRole("option", { name: "gpt-4o" });
     await user.selectOptions(dialog.getByRole("combobox", { name: "Modelo" }), "gpt-4o");
     await user.type(dialog.getByLabelText(/Persona/), "Atendente da loja");
+    expect(dialog.getByText("Atendente da loja", { selector: "pre" })).toBeVisible();
     await user.type(dialog.getByLabelText(/Objetivo/), "Informe o prazo");
+    expect(
+      dialog.getByText(/Atendente da loja\s+Informe o prazo/, { selector: "pre" }),
+    ).toBeVisible();
+    expect(client.POST).not.toHaveBeenCalled();
     await user.click(submit);
     await waitFor(() => expect(push).toHaveBeenCalledWith("/agents/novo"));
     expect(client.POST).toHaveBeenCalledWith("/api/v1/configs", {
