@@ -2,7 +2,7 @@
 
 import { Dialog } from "@base-ui/react/dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Save } from "lucide-react";
+import { ChevronDown, Plus, Save } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { ModelSelector } from "@/components/model-selector";
@@ -30,6 +30,9 @@ export function NewAgentDialog() {
   const [modelId, setModelId] = useState("");
   const [instructions, setInstructions] = useState(EMPTY_INSTRUCTIONS);
   const nameInput = useRef<HTMLInputElement>(null);
+  const promptPreview = PROMPT_FIELDS.map(({ key }) => instructions[key])
+    .filter(Boolean)
+    .join("\n\n");
 
   const create = useMutation({
     mutationFn: async (body: components["schemas"]["CreateConfigInput"]) => {
@@ -143,6 +146,26 @@ export function NewAgentDialog() {
                     </Field>
                   ))}
                 </fieldset>
+                <details className="group border-border mt-4 rounded-md border">
+                  <summary className="hover:bg-muted/45 focus-visible:ring-ring flex cursor-pointer list-none items-center justify-between gap-2 rounded-md px-3 py-2.5 text-sm font-medium outline-none focus-visible:ring-2 [&::-webkit-details-marker]:hidden">
+                    Prévia do prompt
+                    <ChevronDown
+                      className="text-muted-foreground size-4 shrink-0 group-open:rotate-180"
+                      aria-hidden
+                    />
+                  </summary>
+                  <div className="border-border border-t px-3 py-2.5">
+                    {promptPreview.trim() ? (
+                      <pre className="text-foreground text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap">
+                        {promptPreview}
+                      </pre>
+                    ) : (
+                      <p className="text-muted-foreground text-sm">
+                        Preencha a persona ou o objetivo para ver a prévia.
+                      </p>
+                    )}
+                  </div>
+                </details>
                 {create.isError && (
                   <p className="text-destructive mt-3 text-sm" role="alert">
                     {create.error.message}
