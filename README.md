@@ -2,11 +2,14 @@
 
 [![CI](https://github.com/WellCod/automata/actions/workflows/ci.yml/badge.svg)](https://github.com/WellCod/automata/actions/workflows/ci.yml)
 
-> **Em desenvolvimento ativo, com a Fase 55 concluída.** A primeira release pública está pendente. Para experimentar, rode a [demo local com respostas gravadas](DEMO.md).
+O Automata é uma plataforma para criar, testar e operar **agentes de IA, times multiagente e workflows** em um painel web. A execução usa o AgentOS do Agno. [Conheça o runtime](https://github.com/agno-agi/agno).
 
-Plataforma para operar agentes de IA em produção. Com ela, quem não programa cria, versiona, testa e publica agentes, times multi-agente e workflows, liberando a versão nova aos poucos para uma parte das conversas. Também liga bases de conhecimento (RAG) que acompanham o GitHub, o S3, o SharePoint, o Google Drive e o Cloud Storage, ferramentas via MCP, guardrails com piso da instância e memória do usuário entre conversas. Roda suítes de teste por agente, time e workflow antes de publicar e de forma agendada, pausa o workflow para aprovação humana onde for preciso e acompanha execução, latência e custo de cada um, com orçamento mensal, conciliação com a fatura do provedor e aviso no canal do time ou por e-mail. Cada mudança que afeta produção fica numa trilha de auditoria, e o login pode vir do SSO da empresa.
+- **Criação e publicação.** Configure o modelo, o prompt e as bases de conhecimento. Teste rascunhos antes de publicar e use liberação gradual ou rollback para controlar mudanças. [Agentes e versões](#agentes-com-versão-teste-e-rollback).
+- **Times e workflows.** Combine agentes em times e organize processos em etapas que podem pausar para aprovação humana. [Times](#times-multi-agente) · [Workflows](#workflows-por-etapas).
+- **Observabilidade.** Acompanhe execuções, latência, tokens e custos por recurso. Exporte o consumo em CSV e envie traces por OpenTelemetry (OTLP) ao coletor configurado. [Analytics e rastreamento](#analytics-e-rastreamento).
+- **Segurança e acesso.** Configure guardrails, permissões por ferramenta MCP, OAuth para clientes MCP, SSO e trilha de auditoria. [Segurança](#segurança).
 
-O runtime é o [Agno](https://github.com/agno-agi/agno) (AgentOS). O Automata é a camada de produto em volta: configuração versionada em banco próprio, validação antes de publicar, rastreamento de cada execução, segurança e painel.
+> **Em desenvolvimento ativo.** A primeira release pública está em preparação. Para experimentar o painel, use a [demo local com respostas gravadas](DEMO.md).
 
 ![Workflow com roteador por assunto e revisão humana na consolidação](docs/img/workflow.png)
 
@@ -15,9 +18,9 @@ O runtime é o [Agno](https://github.com/agno-agi/agno) (AgentOS). O Automata é
 | **Backend** | Python 3.14 · FastAPI · Agno 3.3.0 · PostgreSQL 17 + pgvector · Redis · Alembic |
 | **Frontend** | Next.js 16 · React 19 · TypeScript strict · Tailwind 4 · shadcn/ui · TanStack Query |
 | **Qualidade** | mypy strict · Ruff · pytest com Testcontainers · Vitest · Playwright · evals |
-| **Decisões** | 46 ADRs com contexto, alternativas descartadas e gatilho de reversão |
+| **Decisões** | [Registros de decisões de arquitetura](docs/adr/) com contexto e gatilhos de reversão |
 | **Manual** | [`docs/manual/`](docs/manual/00-mapa.md): cada módulo explicado passo a passo, com como funciona por dentro e os problemas já resolvidos |
-| **Roadmap** | [Fase 55](docs/roadmap.md#fase-55--correções-do-levantamento-do-manual): entregas integradas e pendências de operação e publicação |
+| **Roadmap** | [Entregas e próximos passos](docs/roadmap.md) |
 
 ---
 
