@@ -87,6 +87,17 @@ jobs:
         working-directory: api
       - name: cache imagem postgres (pgvector) para testcontainers
         run: docker pull pgvector/pgvector:pg17
+      - name: prepara o Agno 3.2.1 para o teste de migração
+        env:
+          AGNO_LEGACY_REF: 48a9a5d08c6a7b8adb7b59bcda2c0970d9f092f9
+        run: |
+          set -euo pipefail
+          legacy="$RUNNER_TEMP/agno-3.2.1"
+          mkdir -p "$legacy"
+          git fetch --no-tags --depth=1 origin "$AGNO_LEGACY_REF"
+          git archive "$AGNO_LEGACY_REF" api/pyproject.toml api/uv.lock | tar -x -C "$legacy"
+          (cd "$legacy/api" && uv sync --frozen --no-dev --no-install-project)
+          echo "AGNO_LEGACY_PYTHON=$legacy/api/.venv/bin/python" >> "$GITHUB_ENV"
       - run: uv run pytest -m "not nightly" --cov=app --cov-report=xml
         working-directory: api
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
