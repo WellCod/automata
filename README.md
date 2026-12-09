@@ -13,8 +13,6 @@ O Automata é uma plataforma para criar, testar e operar **agentes de IA, times 
 
 ![Editor de workflow no tema escuro com etapas de atendimento e triagem](docs/img/workflow.png)
 
-Os links **Captura de referência** levam a registros de versões anteriores do painel.
-
 | | |
 |---|---|
 | **Backend** | Python 3.14 · FastAPI · Agno 3.3.0 · PostgreSQL 17 + pgvector · Redis · Alembic |
@@ -77,11 +75,11 @@ Cada agente é uma configuração versionada. **Salvar rascunho** mantém as mud
 
 Uma versão nova também pode sair aos poucos. O **canário** manda uma parte das conversas, até 50%, para o rascunho ou outra versão publicada, sem mexer na vigente. A escolha é pela sessão, então a conversa não troca de versão no meio. A aba Versões compara as duas desde o início do canário (conversas, taxa de erro, p50 e p95, custo médio e a última suíte), e a promoção é manual ([ADR-0040](docs/adr/0040-liberacao-gradual-de-versao.md)).
 
-[Captura de referência · Canário em 30% das conversas com a comparação entre a vigente e o canário](docs/img/canario.png)
+![Canário em 30% das conversas com métricas da versão vigente e do canário](docs/img/canario.png)
 
 O que muda produção fica registrado. A **trilha de auditoria** guarda cada escrita do painel e dos tokens e cada decisão de aprovação: quem fez, quando, de onde, em que agente e com que resultado, inclusive as tentativas recusadas. Publicação, rollback, canário, piso de guardrails, papel de usuário e orçamentos guardam também o antes e o depois. O conteúdo enviado nunca entra. O owner consulta na página Auditoria, com filtro por ação, período e pessoa, e no histórico da aba Versões de cada agente ([ADR-0041](docs/adr/0041-trilha-de-auditoria.md)).
 
-[Captura de referência · Trilha de auditoria com rollbacks e o canário, com o antes e o depois de cada ação](docs/img/auditoria.png)
+![Trilha de auditoria com mudança de percentual do canário, rollback e publicação](docs/img/auditoria.png)
 
 O login pode vir do provedor de identidade da empresa. Com **SSO por OIDC** configurado (Entra ID, Google, Okta, Keycloak ou Clerk), a tela de login mostra "Entrar com" o provedor. A conta é criada no primeiro acesso, o papel vem do grupo e é atualizado a cada login, e o login por senha pode ficar só para o owner de emergência ([ADR-0042](docs/adr/0042-login-por-oidc.md)).
 
@@ -118,7 +116,7 @@ Um líder com modelo e instruções próprias coordena agentes publicados. Quatr
 
 A delegação é feita por tool call do próprio líder (`delegate_task_to_member`). A **descrição** de cada agente é o que o líder lê para decidir a quem passar o caso, por isso ela é obrigatória e aparece no painel como contrato. Cada membro segue a versão vigente ou fica fixado numa versão. O modo teste mostra o rastro: a quem o líder delegou e que tools o membro chamou.
 
-[Captura de referência · Editor de time](docs/img/time.png)
+![Editor de um time com modelo, modo de coordenação e agentes membros](docs/img/time.png)
 
 ### Workflows por etapas
 
@@ -136,21 +134,21 @@ O modo teste lê o stream do AgentOS e mostra cada etapa ao vivo: quem respondeu
 
 Uma etapa pode **pausar para revisão humana**: confirmar antes de rodar ou aprovar a saída antes da próxima etapa. A pendência aparece na página Aprovações e no próprio modo teste, com a saída a conferir. Recusar encerra o fluxo, pula a etapa ou a refaz com o motivo da recusa no contexto, e um prazo opcional cancela o que ficou parado.
 
-[Captura de referência · Modo teste do workflow pausado na revisão humana da consolidação, depois do roteador mandar o reembolso ao financeiro](docs/img/workflow-teste.png)
+![Modo teste do workflow pausado para revisão humana após encaminhar a etapa ao financeiro](docs/img/workflow-teste.png)
 
-[Captura de referência · Página Aprovações com a saída de uma etapa esperando revisão](docs/img/aprovacoes.png)
+![Página Aprovações com o resultado de uma etapa aguardando revisão humana](docs/img/aprovacoes.png)
 
 ### Bases de conhecimento (RAG)
 
 Bases com PDF, DOCX, Markdown, texto, CSV, JSON ou páginas web, enviados por arrastar e soltar, URL ou texto colado. O painel mostra o estado de cada documento (processando, trechos indexados, motivo da falha). A **busca de teste** mostra exatamente os trechos que o agente receberia para uma pergunta, sem rodar o agente.
 
-[Captura de referência · Busca de teste numa base de conhecimento](docs/img/conhecimento.png)
+![Busca de teste numa base de conhecimento com trechos de políticas de atendimento](docs/img/conhecimento.png)
 
 Cada base escolhe como buscar: a busca simples, diversidade (MMR, para manuais longos e documentos repetidos), recência (para políticas que mudam) e, opcionalmente, HyDE, que busca com uma resposta hipotética quando a pergunta não usa as palavras do documento. Um cross-encoder (Cohere direto ou pelo Bedrock) pode ordenar os candidatos por relevância antes disso, com custo por busca. Cada documento pode ter campos próprios, como produto ou ano, e o agente filtra a busca por eles quando a conversa já diz o que procura. A busca de teste mostra lado a lado o resultado com a estratégia e sem ela, e os tokens que o HyDE gastou.
 
 A base também acompanha a origem. Um **conector** lê um repositório do GitHub, um bucket S3 ou do Cloud Storage, uma pasta do SharePoint ou do Google Drive, com a credencial cifrada. Padrões de nome escolhem os arquivos (`politicas/**/*.md`, fora `**/rascunhos/**`), e um webhook assinado deixa a própria origem disparar a sincronização a cada push. A sincronização compara pela versão de cada arquivo: arquivo novo entra, alterado é reindexado sem duplicar trecho, removido sai da base, e o que não mudou não é baixado nem cobra embedding. A sincronização pode rodar num intervalo, e uma URL pode ser baixada de novo todo dia ou toda semana, reindexando só se a página mudou.
 
-[Captura de referência · Conector do GitHub com filtro por nome e webhook da origem](docs/img/conectores.png)
+![Conector do GitHub com filtro por caminho, sincronização e webhook](docs/img/conectores.png)
 
 ### Conversas longas
 
@@ -162,7 +160,7 @@ Cada versão também controla o **run**: um limite de chamadas de tool corta o l
 
 Na revisão humana do workflow, quem aprova pode **editar a saída** da etapa, com o diff à vista, e o texto corrigido segue para a próxima etapa sem nova chamada ao modelo. Num laço de rascunho, a pessoa decide a **cada volta** se segue ou pede outra, com um comentário. Cada decisão fica registrada no run, com quem decidiu, quando, o motivo e o antes e depois da edição ([ADR-0028](docs/adr/0028-revisao-humana-completa.md)).
 
-[Captura de referência · Memórias que um agente guardou, por usuário](docs/img/memoria.png)
+![Memórias do agente fictício organizadas por usuário](docs/img/memoria.png)
 
 ### Guardrails por agente
 
@@ -181,9 +179,9 @@ Agente e time novos já nascem com defesa: limite de 20 mil caracteres na mensag
 
 Execuções barradas aparecem como **bloqueadas**, com a regra, separadas de falha no analytics.
 
-[Captura de referência · Guardrails de um agente](docs/img/guardrails.png)
+![Guardrails do agente com tratamento de dados pessoais e injeção de prompt](docs/img/guardrails.png)
 
-[Captura de referência · Piso de guardrails da instância](docs/img/piso.png)
+![Configuração do piso de guardrails da instância](docs/img/piso.png)
 
 ### Testes por agente antes de publicar
 
@@ -191,7 +189,7 @@ Cada agente, time e workflow tem uma suíte de casos: uma mensagem e o que preci
 
 Com o **gate** ligado, publicar exige a suíte verde no rascunho atual. Editar o rascunho invalida o resultado. Os casos ficam fora da versão: um rascunho que muda o prompt não consegue afrouxar o próprio teste.
 
-[Captura de referência · Aba Testes de um agente com resultado por caso e comparação entre versões](docs/img/testes.png)
+![Aba Testes de um agente com casos e histórico de resultados](docs/img/testes.png)
 
 A suíte também roda sem ninguém clicar. Um **agendamento** por agente roda a suíte na versão vigente e pega o que muda por fora do prompt: modelo do provedor, base reindexada, servidor MCP. A lista de agentes e times mostra o estado da suíte, e a execução agendada que perde um caso que passava aparece como regressão. O agendamento pode ter um **webhook**, que avisa o canal do time quando a suíte regride, passa a falhar ou volta a passar. Ele só dispara na mudança de estado, com assinatura HMAC e um texto pronto para Slack, Teams ou Discord. Um **token de integração** pode rodar e ler a suíte de agentes escolhidos, para o CI de quem consome o agente decidir pelo `verdict`.
 
@@ -221,9 +219,9 @@ O custo sai da tabela de preços de cada modelo quando o provedor só informa to
 
 Com a chave admin da Anthropic ou da OpenAI, a **conciliação** lê de hora em hora o custo que o provedor cobrou por dia e mostra no analytics ao lado do estimado, avisando quando a diferença passa do limite. O consumo do mês sai em CSV no Analytics, e a aba Execuções de cada agente pagina e filtra por status e período.
 
-[Captura de referência · Orçamento do mês no desempenho de um agente](docs/img/orcamento.png)
+![Orçamento mensal do agente com gasto, aviso e bloqueio](docs/img/orcamento.png)
 
-[Captura de referência · Destinos de aviso da instância](docs/img/alertas.png)
+![Destinos de aviso por webhook e e-mail](docs/img/alertas.png)
 
 ![Analytics no tema escuro com resumo do período e gráficos de uso](docs/img/analytics.png)
 
@@ -346,7 +344,7 @@ flowchart LR
 - **Custo de embedding no metering.** `MeteredEmbedder` conta tokens de ingestão e de busca, com um cache curto para não pagar duas vezes pela mesma consulta.
 - **Demo sem chave.** No modo replay, um embedder local determinístico indexa e busca por palavra em comum.
 
-[Captura de referência · Corte por títulos com a prévia dos trechos na configuração da base](docs/img/corte.png)
+![Prévia de corte por títulos com três trechos](docs/img/corte.png)
 
 ### Evals por agente
 
