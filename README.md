@@ -252,6 +252,9 @@ flowchart LR
     HOOK["Avisos<br/>webhook · e-mail"]
     IDP["Provedor de identidade<br/>OIDC (opcional)"]
     IW["Worker de ingestão<br/>fila no banco"]
+    OF["Filtro de spans"]
+    OQ["Fila OTLP<br/>lotes no PostgreSQL"]
+    OC["Coletor OTLP<br/>configurado"]
 
     UI --> BFF --> R & OS
     R -. "login SSO" .-> IDP
@@ -264,9 +267,13 @@ flowchart LR
     W --> RD
     W --> HOOK
     IW --> PG & EMB
+    OS -. "OTLP habilitado" .-> OF
+    OF --> OQ --> OC
 ```
 
 O painel nunca fala direto com a API: todo acesso passa por Route Handlers server-side, e o token fica num cookie httpOnly. A API tem dois lados. As rotas próprias, em `/api/v1`, gerenciam configuração, execuções, métricas, bases, servidores MCP e usuários. As rotas do AgentOS executam agentes, times e workflows; o Automata não as modifica, só registra nelas o que foi publicado. Dois laços rodam dentro da API, sem serviço à parte: o worker da fila de background, do próprio Agno, e o poller das suítes agendadas, que também sincroniza conectores, lê a conciliação e dispara os avisos. A ingestão roda num worker separado, com fila no banco, ligado por padrão no compose de produção; sem ele (`INGEST_WORKER=false`), roda dentro da API ([ADR-0039](docs/adr/0039-conectores-e-worker-de-ingestao.md)).
+
+Com a exportação OTLP habilitada, o Automata filtra os spans, grava os lotes no PostgreSQL e entrega ao coletor configurado. Se o envio falhar temporariamente, a fila tenta de novo. [Fluxo de observabilidade](docs/manual/09-execucao-e-observabilidade/README.md#otlp).
 
 ---
 
