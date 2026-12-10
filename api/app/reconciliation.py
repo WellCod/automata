@@ -241,11 +241,11 @@ def report_range(session: Session, start: date, end: date, today: date) -> list[
             {
                 "provider": item.provider,
                 "day": item.day,
-                "reported_usd": round(provider_reported, 4),
-                "estimated_usd": round(our_estimate, 4) if our_estimate is not None else None,
+                "reported_usd": provider_reported,
+                "estimated_usd": round(our_estimate, 8) if our_estimate is not None else None,
                 "cost_events": coverage.events,
                 "unpriced_events": coverage.unpriced,
-                "diff_usd": round(difference, 4) if difference is not None else None,
+                "diff_usd": round(difference, 8) if difference is not None else None,
                 "diff_percent": (
                     round(difference / provider_reported * 100, 1)
                     if provider_reported and difference is not None

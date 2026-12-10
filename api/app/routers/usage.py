@@ -143,7 +143,7 @@ def export_usage(
     writer.writerow(_CSV_HEADER)
     # Mantém as colunas anteriores e acrescenta identidade e cobertura do custo.
     for row in rows:
-        cost = "" if row[7] is None else f"{row[7]:.6f}"
+        cost = "" if row[7] is None else format(row[7], "f")
         writer.writerow([_cell(row[0]), _cell(row[1]), _cell(row[2]), *row[3:7], cost, *row[8:]])
     return Response(
         # BOM: o Excel em português abre o arquivo com acento certo

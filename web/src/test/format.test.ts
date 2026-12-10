@@ -12,10 +12,11 @@ describe("formatação do painel", () => {
     expect(formatDuration(12_000)).toBe("12 s");
   });
 
-  it("custo com duas casas a partir de 1 dólar e até quatro abaixo", () => {
+  it("formata dólares e preserva microcustos positivos", () => {
     expect(plain(formatTotalUsd(46.6832))).toBe("US$ 46,68");
     expect(plain(formatTotalUsd(0.016))).toBe("US$ 0,016");
     expect(plain(formatTotalUsd(0))).toBe("US$ 0,00");
+    expect(plain(formatTotalUsd(0.00000001))).toBe("US$ 0,00000001");
     expect(formatTotalUsd(null)).toBe("—");
   });
 });

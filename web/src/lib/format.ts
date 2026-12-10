@@ -7,14 +7,15 @@ export function formatDuration(ms: number | null): string {
   return `${durationFormat.format(ms / 1000)} s`;
 }
 
-// Duas casas a partir de 1 dólar; abaixo disso até quatro, para o custo de um teste
-// não virar "US$ 0,00"
+// Duas casas a partir de 1 dólar e até oito para valores menores que US$ 0,0001.
+// A precisão extra distingue microcustos de um custo realmente igual a zero.
 export function formatTotalUsd(value: number | null): string {
   if (value === null) return "—";
+  const magnitude = Math.abs(value);
   return value.toLocaleString("pt-BR", {
     style: "currency",
     currency: "USD",
     minimumFractionDigits: 2,
-    maximumFractionDigits: Math.abs(value) >= 1 ? 2 : 4,
+    maximumFractionDigits: magnitude >= 1 ? 2 : magnitude >= 0.0001 ? 4 : 8,
   });
 }

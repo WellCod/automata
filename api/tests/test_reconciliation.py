@@ -135,7 +135,7 @@ def test_compara_informado_com_estimado_e_avisa_uma_vez(
         session.add_all(
             [
                 usage("claude-haiku-4-5", "6.00", datetime(2026, 11, 3, 10, tzinfo=UTC)),
-                usage("claude-haiku-4-5", "1.00", datetime(2026, 11, 4, 9, tzinfo=UTC)),
+                usage("claude-haiku-4-5", "0.00000001", datetime(2026, 11, 4, 9, tzinfo=UTC)),
                 usage("gpt-4o-mini", "0.50", datetime(2026, 11, 3, 10, tzinfo=UTC)),
                 EmbeddingUsage(
                     kind="search",
@@ -155,7 +155,10 @@ def test_compara_informado_com_estimado_e_avisa_uma_vez(
         rec,
         "FETCHERS",
         {
-            "anthropic": lambda k, s, e, c: {closed: Decimal("10"), now.date(): Decimal("1")},
+            "anthropic": lambda k, s, e, c: {
+                closed: Decimal("10"),
+                now.date(): Decimal("0.000001"),
+            },
             "openai": lambda k, s, e, c: {closed: Decimal("1.05")},
         },
     )
@@ -168,7 +171,11 @@ def test_compara_informado_com_estimado_e_avisa_uma_vez(
     assert anthropic["diff_percent"] == 40.0 and anthropic["closed"] is True
     # o embedding da OpenAI entra no estimado do provedor
     assert rows[("openai", closed)]["estimated_usd"] == 1.0
-    assert rows[("anthropic", now.date())]["closed"] is False
+    open_day = rows[("anthropic", now.date())]
+    assert open_day["closed"] is False
+    assert open_day["reported_usd"] == 0.000001
+    assert open_day["estimated_usd"] == 0.00000001
+    assert open_day["diff_usd"] == 0.00000099
 
     sent: list[str] = []
     monkeypatch.setattr(alerts, "destinations_for", lambda s, e: [object()])

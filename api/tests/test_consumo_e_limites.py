@@ -2,6 +2,7 @@
 
 from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 from alembic.config import Config
@@ -65,7 +66,7 @@ def test_consumo_do_mes_em_csv_sem_id_de_quem_usou(client: TestClient) -> None:
     assert header.startswith("data;agente;modelo")
     cells = row.split(";")
     assert cells[1] == "'=Cobrança" and cells[2] == "gpt-4o" and cells[3] == "2"
-    assert cells[6] == "30" and cells[7] == "0.004000"
+    assert cells[6] == "30" and Decimal(cells[7]) == Decimal("0.004")
     assert "5511999990000" not in text
 
 
