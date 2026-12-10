@@ -37,12 +37,15 @@ export function ReconciliationPanel({ range }: { range?: SeriesRange }) {
         Conciliação com o provedor
       </h2>
       <p className="text-muted-foreground text-[12px]">
-        O custo que o provedor informou e o que o Automata estimou pela tabela de preços. Só bate se
-        a chave do provedor for usada só por esta instância. Dia aberto ainda recebe custo.
+        A estimativa cobre o consumo da instância registrado para cada provedor direto no período. O
+        valor informado cobre a conta do provedor. O filtro de recurso não se aplica a esta
+        comparação. Azure e endpoints externos ficam fora dos totais dos provedores diretos. Se
+        houver consumo sem origem registrada, a diferença fica indisponível. O custo do dia em
+        aberto pode mudar.
       </p>
       {rows.length === 0 ? (
         <p className="text-muted-foreground text-[13px]">
-          Nenhum relatório lido ainda. A leitura acontece de hora em hora.
+          Nenhum relatório do provedor para este período.
         </p>
       ) : (
         <div className="max-w-full min-w-0 overflow-x-auto">

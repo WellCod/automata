@@ -175,9 +175,10 @@ function ResourceSelector({
   });
   return (
     <div className="min-w-0 sm:w-64">
-      <label className="flex flex-col gap-1 text-sm">
-        Recurso
+      <div className="flex flex-col gap-1 text-sm">
+        <label htmlFor="analytics-resource">Recurso</label>
         <select
+          id="analytics-resource"
           className={inputClass + " w-full"}
           value={value ?? ""}
           onChange={(event) => onChange(event.target.value || null)}
@@ -201,7 +202,7 @@ function ResourceSelector({
             ) : null;
           })}
         </select>
-      </label>
+      </div>
       {catalog.isPending && (
         <p role="status" className="text-muted-foreground mt-1 text-xs">
           Carregando recursos…
@@ -374,6 +375,12 @@ export default function AnalyticsPage() {
         <h2 className="text-base font-semibold" id="uso-recursos">
           Uso por recurso
         </h2>
+        {!agentId && (
+          <p className="text-muted-foreground text-xs">
+            Tokens e custos das etapas aparecem no recurso que as executou. Selecione um workflow
+            para ver seu consumo com as etapas incluídas.
+          </p>
+        )}
         {breakdown.isPending ? (
           <p className="text-muted-foreground text-sm">Carregando…</p>
         ) : breakdown.isError ? (

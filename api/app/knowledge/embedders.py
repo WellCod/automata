@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from agno.knowledge.embedder.base import Embedder
 
+from app.billing_source import billing_source, model_billing_label
 from app.settings import demo_replay as demo_replay
 from app.settings import get_settings
 
@@ -142,6 +143,19 @@ class MeteredEmbedder(Embedder):
 
     def __post_init__(self) -> None:
         self.dimensions = self.inner.dimensions
+
+    @property
+    def billing_source(self) -> str:
+        from agno.knowledge.embedder.openai import OpenAIEmbedder
+        from agno.knowledge.embedder.voyageai import VoyageAIEmbedder
+
+        if isinstance(self.inner, OpenAIEmbedder):
+            return billing_source(model_billing_label("openai", self.inner.base_url))
+        if isinstance(self.inner, VoyageAIEmbedder):
+            return "voyage"
+        if isinstance(self.inner, HashEmbedder):
+            return "replay"
+        return "unknown"
 
     def get_embedding_and_usage(self, text: str) -> tuple[list[float], dict[str, Any] | None]:
         cached = self._cache.get(text)

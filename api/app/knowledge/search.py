@@ -120,7 +120,12 @@ def search(
             docs = cross_encode(cross_encoder, query, docs)
             rerank_cost = CROSS_ENCODER_PRICES.get(cross_encoder_id(cross_encoder), 0.0)
             if caller is not None:
-                record_side_cost(caller, cross_encoder_id(cross_encoder), rerank_cost)
+                record_side_cost(
+                    caller,
+                    cross_encoder_id(cross_encoder),
+                    rerank_cost,
+                    provider=f"rerank_{cross_encoder.provider}",
+                )
         except Exception as exc:
             # sem a ordem do provedor, segue com a da busca e a estratégia da base
             logger.warning(
@@ -144,6 +149,7 @@ def search(
         model=base.embedder_model,
         tokens=embedder.tokens,
         kind="search",
+        billing_source=embedder.billing_source,
         agent_config_id=caller.agent_config_id if caller else None,
     )
     # nome do documento numa consulta só, para a citação de cada trecho

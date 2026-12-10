@@ -201,7 +201,7 @@ def test_csv_mensal_separa_homonimos_e_marca_cobertura(session: Session) -> None
     usage_repo = UsageRepository(session)
     first = config_repo.create_config("Mesmo nome fictício", "")
     second = config_repo.create_config("Mesmo nome fictício", "")
-    for resource, cost in [(first, 0.25), (first, None), (second, 0.50)]:
+    for resource, cost in [(first, 0.25), (first, None), (second, 0.00000001)]:
         event = usage_repo.record_event(
             agent_config_id=resource.id,
             user_id="fixture",
@@ -226,6 +226,8 @@ def test_csv_mensal_separa_homonimos_e_marca_cobertura(session: Session) -> None
     assert (partial["eventos"], partial["eventos_sem_preco"], partial["custo_usd"]) == (
         "2",
         "1",
-        "0.250000",
+        "0.25000000",
     )
-    assert by_resource[str(second.id)]["eventos_sem_preco"] == "0"
+    exact = by_resource[str(second.id)]
+    assert exact["eventos_sem_preco"] == "0"
+    assert exact["custo_usd"] == "0.00000001"

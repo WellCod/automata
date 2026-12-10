@@ -32,6 +32,7 @@ def record_embedding_usage(
     model: str,
     tokens: int,
     kind: str,
+    billing_source: str,
     agent_config_id: UUID | None = None,
 ) -> None:
     """Sessão própria: chamado da thread de ingestão e da tool do agente."""
@@ -43,6 +44,7 @@ def record_embedding_usage(
                 base_id=base_id,
                 agent_config_id=agent_config_id,
                 kind=kind,
+                billing_source=billing_source,
                 model=model,
                 period=datetime.now(UTC).strftime("%Y%m"),
                 tokens=tokens,

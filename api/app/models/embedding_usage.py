@@ -33,6 +33,7 @@ class EmbeddingUsage(Base):
     # ingest | search
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
     model: Mapped[str] = mapped_column(String(128), nullable=False)
+    billing_source: Mapped[str | None] = mapped_column(String(32))
     period: Mapped[str] = mapped_column(String(6), nullable=False)  # YYYYMM
     tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     cost: Mapped[float | None] = mapped_column(Numeric(14, 8), nullable=True)

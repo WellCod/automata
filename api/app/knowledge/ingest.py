@@ -241,6 +241,7 @@ def ingest(content_id: UUID, data: bytes, *, replace: bool = False) -> None:
                     model=base.embedder_model,
                     tokens=metered(vector_db).tokens,
                     kind="ingest",
+                    billing_source=metered(vector_db).billing_source,
                 )
             except Exception as exc:
                 logger.warning("falha ao registrar consumo", extra={"error": str(exc)})

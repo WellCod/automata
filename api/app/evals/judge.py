@@ -12,6 +12,8 @@ from typing import Any
 
 from agno.models.base import Model
 
+from app.billing_source import billing_source
+
 
 @dataclass
 class JudgeUsage:
@@ -21,6 +23,7 @@ class JudgeUsage:
     output_tokens: int = 0
     total_tokens: int = 0
     cost: float | None = None
+    billing_source: str = "unknown"
 
     def add(self, usage: Any) -> None:
         self.input_tokens += int(getattr(usage, "input_tokens", 0) or 0)
@@ -33,7 +36,7 @@ class JudgeUsage:
 
 def metered(model: Model) -> tuple[Model, JudgeUsage]:
     """Embrulha `ainvoke` (juiz) e `invoke` (HyDE, ADR-0017) da instância."""
-    usage = JudgeUsage()
+    usage = JudgeUsage(billing_source=billing_source(model.get_provider()))
     ainvoke = model.ainvoke
     invoke = model.invoke
 

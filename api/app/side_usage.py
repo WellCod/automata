@@ -25,7 +25,7 @@ class Caller:
     run_id: str | None = None
 
 
-def record_side_cost(caller: Caller, model_id: str, cost: float) -> None:
+def record_side_cost(caller: Caller, model_id: str, cost: float, *, provider: str) -> None:
     """Chamada cobrada por unidade e não por token, como a busca do cross-encoder (ADR-0033)."""
     from app.agents.tracking import current_eval_run
 
@@ -40,6 +40,7 @@ def record_side_cost(caller: Caller, model_id: str, cost: float) -> None:
             output_tokens=0,
             total_tokens=0,
             cost=cost,
+            billing_costs={provider: [cost]},
             run_id=caller.run_id,
             eval_run_id=evaluation.eval_run_id if evaluation else None,
         )
@@ -56,6 +57,7 @@ def record_side_usage(caller: Caller, model_id: str, usage: JudgeUsage) -> None:
     from app.agents.tracking import current_eval_run
 
     evaluation = current_eval_run.get()
+    cost = cost_or_estimate(usage.cost, model_id, usage.input_tokens, usage.output_tokens)
     with Session(get_engine()) as session:
         UsageRepository(session).record_event(
             agent_config_id=caller.agent_config_id,
@@ -64,7 +66,8 @@ def record_side_usage(caller: Caller, model_id: str, usage: JudgeUsage) -> None:
             input_tokens=usage.input_tokens,
             output_tokens=usage.output_tokens,
             total_tokens=usage.total_tokens,
-            cost=cost_or_estimate(usage.cost, model_id, usage.input_tokens, usage.output_tokens),
+            cost=cost,
+            billing_costs={usage.billing_source: [cost]},
             run_id=caller.run_id,
             eval_run_id=evaluation.eval_run_id if evaluation else None,
         )

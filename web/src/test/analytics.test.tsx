@@ -93,7 +93,9 @@ describe("AnalyticsPage", () => {
       if (path.endsWith("/comparison")) {
         return { data: { current: metrics, previous: metrics, partial_day: false } } as never;
       }
-      return { data: path.endsWith("/reconciliation") ? { providers: [], rows: [] } : [] } as never;
+      return {
+        data: path.endsWith("/reconciliation") ? { providers: ["openai"], rows: [] } : [],
+      } as never;
     });
     render(<AnalyticsPage />, { wrapper });
     const select = screen.getByRole("combobox", { name: "Recurso" });
@@ -115,6 +117,7 @@ describe("AnalyticsPage", () => {
         }
       });
     }
+    expect(screen.getByText(/O filtro de recurso não se aplica/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Modelo"), { target: { value: "gpt" } });
     fireEvent.click(screen.getByRole("button", { name: "Filtrar custos" }));
     const csv = screen.getByRole("link", { name: "Exportar recorte (CSV)" });

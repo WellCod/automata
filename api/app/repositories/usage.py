@@ -6,6 +6,7 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, Date, cast, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
+from app.billing_source import BillingCosts
 from app.models.run import AgentRun
 from app.models.usage import UsageEvent
 
@@ -90,6 +91,7 @@ class UsageRepository:
         cost: float | None = None,
         period: str | None = None,
         eval_run_id: UUID | None = None,
+        billing_costs: BillingCosts | None = None,
     ) -> UsageEvent:
         """Grava o consumo de uma chamada; sem `period`, o mês corrente em UTC."""
         if period is None:
@@ -105,6 +107,7 @@ class UsageRepository:
             total_tokens=total_tokens,
             cost=cost,
             eval_run_id=eval_run_id,
+            billing_costs=billing_costs,
         )
         self._session.add(event)
         self._session.flush()
