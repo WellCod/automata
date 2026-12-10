@@ -34,7 +34,7 @@ Em **Canais** (owner), ligue um agente publicado a um número de WhatsApp ou app
 ## Acompanhar
 
 - **Execuções** (no agente): cada run com status, duração, custo e a árvore do que aconteceu; filtre por status e período.
-- **Analytics:** volume, latência, custo e bloqueios; "Exportar consumo do mês" baixa o CSV para o financeiro.
+- **Analytics** mostra volume, latência, custo e bloqueios. Escolha o período e, se quiser, um recurso. Em **Detalhamento de custos**, selecione **Origem do custo** e clique em **Filtrar custos**. Use **Exportar recorte (CSV)** para baixar todas as linhas que correspondem aos filtros aplicados, com a origem e o custo conhecido de cada linha. **Parcial** significa que o valor soma apenas os custos conhecidos. Se nenhum preço for conhecido, a tabela mostra **Desconhecido** e o valor fica em branco no CSV. [Mais sobre custos](manual/10-custo-e-orcamento/README.md).
 - **Alertas:** destinos (webhook, e-mail) para orçamento, pico de erro, suíte e pedidos do titular.
 - **Auditoria:** quem mudou o quê, logins e leituras de dado pessoal; exporta em CSV.
 
