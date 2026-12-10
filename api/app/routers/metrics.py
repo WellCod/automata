@@ -14,7 +14,13 @@ from app.authz import Scope, require_scopes, sees_everyone
 from app.db import SessionDep
 from app.models.config import AgentConfig
 from app.models.run import AgentRun
-from app.repositories.analytics_costs import CostFilters, CostSource, ResourceKind, cost_rows
+from app.repositories.analytics_costs import (
+    BillingOrigin,
+    CostFilters,
+    CostSource,
+    ResourceKind,
+    cost_rows,
+)
 from app.repositories.embedding_usage import EmbeddingUsageRepository
 from app.repositories.run import AgentRunSummary, DailyRunStats, RunRepository
 from app.repositories.usage import AgentUsageSummary, DailyUsage, UsageRepository
@@ -405,7 +411,8 @@ class AnalyticsCostRow(CostCoverage):
     kind: ResourceKind | None
     model: str
     version: int | None
-    tokens: int
+    billing_origin: BillingOrigin
+    tokens: int | None
     total_cost: float | None
 
 
@@ -416,8 +423,9 @@ def cost_filters(
     model: Annotated[str | None, Query(max_length=120)] = None,
     version: Annotated[int | None, Query(ge=1, le=2147483647)] = None,
     agent_id: UUID | None = None,
+    billing_origin: BillingOrigin | None = None,
 ) -> CostFilters:
-    return CostFilters(source, kind, name, model, version, agent_id)
+    return CostFilters(source, kind, name, model, version, agent_id, billing_origin)
 
 
 CostFiltersDep = Annotated[CostFilters, Depends(cost_filters)]
@@ -449,6 +457,7 @@ def export_costs(session: SessionDep, window: RangeDep, filters: CostFiltersDep)
             "custo_conhecido_usd",
             "eventos",
             "eventos_sem_preco",
+            "origem_do_custo",
         ]
     )
 
@@ -470,6 +479,7 @@ def export_costs(session: SessionDep, window: RangeDep, filters: CostFiltersDep)
                 row.total_cost,
                 row.cost_events,
                 row.unpriced_events,
+                row.billing_origin,
             ]
         )
     filename = f"analytics-{window.start}-{window.end}.csv"

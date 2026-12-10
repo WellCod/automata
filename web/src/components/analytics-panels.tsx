@@ -22,6 +22,18 @@ import { resourceLink } from "@/lib/workspace-url";
 
 type CostQuery = NonNullable<paths["/api/v1/metrics/costs"]["get"]["parameters"]["query"]>;
 const sources = { runs: "Execuções", evals: "Suítes de teste", embeddings: "Embeddings" } as const;
+const billingOrigins = {
+  openai: "OpenAI direta",
+  azure_openai: "Azure OpenAI",
+  external: "Endpoint personalizado ou conta separada",
+  unknown: "Origem desconhecida",
+  anthropic: "Anthropic direta",
+  voyage: "Voyage",
+  rerank_cohere: "Cohere",
+  rerank_bedrock: "Amazon Bedrock",
+  replay: "Demo",
+} satisfies Record<NonNullable<CostQuery["billing_origin"]>, string>;
+
 const signed = new Intl.NumberFormat("pt-BR", {
   signDisplay: "exceptZero",
   maximumFractionDigits: 1,
@@ -284,6 +296,7 @@ export function AnalyticsCosts({ range, agentId }: { range: SeriesRange; agentId
     const model = read("model");
     setFilters((previous) => ({
       source,
+      billing_origin: read("billing_origin") as CostQuery["billing_origin"],
       kind: agentId ? previous.kind : kind,
       name: agentId ? previous.name : name,
       model,
@@ -309,7 +322,7 @@ export function AnalyticsCosts({ range, agentId }: { range: SeriesRange; agentId
         className="border-border bg-card flex flex-wrap items-end gap-3 rounded-lg border p-3"
       >
         <label className="flex flex-col gap-1 text-sm">
-          Origem
+          Tipo de consumo
           <select className={inputClass} name="source">
             <option value="">Todas</option>
             {Object.entries(sources).map(([value, label]) => (
@@ -319,6 +332,21 @@ export function AnalyticsCosts({ range, agentId }: { range: SeriesRange; agentId
             ))}
           </select>
         </label>
+        <div className="flex min-w-0 flex-col gap-1 text-sm">
+          <label htmlFor="analytics-billing-origin">Origem do custo</label>
+          <select
+            className={inputClass + " w-full max-w-64"}
+            id="analytics-billing-origin"
+            name="billing_origin"
+          >
+            <option value="">Todas as origens</option>
+            {Object.entries(billingOrigins).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
         <div hidden={Boolean(agentId)}>
           <div className="flex flex-wrap items-end gap-3">
             <label className="flex flex-col gap-1 text-sm">
@@ -400,6 +428,12 @@ export function AnalyticsCosts({ range, agentId }: { range: SeriesRange; agentId
       {query.data?.length === 0 && (
         <p className="text-muted-foreground text-sm">Nenhum consumo neste recorte.</p>
       )}
+      {rows.some((row) => row.tokens === null) && (
+        <p className="text-muted-foreground text-xs">
+          Quando uma execução usa mais de uma origem, os custos são separados e os tokens ficam em
+          branco. O modelo exibido é o registrado na execução.
+        </p>
+      )}
       {rows.length > 0 && (
         <div
           className="border-border overflow-x-auto rounded-lg border"
@@ -410,25 +444,41 @@ export function AnalyticsCosts({ range, agentId }: { range: SeriesRange; agentId
           <table className="w-full text-sm">
             <thead className="border-border bg-card text-muted-foreground border-b">
               <tr>
-                {["Origem", "Recurso", "Modelo", "Versão", "Tokens", "Custo", "Cobertura"].map(
-                  (label) => (
-                    <th
-                      scope="col"
-                      key={label}
-                      className="px-3 py-2 text-left font-medium whitespace-nowrap"
-                    >
-                      {label}
-                    </th>
-                  ),
-                )}
+                {[
+                  "Origem do custo",
+                  "Tipo de consumo",
+                  "Recurso",
+                  "Modelo registrado",
+                  "Versão",
+                  "Tokens",
+                  "Custo",
+                  "Cobertura",
+                ].map((label) => (
+                  <th
+                    scope="col"
+                    key={label}
+                    className="px-3 py-2 text-left font-medium whitespace-nowrap"
+                  >
+                    {label}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
               {rows.map((row) => (
                 <tr
                   className="border-border border-b last:border-0"
-                  key={JSON.stringify([row.source, row.config_id, row.model, row.version])}
+                  key={JSON.stringify([
+                    row.source,
+                    row.config_id,
+                    row.model,
+                    row.version,
+                    row.billing_origin,
+                  ])}
                 >
+                  <td className="text-foreground min-w-36 px-3 py-2">
+                    {billingOrigins[row.billing_origin]}
+                  </td>
                   <td className="px-3 py-2 whitespace-nowrap">{sources[row.source]}</td>
                   <th scope="row" className="min-w-36 px-3 py-2 text-left font-medium">
                     {row.name ?? "Sem recurso vinculado"}
@@ -440,7 +490,9 @@ export function AnalyticsCosts({ range, agentId }: { range: SeriesRange; agentId
                   </th>
                   <td className="px-3 py-2">{row.model}</td>
                   <td className="px-3 py-2 whitespace-nowrap">{row.version ?? "—"}</td>
-                  <td className="px-3 py-2 tabular-nums">{numberLabel(row.tokens)}</td>
+                  <td className="px-3 py-2 tabular-nums">
+                    {row.tokens === null ? "—" : numberLabel(row.tokens)}
+                  </td>
                   <td className="px-3 py-2 whitespace-nowrap tabular-nums">
                     {costLabel(row.total_cost, row)}
                   </td>

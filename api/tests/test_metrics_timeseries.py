@@ -407,3 +407,64 @@ def test_filtro_de_recurso_alinha_resumo_serie_e_comparacao(session: Session) ->
     aggregate = get_summary(session, window)
     assert aggregate.total_runs == 3
     assert aggregate.total_tokens == 430
+
+
+def test_costs_split_billing_origins_without_duplication(session: Session) -> None:
+    import csv
+    import io
+
+    from app.analytics_range import AnalyticsRange
+    from app.billing_source import BillingCosts
+    from app.repositories.analytics_costs import BillingOrigin, CostFilters
+    from app.routers.metrics import analytics_costs, export_costs
+
+    agent = _agent(session, "custos por origem")
+    at = datetime(2026, 3, 12, 12, tzinfo=UTC)
+    window = AnalyticsRange(at.date(), at.date())
+    fixtures: list[tuple[float, BillingCosts | None]] = [
+        (1.25, {"openai": [1.25]}),
+        (4.5, {"azure_openai": [4.5]}),
+        (7.75, {"external_openai": [7], "external_anthropic": [0.75]}),
+        (0.5, None),
+        (3.25, {"openai": [1.25, None], "azure_openai": [2]}),
+        (9, {"openai": [1], "azure_openai": [3]}),
+    ]
+    for cost, allocation in fixtures:
+        event = UsageRepository(session).record_event(
+            agent_config_id=agent,
+            user_id="fixture",
+            model_id="gpt-4o",
+            input_tokens=99,
+            output_tokens=0,
+            total_tokens=99,
+            cost=cost,
+            billing_costs=allocation,
+        )
+        event.created_at = at
+    session.flush()
+
+    rows = analytics_costs(session, window, CostFilters(agent_id=agent))
+    assert len(rows) == 4
+    assert sum(row.total_cost or 0 for row in rows) == sum(cost for cost, _ in fixtures)
+    expected: list[tuple[BillingOrigin, float, int | None, int, int]] = [
+        ("openai", 2.5, None, 2, 1),
+        ("azure_openai", 6.5, None, 2, 0),
+        ("external", 7.75, 99, 1, 0),
+        ("unknown", 9.5, 198, 2, 0),
+    ]
+    for origin, cost, tokens, events, unpriced in expected:
+        filters = CostFilters(agent_id=agent, billing_origin=origin)
+        (row,) = analytics_costs(session, window, filters)
+        assert row.model == "gpt-4o" and row.billing_origin == origin
+        assert (row.total_cost, row.tokens, row.cost_events, row.unpriced_events) == (
+            cost,
+            tokens,
+            events,
+            unpriced,
+        )
+
+        content = bytes(export_costs(session, window, filters).body).decode("utf-8-sig")
+        (exported,) = csv.DictReader(io.StringIO(content), delimiter=";")
+        assert exported["origem_do_custo"] == origin
+        assert exported["tokens"] == ("" if tokens is None else str(tokens))
+        assert int(exported["eventos_sem_preco"]) == unpriced
