@@ -13,7 +13,7 @@ import os
 import socket
 import threading
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -27,7 +27,8 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
     ExportTraceServiceResponse,
 )
-from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.trace import (
     NonRecordingSpan,
     SpanContext,
@@ -49,6 +50,8 @@ TEST_CPF = "123.456.789-09"
 TEST_PHONE = "whatsapp:5500000000000"
 TEST_MAIL = "pessoa@exemplo.test"
 
+CollectedSpan = tuple[dict[str, Any], dict[str, Any], str]
+
 
 class Collector:
     """Coletor OTLP/HTTP mínimo: guarda o protobuf de cada POST em /v1/traces."""
@@ -63,6 +66,7 @@ class Collector:
         reject_one: bool = False,
     ) -> None:
         self.requests: list[ExportTraceServiceRequest] = []
+        self._received = threading.Condition()
         self.status = 200
         self.paths: list[str] = []
         self.attempts: list[tuple[str | None, bytes]] = []
@@ -84,7 +88,9 @@ class Collector:
                     if not honor_idempotency_key or not key or key not in accepted_keys:
                         msg = ExportTraceServiceRequest()
                         msg.ParseFromString(body)
-                        collector.requests.append(msg)
+                        with collector._received:
+                            collector.requests.append(msg)
+                            collector._received.notify_all()
                         if key and honor_idempotency_key:
                             accepted_keys.add(key)
                     if lose_first_ack and len(collector.attempts) == 1:
@@ -118,9 +124,11 @@ class Collector:
     def url(self) -> str:
         return f"http://127.0.0.1:{self.server.server_port}"
 
-    def spans(self) -> list[tuple[dict[str, Any], dict[str, Any], str]]:
+    def spans(self) -> list[CollectedSpan]:
+        with self._received:
+            requests = tuple(self.requests)
         out = []
-        for req in self.requests:
+        for req in requests:
             for rs in req.resource_spans:
                 resource = {a.key: _value(a.value) for a in rs.resource.attributes}
                 for ss in rs.scope_spans:
@@ -128,6 +136,12 @@ class Collector:
                         attrs = {a.key: _value(a.value) for a in span.attributes}
                         out.append((resource, attrs, span.name))
         return out
+
+    def wait_for_spans(
+        self, matches: Callable[[list[CollectedSpan]], bool], *, timeout: float = 10
+    ) -> bool:
+        with self._received:
+            return self._received.wait_for(lambda: matches(self.spans()), timeout=timeout)
 
     def close(self) -> None:
         if self.thread.is_alive():
@@ -216,7 +230,7 @@ def _provider() -> TracerProvider:
 
 def _export_run(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, content: bool, agent: str
-) -> list[tuple[dict[str, Any], dict[str, Any], str]]:
+) -> list[CollectedSpan]:
     from app import telemetry
 
     collector = Collector()
@@ -236,12 +250,14 @@ def _export_run(
             data={"message": f"{SECRET_MESSAGE}. {personal}", "stream": "false"},
         )
         assert resp.status_code == 200, resp.text
+        run_id = resp.json()["run_id"]
+        diagnostic_name = "diagnostico OTLP"
         provider = _provider()
         incoming = SpanContext(
             1, 1, True, TraceFlags(TraceFlags.SAMPLED), TraceState([("test-vendor", TEST_KEY)])
         )
         with provider.get_tracer("otlp-regression").start_as_current_span(
-            "diagnostico OTLP",
+            diagnostic_name,
             context=set_span_in_context(NonRecordingSpan(incoming)),
             attributes={"output.value": f"resposta simulada {personal}", "user.id": TEST_PHONE},
         ) as span:
@@ -250,7 +266,17 @@ def _export_run(
             span.set_status(StatusCode.ERROR, personal)
         # O provider global também pode conter processadores encerrados por testes anteriores.
         provider.force_flush()
-        assert collector.paths and set(collector.paths) == {"/v1/traces"}
+
+        def received_expected_spans(spans: list[CollectedSpan]) -> bool:
+            return any(
+                attrs.get("agno.agent.id") == agent and attrs.get("agno.run.id") == run_id
+                for _, attrs, _ in spans
+            ) and any(name == diagnostic_name for _, _, name in spans)
+
+        assert collector.wait_for_spans(received_expected_spans), (
+            f"O coletor OTLP não recebeu o span do agente da execução {run_id} e o diagnóstico"
+        )
+        assert set(collector.paths) == {"/v1/traces"}
         assert not fallback.paths
         wire = b"".join(msg.SerializeToString() for msg in collector.requests)
         for sensitive in (TEST_CPF, TEST_PHONE.removeprefix("whatsapp:"), TEST_MAIL, TEST_KEY):
@@ -279,6 +305,40 @@ def test_run_chega_ao_coletor_sem_a_conversa(
     assert agent_span["agno.run.id"]
     assert agent_span["session.id"]
     assert "input.value" not in agent_span and "output.value" not in agent_span
+
+
+def test_otlp_aguarda_span_do_agente_em_outro_lote(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import telemetry
+
+    agent = _publish(client, "agent", "atendimento otlp atrasado", {"model_id": "claude-haiku-4-5"})
+    provider = _provider()
+    original_flush = provider.force_flush
+    original_on_end = BatchSpanProcessor.on_end
+    deferred: list[tuple[BatchSpanProcessor, ReadableSpan]] = []
+
+    def defer_agent_span(processor: BatchSpanProcessor, span: ReadableSpan) -> None:
+        attrs = span.attributes or {}
+        if processor is telemetry._processor and attrs.get("agno.agent.id") == agent:
+            deferred.append((processor, span))
+            return
+        original_on_end(processor, span)
+
+    def flush_then_enqueue_agent(timeout_millis: int = 30_000) -> bool:
+        monkeypatch.setattr(provider, "force_flush", original_flush)
+        flushed = original_flush(timeout_millis)
+        # O diagnóstico já foi exportado. O SDK vai exportar o agente no lote seguinte.
+        ((processor, span),) = deferred
+        original_on_end(processor, span)
+        return flushed
+
+    monkeypatch.setenv("OTEL_BSP_SCHEDULE_DELAY", "1000")
+    monkeypatch.setattr(BatchSpanProcessor, "on_end", defer_agent_span)
+    monkeypatch.setattr(provider, "force_flush", flush_then_enqueue_agent)
+
+    spans = _export_run(client, monkeypatch, content=False, agent=agent)
+    assert any(attrs.get("agno.agent.id") == agent for _, attrs, _ in spans)
 
 
 def test_conteudo_liberado_chega_ao_coletor(
