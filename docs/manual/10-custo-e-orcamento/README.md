@@ -35,7 +35,7 @@ Os avisos (orçamento, pico de erro, custo divergente) saem por webhook ou e-mai
 2. **Orçamento de uma pessoa ou de um token:** páginas **Usuários** e **Integrações** (owner). Token de integração novo já nasce com US$ 50 por mês e bloqueio ligado (`DEFAULT_INTEGRATION_BUDGET_USD`).
 3. **Teto por run:** **Controle do run** → custo máximo por execução, de US$ 0,01 a US$ 100.
 4. **Avisos:** página **Alertas**. Cadastre um webhook (o segredo aparece uma vez) ou e-mail (exige `SMTP_*`) e escolha os eventos.
-5. **Consumo:** aba **Uso** do agente, **Analytics** da instância, e exportação em CSV por mês.
+5. **Consumo.** Na aba **Uso** do agente, veja o consumo do recurso. No **Analytics**, abra **Detalhamento de custos**, selecione **Origem do custo** e clique em **Filtrar custos**. **Exportar recorte (CSV)** baixa todas as linhas filtradas, incluindo as que aparecem nas outras páginas da tabela. O CSV mensal continua disponível pela API em `GET /api/v1/usage/export`.
 6. **Estimativa:** na prévia de publicação (aba **Versões**), o custo por chamada e a cada mil chamadas.
 7. **Reais:** com `BRL_PER_USD`, o painel mostra "US$ x (R$ y)" em parte das telas.
 
@@ -74,9 +74,19 @@ O `CostCap` é o primeiro gancho de ferramenta. Antes de cada ferramenta, soma o
 
 O poller roda a cada minuto e checa orçamentos, orçamentos de quem chama, pico de erro (15 minutos com pelo menos 5 runs e metade com erro), jobs falhos e divergência de custo. Cada aviso sai **uma vez por janela** (mês no orçamento, hora no pico), travado em `alert_sent`. Sem destino que assine o evento, nada é calculado.
 
+### Origem e cobertura do custo
+
+A migração `0073` adicionou `usage_event.billing_costs` para registrar os valores por origem e `embedding_usage.billing_source` para identificar a origem dos embeddings. Os registros anteriores à migração continuam disponíveis. O histórico sem atribuição aparece como **Origem desconhecida**. O detalhamento agrupa endpoints personalizados e contas separadas na mesma opção porque esses registros compartilham a classificação de origem externa.
+
+Quando um evento contém várias origens, o detalhamento distribui o custo se a soma dos valores por origem coincidir com o total registrado. Se a soma divergir, preserva o total em **Origem desconhecida**. Nas linhas em que os tokens só estão disponíveis para o evento inteiro, a tabela mostra um traço e o CSV deixa a célula em branco.
+
+A tabela indica **parcial** quando exibe a soma dos preços conhecidos e há eventos sem preço. Quando todos os preços da linha são desconhecidos, mostra **Desconhecido**. No CSV do recorte, `custo_conhecido_usd` fica em branco nesse caso. As colunas `eventos` e `eventos_sem_preco` permitem conferir a cobertura, e `origem_do_custo` identifica a classificação de cada linha.
+
 ### Conciliação
 
-Com `ANTHROPIC_ADMIN_KEY` ou `OPENAI_ADMIN_KEY`, o poller busca, no máximo uma vez por hora, o custo dos últimos 3 dias e grava em `provider_cost`. O estimado soma `usage_event` e embedding por provedor (pelo prefixo do modelo) e dia. Dia fechado com diferença acima de 20% e pelo menos US$ 1 cobrado gera `cost.divergence`. Dia com evento sem preço não tem diferença calculada.
+Com `ANTHROPIC_ADMIN_KEY` ou `OPENAI_ADMIN_KEY`, o poller consulta o custo informado pelo provedor no máximo uma vez por hora e grava os valores em `provider_cost`. A estimativa é agrupada por dia UTC e pela origem registrada na chamada. Assim, o mesmo modelo pode ter custos separados para OpenAI direta, Azure OpenAI e endpoints personalizados. A conciliação com fatura usa as contas diretas configuradas da OpenAI e da Anthropic.
+
+Se o dia tem consumo de origem desconhecida ou a origem comparada tem eventos sem preço, a diferença fica em branco e o aviso não é gerado. Em dia fechado com pelo menos US$ 1 cobrado, atingir o limite de divergência, de 20% por padrão, gera `cost.divergence`.
 
 ## 5. Onde está o código
 
@@ -90,9 +100,10 @@ Com `ANTHROPIC_ADMIN_KEY` ou `OPENAI_ADMIN_KEY`, o poller busca, no máximo uma 
 | Teto por run | `api/app/agents/run_cost.py` |
 | Avisos | `api/app/alerts.py`, `mailer.py`, `routers/alerts.py` |
 | Conciliação | `api/app/reconciliation.py`, `models/provider_cost.py` |
-| Consumo e CSV | `api/app/routers/usage.py` |
+| Consumo mensal e CSV mensal | `api/app/routers/usage.py` |
+| Detalhamento de custos e CSV do recorte | `api/app/routers/metrics.py`, `api/app/repositories/analytics_costs.py` |
 | Limites de plano | `services/config.py`, `services/user.py` (`PLAN_MAX_*`) |
-| Migrations | `0002` (consumo), `0030` (orçamento), `0031`/`0048` (avisos), `0040` (`stop_reason`), `0041` (quem chama), `0047` (conciliação), `0052` (índices) |
+| Migrations | `0002` (consumo), `0030` (orçamento), `0031`/`0048` (avisos), `0040` (`stop_reason`), `0041` (quem chama), `0047` (conciliação), `0052` (índices), `0073` (origem registrada) |
 | Painel | `budget-section.tsx`, `caller-budget.tsx`, `cost-panel.tsx`, `reconciliation-panel.tsx`, `publish-preview.tsx`, `web/src/app/alertas/`, `web/src/lib/instance.ts` (reais) |
 
 ## 6. Decisões
@@ -158,14 +169,14 @@ Ver [módulo 02](../02-times/README.md#o-run-do-time-contava-só-o-líder) (#437
 
 - **Teto aproximado:** usa o preço do modelo principal e deixa de fora reserva, compressão, classificador, HyDE e membros. Sem ferramenta, não há checagem. Modelo sem preço nunca para.
 - **Orçamento checado antes do run:** um run longo passa do limite. O cache de 30 segundos é por réplica.
-- **Custo parcial sem marca:** entradas sem preço são ignoradas, e o run mostra só a soma das conhecidas.
+- **Cobertura de preço.** O valor parcial do detalhamento representa a soma disponível. Confira os eventos sem preço antes de usar o valor como total do recorte.
 - **Workflow sem orçamento próprio:** a API recusa com 422 e o consumo cai no orçamento do agente de cada etapa.
-- **Conciliação** só para modelos com prefixo da Anthropic ou da OpenAI, e só bate com chave exclusiva da instância.
+- **Escopo da fatura.** A conciliação compara a conta direta configurada. Para comparar apenas o gasto do Automata, use uma conta de cobrança dedicada à instância.
 - **Avisos dependem do poller** da suíte (`EVAL_SCHEDULER_ENABLED`).
 - **Clientes MCP por OAuth** não podem ter orçamento próprio.
 - **Estimativa fixa** de 1.000 tokens de entrada e 300 de saída; no time, só o líder.
 - **Reais em parte do painel:** orçamento, analytics e avisos ficam só em dólar.
-- **"Consumo do mês" com três definições:** o rollup e o orçamento incluem a suíte; o CSV não; o analytics separa.
+- **Consumo de suítes.** O rollup e o orçamento mensal incluem as suítes. O CSV mensal as exclui. Em **Detalhamento de custos**, o filtro **Tipo de consumo** permite exportá-las separadamente.
 
 ## 9. Como testar
 
@@ -175,6 +186,7 @@ Ver [módulo 02](../02-times/README.md#o-run-do-time-contava-só-o-líder) (#437
 | `api/tests/test_budget.py`, `test_caller_budget.py` | Estouro com bloqueio barra o run seguinte sem chamar o modelo; só o token estourado; exclusão não libera |
 | `api/tests/test_run_cost.py`, `test_evals_controle_de_custo.py` | Teto com o Agent de verdade, corte na chamada certa, `stop_reason` |
 | `api/tests/test_alerts.py`, `test_email_destination.py` | Aviso uma vez por janela, destino sem a URL, e-mail sem SMTP |
-| `api/tests/test_reconciliation.py` | Centavos e paginação, provedor pelo prefixo, aviso uma vez |
+| `api/tests/test_reconciliation.py`, `test_migracao_0073_conciliacao.py` | Fatura, cobertura de preço, origem registrada e preservação do histórico |
+| `api/tests/test_metrics_timeseries.py` | Filtro por origem, cobertura e CSV do recorte sem duplicar valores |
 | `api/tests/test_usage.py`, `test_consumo_e_limites.py`, `test_consumo_dos_membros.py` | Rollup, CSV, limite de plano, consumo dos membros |
 | `web/src/test/alerts.test.tsx`, `cost-control.test.tsx`, `analytics.test.tsx` | Orçamento, destinos, parada pelo teto, conciliação |

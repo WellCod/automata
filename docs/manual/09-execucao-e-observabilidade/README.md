@@ -75,6 +75,12 @@ O poller relança, a cada minuto, os jobs que falharam nas últimas 24 horas enq
 - **Por agente:** `GET /configs/{id}/metrics?period=7d|30d|90d`, com p50 e p95 por `percentile_cont` do Postgres sobre a duração.
 - **Global:** `/api/v1/metrics/*` em dias UTC, início inclusivo e fim exclusivo, até 366 dias. Conta só execuções principais (sem as etapas de workflow). `blocked` entra no total, mas fica fora da taxa de erro.
 
+**Detalhamento de custos.** Escolha o período e, se quiser, um recurso no topo do Analytics. No detalhamento, escolha **Origem do custo** e clique em **Filtrar custos**. Entre as opções estão **OpenAI direta**, **Azure OpenAI**, **Endpoint personalizado ou conta separada** e **Origem desconhecida**. O filtro de origem se aplica ao detalhamento e ao seu CSV. **Tipo de consumo** distingue execuções, suítes de teste e embeddings.
+
+**Exportar recorte (CSV)** baixa todas as linhas do detalhamento no período, com o recorte de recurso e os filtros aplicados na tabela. O arquivo inclui `origem_do_custo`, `custo_conhecido_usd`, `eventos` e `eventos_sem_preco`. Se parte dos eventos estiver sem preço, o valor na tabela recebe a indicação **parcial**. Se nenhum preço for conhecido, a tabela mostra **Desconhecido** e o valor fica em branco no CSV. A coluna **Cobertura** mostra quantos eventos têm preço.
+
+Quando uma execução reúne custos de várias origens, o detalhamento separa os valores se puder conferir a soma com o custo total registrado. Os tokens ficam em branco nas linhas em que só existe a contagem da execução inteira. Veja no [manual de custos](../10-custo-e-orcamento/README.md#conciliação) como a origem registrada também é usada na conciliação.
+
 ### OTLP
 
 ```mermaid
@@ -105,7 +111,7 @@ flowchart LR
 | Modelo e consultas | `api/app/models/run.py`, `api/app/repositories/run.py` |
 | Lista, métricas por config | `api/app/routers/runs.py` |
 | Árvore | `api/app/routers/traces.py`, `api/app/trace_storage.py` |
-| Analytics | `api/app/routers/metrics.py`, `api/app/analytics_range.py` |
+| Analytics | `api/app/routers/metrics.py`, `api/app/analytics_range.py`, `api/app/repositories/analytics_costs.py` |
 | Operação e saúde do OTLP | `api/app/routers/operations.py` |
 | Fila | `api/app/background.py`, `job_queue.py`, `routers/job_queue.py` |
 | OTLP | `api/app/telemetry.py`, `otlp_queue.py`; migrations `0063` a `0065` |
