@@ -2,9 +2,10 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import DateTime, ForeignKey, Index, Integer, Numeric, String, func
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.billing_source import BillingCosts
 from app.models.config import Base
 
 
@@ -43,6 +44,7 @@ class UsageEvent(Base):
     output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     cost: Mapped[float | None] = mapped_column(Numeric(14, 8), nullable=True)
+    billing_costs: Mapped[BillingCosts | None] = mapped_column(JSONB(none_as_null=True))
     # run de caso de teste (ADR-0015): custo de teste, separado
     eval_run_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("eval_run.id", ondelete="SET NULL"), nullable=True

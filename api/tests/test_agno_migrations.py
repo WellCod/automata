@@ -9,8 +9,10 @@ from pathlib import Path
 import pytest
 from agno.db.postgres import PostgresDb
 from agno.session.agent import AgentSession
+from alembic.config import Config
 from testcontainers.postgres import PostgresContainer
 
+from alembic import command
 from app import agno_migrations
 from app.db import get_db
 from app.settings import get_settings
@@ -139,4 +141,6 @@ def test_rollback_preserva_sessoes_e_permite_continuar_conversas(
 
     before = tmp_path / "antes-do-rollback.json"
     before.write_text(snapshot(db), encoding="utf-8")
+    # O checkout legado fixado no CI conhece o schema do Automata até a 0072.
+    command.downgrade(Config("alembic.ini"), "0072")
     _run_legacy(legacy_python, "resume", before)

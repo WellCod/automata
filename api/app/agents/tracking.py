@@ -37,11 +37,12 @@ from sqlalchemy.orm import Session
 
 from app.agents.member_usage import MemberTotals, MemberUsage, add_costs
 from app.agents.run_cost import COST_LIMIT_MESSAGE, STOP_RUN_COST
+from app.billing_source import BillingCosts, merge_billing_costs
 from app.db import get_engine
 from app.guardrails.input import BlockLog
 from app.logging_config import request_id_var
 from app.mcp.client import McpUnavailable, connect_strict
-from app.pricing import answered_by, run_cost
+from app.pricing import answered_by, billing_costs, run_cost
 from app.privacy import EXECUTION_ERROR
 from app.repositories.run import RunRepository
 from app.repositories.usage import UsageRepository
@@ -93,6 +94,7 @@ class RunRecord:
     output_tokens: int = 0
     total_tokens: int = 0
     cost: float | None = None
+    billing_costs: BillingCosts | None = None
     session_id: str | None = None
     pending_tools: list[dict[str, Any]] | None = None
     blocked_by: str | None = None
@@ -169,6 +171,7 @@ def persist(record: RunRecord) -> None:
                 output_tokens=record.output_tokens,
                 total_tokens=record.total_tokens,
                 cost=record.cost,
+                billing_costs=record.billing_costs,
                 period=datetime.now(UTC).strftime("%Y%m"),
                 eval_run_id=record.eval_run_id,
             )
@@ -461,6 +464,9 @@ class RunTracking:
         if self.automata_member_usage is not None:
             members = self.automata_member_usage.totals()
             self.automata_member_usage.clear()
+        leader_cost = run_cost(metrics, self.automata_model_id)
+        by_source = billing_costs(metrics, self.automata_model_id, leader_cost)
+        merge_billing_costs(by_source, members.billing_costs)
         return RunRecord(
             agent_config_id=self.automata_config_id,
             version_id=self.automata_version_id,
@@ -479,7 +485,8 @@ class RunTracking:
             total_tokens=int(getattr(metrics, "total_tokens", 0) or 0) + members.total_tokens,
             # Anthropic e OpenAI não informam custo: tabela por modelo (ADR-0021, ADR-0027);
             # cada membro é precificado pelo próprio modelo
-            cost=add_costs(run_cost(metrics, self.automata_model_id), members.cost),
+            cost=add_costs(leader_cost, members.cost),
+            billing_costs=by_source,
             session_id=kwargs.get("session_id") or (output.session_id if output else None),
             pending_tools=_pending_tools(output),
             parent_run_id=current_workflow_run.get(),

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from testcontainers.postgres import PostgresContainer
 
 from alembic import command
-from app.reconciliation import fetch_anthropic, fetch_openai, provider_of
+from app.reconciliation import fetch_anthropic, fetch_openai
 from app.settings import get_settings
 
 DAY = date(2026, 11, 2)
@@ -76,19 +76,70 @@ def test_openai_em_dolares() -> None:
     assert seen[0].url.params["start_time"] == str(start)
 
 
-@pytest.mark.parametrize(
-    ("model", "provider"),
-    [
-        ("claude-haiku-4-5", "anthropic"),
-        ("gpt-4o-mini", "openai"),
-        ("o3-mini", "openai"),
-        ("text-embedding-3-small", "openai"),
-        ("voyage-3.5", None),
-        ("cohere:rerank-v3.5", None),
-    ],
-)
-def test_provedor_pelo_modelo(model: str, provider: str | None) -> None:
-    assert provider_of(model) == provider
+def test_origem_das_metricas_do_agno_para_o_mesmo_modelo(monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    from agno.metrics import MessageMetrics, RunMetrics, accumulate_model_metrics
+    from agno.models.response import ModelResponse
+
+    from app.agents.models_map import resolve_model
+    from app.billing_source import billing_source
+    from app.pricing import billing_costs, run_cost
+
+    monkeypatch.setenv("DEMO_REPLAY", "false")
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+    monkeypatch.setenv(
+        "EXTRA_MODELS",
+        json.dumps(
+            [
+                {
+                    "id": "azure-test",
+                    "provider": "openai",
+                    "model": "gpt-4o",
+                    "base_url": "https://example.openai.azure.com/openai/v1",
+                    "api_key_env": "AZURE_TEST_KEY",
+                },
+                {
+                    "id": "custom-test",
+                    "provider": "openai",
+                    "model": "gpt-4o",
+                    "base_url": "https://gateway.example.test/v1",
+                },
+                {
+                    "id": "second-account",
+                    "provider": "openai",
+                    "model": "gpt-4o",
+                    "api_key_env": "SECOND_OPENAI_TEST_KEY",
+                },
+            ]
+        ),
+    )
+    metrics = RunMetrics()
+    for model_id, cost in (
+        ("gpt-4o", 1.0),
+        ("azure-test", 2.0),
+        ("custom-test", 4.0),
+        ("second-account", 8.0),
+        ("claude-haiku-4-5", 16.0),
+    ):
+        model = resolve_model(model_id)
+        accumulate_model_metrics(
+            ModelResponse(response_usage=MessageMetrics(input_tokens=1, total_tokens=1, cost=cost)),
+            model,
+            "model",
+            metrics,
+        )
+    assert billing_costs(metrics, "gpt-4o", run_cost(metrics, "gpt-4o")) == {
+        "openai": [1],
+        "azure_openai": [2],
+        "external_openai": [12],
+        "anthropic": [16],
+    }
+    # Ler métricas antigas sem detalhes não atribui o custo pelo nome.
+    assert billing_costs(RunMetrics(total_tokens=1), "gpt-4o", 1) == {"unknown": [1]}
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.example.test/v1")
+    assert billing_source(resolve_model("gpt-4o").get_provider()) == "external_openai"
 
 
 @pytest.fixture(scope="module")
@@ -129,6 +180,9 @@ def test_compara_informado_com_estimado_e_avisa_uma_vez(
                 model_id=model,
                 period="202611",
                 cost=Decimal(cost),
+                billing_costs={
+                    "anthropic" if model.startswith("claude") else "openai": [float(cost)]
+                },
                 created_at=when,
             )
 
@@ -140,12 +194,35 @@ def test_compara_informado_com_estimado_e_avisa_uma_vez(
                 EmbeddingUsage(
                     kind="search",
                     model="text-embedding-3-small",
+                    billing_source="openai",
                     period="202611",
                     tokens=10,
                     cost=Decimal("0.50"),
                     created_at=datetime(2026, 11, 3, 11, tzinfo=UTC),
                 ),
             ]
+        )
+        shared = usage("gpt-4o-mini", "9.00", datetime(2026, 11, 3, 10, tzinfo=UTC))
+        shared.billing_costs = {
+            "openai": [0.0],
+            "azure_openai": [2.0],
+            "external_openai": [3.0],
+            "external_anthropic": [4.0],
+        }
+        session.add(shared)
+        legacy = usage("gpt-4o", "55.00", datetime(2026, 11, 2, 14, tzinfo=UTC))
+        legacy.billing_costs = None
+        session.add(legacy)
+        session.add(
+            EmbeddingUsage(
+                kind="search",
+                model="text-embedding-3-small",
+                billing_source="azure_openai",
+                period="202611",
+                tokens=10,
+                cost=Decimal("2.00"),
+                created_at=datetime(2026, 11, 3, 11, tzinfo=UTC),
+            )
         )
         session.commit()
 
@@ -159,10 +236,10 @@ def test_compara_informado_com_estimado_e_avisa_uma_vez(
                 closed: Decimal("10"),
                 now.date(): Decimal("0.000001"),
             },
-            "openai": lambda k, s, e, c: {closed: Decimal("1.05")},
+            "openai": lambda k, s, e, c: {closed: Decimal("1.05"), DAY: Decimal("55")},
         },
     )
-    assert rec.refresh(now) == {"anthropic": 2, "openai": 1}
+    assert rec.refresh(now) == {"anthropic": 2, "openai": 2}
 
     with Session(get_engine()) as session:
         rows = {(r["provider"], r["day"]): r for r in rec.report(session, 7, now.date())}
@@ -171,6 +248,10 @@ def test_compara_informado_com_estimado_e_avisa_uma_vez(
     assert anthropic["diff_percent"] == 40.0 and anthropic["closed"] is True
     # o embedding da OpenAI entra no estimado do provedor
     assert rows[("openai", closed)]["estimated_usd"] == 1.0
+    assert rows[("openai", closed)]["cost_events"] == 3
+    assert rows[("openai", DAY)]["estimated_usd"] is None
+    assert rows[("openai", DAY)]["diff_percent"] is None
+    assert rows[("openai", DAY)]["cost_events"] == 0
     open_day = rows[("anthropic", now.date())]
     assert open_day["closed"] is False
     assert open_day["reported_usd"] == 0.000001

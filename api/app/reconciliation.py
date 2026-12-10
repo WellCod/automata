@@ -16,7 +16,7 @@ from time import monotonic
 from typing import Any
 
 import httpx
-from sqlalchemy import func, select, update
+from sqlalchemy import Numeric, cast, func, select, true, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -35,16 +35,6 @@ _last_fetch: float | None = None
 
 ANTHROPIC_URL = "https://api.anthropic.com/v1/organizations/cost_report"
 OPENAI_URL = "https://api.openai.com/v1/organization/costs"
-
-
-def provider_of(model_id: str | None) -> str | None:
-    """Provedor pelo prefixo do id do modelo; None para o que fica fora da conciliação."""
-    model = (model_id or "").lower()
-    if model.startswith("claude"):
-        return "anthropic"
-    if model.startswith(("gpt-", "o1", "o3", "o4", "text-embedding", "chatgpt")):
-        return "openai"
-    return None
 
 
 def configured() -> dict[str, str]:
@@ -179,35 +169,39 @@ def estimated(session: Session, start: date, end: date) -> dict[tuple[str, date]
     since = datetime.combine(start, time.min, tzinfo=UTC)
     until = datetime.combine(end, time.min, tzinfo=UTC)
     day = func.date(func.timezone("UTC", UsageEvent.created_at))
-    rows: list[Any] = list(
+    sources = func.jsonb_each(UsageEvent.billing_costs).table_valued("key", "value")
+    costs = func.jsonb_array_elements_text(sources.c.value).table_valued("value")
+    source = func.coalesce(sources.c.key, "unknown")
+    rows = list(
         session.execute(
             select(
-                UsageEvent.model_id,
+                source,
                 day,
-                func.sum(UsageEvent.cost),
+                func.sum(cast(costs.c.value, Numeric())),
                 func.count(),
-                func.count().filter(UsageEvent.cost.is_(None)),
+                func.count().filter(costs.c.value.is_(None)),
             )
+            .select_from(UsageEvent)
+            .outerjoin(sources, true())
+            .outerjoin(costs, true())
             .where(UsageEvent.created_at >= since, UsageEvent.created_at < until)
-            .group_by(UsageEvent.model_id, day)
+            .group_by(source, day)
         ).all()
     )
     embedding_day = func.date(func.timezone("UTC", EmbeddingUsage.created_at))
+    embedding_source = func.coalesce(EmbeddingUsage.billing_source, "unknown")
     rows += session.execute(
         select(
-            EmbeddingUsage.model,
+            embedding_source,
             embedding_day,
             func.sum(EmbeddingUsage.cost),
             func.count(),
             func.count().filter(EmbeddingUsage.cost.is_(None)),
         )
         .where(EmbeddingUsage.created_at >= since, EmbeddingUsage.created_at < until)
-        .group_by(EmbeddingUsage.model, embedding_day)
+        .group_by(embedding_source, embedding_day)
     ).all()
-    for model_id, usage_day, cost, events, unpriced in rows:
-        provider = provider_of(model_id)
-        if provider is None:
-            continue
+    for provider, usage_day, cost, events, unpriced in rows:
         totals = estimated_by_day.setdefault((provider, usage_day), EstimatedCost())
         totals.events += events
         totals.unpriced += unpriced
@@ -229,12 +223,14 @@ def report_range(session: Session, start: date, end: date, today: date) -> list[
     estimated_by_day = estimated(session, start, end)
     rows = []
     for item in sorted(reported, key=lambda cost_row: (cost_row.day, cost_row.provider)):
-        coverage = estimated_by_day.get((item.provider, item.day), EstimatedCost(known=0.0))
+        unattributed = ("unknown", item.day) in estimated_by_day
+        empty = EstimatedCost(known=None if unattributed else 0.0)
+        coverage = estimated_by_day.get((item.provider, item.day), empty)
         our_estimate = coverage.known
         provider_reported = float(item.reported_usd)
         difference = (
             provider_reported - our_estimate
-            if our_estimate is not None and not coverage.unpriced
+            if our_estimate is not None and not coverage.unpriced and not unattributed
             else None
         )
         rows.append(

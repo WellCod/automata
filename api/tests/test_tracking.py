@@ -4,6 +4,7 @@ import uuid
 from typing import Any
 
 import pytest
+from agno.metrics import MessageMetrics
 from agno.models.response import ModelResponse
 
 from app.agents import tracking
@@ -35,8 +36,19 @@ def _agent(model: ReplayModel) -> TrackedAgent:
     return agent
 
 
-async def test_run_com_sucesso_registra_status_e_duracao(records: list[RunRecord]) -> None:
-    agent = _agent(ReplayModel(id="claude-haiku-4-5"))
+async def test_run_com_sucesso_registra_status_e_duracao(
+    records: list[RunRecord], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = ReplayModel(id="claude-haiku-4-5")
+    monkeypatch.setattr(
+        model,
+        "invoke",
+        lambda: ModelResponse(
+            content="Resposta fictícia",
+            response_usage=MessageMetrics(input_tokens=2, total_tokens=2),
+        ),
+    )
+    agent = _agent(model)
     output = await agent.arun("oi", user_id="u1")
 
     assert len(records) == 1
@@ -46,6 +58,7 @@ async def test_run_com_sucesso_registra_status_e_duracao(records: list[RunRecord
     assert record.user_id == "u1"
     assert record.duration_ms >= 0
     assert record.model_id == "claude-haiku-4-5"
+    assert record.billing_costs and set(record.billing_costs) == {"replay"}
 
 
 async def test_run_com_erro_registra_erro(records: list[RunRecord]) -> None:

@@ -16,7 +16,8 @@ from typing import Any
 
 from agno.run.agent import RunOutput
 
-from app.pricing import run_cost
+from app.billing_source import BillingCosts, merge_billing_costs
+from app.pricing import billing_costs, run_cost
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,7 @@ class MemberTotals:
     total_tokens: int = 0
     # vazio quando nenhum modelo dos membros tem preço na tabela
     cost: float | None = None
+    billing_costs: BillingCosts = field(default_factory=dict)
 
 
 @dataclass
@@ -56,14 +58,16 @@ class MemberUsage:
         """Tokens somados e custo de cada membro pelo modelo dele, como no run do agente."""
         input_tokens = output_tokens = total_tokens = 0
         cost: float | None = None
+        by_source: BillingCosts = {}
         for metrics, member_model_id in self.member_runs.values():
             input_tokens += int(getattr(metrics, "input_tokens", 0) or 0)
             output_tokens += int(getattr(metrics, "output_tokens", 0) or 0)
             total_tokens += int(getattr(metrics, "total_tokens", 0) or 0)
             member_cost = run_cost(metrics, member_model_id)
+            merge_billing_costs(by_source, billing_costs(metrics, member_model_id, member_cost))
             if member_cost is not None:
                 cost = (cost or 0.0) + member_cost
-        return MemberTotals(input_tokens, output_tokens, total_tokens, cost)
+        return MemberTotals(input_tokens, output_tokens, total_tokens, cost, by_source)
 
     def clear(self) -> None:
         self.member_runs.clear()

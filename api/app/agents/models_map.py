@@ -6,6 +6,7 @@ from agno.models.base import Model
 from agno.models.openai import OpenAIChat
 
 from app.agents.extra_models import ExtraModel, extra_models
+from app.billing_source import model_billing_label
 from app.schemas.config import CapabilityFlags
 from app.settings import demo_replay as demo_replay
 
@@ -77,17 +78,22 @@ def resolve_model(model_id: str, capabilities: CapabilityFlags | None = None) ->
         return Claude(
             id=model_id,
             thinking=_thinking(model_id),
+            provider=model_billing_label("anthropic"),
             timeout=PROVIDER_TIMEOUT_SECONDS,
             client_params={"max_retries": PROVIDER_SDK_RETRIES},
         )
     if model_class is Claude:
         return Claude(
             id=model_id,
+            provider=model_billing_label("anthropic"),
             timeout=PROVIDER_TIMEOUT_SECONDS,
             client_params={"max_retries": PROVIDER_SDK_RETRIES},
         )
     return OpenAIChat(
-        id=model_id, timeout=PROVIDER_TIMEOUT_SECONDS, max_retries=PROVIDER_SDK_RETRIES
+        id=model_id,
+        provider=model_billing_label("openai"),
+        timeout=PROVIDER_TIMEOUT_SECONDS,
+        max_retries=PROVIDER_SDK_RETRIES,
     )
 
 
@@ -95,6 +101,11 @@ def _from_extra(extra: ExtraModel, capabilities: CapabilityFlags | None) -> Mode
     """Modelo do EXTRA_MODELS, com o mesmo prazo e as mesmas tentativas da matriz (ARQ-02)."""
     provider_model = extra.model or extra.id
     api_key = os.environ.get(extra.key_env)
+    billing_label = model_billing_label(
+        extra.provider,
+        extra.base_url,
+        separate_key=extra.key_env != f"{extra.provider.upper()}_API_KEY",
+    )
     if extra.provider == "anthropic":
         client_params: dict[str, object] = {"max_retries": PROVIDER_SDK_RETRIES}
         if extra.base_url:
@@ -106,6 +117,7 @@ def _from_extra(extra: ExtraModel, capabilities: CapabilityFlags | None) -> Mode
         )
         return Claude(
             id=provider_model,
+            provider=billing_label,
             api_key=api_key,
             thinking=thinking,
             timeout=PROVIDER_TIMEOUT_SECONDS,
@@ -113,6 +125,7 @@ def _from_extra(extra: ExtraModel, capabilities: CapabilityFlags | None) -> Mode
         )
     return OpenAIChat(
         id=provider_model,
+        provider=billing_label,
         api_key=api_key,
         base_url=extra.base_url,
         timeout=PROVIDER_TIMEOUT_SECONDS,

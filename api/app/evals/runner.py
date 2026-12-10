@@ -451,6 +451,7 @@ def _record_judge(
     """Grava o consumo do juiz como evento de uso da execução, com custo estimado se faltar."""
     if not usage.total_tokens:
         return
+    cost = cost_or_estimate(usage.cost, model_id, usage.input_tokens, usage.output_tokens)
     with Session(get_engine()) as session:
         UsageRepository(session).record_event(
             agent_config_id=config_id,
@@ -459,7 +460,8 @@ def _record_judge(
             input_tokens=usage.input_tokens,
             output_tokens=usage.output_tokens,
             total_tokens=usage.total_tokens,
-            cost=cost_or_estimate(usage.cost, model_id, usage.input_tokens, usage.output_tokens),
+            cost=cost,
+            billing_costs={usage.billing_source: [cost]},
             eval_run_id=run_id,
         )
         session.commit()

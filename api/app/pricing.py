@@ -19,6 +19,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from app.billing_source import BillingCosts, billing_source
 from app.settings import get_settings
 
 logger = logging.getLogger(__name__)
@@ -126,6 +127,29 @@ def run_cost(metrics: Any, default_model_id: str | None) -> float | None:
         if cost is not None:
             total = (total or 0.0) + float(cost)
     return total
+
+
+def billing_costs(metrics: Any, default_model_id: str, total_cost: float | None) -> BillingCosts:
+    """Separa as métricas do Agno por origem, inclusive quando há fallback."""
+    if not _field(metrics, "total_tokens"):
+        return {}
+    details = _field(metrics, "details") or {}
+    entries = [entry for group in details.values() for entry in group or []]
+    if not entries:
+        return {"unknown": [total_cost]}
+    costs: BillingCosts = {}
+    for entry in entries:
+        source = billing_source(_field(entry, "provider") or "")
+        cost = cost_or_estimate(
+            _field(entry, "cost"),
+            _field(entry, "id") or default_model_id,
+            int(_field(entry, "input_tokens") or 0),
+            int(_field(entry, "output_tokens") or 0),
+        )
+        costs.setdefault(source, []).append(cost)
+    if len(costs) == 1 and _field(metrics, "cost") is not None and len(entries) == 1:
+        return {next(iter(costs)): [total_cost]}
+    return costs
 
 
 def answered_by(metrics: Any, default_model_id: str) -> str:
