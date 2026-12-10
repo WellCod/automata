@@ -3133,8 +3133,22 @@ export interface components {
       model: string;
       /** Version */
       version: number | null;
+      /**
+       * Billing Origin
+       * @enum {string}
+       */
+      billing_origin:
+        | "openai"
+        | "azure_openai"
+        | "external"
+        | "anthropic"
+        | "voyage"
+        | "rerank_cohere"
+        | "rerank_bedrock"
+        | "replay"
+        | "unknown";
       /** Tokens */
-      tokens: number;
+      tokens: number | null;
       /** Total Cost */
       total_cost: number | null;
     };
@@ -10620,6 +10634,19 @@ export interface operations {
         model?: string | null;
         version?: number | null;
         agent_id?: string | null;
+        billing_origin?:
+          | (
+              | "openai"
+              | "azure_openai"
+              | "external"
+              | "anthropic"
+              | "voyage"
+              | "rerank_cohere"
+              | "rerank_bedrock"
+              | "replay"
+              | "unknown"
+            )
+          | null;
       };
       header?: never;
       path?: never;
@@ -10659,6 +10686,19 @@ export interface operations {
         model?: string | null;
         version?: number | null;
         agent_id?: string | null;
+        billing_origin?:
+          | (
+              | "openai"
+              | "azure_openai"
+              | "external"
+              | "anthropic"
+              | "voyage"
+              | "rerank_cohere"
+              | "rerank_bedrock"
+              | "replay"
+              | "unknown"
+            )
+          | null;
       };
       header?: never;
       path?: never;

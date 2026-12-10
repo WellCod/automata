@@ -130,6 +130,59 @@ describe("AnalyticsPage", () => {
     expect(csv).toHaveAttribute("href", expect.stringContaining("model=gpt"));
   });
 
+  it("lista e filtra a origem do custo com o mesmo recorte no CSV", async () => {
+    const origins = [
+      ["openai", "OpenAI direta"],
+      ["azure_openai", "Azure OpenAI"],
+      ["external", "Endpoint personalizado ou conta separada"],
+      ["unknown", "Origem desconhecida"],
+    ] as const;
+    vi.mocked(client.GET).mockImplementation(async (path: string, options?: unknown) => {
+      if (!path.endsWith("/costs")) return { data: undefined } as never;
+      const query = (options as { params: { query: { billing_origin?: string } } }).params.query;
+      return {
+        data: origins
+          .filter(([origin]) => !query.billing_origin || query.billing_origin === origin)
+          .map(([billing_origin]) => ({
+            source: "runs",
+            billing_origin,
+            config_id: null,
+            name: "Agente fictício",
+            model: "gpt-4o",
+            version: null,
+            tokens: null,
+            total_cost: 0.01,
+            cost_events: 1,
+            unpriced_events: 0,
+          })),
+      } as never;
+    });
+    render(<AnalyticsPage />, { wrapper });
+    const select = screen.getByRole("combobox", { name: "Origem do custo" });
+    const csv = screen.getByRole("link", { name: "Exportar recorte (CSV)" });
+    expect(await screen.findByRole("cell", { name: "OpenAI direta" })).toBeInTheDocument();
+    expect(screen.getByText(/os tokens ficam em branco/)).toBeInTheDocument();
+
+    for (const [origin, label] of origins) {
+      fireEvent.change(select, { target: { value: origin } });
+      fireEvent.click(screen.getByRole("button", { name: "Filtrar custos" }));
+      expect(csv).toHaveAttribute("href", expect.stringContaining("billing_origin=" + origin));
+      await waitFor(() => {
+        expect(screen.getByRole("cell", { name: label })).toBeInTheDocument();
+        for (const [, other] of origins.filter(([key]) => key !== origin)) {
+          expect(screen.queryByRole("cell", { name: other })).not.toBeInTheDocument();
+        }
+      });
+    }
+
+    fireEvent.change(select, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Filtrar custos" }));
+    expect(csv).not.toHaveAttribute("href", expect.stringContaining("billing_origin="));
+    for (const [, label] of origins) {
+      expect(await screen.findByRole("cell", { name: label })).toBeInTheDocument();
+    }
+  });
+
   it("mostra a saúde da fila e os resultados parciais", async () => {
     vi.mocked(client.GET).mockImplementation(async (path: string) => {
       if (path.endsWith("/otlp-queue")) {
