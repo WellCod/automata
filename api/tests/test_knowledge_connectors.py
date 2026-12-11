@@ -355,6 +355,35 @@ def test_s3_lista_so_o_prefixo_e_baixa_pela_chave(monkeypatch: pytest.MonkeyPatc
     assert calls["get"] == {"Bucket": "acme-docs", "Key": "contratos/2026/b.md"}
 
 
+def test_sharepoint_so_envia_authorization_ao_graph() -> None:
+    from app.mcp.egress import EgressDenied
+
+    hosts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        assert request.headers["Authorization"] == "Bearer token-ficticio"
+        return httpx.Response(
+            200, json={"value": [], "@odata.nextLink": "https://outro.example.test/pagina"}
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        source = SharePointSource(
+            SharePointSettings(
+                hostname="demo.sharepoint.com",
+                site_path="/sites/manuais",
+                tenant_id="tenant-ficticio",
+                client_id="cliente-ficticio",
+            ),
+            {},
+            client,
+        )
+        source._token = "token-ficticio"
+        with pytest.raises(EgressDenied, match="Microsoft Graph"):
+            list(source._children("site-ficticio", ""))
+    assert hosts == ["graph.microsoft.com"]
+
+
 def test_sharepoint_entra_com_client_credentials_e_percorre_as_pastas(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

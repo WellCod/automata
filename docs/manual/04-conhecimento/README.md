@@ -106,7 +106,7 @@ flowchart LR
 
 ### Conectores, agendamento e webhook
 
-- **Sincronização:** lista a origem (até 5 mil itens), aplica o filtro por nome, as extensões aceitas e o tamanho, e processa até 500 arquivos. Compara pela versão remota de cada arquivo (sha do GitHub, ETag do S3, eTag do SharePoint, md5 do Drive, generation do Cloud Storage).
+- **Sincronização:** lista a origem (até 5 mil itens), aplica o filtro por nome, as extensões aceitas e o tamanho, e processa até 500 arquivos. Compara pela versão remota de cada arquivo (sha do GitHub, ETag do S3, eTag do SharePoint, md5 do Drive, generation do Cloud Storage). Um inventário parcial preserva os documentos já indexados. O limite de download também preserva arquivos que continuam na origem. O token do SharePoint fica restrito ao Microsoft Graph durante a paginação.
 - **Agendamento:** um laço da API, a cada minuto, reivindica até 10 conectores e 10 URLs vencidos com `SKIP LOCKED`. Conector preso em *sincronizando* sem sinal de vida há 2 horas é liberado.
 - **Webhook da origem:** rota pública que confere a assinatura HMAC do corpo, limitada a 60 chamadas por minuto por IP e a uma sincronização por minuto por conector.
 - **Google:** a conta de serviço gera o próprio JWT; o `token_uri` que vem no JSON é ignorado, para um JSON adulterado não mandar a assinatura a outro host.

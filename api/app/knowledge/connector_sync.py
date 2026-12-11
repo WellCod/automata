@@ -7,6 +7,7 @@ fica no próprio conector.
 """
 
 import logging
+from collections.abc import Set
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -63,17 +64,24 @@ def source_of(connector: KnowledgeConnector) -> Source:
     return source_for(connector.kind, connector.settings, secret_of(connector))
 
 
+def _matching_files(files: list[RemoteFile], settings: dict[str, Any] | None) -> list[RemoteFile]:
+    include = list((settings or {}).get("include") or [])
+    exclude = list((settings or {}).get("exclude") or [])
+    return [file for file in files if allowed(file.path, include, exclude)]
+
+
 def selectable(
     files: list[RemoteFile], max_bytes: int, settings: dict[str, Any] | None = None
 ) -> tuple[list[RemoteFile], int]:
+    return _select_downloads(_matching_files(files, settings), max_bytes)
+
+
+def _select_downloads(files: list[RemoteFile], max_bytes: int) -> tuple[list[RemoteFile], int]:
     """Arquivos que entram e quantos ficaram de fora.
 
     O que sai do filtro por nome (ADR-0039) some como se não estivesse na origem: não
     conta como pulado e, se já estava na base, sai na sincronização.
     """
-    include = list((settings or {}).get("include") or [])
-    exclude = list((settings or {}).get("exclude") or [])
-    files = [file for file in files if allowed(file.path, include, exclude)]
     chosen = [
         file
         for file in files
@@ -100,22 +108,24 @@ class SyncPlan:
     gone: list[UUID]
 
 
-def plan(known: Known, files: list[RemoteFile]) -> SyncPlan:
+def plan(known: Known, files: list[RemoteFile], *, observed_paths: Set[str] | None) -> SyncPlan:
     """O que baixar, o que fica e o que sai, só pela versão remota.
 
     Conteúdo cuja última ingestão falhou é baixado de novo mesmo com a versão igual.
     """
     fetch: list[tuple[RemoteFile, UUID | None]] = []
     unchanged = 0
-    seen: set[str] = set()
     for file in files:
-        seen.add(file.path)
         current = known.get(file.path)
         if current is not None and current[1] == file.version and current[2] == "completed":
             unchanged += 1
             continue
         fetch.append((file, current[0] if current else None))
-    gone = [content_id for path, (content_id, _, _) in known.items() if path not in seen]
+    gone = (
+        [content_id for path, (content_id, _, _) in known.items() if path not in observed_paths]
+        if observed_paths is not None
+        else []
+    )
     return SyncPlan(fetch=fetch, unchanged=unchanged, gone=gone)
 
 
@@ -217,8 +227,11 @@ def sync(connector_id: UUID) -> SyncSummary:
         listed = source.list_files()
         summary.truncated = source.truncated
         max_bytes = get_settings().knowledge_max_upload_mb * 1024 * 1024
-        files, summary.skipped = selectable(listed, max_bytes, connector.settings)
-        sync_plan = plan(known, files)
+        observed = _matching_files(listed, connector.settings)
+        files, summary.skipped = _select_downloads(observed, max_bytes)
+        # Só uma leitura completa permite concluir que um arquivo saiu da origem.
+        observed_paths = None if source.truncated else {file.path for file in observed}
+        sync_plan = plan(known, files, observed_paths=observed_paths)
         summary.unchanged = sync_plan.unchanged
         for file, existing in sync_plan.fetch:
             try:

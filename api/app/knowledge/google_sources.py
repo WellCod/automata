@@ -159,6 +159,8 @@ class GDriveSource:
                 if mime_type == FOLDER:
                     if depth < MAX_DEPTH:
                         walk(str(item["id"]), path, depth + 1)
+                    else:
+                        self.truncated = True
                     continue
                 if mime_type in EXPORTS:
                     # o nativo não tem md5: a versão é a data da última edição

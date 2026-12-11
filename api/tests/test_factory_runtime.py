@@ -150,6 +150,55 @@ def test_persist_atualiza_run_pausado_e_grava_consumo(
     assert usage.total_tokens == 30
 
 
+def test_apenas_uma_decisao_concorrente_reserva_a_pendencia_mcp(
+    publicados: tuple[ConfigService, Session],
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from agno.models.response import ToolExecution
+    from agno.run.requirement import RunRequirement
+    from fastapi import HTTPException
+
+    from app.continue_guard import claim_approvals
+
+    service, session = publicados
+    config = service.create_config("Aprovação concorrente", description="Dados fictícios")
+    call = ToolExecution(
+        tool_call_id="chamada-ficticia",
+        tool_name="consultar_status",
+        tool_args={"pedido": 42},
+        requires_confirmation=True,
+    )
+    run = AgentRun(
+        agent_config_id=config.id,
+        user_id="pessoa-ficticia",
+        run_id="run-aprovacao-concorrente",
+        status="paused",
+        pending_tools=[call.to_dict()],
+    )
+    session.add(run)
+    session.commit()
+    config_id, run_id = config.id, run.id
+    barrier = Barrier(2, timeout=10)
+
+    def reserve() -> int:
+        decision = ToolExecution.from_dict(call.to_dict())
+        decision.confirmed = True
+        barrier.wait()
+        try:
+            claim_approvals("run-aprovacao-concorrente", config_id, [RunRequirement(decision)], [])
+        except HTTPException as exc:
+            return exc.status_code
+        return 200
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(lambda _: reserve(), range(2))) == [200, 409]
+    session.expire_all()
+    row = session.get(AgentRun, run_id)
+    assert row is not None and row.pending_tools is None
+
+
 def test_extended_thinking_liga_thinking_no_claude(monkeypatch: pytest.MonkeyPatch) -> None:
     from agno.models.anthropic import Claude
 
@@ -234,7 +283,7 @@ def _app_with_model(monkeypatch: pytest.MonkeyPatch, model: object) -> object:
 
 
 def _agent_with_server(client: object, url: str, slug: str, tools: list[str]) -> tuple[str, str]:
-    from tests.mcp_fake_server import TOKEN
+    from tests.mcp_fake_server import TOKEN, discover_and_approve
 
     c = client  # TestClient
     server = c.post(  # type: ignore[attr-defined]
@@ -246,7 +295,7 @@ def _agent_with_server(client: object, url: str, slug: str, tools: list[str]) ->
             "headers": {"Authorization": f"Bearer {TOKEN}"},
         },
     ).json()
-    c.post(f"/api/v1/mcp-servers/{server['id']}/discover").raise_for_status()  # type: ignore[attr-defined]
+    discover_and_approve(c, f"/api/v1/mcp-servers/{server['id']}")  # type: ignore[arg-type]
     agent = c.post(  # type: ignore[attr-defined]
         "/api/v1/configs", json={"name": f"agente-{slug}", "description": "Use para clientes"}
     ).json()
@@ -576,7 +625,7 @@ def test_payload_v1_gravado_continua_legivel() -> None:
 
 
 def _agent_with_confirmation(client: object, url: str, slug: str) -> str:
-    from tests.mcp_fake_server import TOKEN
+    from tests.mcp_fake_server import TOKEN, discover_and_approve
 
     c = client
     server = c.post(  # type: ignore[attr-defined]
@@ -588,7 +637,7 @@ def _agent_with_confirmation(client: object, url: str, slug: str) -> str:
             "headers": {"Authorization": f"Bearer {TOKEN}"},
         },
     ).json()
-    c.post(f"/api/v1/mcp-servers/{server['id']}/discover").raise_for_status()  # type: ignore[attr-defined]
+    discover_and_approve(c, f"/api/v1/mcp-servers/{server['id']}")  # type: ignore[arg-type]
     agent = c.post(  # type: ignore[attr-defined]
         "/api/v1/configs", json={"name": f"agente-{slug}", "description": "Use para cancelar"}
     ).json()
@@ -747,7 +796,7 @@ def test_time_delega_ao_membro_que_usa_tool_mcp(
     from fastapi.testclient import TestClient
 
     from tests.fake_models import DelegatingModel, tool_args
-    from tests.mcp_fake_server import TOKEN, calls
+    from tests.mcp_fake_server import TOKEN, calls, discover_and_approve
 
     model = DelegatingModel(id="claude-haiku-4-5")
     with TestClient(_app_with_model(monkeypatch, model)) as client:  # type: ignore[arg-type]
@@ -760,7 +809,7 @@ def test_time_delega_ao_membro_que_usa_tool_mcp(
                 "headers": {"Authorization": f"Bearer {TOKEN}"},
             },
         ).json()
-        client.post(f"/api/v1/mcp-servers/{server['id']}/discover").raise_for_status()
+        discover_and_approve(client, f"/api/v1/mcp-servers/{server['id']}")
         membro = _publish(
             client,
             "agent",

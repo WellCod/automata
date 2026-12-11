@@ -35,7 +35,7 @@ class McpToolInfo(BaseModel):
 
 class McpToolChange(BaseModel):
     name: str
-    approved: McpToolInfo
+    approved: McpToolInfo | None
     observed: McpToolInfo
     revision: str
 
@@ -50,7 +50,7 @@ class McpToolReviewRecord(BaseModel):
     approved_at: datetime
     approved_by: str
     approver_email: str | None
-    before: McpToolInfo
+    before: McpToolInfo | None
     after: McpToolInfo
 
 

@@ -349,7 +349,20 @@ class SharePointSource:
         return {"Authorization": f"Bearer {self._token}"}
 
     def _get(self, url: str) -> dict[str, Any]:
-        response = self._http.get(url, headers=self._auth())
+        # O cursor é fornecido pela origem. Confira o destino antes de obter o token.
+        try:
+            target = httpx.URL(url)
+        except httpx.InvalidURL as exc:
+            raise EgressDenied("Cursor inválido do Microsoft Graph.") from exc
+        if (
+            target.scheme != "https"
+            or target.host != "graph.microsoft.com"
+            or target.port not in (None, 443)
+            or target.username
+            or target.password
+        ):
+            raise EgressDenied("A paginação do SharePoint deve permanecer no Microsoft Graph.")
+        response = self._http.get(target, headers=self._auth())
         _raise_for(response, "SharePoint")
         result: dict[str, Any] = response.json()
         return result
@@ -388,8 +401,11 @@ class SharePointSource:
                     return
                 name = str(item["name"])
                 path = f"{relative}/{name}" if relative else name
-                if "folder" in item and depth < MAX_DEPTH:
-                    walk(f"{folder}/{name}" if folder else name, path, depth + 1)
+                if "folder" in item:
+                    if depth < MAX_DEPTH:
+                        walk(f"{folder}/{name}" if folder else name, path, depth + 1)
+                    else:
+                        self.truncated = True
                 elif "file" in item:
                     files.append(
                         RemoteFile(

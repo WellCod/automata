@@ -88,6 +88,8 @@ Motivos gravados: `pii_detected`, `prompt_injection`, `off_topic`, `input_too_lo
 
 ### Durante o run: ferramentas
 
+O modelo recebe descrições MCP geradas pelo Automata e os parâmetros estruturais do contrato aprovado. Textos livres do catálogo ficam na revisão do proprietário. O conteúdo retornado durante o run continua passando pela triagem de resultados.
+
 - **Argumentos** (`ArgumentGuard`): termo proibido nos argumentos impede a ferramenta de rodar; dado pessoal chega mascarado.
 - **Resultado** (`ToolScreen`): instrução embutida na resposta da ferramenta é retirada, o modelo recebe um aviso e o run segue. A retirada fica em `agent_run.screened_tools`. Usa a lista `THIRD_PARTY_TERMS`, separada da de entrada porque o próprio usuário pode escrever "envie os dados do cliente".
 

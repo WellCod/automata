@@ -304,6 +304,17 @@ class ConfigService:
         ]
         return payload.model_copy(update={"mcp_servers": bindings})
 
+    @staticmethod
+    def mcp_confirmation_exemptions(
+        payload: ConfigPayload, *, draft_input: bool = False
+    ) -> set[tuple[UUID, str]]:
+        return {
+            (binding.server_id, tool)
+            for binding in payload.mcp_servers
+            if not draft_input or "require_confirmation" in binding.model_fields_set
+            for tool in set(binding.tools or []) - set(binding.require_confirmation)
+        }
+
     def _validate(self, config: AgentConfig, payload: ConfigPayload) -> None:
         """Junta todos os problemas do payload numa mensagem só, para o editor ver de uma vez."""
         errors = self._model_errors(config, payload)
@@ -539,9 +550,17 @@ class ConfigService:
                 if server.observed_tools is not None
                 else server.tools_snapshot
             )
-            known = {tool["name"] for tool in observed}
+            known = tool_catalog(observed)
+            approved = tool_catalog(server.tools_snapshot)
             requested = set(binding.tools or []) | set(binding.require_confirmation)
-            unknown = requested - known
+            unknown = requested - known.keys()
+            pending = sorted(
+                name
+                for name in requested & known.keys()
+                if changed_contract(approved.get(name), known[name])
+            )
+            if pending:
+                errors.append(f"tools aguardando revisão em '{server.slug}': {pending}")
             if unknown:
                 errors.append(f"tools inexistentes em '{server.slug}': {sorted(unknown)}")
         return errors

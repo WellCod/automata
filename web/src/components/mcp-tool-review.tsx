@@ -77,7 +77,7 @@ export function McpToolReview({
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary className="text-foreground cursor-pointer font-medium">
-        Ferramenta alterada · {change.name}
+        {change.approved ? "Ferramenta alterada" : "Nova ferramenta"} · {change.name}
       </summary>
       {open && (
         <div className="mt-3 space-y-3">
@@ -93,10 +93,10 @@ export function McpToolReview({
                   <div key={label} className="border-border min-w-0 space-y-2 rounded border p-2">
                     <h3 className="text-foreground text-xs font-medium">{label}</h3>
                     <p className="text-muted-foreground text-xs break-words whitespace-pre-wrap">
-                      {contract.description || "Sem descrição"}
+                      {contract ? contract.description || "Sem descrição" : "Ainda sem aprovação"}
                     </p>
                     <pre className="text-foreground max-h-60 overflow-auto text-xs break-all whitespace-pre-wrap">
-                      {JSON.stringify(contract.input_schema, null, 2)}
+                      {contract && JSON.stringify(contract.input_schema, null, 2)}
                     </pre>
                   </div>
                 ))}

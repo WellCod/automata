@@ -224,6 +224,31 @@ describe("McpToolReview", () => {
   });
 });
 
+it("apresenta uma ferramenta nova sem contrato anterior", async () => {
+  const name = "consultar_pedido";
+  render(
+    <McpToolReview
+      serverId="s1"
+      change={{
+        name,
+        approved: null,
+        observed: {
+          name,
+          description: "Consulta um pedido fictício",
+          input_schema: { properties: { pedido: { type: "string" } } },
+        },
+        revision: "a".repeat(64),
+      }}
+    />,
+    { wrapper },
+  );
+
+  await userEvent.click(screen.getByText(/Nova ferramenta/));
+  expect(await screen.findAllByText("Adicionado", { exact: true })).toHaveLength(2);
+  await userEvent.click(screen.getByText("Ver contratos completos"));
+  expect(await screen.findByText("Ainda sem aprovação")).toBeInTheDocument();
+});
+
 it("verifica o contrato mais recente sem fechar a revisão nem aprovar automaticamente", async () => {
   const name = "buscar_cliente";
   const previous = { name, description: "Contrato original", input_schema: {} };

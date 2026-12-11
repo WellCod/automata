@@ -30,12 +30,12 @@ Se o servidor cair, ou se uma ferramenta mudar de formato sem o owner revisar, o
 
 1. Em **MCP** no menu, clique em **Novo servidor**.
 2. Dê nome, **slug** (vira o prefixo das ferramentas: `crm_buscar_cliente`), URL e, se precisar, headers de autenticação.
-3. Salve e clique em **Testar conexão**. A lista de ferramentas aparece.
+3. Salve e clique em **Testar conexão**. As ferramentas novas aparecem na revisão. O proprietário aprova cada contrato antes de liberar a ferramenta em um agente.
 
 ### Liberar ferramentas num agente
 
 1. Na configuração do agente, seção **Ferramentas MCP**, marque o servidor.
-2. Marque cada ferramenta que o agente pode usar. Ao liberar uma, a caixa **confirmar** já vem marcada: desmarque só o que pode rodar sem supervisão.
+2. Marque cada ferramenta que o agente pode usar. Ao liberar uma, a caixa **confirmar** já vem marcada: o proprietário pode desmarcar as ferramentas autorizadas a rodar sem supervisão.
 3. Salve e teste.
 
 ### Aprovar ou recusar
@@ -46,9 +46,9 @@ Se o servidor cair, ou se uma ferramenta mudar de formato sem o owner revisar, o
 
 O owner vê todas as pendências; os demais, só as dos próprios runs.
 
-### Revisar uma ferramenta que mudou
+### Revisar ferramentas novas ou alteradas
 
-1. Ao testar a conexão, uma ferramenta com contrato diferente do aprovado aparece como **aguardando revisão**. Agentes que a usam passam a falhar ao chamá-la.
+1. Ao testar a conexão, ferramentas novas e contratos alterados aparecem como **aguardando revisão**. Uma ferramenta com contrato alterado fica bloqueada no runtime.
 2. O owner abre a revisão: vê o contrato aprovado e o novo, o diff campo a campo e quais agentes, times e workflows são afetados.
 3. Aprova a mudança, ou deixa como está até o servidor voltar ao contrato antigo.
 
@@ -56,14 +56,15 @@ O owner vê todas as pendências; os demais, só as dos próprios runs.
 
 ```mermaid
 flowchart TB
-    S["Cadastro<br/>mcp_server (headers cifrados)"] --> D["Descoberta<br/>tools_snapshot (aprovado) e observed_tools"]
-    D --> P["Payload do agente<br/>mcp_servers: server_id, tools, require_confirmation"]
+    S["Cadastro<br/>mcp_server (headers cifrados)"] --> D["Descoberta<br/>observed_tools"]
+    D --> A["Revisão do proprietário<br/>tools_snapshot"]
+    A --> P["Payload do agente<br/>mcp_servers: server_id, tools, require_confirmation"]
     P --> F["factory: MCPTools por servidor<br/>include_tools, requires_confirmation"]
     F --> C["tracking: connect_strict antes do run<br/>IP conferido e contrato conferido"]
     C --> R{Chamada de ferramenta}
     R -->|sem confirmação| X[Executa, conferindo o contrato de novo]
     R -->|com confirmação| PA["run paused<br/>agent_run.pending_tools"]
-    PA --> CT["POST .../continue<br/>ContinueGuardMiddleware"]
+    PA --> CT["POST .../continue<br/>consome pendência atomicamente"]
     CT --> X
 ```
 
@@ -76,11 +77,11 @@ flowchart TB
 
 ### Descoberta
 
-`POST /mcp-servers/{id}/discover` (exige `configs:write`) conecta, lista as ferramentas e fecha. Ferramenta nova entra no **retrato aprovado** (`tools_snapshot`); ferramenta conhecida mantém o contrato aprovado. O **catálogo observado** (`observed_tools`) guarda o que a descoberta viu. O contrato é o sha256 do nome, da descrição e do schema de entrada.
+`POST /mcp-servers/{id}/discover` (exige `configs:write`) conecta, lista as ferramentas e fecha. O **catálogo observado** (`observed_tools`) guarda o resultado. Ferramentas novas e contratos alterados aguardam revisão do proprietário. A aprovação grava o contrato no **retrato aprovado** (`tools_snapshot`) e no histórico. O contrato é o sha256 do nome, da descrição e do schema de entrada.
 
 ### O vínculo no payload
 
-Cada vínculo é `{server_id, tools, require_confirmation}`. A seleção é explícita: `tools: null` é recusado e, no runtime, não libera nada. Vínculo sem `require_confirmation` recebe confirmação em todas as ferramentas liberadas. Em time, o vínculo é do líder; os membros trazem os próprios.
+Cada vínculo é `{server_id, tools, require_confirmation}`. A seleção é explícita: `tools: null` é recusado e, no runtime, não libera nada. Vínculo sem `require_confirmation` recebe confirmação em todas as ferramentas liberadas. Apenas o proprietário pode criar novas dispensas de confirmação. Em time, o vínculo é do líder; os membros trazem os próprios.
 
 Ter MCP liga no agente as defesas de conteúdo de terceiros do [módulo de Guardrails](../05-guardrails/README.md#montagem) e acrescenta às instruções um aviso de que o resultado de ferramenta é dado, não instrução.
 
@@ -89,13 +90,13 @@ Ter MCP liga no agente as defesas de conteúdo de terceiros do [módulo de Guard
 1. `RunTracking._connect_mcp` conecta todos os servidores do agente (e, no time, dos membros) **antes** do run.
 2. `connect_strict` transforma qualquer falha em `McpUnavailable`, e o run termina em erro com `error_type="mcp_unavailable"`. O cliente vê só o nome do servidor; o detalhe vai para o log.
 3. O cliente HTTP (`guarded_mcp_client`) conecta no IP já conferido e valida o TLS pelo nome, o que fecha o DNS rebinding.
-4. Depois do handshake, cada função é comparada com o contrato aprovado. Em cada chamada, `_guard_entrypoint` lista as ferramentas de novo e confere outra vez, porque o servidor pode mudar no meio do run ou durante uma aprovação.
+4. Depois do handshake, cada função é comparada com o contrato aprovado. O modelo recebe uma descrição gerada pelo Automata e a estrutura dos parâmetros. As anotações externas ficam disponíveis na revisão. Em cada chamada, `_guard_entrypoint` lista as ferramentas de novo e confere outra vez, porque o servidor pode mudar no meio do run ou durante uma aprovação.
 
 ### Confirmação e continue
 
 O Agno pausa antes de executar. O tracking grava em `pending_tools` as ferramentas com confirmação pendente e o run fica `paused`.
 
-A decisão vai para a rota nativa do AgentOS `POST /agents|teams/{id}/runs/{run_id}/continue`. O `ContinueGuardMiddleware` recusa com 409 uma decisão REST que não corresponda a `pending_tools`. No runtime compartilhado com o MCP, a decisão precisa corresponder à pendência do run, e o Automata reconstrói a chamada com os dados gravados. Uma decisão sem pendência gravada é recusada. Antes de executar, os argumentos ainda passam pelos termos bloqueados e pela máscara de dado pessoal.
+A decisão vai para a rota nativa do AgentOS `POST /agents|teams/{id}/runs/{run_id}/continue`. O `ContinueGuardMiddleware` recusa com 409 uma decisão REST que não corresponda a `pending_tools`. No runtime compartilhado com o MCP, a decisão precisa corresponder à pendência do run, e o Automata reconstrói a chamada com os dados gravados. A retomada reserva e consome a pendência em uma única transação, inclusive entre réplicas. Outra decisão para a mesma pendência é recusada. Antes de executar, os argumentos ainda passam pelos termos bloqueados e pela máscara de dado pessoal.
 
 ### Revalidação ao ativar uma versão
 
