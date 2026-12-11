@@ -19,6 +19,8 @@ from app.db import get_engine
 from app.knowledge.ingest import ingest, remove_chunks
 from app.knowledge.path_filter import allowed
 from app.knowledge.sources import (
+    CONNECTOR_FAILURE,
+    CONNECTOR_FILE_FAILURE,
     SUPPORTED,
     UNKNOWN_SIZE,
     RemoteFile,
@@ -38,8 +40,6 @@ logger = logging.getLogger(__name__)
 
 # teto de arquivos por sincronização; o excedente conta como pulado
 MAX_FILES = 500
-# tamanho máximo da mensagem de erro gravada no conector
-_MAX_MESSAGE = 500
 
 
 @dataclass
@@ -127,7 +127,7 @@ def _finish(connector_id: UUID, status: str, message: str | None, summary: SyncS
             .where(KnowledgeConnector.id == connector_id)
             .values(
                 last_status=status,
-                last_message=message[:_MAX_MESSAGE] if message else None,
+                last_message=message,
                 last_summary=asdict(summary),
                 last_sync_at=datetime.now(UTC),
             )
@@ -226,9 +226,9 @@ def sync(connector_id: UUID) -> SyncSummary:
             except TooLarge:
                 summary.skipped += 1
                 continue
-            except (SourceError, EgressDenied) as exc:
+            except SourceError, EgressDenied:
                 summary.failed += 1
-                summary.errors.append(f"{file.path}: {exc}"[:200])
+                summary.errors.append(CONNECTOR_FILE_FAILURE)
                 continue
             if not file_bytes or len(file_bytes) > max_bytes:
                 # tamanho desconhecido na listagem: conferido agora (ADR-0039)
@@ -257,13 +257,17 @@ def sync(connector_id: UUID) -> SyncSummary:
             summary.removed = len(gone)
     except (SourceError, EgressDenied, SecretsKeyMissing) as exc:
         logger.warning(
-            "conector falhou", extra={"connector_id": str(connector_id), "error": str(exc)}
+            "conector falhou",
+            extra={"connector_id": str(connector_id), "error_type": type(exc).__name__},
         )
-        _finish(connector_id, "failed", str(exc), summary)
+        _finish(connector_id, "failed", CONNECTOR_FAILURE, summary)
         return summary
     except Exception as exc:
-        logger.exception("sincronização falhou", extra={"connector_id": str(connector_id)})
-        _finish(connector_id, "failed", f"{type(exc).__name__}: {exc}", summary)
+        logger.warning(
+            "sincronização falhou",
+            extra={"connector_id": str(connector_id), "error_type": type(exc).__name__},
+        )
+        _finish(connector_id, "failed", CONNECTOR_FAILURE, summary)
         return summary
     # falha só quando nada entrou: um arquivo ruim não marca a sincronização inteira
     status = "failed" if summary.failed and not (summary.added or summary.updated) else "ok"

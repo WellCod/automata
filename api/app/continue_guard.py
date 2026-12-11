@@ -9,8 +9,11 @@ humana não garantia que o executado era o que foi mostrado.
 import json
 import re
 from typing import Any
+from uuid import UUID
 
-from fastapi import Request, Response
+from agno.models.response import ToolExecution
+from agno.run.requirement import RunRequirement
+from fastapi import HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -28,31 +31,75 @@ _FORMS = ("application/x-www-form-urlencoded", "multipart/form-data")
 MISMATCH = "A tool enviada não é a que estava pendente de aprovação neste run"
 
 
-def _pending(run_id: str) -> list[dict[str, Any]] | None:
+def _pending(run_id: str, config_id: UUID | None = None) -> list[dict[str, Any]] | None:
     """Tools pendentes gravadas no run; None quando o run não existe ou não tem pendência."""
     with Session(get_engine()) as session:
-        rows = session.scalars(
-            select(AgentRun.pending_tools)
-            .where(AgentRun.run_id == run_id, AgentRun.status == "paused")
-            .limit(1)
-        ).all()
+        query = select(AgentRun.pending_tools).where(
+            AgentRun.run_id == run_id, AgentRun.status == "paused"
+        )
+        if config_id is not None:
+            query = query.where(AgentRun.agent_config_id == config_id)
+        rows = session.scalars(query.limit(1)).all()
     return rows[0] if rows and rows[0] else None
 
 
 def mismatch(pending: list[dict[str, Any]], sent: list[Any]) -> bool:
     """Alguma tool enviada difere da pendente de mesmo `tool_call_id`, ou não existia."""
     pending_by_call_id = {tool.get("tool_call_id"): tool for tool in pending}
+    seen: set[str] = set()
     for tool in sent:
         if not isinstance(tool, dict) or not isinstance(tool.get("tool_call_id"), str):
             return True
-        original = pending_by_call_id.get(tool.get("tool_call_id"))
+        call_id = tool["tool_call_id"]
+        if call_id in seen:
+            return True
+        seen.add(call_id)
+        original = pending_by_call_id.get(call_id)
         if original is None:
             return True
         if tool.get("tool_name") != original.get("tool_name"):
             return True
-        if (tool.get("tool_args") or {}) != (original.get("tool_args") or {}):
+        if json.dumps(tool.get("tool_args"), sort_keys=True) != json.dumps(
+            original.get("tool_args"), sort_keys=True
+        ):
             return True
     return False
+
+
+def restore_approvals(
+    pending: list[dict[str, Any]] | None,
+    decisions: list[RunRequirement],
+    stored: list[RunRequirement],
+) -> list[RunRequirement]:
+    """Aplica só a decisão humana à chamada que o runtime registrou como pendente."""
+    submitted = [
+        decision.tool_execution.to_dict() if decision.tool_execution is not None else None
+        for decision in decisions
+    ]
+    if pending is None or mismatch(pending, submitted):
+        raise HTTPException(status_code=409, detail=MISMATCH)
+    calls = {item["tool_call_id"]: item for item in pending}
+    previous = {
+        req.tool_execution.tool_call_id: req for req in stored if req.tool_execution is not None
+    }
+    result = []
+    for decision in decisions:
+        tool = decision.tool_execution
+        if tool is None or not isinstance(tool.confirmed, bool):
+            raise HTTPException(status_code=409, detail=MISMATCH)
+        saved = previous.get(tool.tool_call_id)
+        restored = ToolExecution.from_dict(calls[tool.tool_call_id])
+        restored.confirmed = tool.confirmed
+        restored.confirmation_note = tool.confirmation_note
+        requirement = RunRequirement(tool_execution=restored, id=saved.id if saved else None)
+        requirement.confirmation = restored.confirmed
+        requirement.confirmation_note = restored.confirmation_note
+        if saved:
+            requirement.member_agent_id = saved.member_agent_id
+            requirement.member_agent_name = saved.member_agent_name
+            requirement.member_run_id = saved.member_run_id
+        result.append(requirement)
+    return result
 
 
 class ContinueGuardMiddleware(BaseHTTPMiddleware):

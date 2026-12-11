@@ -16,11 +16,18 @@ from app.knowledge.connector_sync import selectable, source_of
 from app.knowledge.ingest import remove_chunks
 from app.knowledge.jobs import submit
 from app.knowledge.schedule import next_at
-from app.knowledge.sources import SourceError
-from app.mcp.egress import EgressDenied, check_url
+from app.knowledge.sources import (
+    CONNECTOR_FAILURE,
+    CONNECTOR_FILE_FAILURE,
+    ENDPOINT_KEYS,
+    SourceError,
+    check_connector_endpoint,
+)
+from app.mcp.egress import EgressDenied, public_mcp_url
 from app.models.knowledge_base import KnowledgeBase
 from app.models.knowledge_connector import KnowledgeConnector
 from app.models.knowledge_content import KnowledgeContent
+from app.privacy import redact_text
 from app.schemas.knowledge_connector import (
     SECRET_FIELDS,
     SECRET_REQUIRED,
@@ -65,17 +72,31 @@ def _response(session: Session, connector: KnowledgeConnector) -> ConnectorRespo
         .select_from(KnowledgeContent)
         .where(KnowledgeContent.connector_id == connector.id)
     )
+    settings = {
+        key: connector.settings[key]
+        for key in SETTINGS_BY_KIND[connector.kind].model_fields
+        if key in connector.settings
+    }
+    for key in ENDPOINT_KEYS:
+        if isinstance(settings.get(key), str):
+            settings[key] = redact_text(public_mcp_url(settings[key]))
+    summary = connector.last_summary
+    if summary is not None:
+        summary = {
+            **{key: value for key, value in summary.items() if type(value) in (int, bool)},
+            "errors": [CONNECTOR_FILE_FAILURE for _ in (summary.get("errors") or [])],
+        }
     return ConnectorResponse(
         id=connector.id,
         base_id=connector.base_id,
         kind=connector.kind,
         name=connector.name,
-        settings=connector.settings,
+        settings=settings,
         has_secret=connector.secret_encrypted is not None,
         has_webhook=connector.webhook_secret_encrypted is not None,
         last_status=connector.last_status,
-        last_message=connector.last_message,
-        last_summary=connector.last_summary,
+        last_message=CONNECTOR_FAILURE if connector.last_message else None,
+        last_summary=summary,
         last_sync_at=connector.last_sync_at,
         sync_every_hours=connector.sync_every_hours,
         next_sync_at=connector.next_sync_at,
@@ -90,13 +111,13 @@ def _settings(body: ConnectorInput) -> dict[str, Any]:
     try:
         settings = SETTINGS_BY_KIND[body.kind].model_validate(body.settings)
     except ValidationError as exc:
-        raise HTTPException(status_code=422, detail=exc.errors(include_url=False)) from exc
+        raise HTTPException(status_code=422, detail="Configuração de conector inválida") from exc
     validated_settings = settings.model_dump()
     # URL configurável sai pelo mesmo filtro dos servidores MCP
-    for key in ("api_url", "endpoint_url"):
+    for key in ENDPOINT_KEYS:
         if validated_settings.get(key):
             try:
-                check_url(validated_settings[key])
+                check_connector_endpoint(validated_settings[key])
             except EgressDenied as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
     return validated_settings
@@ -201,12 +222,15 @@ def test_connector(base_id: UUID, connector_id: UUID, session: SessionDep) -> Co
     connector = _connector_or_404(session, base_id, connector_id)
     try:
         listed = source_of(connector).list_files()
-    except (SourceError, EgressDenied, SecretsKeyMissing) as exc:
-        return ConnectorTestResult(ok=False, files=0, sample=[], error=str(exc))
+    except SourceError, EgressDenied, SecretsKeyMissing:
+        return ConnectorTestResult(ok=False, files=0, sample=[], error=CONNECTOR_FAILURE)
     max_bytes = get_settings().knowledge_max_upload_mb * 1024 * 1024
     files, _ = selectable(listed, max_bytes, connector.settings)
     return ConnectorTestResult(
-        ok=True, files=len(files), sample=[file.path for file in files[:5]], error=None
+        ok=True,
+        files=len(files),
+        sample=[redact_text(file.path, personal=True) for file in files[:5]],
+        error=None,
     )
 
 

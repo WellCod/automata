@@ -95,7 +95,7 @@ Ter MCP liga no agente as defesas de conteúdo de terceiros do [módulo de Guard
 
 O Agno pausa antes de executar. O tracking grava em `pending_tools` as ferramentas com confirmação pendente e o run fica `paused`.
 
-A decisão vai para a rota nativa do AgentOS `POST /agents|teams/{id}/runs/{run_id}/continue`. Antes dela, o `ContinueGuardMiddleware` exige que cada ferramenta enviada exista em `pending_tools` com o mesmo `tool_call_id`, nome e argumentos (senão 409). Antes de executar, os argumentos ainda passam pelos termos bloqueados e pela máscara de dado pessoal.
+A decisão vai para a rota nativa do AgentOS `POST /agents|teams/{id}/runs/{run_id}/continue`. O `ContinueGuardMiddleware` recusa com 409 uma decisão REST que não corresponda a `pending_tools`. No runtime compartilhado com o MCP, a decisão precisa corresponder à pendência do run, e o Automata reconstrói a chamada com os dados gravados. Uma decisão sem pendência gravada é recusada. Antes de executar, os argumentos ainda passam pelos termos bloqueados e pela máscara de dado pessoal.
 
 ### Revalidação ao ativar uma versão
 
@@ -173,7 +173,7 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 
 - **Sintoma:** quem iniciou o run podia "aprovar" outra ferramenta ou outros argumentos.
 - **Causa:** o Agno troca a ferramenta gravada pela do formulário casando só pelo `tool_call_id`.
-- **Solução:** `ContinueGuardMiddleware` confere nome e argumentos contra `pending_tools`; decisão sem pendência gravada também é recusada.
+- **Solução.** REST e MCP conferem a decisão contra `pending_tools` no runtime e usam a chamada gravada. A checagem REST no middleware permanece como validação antecipada.
 - **Onde:** #347 (Fase 53) e #404.
 
 ### DNS rebinding

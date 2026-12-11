@@ -38,6 +38,7 @@ from sqlalchemy.orm import Session
 from app.agents.member_usage import MemberTotals, MemberUsage, add_costs
 from app.agents.run_cost import COST_LIMIT_MESSAGE, STOP_RUN_COST
 from app.billing_source import BillingCosts, merge_billing_costs
+from app.continue_guard import _pending, restore_approvals
 from app.db import get_engine
 from app.guardrails.input import BlockLog
 from app.logging_config import request_id_var
@@ -233,8 +234,40 @@ class RunTracking:
         return self._track(result, kwargs)
 
     def acontinue_run(self, *args: Any, **kwargs: Any) -> Any:
-        result = super().acontinue_run(*args, **kwargs)  # type: ignore[misc]
-        return self._track(result, kwargs)
+        resume = super().acontinue_run  # type: ignore[misc]
+        if self.automata_config_id is None or not kwargs.get("requirements"):
+            return self._track(resume(*args, **kwargs), kwargs)
+
+        async def validated() -> Any:
+            paused = kwargs.get("run_response") or (args[0] if args else None)
+            run_id = kwargs.get("run_id") or getattr(paused, "run_id", None)
+            pending = (
+                await asyncio.to_thread(_pending, run_id, self.automata_config_id)
+                if run_id
+                else None
+            )
+            if pending and paused is None:
+                paused = await self.aget_run_output(  # type: ignore[attr-defined]
+                    run_id=run_id,
+                    session_id=kwargs.get("session_id"),
+                    user_id=kwargs.get("user_id"),
+                )
+            kwargs["requirements"] = restore_approvals(
+                pending, kwargs["requirements"], getattr(paused, "requirements", None) or []
+            )
+            return resume(*args, **kwargs)
+
+        async def finish() -> Any:
+            return await self._track(await validated(), kwargs)
+
+        async def stream() -> AsyncIterator[Any]:
+            async for event in self._track(await validated(), kwargs):
+                yield event
+
+        streaming = kwargs.get("stream")
+        if streaming is None:
+            streaming = getattr(self, "stream", False)
+        return stream() if streaming else finish()
 
     def _track(self, result: Any, kwargs: dict[str, Any]) -> Any:
         """Envolve a corrotina ou o stream devolvido pelo Agno com o registro do run.

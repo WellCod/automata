@@ -16,11 +16,11 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, Protocol
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 
-from app.mcp.egress import check_url, guarded_client
+from app.mcp.egress import EgressDenied, check_url, guarded_client
 from app.schemas.knowledge_connector import GitHubSettings, S3Settings, SharePointSettings
 
 TIMEOUT_S = 30.0
@@ -32,6 +32,24 @@ LOGIN = "https://login.microsoftonline.com"
 MAX_DEPTH = 5
 # itens lidos da origem antes de parar a listagem; a sincronização usa só 500 (Fase 43)
 MAX_LISTED = 5000
+CONNECTOR_FAILURE = "Não foi possível acessar a origem. Confira a configuração e a credencial."
+CONNECTOR_FILE_FAILURE = "Não foi possível baixar um arquivo da origem."
+ENDPOINT_KEYS = ("api_url", "endpoint_url")
+
+
+def check_connector_endpoint(url: str) -> None:
+    try:
+        parts = urlsplit(url)
+        if (
+            parts.username is not None
+            or parts.password is not None
+            or parts.query
+            or parts.fragment
+        ):
+            raise EgressDenied("Use o campo de credencial separado do endereço.")
+        check_url(url)
+    except ValueError:
+        raise EgressDenied("Endereço inválido ou indisponível para o conector.") from None
 
 
 class SourceError(ValueError):
@@ -152,6 +170,7 @@ class GitHubSource:
         self.settings = settings
         self.label = f"github:{settings.repo}@{settings.branch}"
         self.truncated = False
+        check_connector_endpoint(settings.api_url)
         self._api = settings.api_url.rstrip("/")
         self._headers = {
             "Accept": "application/vnd.github+json",
@@ -222,7 +241,7 @@ class S3Source:
         import boto3
 
         if self.settings.endpoint_url:
-            check_url(self.settings.endpoint_url)
+            check_connector_endpoint(self.settings.endpoint_url)
             # sem chave o boto3 usa a credencial da máquina (papel IAM) e mandaria
             # a assinatura dela para um endpoint que não é da AWS
             if not self._secret.get("access_key_id"):
@@ -233,12 +252,26 @@ class S3Source:
             "region_name": self.settings.region or None,
             "endpoint_url": self.settings.endpoint_url or None,
             # prazo explícito e poucas tentativas: a sincronização segura o executor (OPS-03)
-            "config": Config(connect_timeout=10, read_timeout=60, retries={"max_attempts": 2}),
+            "config": Config(
+                connect_timeout=10,
+                read_timeout=60,
+                retries={"max_attempts": 2},
+                **(
+                    {"proxies": {}, "s3": {"addressing_style": "path"}}
+                    if self.settings.endpoint_url
+                    else {}
+                ),
+            ),
         }
         if self._secret.get("access_key_id"):
             client_options["aws_access_key_id"] = self._secret["access_key_id"]
             client_options["aws_secret_access_key"] = self._secret.get("secret_access_key", "")
-        return boto3.client("s3", **client_options)
+        client = boto3.client("s3", **client_options)
+        if self.settings.endpoint_url:
+            from app.knowledge.s3_transport import pin_s3_endpoint
+
+            pin_s3_endpoint(client, self.settings.endpoint_url)
+        return client
 
     def list_files(self) -> list[RemoteFile]:
         prefix = self.settings.prefix.strip("/")
@@ -265,7 +298,7 @@ class S3Source:
         except SourceError:
             raise
         except Exception as exc:
-            raise SourceError(f"S3 {self.settings.bucket}: {type(exc).__name__}: {exc}") from exc
+            raise SourceError(CONNECTOR_FAILURE) from exc
         return files
 
     def download(self, file: RemoteFile) -> bytes:
@@ -275,7 +308,7 @@ class S3Source:
             # um byte além do teto basta para saber que passou, sem ler o resto
             data: bytes = s3_object["Body"].read(limit + 1)
         except Exception as exc:
-            raise SourceError(f"S3 {file.ref}: {type(exc).__name__}: {exc}") from exc
+            raise SourceError(CONNECTOR_FILE_FAILURE) from exc
         if len(data) > limit:
             raise TooLarge(f"S3 {file.ref}: acima do limite de upload")
         return data

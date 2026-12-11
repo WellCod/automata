@@ -57,7 +57,7 @@ flowchart LR
 
 ### Montagem
 
-`load_version` combina o payload com o piso: `payload.guardrails = for_payload(instance_floor(), payload)`. O piso tem cache de 5 s por worker. Com servidor MCP ou base de conhecimento, `for_payload` ainda força injeção, exame de ferramenta por termos e classificador com falha fechada, inclusive em versões antigas.
+`load_version` combina o payload com o piso: `payload.guardrails = for_payload(instance_floor(), payload)`. O piso tem cache de 5 s por worker. Com servidor MCP ou base de conhecimento, `for_payload` força o filtro de injeção na entrada e o exame de resultados por termos, inclusive em versões antigas. No modo real, o runtime também examina esses resultados com o classificador e retém o conteúdo se a classificação falhar.
 
 A factory liga três cadeias do Agno:
 
@@ -103,7 +103,7 @@ Desde o #403, o `RuntimePrivacyMiddleware` descarta os pedaços do stream e só 
 - Prazo de 10 s. Na entrada lê até 20 mil caracteres; acima disso, o começo e o fim.
 - Resposta fora do formato **bloqueia sempre**. Modelo fora do catálogo, timeout ou erro seguem a opção de falha (deixar passar ou bloquear).
 - Na saída, examina a resposta em blocos de 20 mil caracteres; acima de 5 blocos vale a opção de falha.
-- No resultado de ferramenta, só a checagem de injeção, no máximo 20 vezes por run.
+- No resultado de ferramenta, só a checagem de injeção, no máximo 20 vezes por run. Para agentes com MCP ou base de conhecimento, o runtime usa o classificador de entrada quando configurado ou o modelo principal do agente. O replay da demo mantém a triagem por termos.
 - O consumo vira `usage_event` do agente, com o `run_id`.
 
 ### O piso da instância
