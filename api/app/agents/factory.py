@@ -24,6 +24,7 @@ from app.agents.canary import in_canary
 from app.agents.member_usage import MemberUsage
 from app.agents.memory import memory_kwargs
 from app.agents.models_map import demo_replay, resolve_model
+from app.agents.replay import ReplayModel
 from app.agents.run_cost import CostCap
 from app.agents.tracking import TrackedAgent, TrackedTeam
 from app.budget import BudgetGuardrail, hard_limit
@@ -287,7 +288,9 @@ def fallback_for(payload: ConfigPayload) -> FallbackConfig | None:
     return FallbackConfig(on_error=models, on_rate_limit=list(models))
 
 
-def tool_hooks_for(config_id: UUID, payload: ConfigPayload, blocks: BlockLog) -> list[Any] | None:
+def tool_hooks_for(
+    config_id: UUID, payload: ConfigPayload, blocks: BlockLog, model: Model | None = None
+) -> list[Any] | None:
     """Teto de custo (ADR-0031) por fora, depois o exame do resultado (ADR-0030): a tool
     que passaria do teto nem roda. As paradas e retiradas vão para o registro do run."""
     hooks: list[Any] = []
@@ -297,7 +300,16 @@ def tool_hooks_for(config_id: UUID, payload: ConfigPayload, blocks: BlockLog) ->
     guard = argument_guard(payload.guardrails, blocks)
     if guard is not None:
         hooks.append(guard.hook())
-    screen = tool_screen(payload.guardrails, blocks, config_id)
+    screen = tool_screen(
+        payload.guardrails,
+        blocks,
+        config_id,
+        external_model=(
+            payload.model_id
+            if (payload.mcp_servers or payload.knowledge) and not isinstance(model, ReplayModel)
+            else None
+        ),
+    )
     if screen is not None:
         hooks += screen.hooks()
     return hooks or None
@@ -341,13 +353,14 @@ def agent_from(
         # primeiro da lista: o guardrail de saída pode barrar e interromper os ganchos
         # seguintes, e o consumo da chamada já aconteceu
         post_hooks.insert(0, member_usage.hook(required_model(payload)))
+    model = model_for(required_model(payload), payload)
     agent = agent_class(
         id=str(config_id),
         name=resolved.name,
         # em time, a descrição é o que o líder usa para decidir a quem delegar
         description=resolved.description,
         role=resolved.description,
-        model=model_for(required_model(payload), payload),
+        model=model,
         fallback_config=fallback_for(payload),
         instructions=build_instructions(payload, resolved.bases),
         tools=[*resolved.mcp_tools, *resolved.knowledge_tools],
@@ -361,7 +374,7 @@ def agent_from(
         # membro também consegue compactar na sessão compartilhada se estiver habilitado.
         compaction=compaction_for(payload) if member_usage is None else None,
         tool_call_limit=payload.run.tool_call_limit,
-        tool_hooks=tool_hooks_for(config_id, payload, blocks),
+        tool_hooks=tool_hooks_for(config_id, payload, blocks, model),
         compression_manager=compression_for(payload),
         output_schema=payload.output_schema,
         **memory_kwargs(
@@ -486,11 +499,12 @@ def team_from(
     # e um coletor só: cada membro anota o consumo, que o run do time soma ao do líder
     member_usage = MemberUsage()
 
+    model = model_for(required_model(leader.payload), leader.payload)
     team = TrackedTeam(
         id=str(config_id),
         name=leader.name,
         description=leader.description,
-        model=model_for(required_model(leader.payload), leader.payload),
+        model=model,
         fallback_config=fallback_for(leader.payload),
         instructions=build_instructions(leader.payload, leader.bases),
         tools=[*leader.mcp_tools, *leader.knowledge_tools],
@@ -510,7 +524,7 @@ def team_from(
         max_iterations=settings.max_iterations,
         share_member_interactions=settings.share_member_interactions,
         tool_call_limit=leader.payload.run.tool_call_limit,
-        tool_hooks=tool_hooks_for(config_id, leader.payload, blocks),
+        tool_hooks=tool_hooks_for(config_id, leader.payload, blocks, model),
         compression_manager=compression_for(leader.payload),
         output_schema=leader.payload.output_schema,
         add_history_to_context=True,

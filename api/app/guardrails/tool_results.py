@@ -13,6 +13,7 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Callable, Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from inspect import isasyncgen, isawaitable, isgenerator
@@ -37,6 +38,7 @@ RULE_TOOL_UNCHECKED = "tool_not_classified"
 MAX_TOOL_RESULT_CHARS = PII_SCAN_MAX_CHARS
 # chamadas ao classificador por run; acima disso conta como classificador indisponível
 MAX_TOOL_CLASSIFICATIONS = 20
+_ASYNC_SCREEN = ContextVar("async_tool_screen", default=False)
 
 # instrução dirigida ao assistente dentro de conteúdo de terceiros (página, e-mail,
 # documento); fora da lista de entrada, onde o próprio usuário pode escrever assim
@@ -153,7 +155,7 @@ class ToolScreen:
         if text is None:
             yield self._unverifiable(tool)
         elif text:
-            yield self.by_terms(tool, self._prepare(tool, text))
+            yield self._screen_sync_result(tool, text)
 
     async def _ascreen_stream(
         self, tool: str, result: AsyncIterator[object], run_context: RunContext | None
@@ -168,6 +170,18 @@ class ToolScreen:
             yield self._unverifiable(tool)
         elif text:
             yield await self._screen_result(tool, text, run_context)
+
+    def _screen_sync_result(self, tool: str, result: Any) -> Any:
+        prepared = self._prepare(tool, result)
+        screened = self.by_terms(tool, prepared)
+        if screened is not prepared or self.rule is None or _ASYNC_SCREEN.get():
+            return screened
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(self.by_classifier(tool, prepared, None))
+        self._note(tool, RULE_TOOL_UNCHECKED)
+        return warning_for(tool)
 
     async def _screen_result(self, tool: str, result: Any, run_context: RunContext | None) -> Any:
         result = self._prepare(tool, result)
@@ -252,11 +266,11 @@ class ToolScreen:
             function_name: str, function_call: Callable[..., Any], arguments: Any
         ) -> Any:
             result = function_call(**arguments)
-            if isawaitable(result) or isasyncgen(result):
+            if _ASYNC_SCREEN.get() or isawaitable(result) or isasyncgen(result):
                 return result
             if isgenerator(result):
                 return self._screen_stream(function_name, result)
-            return self.by_terms(function_name, self._prepare(function_name, result))
+            return self._screen_sync_result(function_name, result)
 
         async def screen_async(
             function_name: str,
@@ -264,15 +278,25 @@ class ToolScreen:
             arguments: Any,
             run_context: RunContext | None = None,
         ) -> Any:
-            result = function_call(**arguments)
-            if isawaitable(result):
-                result = await result
+            marker = _ASYNC_SCREEN.set(True)
+            try:
+                result = function_call(**arguments)
+                if isawaitable(result):
+                    result = await result
+            finally:
+                _ASYNC_SCREEN.reset(marker)
             # O Agno usa geradores para executar a delegação do time. Os eventos
             # seguem para o runtime, e só o texto completo filtrado volta ao modelo.
             if isasyncgen(result):
                 return self._ascreen_stream(function_name, result, run_context)
             if isgenerator(result):
-                return result  # o gancho síncrono já filtra os itens
+                sync_result = result
+
+                async def parts() -> AsyncIterator[object]:
+                    for part in sync_result:
+                        yield part
+
+                return self._ascreen_stream(function_name, parts(), run_context)
             return await self._screen_result(function_name, result, run_context)
 
         # o assíncrono por fora: na cadeia assíncrona ele recebe o resultado já pronto
@@ -280,7 +304,11 @@ class ToolScreen:
 
 
 def tool_screen(
-    settings: GuardrailSettings, log: BlockLog, config_id: UUID | None
+    settings: GuardrailSettings,
+    log: BlockLog,
+    config_id: UUID | None,
+    *,
+    external_model: str | None = None,
 ) -> ToolScreen | None:
     """Exame de tool da versão; None quando nem termos nem classificador valem."""
     screening = settings.tool_results
@@ -292,13 +320,15 @@ def tool_screen(
         normalized_terms = (normalize(term) for term in configured_terms)
         terms = [term for term in normalized_terms if term]
     rule = None
-    if screening.classifier and settings.classifier is not None:
+    if external_model or (screening.classifier and settings.classifier is not None):
         from app.guardrails.classifier import classifier_enabled
 
-        # o modelo e a falha são os do classificador de entrada; a checagem é só a de
-        # injeção, sem escopo, porque o resultado não é pedido do usuário
         if classifier_enabled():
-            rule = settings.classifier.model_copy(update={"checks": ["injection"], "scope": ""})
+            if external_model:
+                model = settings.classifier.model_id if settings.classifier else external_model
+                rule = ClassifierRule(model_id=model, checks=["injection"], on_failure="block")
+            elif settings.classifier is not None:
+                rule = settings.classifier.model_copy(update={"checks": ["injection"], "scope": ""})
     if not terms and rule is None:
         return None
     return ToolScreen(terms, rule, log, config_id)

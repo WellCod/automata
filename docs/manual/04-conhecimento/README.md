@@ -111,6 +111,9 @@ flowchart LR
 - **Webhook da origem:** rota pública que confere a assinatura HMAC do corpo, limitada a 60 chamadas por minuto por IP e a uma sincronização por minuto por conector.
 - **Google:** a conta de serviço gera o próprio JWT; o `token_uri` que vem no JSON é ignorado, para um JSON adulterado não mandar a assinatura a outro host.
 
+- **Endereços e diagnósticos.** Configure credenciais nos campos próprios. A listagem oculta credenciais em endereços antigos e devolve mensagens genéricas de erro. Atualize o cadastro legado antes da próxima sincronização se ele dependia de credencial na URL.
+- **S3 com endpoint próprio.** Cada conexão usa o IP validado e preserva o hostname para TLS. As requisições ficam restritas à origem configurada.
+
 ## 5. Onde está o código
 
 | O quê | Arquivo (em `api/app/knowledge/` salvo indicação) |
@@ -123,7 +126,7 @@ flowchart LR
 | Pipeline da busca | `search.py`, `rerank.py`, `filters.py` |
 | Ferramenta `buscar_<slug>` e instruções | `tools.py` |
 | Reprocessamento e reindexação | `reprocess.py`, `schedule.py` |
-| Conectores | `sources.py` (GitHub, S3, SharePoint), `google_sources.py` (Drive, Cloud Storage), `connector_sync.py`, `path_filter.py` |
+| Conectores | `sources.py` (GitHub, S3, SharePoint), `google_sources.py` (Drive, Cloud Storage), `connector_sync.py`, `path_filter.py`, `s3_transport.py` |
 | Fila e worker | `jobs.py`, `worker.py` |
 | Rotas | `api/app/routers/knowledge_bases.py`, `knowledge_contents.py`, `knowledge_connectors.py`, `connector_webhook.py` |
 | Painel | `web/src/app/conhecimento/`, `knowledge-connectors.tsx`, `retrieval-settings.tsx`, `chunking-settings.tsx`, `document-fields.tsx`, `knowledge-selector.tsx` em `web/src/components/` |

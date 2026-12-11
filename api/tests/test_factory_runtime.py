@@ -172,6 +172,7 @@ def test_publicar_registra_agente_sem_restart_e_run_e_gravado(
     from app.main import create_app
 
     monkeypatch.setenv("DEMO_REPLAY", "true")
+    get_settings.cache_clear()
     app = create_app(auto_provision_dbs=True, enable_auth=False, enable_mcp_server=False)
     with TestClient(app) as client:
         created = client.post(
