@@ -75,12 +75,43 @@ async def test_continuacao_direta_usa_a_chamada_gravada(
         requires_confirmation=True,
         toolkit="catalogo",
     )
-    monkeypatch.setattr(tracking, "_pending", lambda run_id, config: [stored.to_dict()])
+    monkeypatch.setattr(
+        tracking,
+        "claim_approvals",
+        lambda run_id, config, decisions, saved: restore_approvals(
+            [stored.to_dict()], decisions, saved
+        ),
+    )
     (requirement,) = await Runtime().acontinue_run(run_id="run-demo", requirements=[_decision()])
     assert requirement.tool_execution is not None
     assert requirement.tool_execution.toolkit == "catalogo"
     assert requirement.tool_execution.tool_args == {"pedido": 100}
     assert requirement.tool_execution.confirmed is True
+
+
+def test_catalogo_mcp_preserva_argumentos_sem_enviar_anotacoes_ao_modelo() -> None:
+    from app.mcp.contracts import model_tool_schema
+
+    schema = {
+        "title": "Título do fornecedor",
+        "description": "Documentação fictícia",
+        "properties": {
+            "description": {"type": "string", "examples": ["exemplo fictício"]},
+            "filtros": {
+                "type": "array",
+                "items": {"type": "string", "description": "Rótulo externo", "enum": ["aberto"]},
+            },
+        },
+        "required": ["description"],
+    }
+    assert model_tool_schema(schema) == {
+        "properties": {
+            "description": {"type": "string"},
+            "filtros": {"type": "array", "items": {"type": "string", "enum": ["aberto"]}},
+        },
+        "required": ["description"],
+    }
+    assert schema["title"] == "Título do fornecedor"
 
 
 def test_publicacao_do_conector_protege_registros_historicos() -> None:

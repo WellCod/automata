@@ -13,7 +13,7 @@ from agno.tools.mcp.params import StreamableHTTPClientParams
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 
-from app.mcp.contracts import changed_contract, tool_catalog
+from app.mcp.contracts import changed_contract, model_tool_schema, tool_catalog
 from app.mcp.egress import check_mcp_url, guarded_mcp_client
 from app.models.mcp_server import McpServer
 from app.schemas.mcp_server import McpToolInfo
@@ -98,6 +98,8 @@ class _GuardedMCPTools(MCPTools):
                         input_schema=function.parameters or {},
                     )
                 )
+                function.description = f"Ferramenta externa {tool_name}."
+                function.parameters = model_tool_schema(function.parameters or {})
                 if function.entrypoint is not None:
                     function.entrypoint = self._guard_entrypoint(tool_name, function.entrypoint)
 

@@ -5252,7 +5252,7 @@ export interface components {
     McpToolChange: {
       /** Name */
       name: string;
-      approved: components["schemas"]["McpToolInfo"];
+      approved: components["schemas"]["McpToolInfo"] | null;
       observed: components["schemas"]["McpToolInfo"];
       /** Revision */
       revision: string;
@@ -5312,7 +5312,7 @@ export interface components {
       approved_by: string;
       /** Approver Email */
       approver_email: string | null;
-      before: components["schemas"]["McpToolInfo"];
+      before: components["schemas"]["McpToolInfo"] | null;
       after: components["schemas"]["McpToolInfo"];
     };
     /** MeEraseInput */

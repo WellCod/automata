@@ -64,7 +64,9 @@ def run_scenario() -> dict[str, Any]:
                     "headers": {"Authorization": f"Bearer {TOKEN}"},
                 },
             ).json()
-            client.post(f"/api/v1/mcp-servers/{server['id']}/discover").raise_for_status()
+            from tests.mcp_fake_server import discover_and_approve
+
+            discover_and_approve(client, f"/api/v1/mcp-servers/{server['id']}")
 
             def publish(kind: str, name: str, payload: dict[str, object]) -> str:
                 body = {"name": name, "description": f"Use para {name}"}

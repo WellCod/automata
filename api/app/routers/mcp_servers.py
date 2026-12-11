@@ -68,7 +68,7 @@ def to_response(s: McpServer) -> McpServerResponse:
     changes = [
         McpToolChange(
             name=name,
-            approved=_public_contract(approved[name]),
+            approved=_public_contract(approved[name]) if name in approved else None,
             observed=_public_contract(tool),
             revision=contract_revision(tool),
         )
@@ -231,10 +231,8 @@ def _save_discovery(
     session: SessionDep, server_id: UUID, updated_at: datetime, tools: list[McpToolInfo]
 ) -> McpServerResponse:
     server = _locked_server(session, server_id, updated_at)
-    approved = tool_catalog(server.tools_snapshot)
-    for tool in tools:
-        approved.setdefault(tool.name, tool)
-    server.tools_snapshot = [tool.model_dump(mode="json") for tool in approved.values()]
+    if server.tools_snapshot is None:
+        server.tools_snapshot = []
     server.observed_tools = [tool.model_dump(mode="json") for tool in tools]
     server.tools_discovered_at = datetime.now(UTC)
     session.commit()
@@ -281,7 +279,9 @@ def tool_review_history(
                 approved_at=row.approved_at,
                 approved_by=row.approved_by,
                 approver_email=labels.get(row.approved_by),
-                before=McpToolInfo.model_validate(row.previous_contract),
+                before=McpToolInfo.model_validate(row.previous_contract)
+                if row.previous_contract
+                else None,
                 after=McpToolInfo.model_validate(row.approved_contract),
             )
             for row in page
@@ -321,7 +321,6 @@ def _approve_change(
     previous = approved.get(body.name)
     if (
         current is None
-        or previous is None
         or not changed_contract(previous, current)
         or contract_revision(current) != body.revision
     ):
@@ -336,7 +335,9 @@ def _approve_change(
             server_id=server.id,
             approved_by=server.updated_by,
             approved_at=server.tools_discovered_at,
-            previous_contract=redact_data(previous.model_dump(mode="json"), personal=True),
+            previous_contract=(
+                redact_data(previous.model_dump(mode="json"), personal=True) if previous else {}
+            ),
             approved_contract=redact_data(current.model_dump(mode="json"), personal=True),
         )
     )

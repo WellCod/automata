@@ -62,7 +62,8 @@ def test_drive_docs_e_pdf_viram_dois_documentos_e_editar_o_docs_reindexa_so_ele(
 
     doc, pdf = uuid4(), uuid4()
     known = {f.path: (doc if f.extension == "txt" else pdf, f.version, "completed") for f in first}
-    edited = plan(known, _drive("2026-11-03T08:00:00Z"))
+    current = _drive("2026-11-03T08:00:00Z")
+    edited = plan(known, current, observed_paths={file.path for file in current})
     assert [(f.path, cid) for f, cid in edited.fetch] == [("Política de troca.txt", doc)]
     assert edited.unchanged == 1 and edited.gone == []
 
@@ -83,7 +84,7 @@ def test_filtro_tira_o_changelog_e_mudar_o_filtro_tira_da_base() -> None:
         "politicas/2026/frete.md": (frete, "1", "completed"),
     }
     narrowed, _ = selectable(files, 1000, {**only_policies, "exclude": ["politicas/2026/**"]})
-    result = plan(known, narrowed)
+    result = plan(known, narrowed, observed_paths={file.path for file in narrowed})
     assert result.gone == [frete] and result.fetch == [] and result.unchanged == 1
 
 

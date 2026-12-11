@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from app.audit import note
-from app.authz import Scope, require_scopes
+from app.authz import Scope, require_scopes, scopes_enforced
 from app.db import SessionDep
 from app.evals.gate import draft_verdict
 from app.guardrails.instance import floor as instance_floor
@@ -241,6 +241,48 @@ def list_versions(config_id: UUID, session: SessionDep) -> list[AgentConfigVersi
     ]
 
 
+def require_mcp_confirmation_policy(
+    request: Request,
+    config: AgentConfig,
+    payload: ConfigPayload,
+    session: SessionDep,
+    *,
+    draft_input: bool = False,
+) -> None:
+    if not scopes_enforced(request):
+        return
+    exemptions = ConfigService.mcp_confirmation_exemptions(payload, draft_input=draft_input)
+    if not exemptions:
+        return
+    current = (
+        session.get(AgentConfigVersion, config.current_version_id)
+        if config.current_version_id is not None
+        else None
+    )
+    if current is not None:
+        exemptions -= ConfigService.mcp_confirmation_exemptions(
+            ConfigPayload.model_validate(current.payload)
+        )
+    if exemptions:
+        try:
+            require_scopes(Scope.MCP_SERVERS_WRITE)(request)
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=403,
+                detail="Só o proprietário pode liberar ferramentas MCP sem confirmação humana.",
+            ) from exc
+
+
+def require_mcp_version_policy(
+    request: Request, config: AgentConfig, version_id: UUID | None, session: SessionDep
+) -> None:
+    version = session.get(AgentConfigVersion, version_id) if version_id else None
+    if version is not None and version.config_id == config.id:
+        require_mcp_confirmation_policy(
+            request, config, ConfigPayload.model_validate(version.payload), session
+        )
+
+
 @router.post(
     "/{config_id}/publish",
     response_model=AgentConfigVersionSummary,
@@ -267,6 +309,8 @@ def publish_draft(
             status_code=409,
             detail="O rascunho ou a versão ativa mudou. Abra a prévia novamente.",
         )
+    if config is not None:
+        require_mcp_version_policy(request, config, config.draft_version_id, session)
     if config is not None and config.require_passing_evals:
         verdict = draft_verdict(session, config)
         if not verdict.ok:
@@ -344,6 +388,8 @@ def _activate_rollback(
     locked_config = session.get(
         AgentConfig, config_id, with_for_update=True, populate_existing=True
     )
+    if locked_config is not None:
+        require_mcp_version_policy(request, locked_config, version_id, session)
     previous_version_id = locked_config.current_version_id if locked_config is not None else None
     try:
         config = service.rollback(config_id=config_id, version_id=version_id)
@@ -368,12 +414,17 @@ def _activate_rollback(
     status_code=201,
     dependencies=[Depends(require_scopes(Scope.CONFIGS_WRITE))],
 )
-def save_draft(config_id: UUID, body: DraftInput, session: SessionDep) -> AgentConfigVersionSummary:
+def save_draft(
+    config_id: UUID, body: DraftInput, session: SessionDep, request: Request
+) -> AgentConfigVersionSummary:
     """Grava o rascunho; o payload é validado contra modelo, tools e bases na escrita."""
     config_repo = ConfigRepository(session)
     service = ConfigService(
         config_repo, McpServerRepository(session), KnowledgeBaseRepository(session)
     )
+    config = session.get(AgentConfig, config_id, with_for_update=True)
+    if config is not None:
+        require_mcp_confirmation_policy(request, config, body.payload, session, draft_input=True)
     try:
         version = service.update_draft(
             config_id=config_id,

@@ -102,6 +102,33 @@ def restore_approvals(
     return result
 
 
+def claim_approvals(
+    run_id: str,
+    config_id: UUID,
+    decisions: list[RunRequirement],
+    stored: list[RunRequirement],
+) -> list[RunRequirement]:
+    """Consome a geração de pendências antes da retomada, também entre réplicas."""
+    with Session(get_engine()) as session, session.begin():
+        run = session.scalar(
+            select(AgentRun)
+            .where(
+                AgentRun.run_id == run_id,
+                AgentRun.agent_config_id == config_id,
+                AgentRun.status == "paused",
+            )
+            .limit(1)
+            .with_for_update()
+        )
+        if run is None:
+            raise HTTPException(status_code=409, detail=MISMATCH)
+        approved = restore_approvals(run.pending_tools, decisions, stored)
+        # A próxima pausa válida grava uma nova geração. Em falha ou queda, a decisão
+        # anterior continua consumida porque o efeito externo pode ter sido executado.
+        run.pending_tools = None
+        return approved
+
+
 class ContinueGuardMiddleware(BaseHTTPMiddleware):
     """Recusa com 409 o continue cuja tool não bate com a pendente gravada no run."""
 

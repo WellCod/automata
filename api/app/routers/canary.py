@@ -23,6 +23,7 @@ from app.models.usage import UsageEvent
 from app.repositories.config import ConfigRepository
 from app.repositories.knowledge_base import KnowledgeBaseRepository
 from app.repositories.mcp_server import McpServerRepository
+from app.routers.configs import require_mcp_version_policy
 from app.schemas.config import ConfigPayload, ConfigPayloadStatus
 from app.services.config import ConfigService, stop_canary
 
@@ -215,6 +216,7 @@ def _activate_canary(
 ) -> CanaryState:
     config = _config_or_404(session, config_id, lock=True)
     _ensure_canary_can_start(config)
+    require_mcp_version_policy(request, config, body.version_id or config.draft_version_id, session)
     config_repo = ConfigRepository(session)
     if body.version_id is None:
         # mesmo gate da publicação: o canário recebe conversa de verdade
@@ -315,6 +317,8 @@ def _set_canary_percent(
         raise HTTPException(
             status_code=409, detail="O percentual do canário mudou. Ajuste novamente."
         )
+    if percent > (config.canary_percent or 0):
+        require_mcp_version_policy(request, config, version_id, session)
     note(request, percent_before=config.canary_percent, percent_after=percent)
     config.canary_percent = percent
     session.commit()
@@ -346,6 +350,7 @@ def _promote_canary(
 ) -> CanaryState:
     config = _config_or_404(session, config_id, lock=True)
     _ensure_same_canary(config, promoted, started_at)
+    require_mcp_version_policy(request, config, promoted, session)
     note(request, current_before=config.current_version_id, current_after=promoted)
     ConfigRepository(session).set_current_version(config, promoted)
     stop_canary(config)

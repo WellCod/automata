@@ -205,7 +205,9 @@ def test_agente_com_confirmacao_humana_nao_entra(client: TestClient, monkeypatch
         "/api/v1/mcp-servers",
         json={"name": "crm", "slug": "crm", "url": "http://mcp.interno.local/mcp"},
     ).json()
-    client.post(f"/api/v1/mcp-servers/{server['id']}/discover").raise_for_status()
+    from tests.mcp_fake_server import discover_and_approve
+
+    discover_and_approve(client, f"/api/v1/mcp-servers/{server['id']}")
     agente = _publish_agent(
         client,
         "cancelador",

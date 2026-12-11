@@ -57,17 +57,22 @@ export function McpContractDiff({
   approved,
   observed,
 }: {
-  approved: Contract;
+  approved: Contract | null;
   observed: Contract;
 }) {
   const fields: FieldChange[] = [];
   collectChanges(
-    approved.description || undefined,
+    approved?.description || undefined,
     observed.description || undefined,
     ["Descrição"],
     fields,
   );
-  collectChanges(approved.input_schema, observed.input_schema, ["Esquema de entrada"], fields);
+  collectChanges(
+    approved?.input_schema ?? {},
+    observed.input_schema,
+    ["Esquema de entrada"],
+    fields,
+  );
 
   return (
     <section aria-label="Mudanças no contrato" className="space-y-2">

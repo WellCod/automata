@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from typing import Any
 
 import uvicorn
+from fastapi.testclient import TestClient
 from fastmcp import FastMCP
 
 TOKEN = "token-de-teste"
@@ -32,6 +33,15 @@ def cancelar_assinatura(cliente_id: str) -> str:
     """Cancela a assinatura do cliente."""
     calls.append(("cancelar_assinatura", {"cliente_id": cliente_id}))
     return f"assinatura de {cliente_id} cancelada"
+
+
+def discover_and_approve(client: TestClient, server_path: str) -> None:
+    changes = client.post(server_path + "/discover").raise_for_status().json()["tool_changes"]
+    for change in changes:
+        client.post(
+            server_path + "/approve-tool-change",
+            json={"name": change["name"], "revision": change["revision"]},
+        ).raise_for_status()
 
 
 class _RequireToken:

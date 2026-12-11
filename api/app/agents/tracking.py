@@ -33,12 +33,13 @@ from agno.run.workflow import WorkflowErrorEvent, WorkflowRunOutput
 from agno.team import Team
 from agno.tools.mcp import MCPTools
 from agno.workflow import Workflow
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.agents.member_usage import MemberTotals, MemberUsage, add_costs
 from app.agents.run_cost import COST_LIMIT_MESSAGE, STOP_RUN_COST
 from app.billing_source import BillingCosts, merge_billing_costs
-from app.continue_guard import _pending, restore_approvals
+from app.continue_guard import MISMATCH, claim_approvals
 from app.db import get_engine
 from app.guardrails.input import BlockLog
 from app.logging_config import request_id_var
@@ -235,25 +236,29 @@ class RunTracking:
 
     def acontinue_run(self, *args: Any, **kwargs: Any) -> Any:
         resume = super().acontinue_run  # type: ignore[misc]
-        if self.automata_config_id is None or not kwargs.get("requirements"):
+        config_id = self.automata_config_id
+        if config_id is None or not kwargs.get("requirements"):
             return self._track(resume(*args, **kwargs), kwargs)
 
         async def validated() -> Any:
             paused = kwargs.get("run_response") or (args[0] if args else None)
             run_id = kwargs.get("run_id") or getattr(paused, "run_id", None)
-            pending = (
-                await asyncio.to_thread(_pending, run_id, self.automata_config_id)
-                if run_id
-                else None
-            )
-            if pending and paused is None:
+            if not run_id:
+                raise HTTPException(status_code=409, detail=MISMATCH)
+            if paused is None:
                 paused = await self.aget_run_output(  # type: ignore[attr-defined]
                     run_id=run_id,
                     session_id=kwargs.get("session_id"),
                     user_id=kwargs.get("user_id"),
                 )
-            kwargs["requirements"] = restore_approvals(
-                pending, kwargs["requirements"], getattr(paused, "requirements", None) or []
+            if paused is None:
+                raise HTTPException(status_code=409, detail=MISMATCH)
+            kwargs["requirements"] = await asyncio.to_thread(
+                claim_approvals,
+                run_id,
+                config_id,
+                kwargs["requirements"],
+                paused.requirements or [],
             )
             return resume(*args, **kwargs)
 

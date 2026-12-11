@@ -44,7 +44,7 @@ def test_plano_pela_versao_remota() -> None:
         "sumiu.md": (sumiu, "v1", "completed"),
     }
     files = [_f("igual.md"), _f("mudou.md", "v2"), _f("falhou.md"), _f("novo.md")]
-    result = plan(known, files)
+    result = plan(known, files, observed_paths={file.path for file in files})
     assert result.unchanged == 1
     assert [(f.path, cid) for f, cid in result.fetch] == [
         ("mudou.md", mudou),
@@ -56,8 +56,26 @@ def test_plano_pela_versao_remota() -> None:
 
 def test_origem_vazia_tira_tudo_da_base() -> None:
     a, b = uuid4(), uuid4()
-    result = plan({"a.md": (a, "v1", "completed"), "b.md": (b, "v1", "completed")}, [])
+    result = plan(
+        {"a.md": (a, "v1", "completed"), "b.md": (b, "v1", "completed")},
+        [],
+        observed_paths=set(),
+    )
     assert result.fetch == [] and sorted(result.gone) == sorted([a, b])
+
+
+def test_limites_de_download_e_inventario_parcial_preservam_documentos() -> None:
+    files = [_f(f"doc{i:04}.md") for i in range(MAX_FILES + 1)]
+    files.append(_f("grande.md", size=99))
+    chosen, _ = selectable(files, max_bytes=40)
+    oversized, capped, deleted = uuid4(), uuid4(), uuid4()
+    known = {
+        files[-2].path: (capped, "v1", "completed"),
+        "grande.md": (oversized, "v1", "completed"),
+        "removido.md": (deleted, "v1", "completed"),
+    }
+    assert plan(known, chosen, observed_paths={f.path for f in files}).gone == [deleted]
+    assert plan(known, chosen, observed_paths=None).gone == []
 
 
 def test_limites_da_sincronizacao() -> None:

@@ -292,6 +292,80 @@ def test_so_owner_cadastra_servidor(
         assert client.get(approvers, headers=admin).raise_for_status().json() == []
 
 
+def test_editor_descobre_mas_so_owner_aprova_e_dispensa_confirmacao(
+    db_url: str, env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.auth import issue_token
+    from app.main import create_app
+    from app.models.user import UserRole
+    from app.routers import mcp_servers
+    from app.schemas.mcp_server import McpToolInfo
+    from app.schemas.user import ROLE_SCOPES
+
+    private, public = _keys()
+    monkeypatch.setenv("JWT_PRIVATE_KEY", private)
+    monkeypatch.setenv("JWT_PUBLIC_KEY", public)
+    get_settings.cache_clear()
+    owner = {"Authorization": f"Bearer {issue_token('owner', ['agent_os:admin'])}"}
+    editor = {"Authorization": f"Bearer {issue_token('editor', ROLE_SCOPES[UserRole.editor])}"}
+    name = "consultar_pedido"
+
+    async def catalog(server: McpServer) -> list[McpToolInfo]:
+        return [McpToolInfo(name=name)]
+
+    monkeypatch.setattr(mcp_servers, "discover_tools", catalog)
+    with TestClient(
+        create_app(auto_provision_dbs=False, enable_auth=True, enable_mcp_server=False)
+    ) as client:
+        server_id = (
+            client.post(
+                "/api/v1/mcp-servers",
+                headers=owner,
+                json={**_BODY, "name": "CRM fictício", "slug": "crm_permissoes"},
+            )
+            .raise_for_status()
+            .json()["id"]
+        )
+        config_id = (
+            client.post(
+                "/api/v1/configs",
+                headers=editor,
+                json={"name": "Agente fictício", "description": "Consulta pedidos"},
+            )
+            .raise_for_status()
+            .json()["id"]
+        )
+        server = f"/api/v1/mcp-servers/{server_id}"
+        draft = f"/api/v1/configs/{config_id}/draft"
+        discovered = client.post(server + "/discover", headers=editor).raise_for_status().json()
+        assert discovered["tools"] == []
+        (tool,) = discovered["tool_changes"]
+        approval = {"name": name, "revision": tool["revision"]}
+        assert (
+            client.post(server + "/approve-tool-change", headers=editor, json=approval).status_code
+            == 403
+        )
+
+        binding = {"server_id": server_id, "tools": [name], "require_confirmation": [name]}
+        body = {
+            "name": "Agente fictício",
+            "description": "Consulta pedidos",
+            "payload": {"model_id": "gpt-4o", "mcp_servers": [binding]},
+        }
+        assert client.put(draft, headers=editor, json=body).status_code == 400
+        client.post(
+            server + "/approve-tool-change", headers=owner, json=approval
+        ).raise_for_status()
+        client.put(draft, headers=editor, json=body).raise_for_status()
+        binding["require_confirmation"] = []
+        assert client.put(draft, headers=editor, json=body).status_code == 403
+        client.put(draft, headers=owner, json=body).raise_for_status()
+        publish = f"/api/v1/configs/{config_id}/publish"
+        assert client.post(publish, headers=editor).status_code == 403
+        client.post(publish, headers=owner).raise_for_status()
+        client.put(draft, headers=editor, json=body).raise_for_status()
+
+
 # --- descoberta contra servidor MCP real ---
 
 
@@ -325,6 +399,17 @@ def test_descoberta_lista_tools_e_salva_retrato(
     resp = client.post(f"/api/v1/mcp-servers/{server_id}/discover")
     assert resp.status_code == 200, resp.text
     data = resp.json()
+    assert data["tools"] == []
+    assert all(tool["approved"] is None for tool in data["tool_changes"])
+    for tool in data["tool_changes"]:
+        response = client.post(
+            f"/api/v1/mcp-servers/{server_id}/approve-tool-change",
+            json={"name": tool["name"], "revision": tool["revision"]},
+        ).raise_for_status()
+    data = response.json()
+    assert data["tool_changes"] == []
+    history = client.get(f"/api/v1/mcp-servers/{server_id}/tool-review-history").json()["items"]
+    assert len(history) == 2 and all(review["before"] is None for review in history)
     names = sorted(t["name"] for t in data["tools"])
     assert names == ["buscar_cliente", "cancelar_assinatura"]
     assert data["tools_discovered_at"] is not None
@@ -380,7 +465,10 @@ def test_historico_mcp_grava_aprovacoes_sem_duplicar_ou_expor_segredo(
     history = server_path + "/tool-review-history"
     discover_path = server_path + "/discover"
     approve = server_path + "/approve-tool-change"
-    assert client.post(discover_path).raise_for_status().json()["tool_changes"] == []
+    (initial,) = client.post(discover_path).raise_for_status().json()["tool_changes"]
+    client.post(
+        approve, json={"name": tool.name, "revision": initial["revision"]}
+    ).raise_for_status()
 
     tool = McpToolInfo(
         name=tool.name,
@@ -390,7 +478,7 @@ def test_historico_mcp_grava_aprovacoes_sem_duplicar_ou_expor_segredo(
     )
     (first_change,) = client.post(discover_path).raise_for_status().json()["tool_changes"]
     assert client.post(approve, json={"name": tool.name, "revision": "0" * 64}).status_code == 409
-    assert client.get(history).raise_for_status().json() == {"items": [], "next_cursor": None}
+    assert len(client.get(history).raise_for_status().json()["items"]) == 1
     body = {"name": tool.name, "revision": first_change["revision"]}
     assert client.post(approve, json=body).raise_for_status().json()["tool_changes"] == []
     assert client.post(approve, json=body).status_code == 409
@@ -409,7 +497,7 @@ def test_historico_mcp_grava_aprovacoes_sem_duplicar_ou_expor_segredo(
         .json()
     )
     (older,) = older_page["items"]
-    assert older_page["next_cursor"] is None
+    assert older_page["next_cursor"] is not None
     assert newest["approved_at"] >= older["approved_at"]
     assert newest["approved_by"] == older["approved_by"] == "panel"
     assert older["before"] == first_change["approved"]
