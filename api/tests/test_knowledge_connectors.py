@@ -30,6 +30,7 @@ class FakeGitHub:
 
     def __init__(self) -> None:
         self.files: dict[str, str] = {}
+        self.truncated = False
         # página servida em /pagina, para a reindexação de URL
         self.page = ""
         self.auth: list[str | None] = []
@@ -53,7 +54,9 @@ class FakeGitHub:
                         }
                         for p, c in fake.files.items()
                     ]
-                    self._send(200, json.dumps({"tree": tree, "truncated": False}).encode())
+                    self._send(
+                        200, json.dumps({"tree": tree, "truncated": fake.truncated}).encode()
+                    )
                     return
                 prefix = "/repos/acme/docs/contents/"
                 if url.path.startswith(prefix):
@@ -229,6 +232,65 @@ def test_github_sincroniza_pela_versao_remota(
     assert client.delete(f"{base}/{connector['id']}").status_code == 204
     assert client.get(f"/api/v1/knowledge-bases/{base_id}/contents").json() == []
     assert _chunks(base_id) == 0
+
+
+def test_sync_preserva_documentos_ate_listagem_completa_confirmar_exclusao(
+    client: TestClient, base_id: str, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.knowledge import connector_sync
+
+    github.files = {
+        "docs/a.md": "# Documento fictício A\nProcedimento de teste.",
+        "docs/z.md": "# Documento fictício Z\nPolítica de teste.",
+    }
+    base = f"/api/v1/knowledge-bases/{base_id}"
+    connectors = f"{base}/connectors"
+    created = client.post(
+        connectors,
+        json={
+            "kind": "github",
+            "name": "Origem fictícia",
+            "settings": {"repo": "acme/docs", "path": "docs", "api_url": github.url},
+        },
+    ).raise_for_status()
+    sync_path = f"{connectors}/{created.json()['id']}/sync"
+
+    def sync() -> dict[str, Any]:
+        assert client.post(sync_path).status_code == 202
+        (connector,) = client.get(connectors).raise_for_status().json()
+        assert connector["last_status"] == "ok"
+        return connector["last_summary"]
+
+    def indexados() -> dict[str, tuple[str, int, str]]:
+        return {
+            row["external_path"]: (row["id"], row["chunk_count"], row["status"])
+            for row in client.get(f"{base}/contents").raise_for_status().json()
+        }
+
+    assert sync()["added"] == 2
+    initial = indexados()
+    assert set(initial) == {"a.md", "z.md"}
+    assert all(count > 0 and status == "completed" for _, count, status in initial.values())
+    initial_chunks = _chunks(base_id)
+    assert initial_chunks == sum(count for _, count, _ in initial.values())
+
+    monkeypatch.setattr(connector_sync, "MAX_FILES", 1)
+    limited = sync()
+    assert limited["skipped"] == 1 and limited["removed"] == 0
+    assert limited["truncated"] is False
+    assert indexados() == initial and _chunks(base_id) == initial_chunks
+
+    del github.files["docs/z.md"]
+    with monkeypatch.context() as partial:
+        partial.setattr(github, "truncated", True)
+        result = sync()
+    assert result["truncated"] is True and result["removed"] == 0
+    assert indexados() == initial and _chunks(base_id) == initial_chunks
+
+    complete = sync()
+    assert complete["truncated"] is False and complete["removed"] == 1
+    assert indexados() == {"a.md": initial["a.md"]}
+    assert _chunks(base_id) == initial["a.md"][1]
 
 
 def test_reprocessa_arquivo_do_conector_pela_listagem(
