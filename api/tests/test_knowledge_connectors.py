@@ -489,6 +489,142 @@ def test_s3_lista_so_o_prefixo_e_baixa_pela_chave(monkeypatch: pytest.MonkeyPatc
     assert calls["get"] == {"Bucket": "acme-docs", "Key": "contratos/2026/b.md"}
 
 
+def test_sharepoint_falha_na_segunda_pagina_preserva_indice_e_recupera(
+    client: TestClient, base_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.knowledge.sources as sources
+
+    graph = "https://graph.microsoft.com/v1.0"
+    listing = f"{graph}/sites/site-ficticio/drive/root/children"
+    page_two = listing + "?cursor=pagina-2"
+    downloads = "https://download.example.test/"
+    files = {
+        "a.md": "# Manual fictício A\nCalibração do telescópio azul.",
+        "b.md": "# Manual fictício B\nInspeção da antena de demonstração.",
+    }
+    versions = {"a.md": "v1", "b.md": "v1"}
+    events: list[tuple[str, int]] = []
+    downloaded: list[str] = []
+    fail_page_two = False
+
+    def item(name: str) -> dict[str, Any]:
+        return {
+            "name": name,
+            "file": {},
+            "eTag": versions[name],
+            "size": len(files[name].encode()),
+            "@microsoft.graph.downloadUrl": downloads + name,
+        }
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if request.url.host == "login.microsoftonline.com":
+            return httpx.Response(200, json={"access_token": "token-ficticio"})
+        if url == f"{graph}/sites/demo.sharepoint.com:/sites/manuais":
+            return httpx.Response(200, json={"id": "site-ficticio"})
+        if url == listing:
+            events.append(("primeira página", 200))
+            return httpx.Response(200, json={"value": [item("a.md")], "@odata.nextLink": page_two})
+        if url == page_two:
+            code = 503 if fail_page_two else 200
+            events.append(("segunda página", code))
+            return httpx.Response(code, json={"value": [item("b.md")]} if code == 200 else {})
+        if url.startswith(downloads):
+            name = url.removeprefix(downloads)
+            downloaded.append(name)
+            return httpx.Response(200, content=files[name].encode())
+        raise AssertionError(f"Requisição não simulada: {url}")
+
+    with httpx.Client(transport=httpx.MockTransport(reply)) as upstream:
+        monkeypatch.setattr(sources, "guarded_client", lambda **kwargs: upstream)
+
+        def check_download(url: str) -> None:
+            assert url in {downloads + name for name in files}
+
+        monkeypatch.setattr(sources, "check_url", check_download)
+
+        base = f"/api/v1/knowledge-bases/{base_id}"
+        connectors = base + "/connectors"
+        connector = (
+            client.post(
+                connectors,
+                json={
+                    "kind": "sharepoint",
+                    "name": "SharePoint fictício",
+                    "settings": {
+                        "hostname": "demo.sharepoint.com",
+                        "site_path": "/sites/manuais",
+                        "tenant_id": "tenant-ficticio",
+                        "client_id": "cliente-ficticio",
+                    },
+                    "secret": {"client_secret": "credencial-ficticia"},
+                },
+            )
+            .raise_for_status()
+            .json()
+        )
+
+        def sync() -> dict[str, Any]:
+            assert client.post(f"{connectors}/{connector['id']}/sync").status_code == 202
+            (saved,) = client.get(connectors).raise_for_status().json()
+            return saved
+
+        def snapshot() -> tuple[dict[str, tuple[str, int, str]], int, set[str]]:
+            docs = {
+                row["external_path"]: (row["id"], row["chunk_count"], row["status"])
+                for row in client.get(base + "/contents").raise_for_status().json()
+            }
+            hits = (
+                client.post(
+                    base + "/search",
+                    json={
+                        "query": "telescópio, antena de demonstração e painel solar",
+                    },
+                )
+                .raise_for_status()
+                .json()
+            )
+            return docs, _chunks(base_id), {hit["text"] for hit in hits}
+
+        initial = sync()
+        assert initial["last_status"] == "ok"
+        assert initial["last_summary"]["added"] == 2
+        assert events == [("primeira página", 200), ("segunda página", 200)]
+        indexed = snapshot()
+        assert set(indexed[0]) == {"a.md", "b.md"}
+        assert indexed[1] == sum(count for _, count, _ in indexed[0].values())
+        assert all(count > 0 and status == "completed" for _, count, status in indexed[0].values())
+        assert any("telescópio azul" in text for text in indexed[2])
+        assert any("antena de demonstração" in text for text in indexed[2])
+
+        events.clear()
+        downloaded.clear()
+        files["b.md"] = "# Manual fictício B\nInspeção do novo painel solar."
+        versions["b.md"] = "v2"
+        fail_page_two = True
+        failed = sync()
+        assert events == [("primeira página", 200), ("segunda página", 503)]
+        assert failed["last_status"] == "failed"
+        assert failed["last_summary"]["removed"] == 0
+        assert downloaded == []
+        assert snapshot() == indexed
+
+        events.clear()
+        fail_page_two = False
+        recovered = sync()
+        assert events == [("primeira página", 200), ("segunda página", 200)]
+        assert recovered["last_status"] == "ok"
+        assert recovered["last_summary"]["updated"] == 1
+        assert recovered["last_summary"]["unchanged"] == 1
+        assert recovered["last_summary"]["removed"] == 0
+        assert downloaded == ["b.md"]
+        docs, count, texts = snapshot()
+        assert docs == indexed[0] and count == indexed[1]
+        assert any("telescópio azul" in text for text in texts)
+        assert any("novo painel solar" in text for text in texts)
+        assert all("antena de demonstração" not in text for text in texts)
+
+
 def test_sharepoint_so_envia_authorization_ao_graph() -> None:
     from app.mcp.egress import EgressDenied
 
