@@ -31,6 +31,7 @@ class FakeGitHub:
     def __init__(self) -> None:
         self.files: dict[str, str] = {}
         self.truncated = False
+        self.listing_status = 200
         # página servida em /pagina, para a reindexação de URL
         self.page = ""
         self.auth: list[str | None] = []
@@ -45,6 +46,9 @@ class FakeGitHub:
                     self._send(200, fake.page.encode(), "text/plain")
                     return
                 if url.path == "/repos/acme/docs/git/trees/main":
+                    if fake.listing_status != 200:
+                        self._send(fake.listing_status, b'{"message":"listagem indisponivel"}')
+                        return
                     tree = [
                         {
                             "path": p,
@@ -291,6 +295,74 @@ def test_sync_preserva_documentos_ate_listagem_completa_confirmar_exclusao(
     assert complete["truncated"] is False and complete["removed"] == 1
     assert indexados() == {"a.md": initial["a.md"]}
     assert _chunks(base_id) == initial["a.md"][1]
+
+
+def test_falha_na_listagem_preserva_documentos_e_trechos(
+    client: TestClient, base_id: str, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github.files = {
+        "docs/manual-a.md": "# Operação fictícia\nProcedimento para calibrar o telescópio azul.",
+        "docs/manual-b.md": "# Manutenção fictícia\nInspeção da antena de demonstração.",
+    }
+    base = f"/api/v1/knowledge-bases/{base_id}"
+    connectors = f"{base}/connectors"
+    created = client.post(
+        connectors,
+        json={
+            "kind": "github",
+            "name": "Origem fictícia",
+            "settings": {"repo": "acme/docs", "path": "docs", "api_url": github.url},
+        },
+    ).raise_for_status()
+    sync_path = f"{connectors}/{created.json()['id']}/sync"
+
+    def sync() -> dict[str, Any]:
+        assert client.post(sync_path).status_code == 202
+        (connector,) = client.get(connectors).raise_for_status().json()
+        return connector
+
+    def documents() -> dict[str, tuple[str, int, str]]:
+        return {
+            row["external_path"]: (row["id"], row["chunk_count"], row["status"])
+            for row in client.get(f"{base}/contents").raise_for_status().json()
+        }
+
+    def search_texts() -> set[str]:
+        hits = (
+            client.post(f"{base}/search", json={"query": "telescópio e antena de demonstração"})
+            .raise_for_status()
+            .json()
+        )
+        return {hit["text"] for hit in hits}
+
+    initial = sync()
+    assert initial["last_status"] == "ok"
+    assert initial["last_summary"]["added"] == 2
+    indexed = documents()
+    assert set(indexed) == {"manual-a.md", "manual-b.md"}
+    assert all(count > 0 and status == "completed" for _, count, status in indexed.values())
+    chunk_count = _chunks(base_id)
+    assert chunk_count == sum(count for _, count, _ in indexed.values())
+    searchable = search_texts()
+    assert any("telescópio azul" in text for text in searchable)
+    assert any("antena de demonstração" in text for text in searchable)
+
+    github.downloads.clear()
+    with monkeypatch.context() as outage:
+        outage.setattr(github, "listing_status", 503)
+        failed = sync()
+    assert failed["last_status"] == "failed"
+    assert failed["last_summary"]["removed"] == 0
+    assert github.downloads == []
+    assert documents() == indexed and _chunks(base_id) == chunk_count
+    assert search_texts() == searchable
+
+    recovered = sync()
+    assert recovered["last_status"] == "ok"
+    assert recovered["last_summary"]["unchanged"] == 2
+    assert recovered["last_summary"]["removed"] == 0
+    assert documents() == indexed and _chunks(base_id) == chunk_count
+    assert search_texts() == searchable
 
 
 def test_reprocessa_arquivo_do_conector_pela_listagem(
