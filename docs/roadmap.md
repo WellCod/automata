@@ -1,4 +1,4 @@
-# Roadmap — Fases 4 a 58
+# Roadmap — Fases 4 a 59
 
 As Fases 4 a 7 vêm da auditoria técnica e de segurança de 2026-08-12: vulnerabilidades críticas primeiro, depois estabilidade, observabilidade e qualidade. Da Fase 8 em diante, cada fase tem ADR próprio.
 
@@ -2087,3 +2087,118 @@ ADR-0048 (proposto). Desde o #403 o stream só publica a resposta inteira, depoi
 - **Aceite:** teste do painel com stream falso mostra o texto crescendo e o final substituindo; o aviso aparece só sem regra de saída.
 
 **Critério de aceite da fase:** no modo teste, um agente sem regra de saída mostra a primeira palavra antes de a resposta terminar; um agente com qualquer regra de saída segue mostrando a resposta inteira no fim; nenhum teste de credencial ou de bloqueio da saída regride.
+
+## Fase 59 — Auditoria 2026-12-11
+
+Auditoria completa com a skill `security-audit` da Cloudflare sobre a `main` em `3d4154a`: uma revisão por grupo de cerca de 12 arquivos (48 unidades), segunda checagem independente de cada achado e as passadas entre unidades, de ciclo de vida (sessões, tokens, senhas, aprovações), de rotas, de parsers, de histórico de correções e de variantes. Os revisores leram o [modelo de ameaça](../THREAT-MODEL.md) e executaram nada. Ficaram de fora a consulta das dependências no OSV (o CI já roda `pip-audit` e `pnpm audit`) e a segunda rodada que leria o código de `starlette`, `pyjwt` e `jose`.
+
+Resultado: 44 achados confirmados pela segunda checagem, nenhum alto, 8 médios e 36 baixos; 8 refutados com o motivo. O relatório com o caminho de cada achado fica fora do git: a lista abaixo é a fonte versionada. Os médios marcados *condicional* dependem de uma configuração que o código permite.
+
+### Médios
+
+- [ ] Os classificadores de entrada e de resultado de ferramenta julgam só os primeiros e os últimos 10 mil caracteres de um texto acima de 20 mil (`window` em `classifier.py`), e o modelo recebe o texto inteiro. O de saída já examina por blocos desde a Fase 43. O de entrada é condicional: vale quando `max_input_chars` está vazio ou acima de 20 mil.
+- [ ] Conta ligada ao SSO pelo e-mail guarda a senha do painel. Quem o provedor remove ou rebaixa segue entrando por senha com o último papel sincronizado. O reset pelo owner e o link de reset por e-mail também dão senha a uma conta do SSO (condicional: com `PASSWORD_LOGIN` ligado).
+- [ ] A troca da própria senha (`POST /api/v1/me/password`) emite token sem conferir se a conta está ativa e move o corte de sessão para depois da desativação (condicional: o token anterior ainda vale, dentro dos 30 s do cache).
+- [ ] A busca de URL das bases e o download dos conectores contam o teto de tamanho depois de o httpx descomprimir. Um pedaço pequeno com compressão empilhada vira centenas de MB em memória antes da conta.
+- [ ] O filtro de saída para a rede aceita endereços NAT64 (`64:ff9b::/96`), que a rede da instância pode traduzir para IPv4 interno (condicional: rede com NAT64).
+
+### Baixos
+
+- [ ] Corridas entre login e desativação. Login por senha, SSO, reset por link e troca de papel leem a conta sem travar a linha; um token emitido no mesmo instante de uma desativação ou rebaixamento sai com o papel antigo e passa pelo corte. O corte truncado no segundo também deixa valer um token emitido antes, no mesmo segundo.
+- [ ] Contagem e criação separadas: limite de assentos no primeiro login por SSO, limite de configs do plano e unicidade de e-mail sem distinção de caixa no banco.
+- [ ] Abuso anônimo:
+  - travar o login por senha de alguém pelo balde por e-mail;
+  - invalidar o link de reset de alguém e encher a caixa dele;
+  - o limitador em memória nunca apaga chaves;
+  - o padrão de `TRUSTED_PROXIES` cobre toda faixa privada;
+  - o painel aceita corpo de 25 MB em toda rota e lê o webhook de canal inteiro antes do teto de 256 KB da API;
+  - caminho com `..` ou barra codificada passa pelo bloqueio de `api/v1/auth/*` no proxy do BFF.
+- [ ] Trilha de auditoria: leitura de traces, de revisões de workflow e da lista de aprovações pendentes fica fora; o login pelo link de reset entra sem conta.
+- [ ] Canais e titular:
+  - qualquer participante de uma thread do Slack encerra a conversa com a palavra de saída;
+  - exportação e exclusão do titular pegam só quem abriu a thread;
+  - o "sair" não para um run em andamento, que grava de novo depois da exclusão;
+  - a retomada de mensagem presa roda de novo uma mensagem cujo run ainda está em andamento e responde duas vezes;
+  - a segunda exclusão do mesmo titular apaga o orçamento mais novo dele.
+- [ ] Orçamento:
+  - modelo sem preço grava custo nulo e nunca bate o teto;
+  - o juiz da suíte não passa pelo orçamento;
+  - a retenção de conversas tira o id de quem chamou do consumo do mês corrente, e o teto por chamador recomeça.
+- [ ] Conectores e bases:
+  - trocar o endereço de um conector mantém a credencial salva, que segue para o host novo;
+  - a listagem do S3 não tem o teto de itens que Drive, GCS e SharePoint ganharam;
+  - apagar um conector durante a sincronização deixa trechos órfãos que os agentes ainda acham.
+- [ ] Guardrails: a varredura de termos em argumentos e resultados em JSON não vê o termo com espaço escapado (` `); o filtro de ReDoS dos padrões do schema de saída não pega grupo aninhado como `((a+))+`.
+- [ ] Operação: o backup cifrado não tem checagem de integridade, e o SSH do `demo-reset.yml` não fixa a chave do host.
+- [ ] Primitiva, sem ataque sozinha: o histórico da sessão de um token de integração não é preso ao `factory_input.end_user`. Só vale se o integrador repassar `session_id` vindo do cliente e o id de outra sessão vazar.
+
+### Plano
+
+PRs independentes, com base `main`. Antes de cada um, ler a página do manual do módulo e a seção "Problemas e bugs que resolvemos". Cada PR corrige com teste que reproduz o achado antes da correção.
+
+#### PR A — `fix(security)`: classificadores examinam o texto inteiro e a varredura vê o JSON decodificado
+
+- `api/app/guardrails/classifier.py`, `tool_results.py`, `input.py`: entrada e resultado de ferramenta julgados em blocos de `MAX_CLASSIFIED_CHARS`, como o `OutputClassifier.verdict` (`output.py`). Acima do número máximo de blocos, aplica `on_failure`.
+- `api/app/guardrails/tool_args.py` e `tool_results.py`: termos procurados nos valores decodificados do JSON, não na string serializada.
+- `api/app/agents/output_schema.py`: o filtro de ReDoS recusa quantificador sobre grupo que contém quantificador, em qualquer profundidade.
+- **Aceite:** instrução no meio de um resultado de 60 mil caracteres é julgada; termo com espaço escapado é achado; `((a+))+` é recusado na escrita.
+
+#### PR B — `fix(security)`: conta do sso sem senha do painel e troca de senha só com a conta ativa
+
+- `api/app/services/user.py`: ligar por e-mail ao SSO apaga a senha local (`hashed_password = None`). O reset pelo owner e o link por e-mail recusam conta com `sso_subject`. O login por senha também recusa essa conta.
+- `change_own_password` e o reset por link recusam conta desativada.
+- `api/app/oidc.py` e o painel (`web/src/app/usuarios`): a conta SSO não mostra "redefinir senha".
+- Manual 11: o desligamento pelo provedor passa a valer para conta ligada.
+- **Aceite:** conta ligada não entra por senha; troca de senha de conta desativada dá 403 e não move o corte.
+
+#### PR C — `fix(security)`: login, reset e troca de papel travam a linha do usuário
+
+- `api/app/services/user.py`, `api/app/routers/auth.py`, `api/app/routers/users.py`: ler a conta com `SELECT ... FOR UPDATE` no login, no SSO, no reset e na troca de papel, e emitir o token na mesma transação que confere `is_active` e o papel.
+- O corte passa a recusar `iat <= corte` quando o corte não foi movido pela própria emissão. Rever o truncamento no segundo da Fase 47 com teste dos dois lados.
+- Assentos e configs do plano: contagem e criação sob lock (advisory lock ou `FOR UPDATE` numa linha de controle).
+- Migration: índice único em `lower(email)`.
+- **Aceite:** testes de corrida com duas conexões (desativar durante o login; dois primeiros logins com um assento livre) e dois e-mails que só diferem na caixa.
+
+#### PR D — `fix(security)`: limites do login e do bff contra abuso anônimo
+
+- `api/app/routers/auth.py`, `api/app/rate_limit.py`: o limite por e-mail troca o bloqueio por espera crescente, e o teto por IP continua. O reset ganha limite por conta e não invalida o link anterior antes de o novo sair.
+- O limitador em memória expira chaves.
+- `docker-compose.yml`: `TRUSTED_PROXIES` padrão na subnet fixa da rede do compose, em vez de toda faixa privada. Sem IP conhecido, o limite por IP continua pulado (manual 11).
+- `web/next.config.ts`: corpo de 25 MB só nas rotas de upload. `web/src/app/hooks/channels/[id]/route.ts`: corta o corpo em 256 KB enquanto lê.
+- `web/src/app/api/[...proxy]/route.ts`: recusa segmento `.`, `..`, vazio ou com barra, e confere o bloqueio de `api/v1/auth/` no caminho normalizado.
+- **Aceite:** testes de cada caso; o webhook de canal com 1 MB responde 413 sem ler tudo.
+
+#### PR E — `fix(security)`: rede e ingestão com teto antes da descompressão
+
+- `api/app/knowledge/fetch.py` e `api/app/knowledge/sources.py` (`capped_get`): ler com `iter_raw` e descomprimir em pedaços limitados, ou recusar mais de uma `Content-Encoding`.
+- `api/app/mcp/egress.py`: `_is_internal` julga NAT64 (`64:ff9b::/96` e `64:ff9b:1::/48`) pelo IPv4 embutido, como já faz com o IPv4 mapeado.
+- `api/app/routers/knowledge_connectors.py`: trocar endereço, bucket ou repositório exige a credencial de novo. Apagar conector em sincronização responde 409; a ingestão confere se o conteúdo ainda existe antes de gravar os trechos.
+- `api/app/knowledge/sources.py`: listagem do S3 com o mesmo teto de itens dos outros conectores.
+- **Aceite:** resposta com gzip empilhado para no teto sem estourar memória; `64:ff9b::a00:1` é recusado; troca de endpoint sem credencial dá 422.
+
+#### PR F — `fix(api)`: canais, titular e trilha
+
+- `api/app/channels/service.py`: a palavra de saída só encerra a conversa quando quem manda é o dono dela; dos outros apaga só os dados do remetente. A mensagem ganha o estado `processing` com horário, e a retomada pega só `received` ou `processing` vencido, acima do prazo do run.
+- `api/app/channels/subject.py`: exportação e exclusão pegam as mensagens pelo remetente, não só pelo dono da conversa.
+- O "sair" cancela o run em andamento do remetente antes de apagar.
+- `api/app/data_subjects.py`: a segunda exclusão não apaga orçamento já pseudonimizado.
+- `api/app/audit.py`: traces, revisões de workflow e a lista de aprovações entram nas leituras sensíveis; o login pelo link de reset grava a conta.
+- **Aceite:** testes de cada caso, inclusive a retomada com run ainda em andamento.
+
+#### PR G — `fix(api)`: orçamento sem buraco por preço, juiz e retenção
+
+- `api/app/budget.py`, `api/app/pricing.py`: com teto que bloqueia, run de modelo sem preço na tabela é recusado com mensagem que pede o preço; sem teto, segue com aviso no painel.
+- `api/app/evals/runner.py`: o juiz passa pela checagem de orçamento antes de cada caso.
+- `api/app/retention.py`: a retenção troca o id pelo pseudônimo, que o consumo do mês já soma, e não mexe no mês corrente.
+- **Aceite:** run com modelo sem preço respeita o teto; a retenção não muda o consumo do mês.
+
+#### PR H — `fix(infra)`: backup com integridade, ssh da demo com chave fixa e modelo de ameaça atualizado
+
+- `deploy/backup/backup.sh` e `restore.sh`: cifra autenticada (ou HMAC sobre o arquivo cifrado, com nome e data) conferida antes de restaurar.
+- `.github/workflows/demo-reset.yml`: `known_hosts` vindo de um secret.
+- `THREAT-MODEL.md`: invariantes que os PRs A a G garantem, com arquivo e símbolo.
+- **Aceite:** restauração recusa arquivo alterado; o passo de SSH falha com chave errada.
+
+A primitiva do histórico da sessão fica registrada: entra no PR F se for barata (sessão de token de integração presa ao `end_user` que a criou).
+
+**Critério de aceite da fase:** os oito PRs na `main`, cada achado com teste, e uma auditoria incremental da skill (`--baseline` com `--stale-only`) sem os achados acima.
