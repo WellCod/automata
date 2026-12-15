@@ -233,7 +233,7 @@ jobs:
           echo "OWNER_PASSWORD=Ci$(openssl rand -hex 12)" >> "$GITHUB_ENV"
       - name: sobe o compose de produção
         run: docker compose up -d --build --wait --wait-timeout 300
-      - name: health, login, agente publicado e um run pelo painel
+      - name: health, login, persistência do agente e um run pelo painel
         run: |
           set -euo pipefail
           docker compose exec -T -e SEED_OWNER_EMAIL=ci@exemplo.com \
@@ -244,7 +244,13 @@ jobs:
           curl -fsS -c /tmp/c -H 'Content-Type: application/json' \
             -d "{\"email\":\"ci@exemplo.com\",\"password\":\"$OWNER_PASSWORD\"}" "$base/api/auth/login"
           id=$(curl -fsS -b /tmp/c -H 'Content-Type: application/json' \
-            -d '{"name":"smoke","description":"x"}' "$base/api/api/v1/configs" | jq -r .id)
+            -d '{"name":"smoke","description":"x"}' "$base/api/api/v1/configs" | jq -er .id)
+          persisted_id=$(docker compose exec -T db psql -X -qAt -v ON_ERROR_STOP=1 \
+            -U automata -d automata -v agent_id="$id" <<'SQL'
+          SELECT id FROM agent_config WHERE id = :'agent_id'::uuid AND name = 'smoke';
+          SQL
+          )
+          test "$persisted_id" = "$id"
           curl -fsS -b /tmp/c -X PUT -H 'Content-Type: application/json' \
             -d '{"name":"smoke","description":"x","payload":{"model_id":"claude-haiku-4-5"}}' \
             "$base/api/api/v1/configs/$id/draft" > /dev/null
