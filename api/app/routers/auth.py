@@ -131,18 +131,25 @@ def forgot_password(request: Request, body: ForgotPasswordInput, session: Sessio
     email = body.email.lower()
     if ip is not None:
         limiter.check(f"password-forgot:ip:{ip}", limit=_LOGIN_LIMIT_PER_IP)
-    limiter.check(f"password-forgot:email:{email}", limit=3)
+    limiter.check(f"password-forgot:email:{email}", limit=3, window=3600)
     settings = get_settings()
     if not settings.password_login or not mailer.configured() or not settings.public_url:
         logger.warning("recuperação de senha sem SMTP, PUBLIC_URL ou login por senha")
         return Response(status_code=202)
     service = UserService(UserRepository(session))
     now = datetime.now(UTC)
-    found = service.request_reset(
-        email,
-        now,
-        check_account=lambda user_id: limiter.check(f"password-forgot:account:{user_id}", limit=3),
-    )
+    try:
+        found = service.request_reset(
+            email,
+            now,
+            check_account=lambda user_id: limiter.check(
+                f"password-forgot:account:{user_id}", limit=3, window=3600
+            ),
+        )
+    except HTTPException as exc:
+        if exc.status_code != 429:
+            raise
+        return Response(status_code=202)
     session.commit()
     if found is not None:
         user, token = found

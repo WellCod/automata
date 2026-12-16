@@ -164,7 +164,7 @@ Do mais externo para o mais interno: bloqueio de WebSocket → request-id → he
 ### Limites do login, da recuperação e do painel
 
 - O limite por IP continua quando o IP é conhecido. Falhas consecutivas no login aumentam a espera por e-mail. Após um login bem-sucedido ou um minuto sem falhas, a espera volta ao início.
-- A recuperação limita pedidos por conta. O link anterior continua válido se o novo e-mail não foi enviado.
+- A recuperação limita pedidos por conta e e-mail a três por hora. O link anterior continua válido se o novo e-mail não foi enviado.
 - O Compose confia por padrão na sua própria sub-rede para receber o IP do proxy. O painel limita os corpos do BFF a 1 MB, com até 25 MB nos uploads de arquivo. O webhook de canais limita a leitura a 256 KB.
 
 ### Rotas próprias aceitavam qualquer token
