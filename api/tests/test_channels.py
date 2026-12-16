@@ -7,9 +7,10 @@ import os
 import time
 import uuid
 from collections.abc import Generator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from threading import get_ident
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
@@ -849,3 +850,148 @@ def test_limite_diario_grava_o_motivo_certo(client: TestClient, fake: FakeProvid
         ).one()
     assert message.status == "ignored"
     assert message.error == "limite por dia"
+
+
+def test_participante_do_slack_exporta_e_apaga_apenas_suas_mensagens(
+    client: TestClient,
+    fake: FakeProviders,
+) -> None:
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    from app.channels.subject import export
+    from app.db import get_engine
+    from app.models.channel import ChannelConversation, ChannelMessage
+
+    agent = _agent(client, "thread-privacidade")
+    channel = _channel(client, "slack", agent, SLACK)
+
+    def send(index: int, user: str, text: str) -> None:
+        _slack_post(
+            client,
+            channel,
+            {
+                "type": "event_callback",
+                "event_id": f"EvPriv{index}",
+                "event": {
+                    "type": "message",
+                    "user": user,
+                    "text": text,
+                    "channel": "C_PRIVA",
+                    "ts": f"1700000001.{index + 1:06d}",
+                    "thread_ts": "1700000001.000001",
+                },
+            },
+        ).raise_for_status()
+
+    with Session(get_engine()) as session:
+        from app.models.channel import Channel
+
+        row = session.get(Channel, UUID(channel))
+        assert row is not None
+        row.exit_keywords = ["sair"]
+        session.commit()
+
+    send(0, "U_DONA", "mensagem da dona")
+    send(1, "U_VISITA", "mensagem da visita")
+    with Session(get_engine()) as session:
+        messages = export(session, "slack:U_VISITA")[0]["messages"]
+        assert [m["text"] for m in messages if m["direction"] == "in"] == ["mensagem da visita"]
+
+    send(2, "U_VISITA", "sair")
+    with Session(get_engine()) as session:
+        conversation = session.scalars(
+            select(ChannelConversation).where(ChannelConversation.channel_id == UUID(channel))
+        ).one()
+        assert conversation.status == "bot"
+        inbound = list(
+            session.scalars(
+                select(ChannelMessage.text).where(
+                    ChannelMessage.conversation_id == conversation.id,
+                    ChannelMessage.direction == "in",
+                )
+            )
+        )
+        assert inbound == ["mensagem da dona"]
+        assert export(session, "slack:U_VISITA") == []
+
+
+def test_mensagem_em_processamento_aguarda_prazo_de_retomada(
+    client: TestClient,
+) -> None:
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    from app.channels import service
+    from app.db import get_engine
+    from app.models.channel import ChannelConversation, ChannelMessage
+
+    channel = _channel(client, "slack", _agent(client, "processamento"), SLACK)
+    now = datetime.now(UTC)
+    with Session(get_engine()) as session:
+        conv = ChannelConversation(
+            channel_id=UUID(channel),
+            external_id="thread-prazo",
+            user_id="slack:U_TESTE",
+            status="bot",
+        )
+        session.add(conv)
+        session.flush()
+        row = ChannelMessage(
+            conversation_id=conv.id,
+            channel_id=UUID(channel),
+            direction="in",
+            author="customer",
+            text="mensagem fictícia",
+            status=service.PROCESSING,
+            created_at=now - timedelta(minutes=5),
+            meta={"processing_since": now.timestamp(), "sender": "slack:U_TESTE"},
+        )
+        session.add(row)
+        session.flush()
+        message_id = row.id
+        session.commit()
+
+    assert message_id not in service._claim_stuck(now + timedelta(seconds=30))
+    assert message_id in service._claim_stuck(
+        now + service.PROCESSING_EXPIRES + timedelta(seconds=1)
+    )
+    with Session(get_engine()) as session:
+        current = session.scalar(
+            select(ChannelMessage.status).where(ChannelMessage.id == message_id)
+        )
+        assert current == service.RETRYING
+
+
+@pytest.mark.asyncio
+async def test_cancelamento_aguarda_fim_do_modelo_antes_da_exclusao(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from app.channels import service
+
+    entered = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def respond(*args: Any, **kwargs: Any) -> None:
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    status = service.PROCESSING
+    monkeypatch.setattr(service, "_message_status", lambda _message_id: status)
+    saved = service.Saved(uuid4(), "slack:U_DEMO", "bot", uuid4())
+    task = asyncio.create_task(
+        service._run_message(
+            SimpleNamespace(arun=respond), saved, "oi", str(saved.conversation_id), saved.user_id
+        )
+    )
+    await asyncio.wait_for(entered.wait(), 2)
+    status = service.CANCEL_REQUESTED
+    assert await asyncio.wait_for(task, 2) is None
+    assert cancelled.is_set()

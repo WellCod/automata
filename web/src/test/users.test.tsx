@@ -73,6 +73,15 @@ describe("UsersPage", () => {
     expect(opts.body.password).toMatch(/^(?=.*[A-Z])(?=.*\d).{12,}$/);
   });
 
+  it("oferece redefinição de senha só para conta local", async () => {
+    mockGet("owner", [user({}), user({ id: "u2", email: "sso@exemplo.com", sso: true })]);
+    render(<UsersPage />, { wrapper });
+
+    const sso = (await screen.findByText("sso@exemplo.com")).closest("tr")!;
+    expect(within(sso).queryByRole("button", { name: "Redefinir senha" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Redefinir senha" })).toHaveLength(1);
+  });
+
   it("muda papel e só oferece remover para quem está desativado", async () => {
     mockGet("owner", [
       user({}),

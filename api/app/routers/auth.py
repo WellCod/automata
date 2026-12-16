@@ -34,7 +34,6 @@ logger = logging.getLogger(__name__)
 _LOGIN_LIMIT_PER_IP = 20
 # por e-mail e IP o limite padrão (5/min); só por e-mail, folgado: segura força bruta
 # distribuída sem deixar qualquer um travar o login de outra pessoa com 5 tentativas
-_LOGIN_LIMIT_PER_EMAIL = 30
 
 
 def _email_ref(email: str) -> str:
@@ -89,7 +88,8 @@ def login(request: Request, body: LoginInput, session: SessionDep) -> TokenRespo
     if ip is not None:
         limiter.check(f"login:ip:{ip}", limit=_LOGIN_LIMIT_PER_IP)
         limiter.check(f"login:email:{email}:{ip}")
-    limiter.check(f"login:email:{email}", limit=_LOGIN_LIMIT_PER_EMAIL)
+    login_key = f"login:wait:{email}"
+    limiter.login_wait(login_key)
     user_service = UserService(UserRepository(session))
     # A resposta de falha é a mesma para e-mail inexistente e senha errada; o
     # authenticate roda o argon2 nos dois casos para o tempo não denunciar a conta
@@ -101,20 +101,21 @@ def login(request: Request, body: LoginInput, session: SessionDep) -> TokenRespo
         # sem login por senha, só o owner de emergência entra assim (ADR-0042)
         if not get_settings().password_login and user_role != UserRole.owner:
             raise ValueError("login por senha desligado")
+        scopes = [] if must_change_password else ROLE_SCOPES[user_role]
+        extra: dict[str, object] | None = (
+            {"must_change_password": True} if must_change_password else None
+        )
+        token = issue_token(user_id, scopes, extra=extra, issued_after=user.tokens_valid_after)
         session.commit()
     except ValueError as exc:
+        limiter.login_failure(login_key)
         logger.warning("login failed", extra={"ip": ip, "email_ref": email_ref})
         _audit_login(request, None, 401, {"email_ref": email_ref, "via": "senha"})
         raise HTTPException(status_code=401, detail="Credenciais inválidas") from exc
+    limiter.clear_login(login_key)
     logger.info("login ok", extra={"ip": ip, "user_id": user_id, "role": user_role})
     _audit_login(request, user_id, 200, {"via": "senha"})
-    if must_change_password:
-        # senha provisória: o token não tem scope, só serve para /me e /me/password
-        return TokenResponse(
-            access_token=issue_token(user_id, [], extra={"must_change_password": True}),
-            must_change_password=True,
-        )
-    return TokenResponse(access_token=issue_token(user_id, ROLE_SCOPES[user_role]))
+    return TokenResponse(access_token=token, must_change_password=must_change_password)
 
 
 _RESET_SUBJECT = "Redefinição de senha do Automata"
@@ -129,12 +130,25 @@ def forgot_password(request: Request, body: ForgotPasswordInput, session: Sessio
     email = body.email.lower()
     if ip is not None:
         limiter.check(f"password-forgot:ip:{ip}", limit=_LOGIN_LIMIT_PER_IP)
-    limiter.check(f"password-forgot:email:{email}", limit=3)
+    limiter.check(f"password-forgot:email:{email}", limit=3, window=3600)
     settings = get_settings()
     if not settings.password_login or not mailer.configured() or not settings.public_url:
         logger.warning("recuperação de senha sem SMTP, PUBLIC_URL ou login por senha")
         return Response(status_code=202)
-    found = UserService(UserRepository(session)).request_reset(email, datetime.now(UTC))
+    service = UserService(UserRepository(session))
+    now = datetime.now(UTC)
+    try:
+        found = service.request_reset(
+            email,
+            now,
+            check_account=lambda user_id: limiter.check(
+                f"password-forgot:account:{user_id}", limit=3, window=3600
+            ),
+        )
+    except HTTPException as exc:
+        if exc.status_code != 429:
+            raise
+        return Response(status_code=202)
     session.commit()
     if found is not None:
         user, token = found
@@ -146,6 +160,8 @@ def forgot_password(request: Request, body: ForgotPasswordInput, session: Sessio
             f"Para escolher uma senha nova, abra o link em até 30 minutos:\n{link}\n\n"
             "Se não foi você, ignore este e-mail: a senha atual continua valendo.",
         )
+        service.finish_reset_delivery(user.id, token, now, sent=status == mailer.SENT)
+        session.commit()
         logger.info("link de senha", extra={"user_id": str(user.id), "status": status})
     return Response(status_code=202)
 
@@ -165,20 +181,19 @@ def reset_password_with_token(
     except (ValueError, LookupError) as exc:
         session.rollback()
         raise HTTPException(status_code=400, detail=_BAD_LINK) from exc
-    # o corte vale até o fim do segundo; o token novo sai no mesmo segundo
-    sessions_cutoff = sessions_cutoff.replace(microsecond=0)
-    user.tokens_valid_after = sessions_cutoff
     user_id, role = str(user.id), user.role
+    if not get_settings().password_login and role != UserRole.owner:
+        session.rollback()
+        raise HTTPException(status_code=403, detail="Login por senha desligado")
+    token = issue_token(user_id, ROLE_SCOPES[role], issued_after=sessions_cutoff)
     session.commit()
     # avisa o cache de revogação deste processo na hora, sem esperar a recarga
     revoked_tokens = getattr(request.app.state, "revoked_tokens", None)
     if revoked_tokens is not None:
         revoked_tokens.cut_now(user_id, sessions_cutoff.timestamp())
     logger.info("senha redefinida pelo link", extra={"user_id": user_id})
-    if not get_settings().password_login and role != UserRole.owner:
-        # sem login por senha, só o owner entra assim (ADR-0042)
-        raise HTTPException(status_code=403, detail="Login por senha desligado")
-    return TokenResponse(access_token=issue_token(user_id, ROLE_SCOPES[role]))
+    request.state.user_id = user_id
+    return TokenResponse(access_token=token)
 
 
 @router.post("/logout", status_code=204)
@@ -316,18 +331,15 @@ def oidc_callback(request: Request, body: OidcCallback, session: SessionDep) -> 
         session.rollback()
         logger.warning("sso recusado", extra={"ip": ip, "reason": str(exc)})
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    if sessions_cutoff is not None:
-        # o corte vale até o fim do segundo; o token novo sai no mesmo segundo
-        sessions_cutoff = sessions_cutoff.replace(microsecond=0)
-        user.tokens_valid_after = sessions_cutoff
     user_id, user_role = str(user.id), user.role
+    token = issue_token(user_id, ROLE_SCOPES[user_role], issued_after=user.tokens_valid_after)
     session.commit()
     revoked_tokens = getattr(request.app.state, "revoked_tokens", None)
     if sessions_cutoff is not None and revoked_tokens is not None:
         revoked_tokens.cut_now(user_id, sessions_cutoff.timestamp())
     logger.info("sso ok", extra={"ip": ip, "user_id": user_id, "role": user_role})
     _audit_login(request, user_id, 200, {"via": "sso"})
-    return TokenResponse(access_token=issue_token(user_id, ROLE_SCOPES[user_role]))
+    return TokenResponse(access_token=token)
 
 
 class InstanceInfo(BaseModel):

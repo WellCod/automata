@@ -1,7 +1,8 @@
-import { decodeJwt } from "jose";
 import { NextRequest, NextResponse } from "next/server";
 
+import { bodyLimit, boundedBody, proxyPath } from "@/lib/bff/body";
 import { FORWARDING_HEADERS } from "@/lib/bff/client-ip";
+import { csrfCheck, verifyToken } from "@/lib/bff/request-auth";
 
 const API_URL = process.env.AUTOMATA_API_URL ?? "http://localhost:8000";
 
@@ -19,32 +20,26 @@ async function forward(req: NextRequest, segments: string[]): Promise<NextRespon
     return new NextResponse("Não autorizado", { status: 401 });
   }
 
-  // decodeJwt não confere a assinatura: quem confere é o proxy.ts, antes de a requisição
-  // chegar aqui. Este teste só evita repassar à API um token que já venceu (PR 42)
+  const csrfError = csrfCheck(req);
+  if (csrfError) return csrfError;
   try {
-    const claims = decodeJwt(token);
-    const now = Math.floor(Date.now() / 1000);
-    if (claims.exp !== undefined && claims.exp < now) {
-      return expiredResponse();
-    }
+    await verifyToken(token);
   } catch {
-    return new NextResponse("Token inválido", { status: 401 });
+    return expiredResponse();
   }
 
-  const path = segments.join("/");
-  // o client gerado chama /api/api/v1/... e chega como api/v1/...; quem chama /api/v1/...
-  // direto chega como v1/... e ganha o prefixo; o resto (rotas do AgentOS) vai como veio
-  const apiPath = path.startsWith("v1/") ? `api/${path}` : path;
-  // login, logout e SSO têm rotas próprias, que repassam o IP do cliente ao rate limit;
-  // pelo proxy genérico chegariam à API como se viessem do painel
-  if (apiPath.toLowerCase().startsWith("api/v1/auth/")) {
+  const apiPath = proxyPath(segments);
+  if (apiPath === null) {
     return new NextResponse("Não encontrado", { status: 404 });
   }
+  const body = req.body ? await boundedBody(req, bodyLimit(apiPath, req.method)) : undefined;
+  if (body === null) return new NextResponse("Corpo acima do limite", { status: 413 });
   const target = `${API_URL}/${apiPath}${req.nextUrl.search}`;
 
   const headers = new Headers(req.headers);
   headers.set("Authorization", `Bearer ${token}`);
   headers.delete("host");
+  headers.delete("content-length");
   // O cookie de sessão já virou Authorization; a API não precisa dele
   headers.delete("cookie");
   // o IP de rate limit não pode vir do navegador (ver lib/bff/client-ip.ts)
@@ -53,9 +48,7 @@ async function forward(req: NextRequest, segments: string[]): Promise<NextRespon
   const upstream = await fetch(target, {
     method: req.method,
     headers,
-    body: ["GET", "HEAD"].includes(req.method) ? undefined : req.body,
-    // @ts-expect-error — duplex necessário para body streaming no Node
-    duplex: "half",
+    body,
   });
 
   // a API recusou o token (revogado no logout, usuário removido, sessão cortada)

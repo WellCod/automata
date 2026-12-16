@@ -20,6 +20,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
+from app.knowledge.fetch import DownloadTooLarge, FetchFailed, bounded_body
 from app.mcp.egress import EgressDenied, check_url, guarded_client
 from app.schemas.knowledge_connector import GitHubSettings, S3Settings, SharePointSettings
 
@@ -77,20 +78,15 @@ def capped_get(
     headers: dict[str, str] | None = None,
 ) -> bytes:
     """Baixa contando bytes: o tamanho da listagem pode mudar até o download (Fase 43)."""
-    limit = max_download()
-    with client.stream("GET", url, params=params, headers=headers) as response:
+    request_headers = {"Accept-Encoding": "gzip, identity", **(headers or {})}
+    with client.stream("GET", url, params=params, headers=request_headers) as response:
         _raise_for(response, what)
-        declared = response.headers.get("content-length", "")
-        if declared.isdigit() and int(declared) > limit:
-            raise TooLarge(f"{what}: acima do limite de upload")
-        chunks: list[bytes] = []
-        size = 0
-        for chunk in response.iter_bytes():
-            size += len(chunk)
-            if size > limit:
-                raise TooLarge(f"{what}: acima do limite de upload")
-            chunks.append(chunk)
-    return b"".join(chunks)
+        try:
+            return bounded_body(response, max_download())
+        except DownloadTooLarge as exc:
+            raise TooLarge(f"{what}: acima do limite de upload") from exc
+        except FetchFailed as exc:
+            raise SourceError(CONNECTOR_FILE_FAILURE) from exc
 
 
 # a origem não informa o tamanho (Google Docs no Drive): o limite é conferido no download
@@ -276,12 +272,17 @@ class S3Source:
     def list_files(self) -> list[RemoteFile]:
         prefix = self.settings.prefix.strip("/")
         files: list[RemoteFile] = []
+        seen = 0
         try:
             pages = self._client().get_paginator("list_objects_v2")
             for page in pages.paginate(
                 Bucket=self.settings.bucket, Prefix=f"{prefix}/" if prefix else ""
             ):
                 for s3_object in page.get("Contents", []):
+                    seen += 1
+                    if seen > MAX_LISTED:
+                        self.truncated = True
+                        return files
                     key = str(s3_object["Key"])
                     relative = _inside(key, prefix)
                     # chave terminada em barra é o marcador de pasta, sem conteúdo

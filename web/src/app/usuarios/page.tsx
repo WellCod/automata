@@ -277,9 +277,11 @@ function UserRow({ user, isSelf }: { user: UserAccount; isSelf: boolean }) {
             </>
           ) : (
             <>
-              <Button size="xs" variant="muted" onClick={() => setMode("password")}>
-                Redefinir senha
-              </Button>
+              {!user.sso && (
+                <Button size="xs" variant="muted" onClick={() => setMode("password")}>
+                  Redefinir senha
+                </Button>
+              )}
               <Button
                 size="xs"
                 variant={user.is_active ? "subtleDestructive" : "default"}
