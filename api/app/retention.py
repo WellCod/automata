@@ -16,7 +16,8 @@ from sqlalchemy import Table, delete, func, select, text, update
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
-from app.data_subjects import _affected, agno_table
+from app.budget import current_period
+from app.data_subjects import _affected, agno_table, pseudonym
 from app.db import get_engine
 from app.models.channel import ChannelConversation, ChannelMessage
 from app.models.run import AgentRun
@@ -125,13 +126,22 @@ def purge(now: datetime, days: int) -> dict[str, int]:
                 )
             )
         )
-        counts["usage_events"] = _affected(
-            session.execute(
-                update(UsageEvent)
-                .where(UsageEvent.created_at < cutoff, UsageEvent.user_id != EXPIRED_USER)
-                .values(user_id=EXPIRED_USER)
-            )
+        eligible = (
+            UsageEvent.created_at < cutoff,
+            UsageEvent.period != current_period(now),
+            UsageEvent.user_id != EXPIRED_USER,
+            ~UsageEvent.user_id.startswith("apagado:"),
         )
+        subjects = session.scalars(select(UsageEvent.user_id).where(*eligible).distinct()).all()
+        counts["usage_events"] = 0
+        for subject in subjects:
+            counts["usage_events"] += _affected(
+                session.execute(
+                    update(UsageEvent)
+                    .where(*eligible, UsageEvent.user_id == subject)
+                    .values(user_id=pseudonym(subject))
+                )
+            )
         counts["channel_messages"] = _affected(
             session.execute(delete(ChannelMessage).where(ChannelMessage.created_at < cutoff))
         )

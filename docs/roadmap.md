@@ -2120,7 +2120,7 @@ Resultado: 44 achados confirmados pela segunda checagem, nenhum alto, 8 médios 
   - o "sair" não para um run em andamento, que grava de novo depois da exclusão;
   - a retomada de mensagem presa roda de novo uma mensagem cujo run ainda está em andamento e responde duas vezes;
   - a segunda exclusão do mesmo titular apaga o orçamento mais novo dele.
-- [ ] Orçamento:
+- [x] Orçamento:
   - modelo sem preço grava custo nulo e nunca bate o teto;
   - o juiz da suíte não passa pelo orçamento;
   - a retenção de conversas tira o id de quem chamou do consumo do mês corrente, e o teto por chamador recomeça.

@@ -11,6 +11,7 @@ class BudgetInput(BaseModel):
 
 
 class BudgetResponse(BaseModel):
+    models_without_price: list[str]
     monthly_usd: float | None
     alert_percent: int
     hard_stop: bool

@@ -248,11 +248,18 @@ def pre_hooks_for(
     """Pre hooks do run: orçamentos (só com `budget`) e depois os guardrails de entrada."""
     # orçamento antes dos guardrails: estourado, nem a moderação (que sai da API) roda
     hooks: list[BaseGuardrail] = []
-    if budget and resolved.budget_limit_usd is not None:
-        hooks.append(BudgetGuardrail(config_id, resolved.budget_limit_usd, blocks))
     if budget:
-        # orçamento de quem chama (ADR-0031): sem linha para o usuário, só uma consulta em cache
-        hooks.append(CallerBudgetGuardrail(blocks))
+        payload = resolved.payload
+        ids = (
+            ()
+            if demo_replay()
+            else tuple(model for model in (payload.model_id, *payload.run.fallback_models) if model)
+        )
+        if resolved.budget_limit_usd is not None:
+            hooks.append(
+                BudgetGuardrail(config_id, resolved.budget_limit_usd, blocks, model_ids=ids)
+            )
+        hooks.append(CallerBudgetGuardrail(blocks, model_ids=ids))
     hooks.extend(input_guardrails(resolved.payload.guardrails, blocks, config_id))
     return hooks or None
 

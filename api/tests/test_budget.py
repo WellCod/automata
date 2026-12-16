@@ -109,3 +109,46 @@ def test_orcamento_invalido_e_recusado(client: TestClient) -> None:
     agent = _agent(client, "orçamento inválido")
     for body in ({"monthly_usd": 0}, {"monthly_usd": -1}, {"monthly_usd": 5, "alert_percent": 100}):
         assert client.put(f"/api/v1/configs/{agent}/budget", json=body).status_code == 422
+
+
+def test_sem_preco_avisa_e_so_bloqueia_com_teto(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import pricing
+    from app.agents import factory
+    from app.budget import MISSING_PRICE_MESSAGE
+
+    monkeypatch.setattr(pricing, "prices", lambda: {})
+    monkeypatch.setattr(factory, "demo_replay", lambda: False)
+    agent = _agent(client, "preço ausente")
+    assert _run(client, agent) == "ok"
+    url = f"/api/v1/configs/{agent}/budget"
+    assert client.get(url).json()["models_without_price"] == ["claude-haiku-4-5"]
+    client.put(url, json={"monthly_usd": 1, "hard_stop": True}).raise_for_status()
+    assert _run(client, agent) == MISSING_PRICE_MESSAGE
+
+
+@pytest.mark.asyncio
+async def test_juiz_verifica_orcamento_antes_de_chamar_modelo() -> None:
+    from unittest.mock import AsyncMock, Mock
+    from uuid import uuid4
+
+    from agno.exceptions import InputCheckError
+
+    from app.budget import BudgetGuardrail
+    from app.evals.judge import metered
+
+    calls = AsyncMock(return_value=Mock(response_usage=None))
+    model = Mock(ainvoke=calls)
+    spent = 0.0
+    guard = BudgetGuardrail(uuid4(), 1.0)
+
+    async def check() -> None:
+        guard.check_spend(spent)
+
+    judge, _ = metered(model, before_call=check)
+    await judge.ainvoke()
+    spent = 1.0
+    with pytest.raises(InputCheckError):
+        await judge.ainvoke()
+    calls.assert_awaited_once()
