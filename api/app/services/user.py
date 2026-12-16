@@ -96,6 +96,8 @@ class UserService:
     def reset_password(self, user_id: UUID, password: str) -> tuple[User, datetime]:
         """Senha definida pelo owner: provisória, a pessoa troca no próximo login."""
         user = self._get(user_id)
+        if user.sso_subject is not None:
+            raise ConflictError("Conta do SSO: a senha é a do provedor")
         user.hashed_password = _ph.hash(password)
         user.must_change_password = True
         session_cutoff = self._cut_sessions(user)
@@ -105,7 +107,9 @@ class UserService:
     def change_own_password(self, user_id: UUID, current: str, new: str) -> tuple[User, datetime]:
         """Troca pela própria pessoa, com a senha atual. Corta as outras sessões."""
         user = self._get(user_id)
-        if not user.hashed_password:
+        if not user.is_active:
+            raise PermissionError("Conta desativada")
+        if user.sso_subject is not None or not user.hashed_password:
             raise ConflictError("Conta do SSO: a senha é a do provedor")
         try:
             _ph.verify(user.hashed_password, current)
@@ -126,7 +130,12 @@ class UserService:
     def request_reset(self, email: str, now: datetime) -> tuple[User, str] | None:
         """Token de recuperação para conta ativa com senha; None para qualquer outra."""
         user = self._repo.get_by_email(email)
-        if user is None or not user.is_active or not user.hashed_password:
+        if (
+            user is None
+            or not user.is_active
+            or user.sso_subject is not None
+            or not user.hashed_password
+        ):
             return None
         session = self._repo._session
         # um link válido por vez: o novo derruba os anteriores
@@ -156,7 +165,7 @@ class UserService:
         if reset is None or reset.used_at is not None or reset.expires_at <= now:
             raise ValueError("Link inválido ou vencido. Peça outro.")
         user = self._get(reset.user_id)
-        if not user.is_active:
+        if not user.is_active or user.sso_subject is not None:
             # mesma mensagem do link vencido: não revela que a conta foi desativada
             raise ValueError("Link inválido ou vencido. Peça outro.")
         reset.used_at = now
@@ -175,12 +184,12 @@ class UserService:
     def authenticate(self, email: str, password: str) -> User:
         """Login por senha; toda recusa custa o mesmo argon2 e dá a mesma mensagem."""
         user = self._repo.get_by_email(email)
-        if user is None or not user.is_active:
-            with suppress(VerifyMismatchError):
-                _ph.verify(_DUMMY_HASH, password)
-            raise ValueError("Credenciais inválidas")
-        if not user.hashed_password:
-            # conta do SSO: sem senha, mesmo custo e mesma resposta de credencial errada
+        if (
+            user is None
+            or not user.is_active
+            or user.sso_subject is not None
+            or not user.hashed_password
+        ):
             with suppress(VerifyMismatchError):
                 _ph.verify(_DUMMY_HASH, password)
             raise ValueError("Credenciais inválidas")
@@ -204,7 +213,7 @@ class UserService:
         email_verified: bool,
         role: UserRole,
     ) -> tuple[User, datetime | None]:
-        """Conta do login por SSO (ADR-0042). Devolve o corte de sessão quando o papel mudou."""
+        """Conta do SSO e o corte de sessão quando muda o papel ou o método de acesso."""
         session = self._repo._session
         user = session.scalars(
             select(User).where(User.sso_issuer == issuer, User.sso_subject == subject)
@@ -220,6 +229,8 @@ class UserService:
                     raise PermissionError("E-mail não verificado no provedor")
                 if user.sso_subject is not None:
                     raise PermissionError("Conta já ligada a outro login do provedor")
+                if not user.is_active:
+                    raise PermissionError("Conta desativada")
             else:
                 # conta nova só com e-mail confirmado: senão o e-mail de outra pessoa fica
                 # ocupado por quem se cadastrou no provedor com ele (Fase 49)
@@ -245,6 +256,11 @@ class UserService:
             except ConflictError:
                 # último owner ativo: entra com o papel atual
                 session_cutoff = None
+        if user.hashed_password is not None:
+            user.hashed_password = None
+            user.must_change_password = False
+            if session_cutoff is None:
+                session_cutoff = self._cut_sessions(user)
         user.last_login_at = datetime.now(UTC)
         session.flush()
         return user, session_cutoff
