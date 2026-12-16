@@ -488,6 +488,11 @@ def test_s3_lista_so_o_prefixo_e_baixa_pela_chave(monkeypatch: pytest.MonkeyPatc
     assert source.download(files[1]) == b"conteudo"
     assert calls["get"] == {"Bucket": "acme-docs", "Key": "contratos/2026/b.md"}
 
+    monkeypatch.setattr("app.knowledge.sources.MAX_LISTED", 2)
+    limited = source.list_files()
+    assert [item.path for item in limited] == ["a.pdf"]
+    assert source.truncated
+
 
 def test_sharepoint_falha_na_segunda_pagina_preserva_indice_e_recupera(
     client: TestClient, base_id: str, monkeypatch: pytest.MonkeyPatch
