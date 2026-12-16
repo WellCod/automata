@@ -2106,7 +2106,7 @@ Resultado: 44 achados confirmados pela segunda checagem, nenhum alto, 8 médios 
 
 - [x] Corridas entre login e desativação. Login por senha, SSO, reset por link e troca de papel leem a conta sem travar a linha; um token emitido no mesmo instante de uma desativação ou rebaixamento sai com o papel antigo e passa pelo corte. O corte truncado no segundo também deixa valer um token emitido antes, no mesmo segundo.
 - [x] Contagem e criação separadas: limite de assentos no primeiro login por SSO, limite de configs do plano e unicidade de e-mail sem distinção de caixa no banco.
-- [ ] Abuso anônimo:
+- [x] Abuso anônimo:
   - travar o login por senha de alguém pelo balde por e-mail;
   - invalidar o link de reset de alguém e encher a caixa dele;
   - o limitador em memória nunca apaga chaves;
