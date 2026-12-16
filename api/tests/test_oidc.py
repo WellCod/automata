@@ -279,6 +279,28 @@ def test_conta_existente_ligada_por_email_e_depois_pelo_sujeito(
     first = _login(client, idp, sub=sub, email=email, email_verified=True)
     assert first.status_code == 200, first.text
     assert _me(client, first.json()["access_token"])["id"] == user_id
+
+    from datetime import UTC, datetime
+
+    from sqlalchemy.orm import Session
+
+    from app.auth import issue_token
+    from app.db import get_engine
+    from app.models.user import User
+    from app.repositories.user import UserRepository
+    from app.services.user import UserService
+
+    with Session(get_engine()) as session:
+        linked = session.get(User, uuid.UUID(user_id))
+        assert linked is not None
+        assert linked.hashed_password is None
+        assert linked.must_change_password is False
+        assert UserService(UserRepository(session)).request_reset(email, datetime.now(UTC)) is None
+    owner = {"Authorization": f"Bearer {issue_token('owner-sso', ['agent_os:admin'])}"}
+    reset = client.post(
+        f"/api/v1/users/{user_id}/password", json={"password": "Ficticia-Forte-456"}, headers=owner
+    )
+    assert reset.status_code == 409
     # o e-mail mudou no provedor: a conta segue pelo sujeito
     second = _login(client, idp, sub=sub, email=f"novo-{email}", email_verified=True)
     assert _me(client, second.json()["access_token"])["id"] == user_id
