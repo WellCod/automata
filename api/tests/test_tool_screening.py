@@ -358,3 +358,13 @@ def test_classificador_de_tool_exige_o_classificador(client: TestClient) -> None
     )
     assert resp.status_code == 400
     assert "exige o classificador" in resp.text and "não examina nada" not in resp.text
+
+
+def test_triagem_normaliza_texto_de_um_resultado_estruturado() -> None:
+    from app.guardrails.tool_results import ToolScreen
+
+    log = BlockLog()
+    screen = ToolScreen(terms=["manual ficticio"], rule=None, log=log)
+    result = {"dados": [{"nome": "manual\tfictício"}]}
+    assert screen.by_terms("catalogo", result) is not result
+    assert len(log.screened) == 1

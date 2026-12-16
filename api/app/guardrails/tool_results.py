@@ -24,7 +24,7 @@ from agno.run import RunContext
 from agno.run.base import BaseRunOutputEvent
 from agno.tools.function import ToolResult
 
-from app.guardrails.input import INJECTION_TERMS, BlockLog, normalize
+from app.guardrails.input import INJECTION_TERMS, BlockLog, json_texts, normalize
 from app.guardrails.pii import PII_SCAN_MAX_CHARS
 from app.privacy import redact_text
 from app.schemas.config import ClassifierRule, GuardrailSettings
@@ -195,9 +195,18 @@ class ToolScreen:
         text = result_text(result)
         if text is None or not self.terms:
             return result
-        term = term_hit(text, self.terms)
-        if term is None:
-            return result
+        if term_hit(text, self.terms) is None:
+            if len(text) > MAX_TOOL_RESULT_CHARS or not text.lstrip().startswith(("{", "[")):
+                return result
+            try:
+                values = json.loads(text)
+            except ValueError, RecursionError:
+                return result
+            try:
+                if not any(term_hit(value, self.terms) for value in json_texts(values)):
+                    return result
+            except RecursionError:
+                return self._unverifiable(tool)
         self._note(tool, RULE_TOOL_TERMS)
         return warning_for(tool)
 
