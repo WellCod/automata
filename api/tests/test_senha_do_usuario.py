@@ -145,7 +145,9 @@ def test_recuperacao_por_email_com_link_de_uso_unico(
 
     sent: list[tuple[list[str], str]] = []
     monkeypatch.setattr(mailer, "configured", lambda: True)
-    monkeypatch.setattr(mailer, "send", lambda to, subject, text: sent.append((to, text)) or "ok")
+    monkeypatch.setattr(
+        mailer, "send", lambda to, subject, text: sent.append((to, text)) or mailer.SENT
+    )
     _new_user(client, "caio@empresa.com")
 
     # e-mail que não existe responde igual e não manda nada
@@ -201,3 +203,35 @@ def test_sem_smtp_nao_cria_link(client: TestClient) -> None:
     assert resp.status_code == 202
     with Session(get_engine()) as session:
         assert session.scalar(select(func.count()).select_from(PasswordReset)) == before
+
+
+def test_recuperacao_mantem_link_anterior_quando_envio_falha(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import mailer
+
+    email = "entrega-ficticia@example.com"
+    _new_user(client, email)
+    sent: list[str] = []
+    monkeypatch.setattr(mailer, "configured", lambda: True)
+
+    def smtp(to: list[str], subject: str, text: str) -> str:
+        sent.append(text)
+        return mailer.SENT if len(sent) == 1 else "falha simulada"
+
+    monkeypatch.setattr(mailer, "send", smtp)
+    for _ in range(2):
+        assert client.post("/api/v1/auth/password/forgot", json={"email": email}).status_code == 202
+    tokens = [body.split("?token=", 1)[1].splitlines()[0] for body in sent]
+    assert (
+        client.post(
+            "/api/v1/auth/password/reset", json={"token": tokens[1], "new_password": SENHA_NOVA}
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/v1/auth/password/reset", json={"token": tokens[0], "new_password": SENHA_NOVA}
+        ).status_code
+        == 200
+    )

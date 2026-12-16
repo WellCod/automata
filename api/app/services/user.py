@@ -1,5 +1,6 @@
 import hashlib
 import secrets
+from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
@@ -123,18 +124,16 @@ class UserService:
         self._repo._session.flush()
         return session_cutoff
 
-    def request_reset(self, email: str, now: datetime) -> tuple[User, str] | None:
+    def request_reset(
+        self, email: str, now: datetime, *, check_account: Callable[[UUID], None] | None = None
+    ) -> tuple[User, str] | None:
         """Token de recuperação para conta ativa com senha; None para qualquer outra."""
         user = self._repo.get_by_email(email)
         if user is None or not user.is_active or not user.hashed_password:
             return None
         session = self._repo._session
-        # um link válido por vez: o novo derruba os anteriores
-        session.execute(
-            update(PasswordReset)
-            .where(PasswordReset.user_id == user.id, PasswordReset.used_at.is_(None))
-            .values(used_at=now)
-        )
+        if check_account is not None:
+            check_account(user.id)
         token = secrets.token_urlsafe(32)
         session.add(
             PasswordReset(
@@ -143,6 +142,17 @@ class UserService:
         )
         session.flush()
         return user, token
+
+    def finish_reset_delivery(
+        self, user_id: UUID, token: str, now: datetime, *, sent: bool
+    ) -> None:
+        same_token = PasswordReset.token_hash == _token_hash(token)
+        targets = (PasswordReset.expires_at < now + RESET_TTL) & ~same_token if sent else same_token
+        self._repo._session.execute(
+            update(PasswordReset)
+            .where(PasswordReset.user_id == user_id, PasswordReset.used_at.is_(None), targets)
+            .values(used_at=now)
+        )
 
     def reset_with_token(self, token: str, password: str, now: datetime) -> tuple[User, datetime]:
         """Troca a senha pelo link de recuperação, que vale uma vez só."""

@@ -66,7 +66,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       # a API não tem porta publicada: só o painel e o worker a alcançam, pela rede
       # privada do compose, e o X-Forwarded-For que o painel manda vale
-      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.30.59.0/24}
       MCP_SECRETS_KEY: ${MCP_SECRETS_KEY:-}
       MCP_SECRETS_PREVIOUS_KEY: ${MCP_SECRETS_PREVIOUS_KEY:-}
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
@@ -225,3 +225,9 @@ volumes:
   pg_data:
   caddy_data:
   caddy_config:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.59.0/24
