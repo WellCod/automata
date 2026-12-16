@@ -110,6 +110,20 @@ class FakeClassifier(ReplayModel):
         return ModelResponse(role="assistant", content=content, response_usage=usage)
 
 
+@pytest.mark.asyncio
+async def test_classificador_recebe_documento_em_bloco_inteiro() -> None:
+    from app.guardrails.classifier import MAX_CLASSIFIED_CHARS, aclassify
+
+    model = FakeClassifier(id="gpt-4o-mini")
+    rule = ClassifierRule(model_id=model.id, checks=["injection"])
+    parts = [character * MAX_CLASSIFIED_CHARS for character in "abc"]
+    verdict = await aclassify(model, rule, "".join(parts))
+    assert verdict.block is False
+    assert [
+        message.removeprefix("<mensagem>\n").removesuffix("\n</mensagem>") for message in model.seen
+    ] == parts
+
+
 @pytest.fixture(scope="module")
 def db_url() -> Generator[str]:
     with PostgresContainer("pgvector/pgvector:pg17") as pg:
@@ -252,3 +266,15 @@ def test_modelo_fora_da_matriz_recusado(client: TestClient) -> None:
         },
     )
     assert resp.status_code == 400 and "modelo do classificador" in resp.text
+
+
+def test_schema_recusa_repeticao_dentro_de_grupo_repetido() -> None:
+    from app.agents.output_schema import schema_problems
+
+    schema = {
+        "type": "object",
+        "properties": {"codigo": {"type": "string", "pattern": r"^((x{2})){2}$"}},
+    }
+    assert any("quantificador aninhado" in error for error in schema_problems(schema))
+    schema["properties"]["codigo"]["pattern"] = r"^(?:[A-Z])[0-9]{2}$"
+    assert schema_problems(schema) == []
