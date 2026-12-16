@@ -38,8 +38,14 @@ def _allowed_hosts() -> set[str]:
 def _is_internal(ip: str) -> bool:
     """Endereço fora da internet pública; IPv6 que embute IPv4 é julgado pelo IPv4."""
     address = ipaddress.ip_address(ip)
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
-        address = address.ipv4_mapped
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            address = address.ipv4_mapped
+        elif address in ipaddress.IPv6Network("64:ff9b::/96"):
+            address = ipaddress.IPv4Address(address.packed[-4:])
+        elif address in ipaddress.IPv6Network("64:ff9b:1::/48"):
+            # O prefixo do tradutor local pode variar dentro do bloco reservado.
+            return True
     # só endereço roteável na internet: fora ficam privada, loopback, link-local,
     # CGNAT (100.64.0.0/10, onde mora o metadata da Alibaba), reservada e afins
     return not address.is_global or address.is_multicast

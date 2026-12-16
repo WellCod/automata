@@ -76,6 +76,8 @@ class ConfigService:
         from app.settings import get_settings
 
         limit = get_settings().plan_max_configs
+        if limit:
+            self._repo.lock_creation()
         if limit and self._repo.count_configs() >= limit:
             # limite do plano contratado (COM-06)
             raise PlanLimitError(f"o plano permite {limit} agentes, times e workflows")

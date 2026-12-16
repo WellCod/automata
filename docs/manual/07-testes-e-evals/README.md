@@ -138,6 +138,10 @@ Uma linha por caso, separador `;` ou `,` detectado, UTF-8 ou cp1252. A importaç
 
 ## 7. Problemas e bugs que resolvemos
 
+### Orçamento do juiz
+
+Antes de chamar o modelo do juiz, a suíte verifica o limite bloqueante da configuração e o gasto acumulado. Caso falte preço ou orçamento, o juiz não chama o modelo.
+
 ### O caso com contexto não fazia diferença
 
 - **Sintoma:** os turnos anteriores do caso não mudavam a resposta.

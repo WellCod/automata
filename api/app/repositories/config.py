@@ -13,6 +13,10 @@ class ConfigRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
 
+    def lock_creation(self) -> None:
+        """Serializa a contagem e a criação quando o plano limita configs."""
+        self._session.execute(select(func.pg_advisory_xact_lock(410002)))
+
     def count_configs(self) -> int:
         return int(self._session.scalar(select(func.count()).select_from(AgentConfig)) or 0)
 

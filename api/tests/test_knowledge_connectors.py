@@ -488,6 +488,11 @@ def test_s3_lista_so_o_prefixo_e_baixa_pela_chave(monkeypatch: pytest.MonkeyPatc
     assert source.download(files[1]) == b"conteudo"
     assert calls["get"] == {"Bucket": "acme-docs", "Key": "contratos/2026/b.md"}
 
+    monkeypatch.setattr("app.knowledge.sources.MAX_LISTED", 2)
+    limited = source.list_files()
+    assert [item.path for item in limited] == ["a.pdf"]
+    assert source.truncated
+
 
 def test_sharepoint_falha_na_segunda_pagina_preserva_indice_e_recupera(
     client: TestClient, base_id: str, monkeypatch: pytest.MonkeyPatch
@@ -1067,3 +1072,69 @@ def test_job_longo_renova_o_prazo(
     client.post(contents + "/text", json={"name": "Longo", "text": "texto"})
     assert worker.run_once()
     assert seen
+
+
+def test_download_le_gzip_normal_dentro_do_limite() -> None:
+    import gzip
+
+    from app.knowledge.fetch import DownloadTooLarge, bounded_body
+
+    original = b"manual ficticio\n" * 20
+    compressed = gzip.compress(original)
+
+    def response() -> httpx.Response:
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", "https://docs.exemplo.com/manual"),
+            headers={"Content-Encoding": "gzip"},
+            stream=httpx.ByteStream(compressed),
+        )
+
+    assert bounded_body(response(), len(original)) == original
+    with pytest.raises(DownloadTooLarge):
+        bounded_body(response(), len(original) - 1)
+
+
+def test_conector_exige_confirmar_credencial_ao_trocar_destino(
+    client: TestClient, base_id: str, github: FakeGitHub
+) -> None:
+    base = f"/api/v1/knowledge-bases/{base_id}/connectors"
+    body = {
+        "kind": "github",
+        "name": "Documentação fictícia",
+        "settings": {"repo": "acme/docs", "api_url": github.url},
+    }
+    created = client.post(base, json={**body, "secret": {"token": "token-ficticio"}})
+    created.raise_for_status()
+    url = f"{base}/{created.json()['id']}"
+    renamed = client.put(url, json={**body, "name": "Arquivo fictício"})
+    assert renamed.status_code == 200 and renamed.json()["has_secret"]
+    body["settings"] = {"repo": "acme/outro", "api_url": github.url}
+    assert client.put(url, json=body).status_code == 422
+    updated = client.put(url, json={**body, "secret": {"token": "outro-ficticio"}})
+    assert updated.status_code == 200 and updated.json()["settings"]["repo"] == "acme/outro"
+
+
+def test_conector_em_sincronizacao_aguarda_para_remover(
+    client: TestClient, base_id: str, github: FakeGitHub
+) -> None:
+    from app.db import get_engine
+    from app.models.knowledge_connector import KnowledgeConnector
+
+    base = f"/api/v1/knowledge-bases/{base_id}/connectors"
+    created = client.post(
+        base,
+        json={
+            "kind": "github",
+            "name": "Documentação fictícia",
+            "settings": {"repo": "acme/docs", "api_url": github.url},
+        },
+    ).raise_for_status()
+    connector_id = UUID(created.json()["id"])
+    with Session(get_engine()) as session:
+        connector = session.get(KnowledgeConnector, connector_id)
+        assert connector is not None
+        connector.last_status = "running"
+        session.commit()
+
+    assert client.delete(f"{base}/{connector_id}").status_code == 409

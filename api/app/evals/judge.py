@@ -7,6 +7,7 @@ modelo chama esse mesmo método. O juiz roda sem stream, então o caminho de
 `ainvoke_stream` não é usado.
 """
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -34,7 +35,9 @@ class JudgeUsage:
             self.cost = (self.cost or 0.0) + float(cost)
 
 
-def metered(model: Model) -> tuple[Model, JudgeUsage]:
+def metered(
+    model: Model, *, before_call: Callable[[], Awaitable[None]] | None = None
+) -> tuple[Model, JudgeUsage]:
     """Embrulha `ainvoke` (juiz) e `invoke` (HyDE, ADR-0017) da instância."""
     usage = JudgeUsage(billing_source=billing_source(model.get_provider()))
     ainvoke = model.ainvoke
@@ -47,6 +50,8 @@ def metered(model: Model) -> tuple[Model, JudgeUsage]:
         return response
 
     async def counting_async(*args: Any, **kwargs: Any) -> Any:
+        if before_call is not None:
+            await before_call()
         return count(await ainvoke(*args, **kwargs))
 
     def counting(*args: Any, **kwargs: Any) -> Any:

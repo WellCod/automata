@@ -17,7 +17,7 @@ from agno.run import RunContext
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.budget import CACHE_S, RULE_BUDGET, current_period
+from app.budget import CACHE_S, RULE_BUDGET, current_period, require_prices
 from app.db import get_engine
 from app.guardrails.input import AnyInput, BlockLog, _block, _Guardrail
 from app.models.caller_budget import CallerBudget
@@ -126,8 +126,9 @@ def state_for(budget: CallerBudget, spent: float) -> CallerState:
 class CallerBudgetGuardrail(_Guardrail):
     """Pre-hook antes dos guardrails, junto do orçamento do agente (ADR-0021)."""
 
-    def __init__(self, log: BlockLog | None = None) -> None:
+    def __init__(self, log: BlockLog | None = None, *, model_ids: tuple[str, ...] = ()) -> None:
         super().__init__(CALLER_BUDGET_MESSAGE, log)
+        self.model_ids = model_ids
 
     def _verdict(self, subject: str | None) -> None:
         if not subject:
@@ -135,6 +136,7 @@ class CallerBudgetGuardrail(_Guardrail):
         budget = _cached_budget(subject)
         if budget is None or not budget.hard_stop:
             return
+        require_prices(self.model_ids)
         spent = _cached_spend(subject)
         if spent >= float(budget.monthly_usd):
             raise _block(
