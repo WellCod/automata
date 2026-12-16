@@ -579,3 +579,33 @@ def test_previa_de_original_grande_recusada(client: TestClient, base_id: str) ->
         f"/api/v1/knowledge-bases/{base_id}/chunk-preview", json={"content_id": text_id}
     )
     assert resp.status_code == 422 and "2 MB" in resp.text
+
+
+def test_ingestao_nao_grava_trechos_de_conteudo_removido(
+    client: TestClient, base_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import importlib
+
+    from sqlalchemy import delete
+
+    module = importlib.import_module("app.knowledge.ingest")
+    original = module.read_documents
+
+    def read_then_remove(*args: Any, **kwargs: Any) -> Any:
+        docs = original(*args, **kwargs)
+        with Session(get_engine()) as session:
+            session.execute(
+                delete(KnowledgeContent).where(KnowledgeContent.base_id == UUID(base_id))
+            )
+            session.commit()
+        return docs
+
+    monkeypatch.setattr(module, "read_documents", read_then_remove)
+    path = f"/api/v1/knowledge-bases/{base_id}/contents"
+    response = client.post(
+        path + "/text", json={"name": "Manual fictício", "text": "Dados de teste"}
+    )
+    assert response.status_code == 202
+    content_id = UUID(response.json()["id"])
+    assert client.get(f"{path}/{content_id}").status_code == 404
+    assert count_chunks(_base(base_id), content_id) == 0
