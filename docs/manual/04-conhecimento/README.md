@@ -207,6 +207,11 @@ flowchart LR
 - **Solução:** 429, ou 403 com `x-ratelimit-remaining: 0`, vira "limite de chamadas da origem".
 - **Onde:** #293.
 
+### Destino do conector e limites de ingestão
+
+- **Solução:** alterações de destino exigem informar a credencial novamente quando há uma salva. A listagem do S3 respeita o teto dos outros conectores e a remoção aguarda o fim da sincronização. Downloads só aceitam identidade ou um gzip com tamanho limitado.
+- **Onde:** Fase 59.
+
 ### Proteções de rede
 
 - **DNS rebinding:** a ingestão de URL e os conectores conectam no IP conferido, nunca num endereço interno (#201).

@@ -154,3 +154,16 @@ async def test_cliente_mcp_conecta_ao_ip_conferido_com_host_original(
     assert response.text == "ok"
     assert seen == [("mcp.test", server.port)]
     assert server.hosts == [f"mcp.test:{server.port}"]
+
+
+def test_politica_classifica_enderecos_traduzidos_sem_conectar() -> None:
+    from ipaddress import IPv4Address, IPv6Address
+
+    from app.mcp.egress import _is_internal
+
+    prefix = int(IPv6Address("64:ff9b::"))
+    local = IPv6Address(prefix + int(IPv4Address("127.0.0.1")))
+    public = IPv6Address(prefix + int(IPv4Address("8.8.8.8")))
+    assert _is_internal(str(local))
+    assert not _is_internal(str(public))
+    assert _is_internal("64:ff9b:1::")
