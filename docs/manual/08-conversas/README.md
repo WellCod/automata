@@ -137,6 +137,10 @@ flowchart TB
 
 ## 7. Problemas e bugs que resolvemos
 
+### Saída em threads compartilhadas
+
+A pessoa que abriu a thread pode encerrar a conversa. A saída de outro participante apaga as mensagens atribuídas a ele e preserva a thread. A retomada espera o prazo de processamento registrado antes de repetir uma mensagem.
+
 ### Redis lento no webhook
 
 - **Sintoma:** a espera pelo Redis no limite por IP também atrasava outras requisições da API.

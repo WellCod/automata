@@ -2113,8 +2113,8 @@ Resultado: 44 achados confirmados pela segunda checagem, nenhum alto, 8 médios 
   - o padrão de `TRUSTED_PROXIES` cobre toda faixa privada;
   - o painel aceita corpo de 25 MB em toda rota e lê o webhook de canal inteiro antes do teto de 256 KB da API;
   - caminho com `..` ou barra codificada passa pelo bloqueio de `api/v1/auth/*` no proxy do BFF.
-- [ ] Trilha de auditoria: leitura de traces, de revisões de workflow e da lista de aprovações pendentes fica fora; o login pelo link de reset entra sem conta.
-- [ ] Canais e titular:
+- [x] Trilha de auditoria: leitura de traces, de revisões de workflow e da lista de aprovações pendentes fica fora; o login pelo link de reset entra sem conta.
+- [x] Canais e titular:
   - qualquer participante de uma thread do Slack encerra a conversa com a palavra de saída;
   - exportação e exclusão do titular pegam só quem abriu a thread;
   - o "sair" não para um run em andamento, que grava de novo depois da exclusão;

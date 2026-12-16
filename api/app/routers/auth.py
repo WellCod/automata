@@ -192,6 +192,7 @@ def reset_password_with_token(
     if revoked_tokens is not None:
         revoked_tokens.cut_now(user_id, sessions_cutoff.timestamp())
     logger.info("senha redefinida pelo link", extra={"user_id": user_id})
+    request.state.user_id = user_id
     return TokenResponse(access_token=token)
 
 

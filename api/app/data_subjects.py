@@ -13,7 +13,7 @@ from functools import lru_cache
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Table, delete, func, inspect, select, update
+from sqlalchemy import Table, func, inspect, select, update
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.schema import MetaData
@@ -358,7 +358,7 @@ def erase(user_id: str) -> dict[str, int]:
             # runs fora de sessão do titular também saem
             removed = _delete(conn, agno_table(conn, key), "user_id", [user_id])
             counts[key] = counts.get(key, 0) + removed
-    alias = pseudonym(user_id)
+    alias = user_id if user_id.startswith("apagado:") else pseudonym(user_id)
     with Session(engine) as session:
         run_ids = [
             run_id
@@ -408,18 +408,31 @@ def erase(user_id: str) -> dict[str, int]:
         counts["channel_conversations"] = channel_subject.erase(session, user_id)
         # o orçamento é configuração do owner: fica, com o pseudônimo no lugar do id. Apagar
         # deixava quem estourou o próprio orçamento pedir a exclusão e voltar a gastar (Fase 43)
-        if session.get(CallerBudget, alias) is not None:
-            counts["caller_budget"] = _affected(
-                session.execute(delete(CallerBudget).where(CallerBudget.subject == user_id))
-            )
-        else:
-            counts["caller_budget"] = _affected(
-                session.execute(
-                    update(CallerBudget)
-                    .where(CallerBudget.subject == user_id)
-                    .values(subject=alias)
+        counts["caller_budget"] = 0
+        if alias != user_id:
+            budgets = {
+                row.subject: row
+                for row in session.scalars(
+                    select(CallerBudget)
+                    .where(CallerBudget.subject.in_((alias, user_id)))
+                    .order_by(CallerBudget.subject)
+                    .with_for_update()
                 )
-            )
+            }
+            original, saved = budgets.get(user_id), budgets.get(alias)
+            if original is not None and saved is None:
+                original.subject = alias
+                counts["caller_budget"] = 1
+            elif original is not None and saved is not None:
+                if original.updated_at >= saved.updated_at:
+                    saved.monthly_usd = original.monthly_usd
+                    saved.warn_percent = original.warn_percent
+                    saved.hard_stop = original.hard_stop
+                    saved.updated_by = original.updated_by
+                    saved.warned_period = original.warned_period
+                    saved.exceeded_period = original.exceeded_period
+                session.delete(original)
+                counts["caller_budget"] = 1
         session.commit()
     return counts
 

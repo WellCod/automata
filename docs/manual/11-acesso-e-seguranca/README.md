@@ -167,6 +167,10 @@ Do mais externo para o mais interno: bloqueio de WebSocket → request-id → he
 - A recuperação limita pedidos por conta e e-mail a três por hora. O link anterior continua válido se o novo e-mail não foi enviado.
 - O Compose confia por padrão na sua própria sub-rede para receber o IP do proxy. O painel limita os corpos do BFF a 1 MB, com até 25 MB nos uploads de arquivo. O webhook de canais limita a leitura a 256 KB.
 
+### Leitura de execuções e recuperação de senha
+
+A trilha registra as leituras de traces, revisões e aprovações pendentes. A recuperação de senha registra a conta quando o link é aceito.
+
 ### Rotas próprias aceitavam qualquer token
 
 - **Sintoma:** o leitor salvava, publicava e fazia rollback.
