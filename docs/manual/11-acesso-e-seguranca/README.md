@@ -82,7 +82,7 @@ flowchart LR
 ### Invalidação de sessão
 
 - **Logout:** grava o `jti` em `revoked_token`.
-- **Corte:** `user_account.tokens_valid_after`. Token com `iat` anterior ao corte é recusado. Mudar papel, desativar, trocar ou redefinir senha move o corte.
+- **Corte:** `user_account.tokens_valid_after`. Token com `iat` igual ou anterior ao corte é recusado. Mudar papel, desativar, trocar ou redefinir senha move o corte.
 - **Usuário removido:** recusado mesmo sem linha no banco.
 - `RevokedTokens` guarda tudo isso em cache e relê do banco a cada 30 s. Na réplica que fez a ação vale na hora; nas outras, em até 30 s.
 
@@ -185,7 +185,7 @@ Do mais externo para o mais interno: bloqueio de WebSocket → request-id → he
 
 - **Sintoma:** token emitido no mesmo segundo do corte escapava ou era recusado de forma inconsistente.
 - **Causa:** o `iat` do JWT é em segundos inteiros; o corte, em microssegundos.
-- **Solução:** recusa quando `iat < ceil(corte)`. Onde um token novo sai junto com o corte (troca de senha, reset, SSO que muda o papel), o corte é truncado no segundo, senão o próprio token novo seria recusado.
+- **Solução atual:** o JWT conserva a precisão do instante de emissão. A API recusa `iat` igual ou anterior ao corte. Login e emissão de sessão leem a conta sob lock na mesma transação que valida seu estado e papel.
 - **Onde:** Fase 47.
 
 ### Sessão do SSO roubável pelo `state`
