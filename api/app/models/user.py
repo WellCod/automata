@@ -31,7 +31,7 @@ class User(Base):
     __tablename__ = "user_account"
     __table_args__ = (
         UniqueConstraint("sso_issuer", "sso_subject", name="uq_user_account_sso"),
-        Index("ix_user_account_email_lower", text("lower(email)")),
+        Index("ix_user_account_email_lower", text("lower(email)"), unique=True),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

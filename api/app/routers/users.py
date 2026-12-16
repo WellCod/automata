@@ -97,14 +97,11 @@ def change_own_password(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    # o corte vale até o fim do segundo; o token novo sai no mesmo segundo
-    sessions_cutoff = sessions_cutoff.replace(microsecond=0)
-    user.tokens_valid_after = sessions_cutoff
-    role = user.role
+    token = issue_token(subject, ROLE_SCOPES[user.role], issued_after=sessions_cutoff)
     session.commit()
     _cut(request, user, sessions_cutoff)
     logger.info("senha trocada pelo usuário", extra={"user_id": subject})
-    return TokenResponse(access_token=issue_token(subject, ROLE_SCOPES[role]))
+    return TokenResponse(access_token=token)
 
 
 @router.get("", response_model=list[UserResponse])
@@ -135,7 +132,7 @@ def update_user(
     user_id: UUID, body: UpdateUserInput, session: SessionDep, request: Request
 ) -> UserResponse:
     """Troca papel ou ativa e desativa; a mudança corta as sessões abertas do usuário."""
-    previous = UserRepository(session).get(user_id)
+    previous = UserRepository(session).get(user_id, lock=True)
     before = {"role": previous.role, "is_active": previous.is_active} if previous else None
     try:
         user, sessions_cutoff = UserService(UserRepository(session)).update(

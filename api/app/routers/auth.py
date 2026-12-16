@@ -101,6 +101,11 @@ def login(request: Request, body: LoginInput, session: SessionDep) -> TokenRespo
         # sem login por senha, só o owner de emergência entra assim (ADR-0042)
         if not get_settings().password_login and user_role != UserRole.owner:
             raise ValueError("login por senha desligado")
+        scopes = [] if must_change_password else ROLE_SCOPES[user_role]
+        extra: dict[str, object] | None = (
+            {"must_change_password": True} if must_change_password else None
+        )
+        token = issue_token(user_id, scopes, extra=extra, issued_after=user.tokens_valid_after)
         session.commit()
     except ValueError as exc:
         logger.warning("login failed", extra={"ip": ip, "email_ref": email_ref})
@@ -108,13 +113,7 @@ def login(request: Request, body: LoginInput, session: SessionDep) -> TokenRespo
         raise HTTPException(status_code=401, detail="Credenciais inválidas") from exc
     logger.info("login ok", extra={"ip": ip, "user_id": user_id, "role": user_role})
     _audit_login(request, user_id, 200, {"via": "senha"})
-    if must_change_password:
-        # senha provisória: o token não tem scope, só serve para /me e /me/password
-        return TokenResponse(
-            access_token=issue_token(user_id, [], extra={"must_change_password": True}),
-            must_change_password=True,
-        )
-    return TokenResponse(access_token=issue_token(user_id, ROLE_SCOPES[user_role]))
+    return TokenResponse(access_token=token, must_change_password=must_change_password)
 
 
 _RESET_SUBJECT = "Redefinição de senha do Automata"
@@ -165,20 +164,18 @@ def reset_password_with_token(
     except (ValueError, LookupError) as exc:
         session.rollback()
         raise HTTPException(status_code=400, detail=_BAD_LINK) from exc
-    # o corte vale até o fim do segundo; o token novo sai no mesmo segundo
-    sessions_cutoff = sessions_cutoff.replace(microsecond=0)
-    user.tokens_valid_after = sessions_cutoff
     user_id, role = str(user.id), user.role
+    if not get_settings().password_login and role != UserRole.owner:
+        session.rollback()
+        raise HTTPException(status_code=403, detail="Login por senha desligado")
+    token = issue_token(user_id, ROLE_SCOPES[role], issued_after=sessions_cutoff)
     session.commit()
     # avisa o cache de revogação deste processo na hora, sem esperar a recarga
     revoked_tokens = getattr(request.app.state, "revoked_tokens", None)
     if revoked_tokens is not None:
         revoked_tokens.cut_now(user_id, sessions_cutoff.timestamp())
     logger.info("senha redefinida pelo link", extra={"user_id": user_id})
-    if not get_settings().password_login and role != UserRole.owner:
-        # sem login por senha, só o owner entra assim (ADR-0042)
-        raise HTTPException(status_code=403, detail="Login por senha desligado")
-    return TokenResponse(access_token=issue_token(user_id, ROLE_SCOPES[role]))
+    return TokenResponse(access_token=token)
 
 
 @router.post("/logout", status_code=204)
@@ -316,18 +313,15 @@ def oidc_callback(request: Request, body: OidcCallback, session: SessionDep) -> 
         session.rollback()
         logger.warning("sso recusado", extra={"ip": ip, "reason": str(exc)})
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    if sessions_cutoff is not None:
-        # o corte vale até o fim do segundo; o token novo sai no mesmo segundo
-        sessions_cutoff = sessions_cutoff.replace(microsecond=0)
-        user.tokens_valid_after = sessions_cutoff
     user_id, user_role = str(user.id), user.role
+    token = issue_token(user_id, ROLE_SCOPES[user_role], issued_after=user.tokens_valid_after)
     session.commit()
     revoked_tokens = getattr(request.app.state, "revoked_tokens", None)
     if sessions_cutoff is not None and revoked_tokens is not None:
         revoked_tokens.cut_now(user_id, sessions_cutoff.timestamp())
     logger.info("sso ok", extra={"ip": ip, "user_id": user_id, "role": user_role})
     _audit_login(request, user_id, 200, {"via": "sso"})
-    return TokenResponse(access_token=issue_token(user_id, ROLE_SCOPES[user_role]))
+    return TokenResponse(access_token=token)
 
 
 class InstanceInfo(BaseModel):

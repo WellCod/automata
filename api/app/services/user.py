@@ -42,6 +42,7 @@ class UserService:
         self, email: str, password: str, role: UserRole, *, must_change: bool = False
     ) -> User:
         """`must_change` na conta criada pelo owner: a senha que ele escolheu é provisória."""
+        self._repo.lock_creation()
         if self._repo.get_by_email(email) is not None:
             raise ValueError("Email já cadastrado")
         self._check_seats()
@@ -59,7 +60,7 @@ class UserService:
             raise ValueError(f"o plano permite {limit} usuários")
 
     def _get(self, user_id: UUID) -> User:
-        user = self._repo.get(user_id)
+        user = self._repo.get(user_id, lock=True)
         if user is None:
             raise LookupError("Usuário não encontrado")
         return user
@@ -183,7 +184,7 @@ class UserService:
 
     def authenticate(self, email: str, password: str) -> User:
         """Login por senha; toda recusa custa o mesmo argon2 e dá a mesma mensagem."""
-        user = self._repo.get_by_email(email)
+        user = self._repo.get_by_email(email, lock=True)
         if (
             user is None
             or not user.is_active
@@ -215,13 +216,20 @@ class UserService:
     ) -> tuple[User, datetime | None]:
         """Conta do SSO e o corte de sessão quando muda o papel ou o método de acesso."""
         session = self._repo._session
-        user = session.scalars(
-            select(User).where(User.sso_issuer == issuer, User.sso_subject == subject)
-        ).first()
+        identity = (
+            select(User)
+            .where(User.sso_issuer == issuer, User.sso_subject == subject)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        user = session.scalars(identity).first()
+        if user is None:
+            self._repo.lock_creation()
+            user = session.scalars(identity).first()
         if user is None:
             if not email:
                 raise PermissionError("O provedor não informou o e-mail")
-            user = self._repo.get_by_email(email)
+            user = self._repo.get_by_email(email, lock=True)
             if user is not None:
                 # ligar por e-mail só com e-mail confirmado pelo provedor: senão qualquer
                 # conta do provedor com o e-mail do owner tomaria a conta dele

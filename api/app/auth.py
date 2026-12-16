@@ -1,6 +1,7 @@
 import hashlib
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
+from math import inf, nextafter
 from typing import Any
 from uuid import uuid4
 
@@ -77,6 +78,7 @@ def issue_token(
     expires_in: int = _DEFAULT_EXPIRY,
     jti: str | None = None,
     extra: dict[str, object] | None = None,
+    issued_after: datetime | None = None,
 ) -> str:
     """Emite JWT RS256 assinado com a chave privada da instância.
 
@@ -86,11 +88,14 @@ def issue_token(
     """
     settings = get_settings()
     now = datetime.now(UTC)
+    issued_at = now.timestamp()
+    if issued_after is not None:
+        issued_at = max(issued_at, nextafter(issued_after.timestamp(), inf))
     payload: dict[str, object] = {
         "sub": user_id,
         "scopes": scopes,
         "aud": audience,
-        "iat": now,
+        "iat": issued_at,
         "exp": now + timedelta(seconds=expires_in),
         # identifica o token para revogação (logout e tokens de integração)
         "jti": jti or uuid4().hex,
