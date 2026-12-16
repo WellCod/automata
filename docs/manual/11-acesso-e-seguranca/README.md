@@ -161,6 +161,10 @@ Do mais externo para o mais interno: bloqueio de WebSocket → request-id → he
 
 ## 7. Problemas e bugs que resolvemos
 
+### Leitura de execuções e recuperação de senha
+
+A trilha registra as leituras de traces, revisões e aprovações pendentes. A recuperação de senha registra a conta quando o link é aceito.
+
 ### Rotas próprias aceitavam qualquer token
 
 - **Sintoma:** o leitor salvava, publicava e fazia rollback.

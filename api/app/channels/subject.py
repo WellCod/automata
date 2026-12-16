@@ -5,10 +5,18 @@ O `user_id` da conversa é `whatsapp:<número>` ou `slack:<usuário>`, o mesmo d
 
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.channel import ChannelConversation, ChannelMessage
+
+
+def _messages_of(user_id: str) -> Any:
+    sender = ChannelMessage.meta["sender"].astext
+    return or_(
+        sender == user_id,
+        and_(sender.is_(None), ChannelConversation.user_id == user_id),
+    )
 
 
 def count(session: Session, user_id: str) -> int:
@@ -17,7 +25,7 @@ def count(session: Session, user_id: str) -> int:
         session.scalar(
             select(func.count(ChannelMessage.id))
             .join(ChannelConversation, ChannelConversation.id == ChannelMessage.conversation_id)
-            .where(ChannelConversation.user_id == user_id)
+            .where(_messages_of(user_id))
         )
         or 0
     )
@@ -27,12 +35,16 @@ def export(session: Session, user_id: str) -> list[dict[str, Any]]:
     """Conversas do titular com as mensagens em ordem, para o arquivo de exportação."""
     exported: list[dict[str, Any]] = []
     conversations = session.scalars(
-        select(ChannelConversation).where(ChannelConversation.user_id == user_id)
+        select(ChannelConversation)
+        .join(ChannelMessage, ChannelMessage.conversation_id == ChannelConversation.id)
+        .where(_messages_of(user_id))
+        .distinct()
     )
     for conversation in conversations:
         messages = session.scalars(
             select(ChannelMessage)
-            .where(ChannelMessage.conversation_id == conversation.id)
+            .join(ChannelConversation, ChannelConversation.id == ChannelMessage.conversation_id)
+            .where(ChannelConversation.id == conversation.id, _messages_of(user_id))
             .order_by(ChannelMessage.created_at)
         )
         exported.append(
@@ -58,6 +70,7 @@ def export(session: Session, user_id: str) -> list[dict[str, Any]]:
 
 def erase(session: Session, user_id: str) -> int:
     """Apaga as conversas do titular; as mensagens saem em cascata."""
+    session.execute(delete(ChannelMessage).where(ChannelMessage.meta["sender"].astext == user_id))
     result = session.execute(
         delete(ChannelConversation).where(ChannelConversation.user_id == user_id)
     )

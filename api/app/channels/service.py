@@ -13,7 +13,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import Float, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -41,6 +41,11 @@ PER_SENDER_LIMIT = 20
 # `received`, então toda mensagem tratada precisa sair desse status
 ANSWERED = "answered"
 WAITING_ATTENDANT = "attendant"
+PROCESSING = "processing"
+CANCEL_REQUESTED = "cancel_requested"
+RUN_TIMEOUT_S = 90
+PROCESSING_EXPIRES = timedelta(seconds=RUN_TIMEOUT_S + 30)
+ERASE_MESSAGE = "Os seus dados serão apagados."
 
 
 @dataclass(frozen=True)
@@ -135,6 +140,7 @@ def record_outbound(
     error: str | None = None,
     external_id: str | None = None,
     run_id: str | None = None,
+    sender_id: str | None = None,
 ) -> UUID:
     """Grava a mensagem de saída e atualiza a última atividade da conversa."""
     with Session(get_engine()) as session:
@@ -149,6 +155,7 @@ def record_outbound(
             status=status,
             error=error,
             run_id=run_id,
+            meta={"sender": sender_id} if sender_id else None,
         )
         session.add(outbound)
         conversation = session.get(ChannelConversation, conversation_id)
@@ -175,6 +182,8 @@ def deliver(
     text: str,
     author: str,
     run_id: str | None = None,
+    *,
+    sender_id: str | None = None,
 ) -> tuple[bool, str | None]:
     """Manda pelo provedor e grava a mensagem de saída, enviada ou com o motivo da falha."""
     creds = decrypt_json(channel.credentials_encrypted)
@@ -189,6 +198,7 @@ def deliver(
             status="failed",
             error=str(exc),
             run_id=run_id,
+            sender_id=sender_id,
         )
         return False, str(exc)
     record_outbound(
@@ -199,6 +209,7 @@ def deliver(
         status="sent",
         external_id=external_message_id,
         run_id=run_id,
+        sender_id=sender_id,
     )
     return True, None
 
@@ -237,7 +248,7 @@ def _close_and_erase(channel_id: UUID, conversation_id: UUID, user_id: str) -> N
 
     with Session(get_engine()) as session:
         conversation = session.get(ChannelConversation, conversation_id)
-        if conversation is not None:
+        if conversation is not None and conversation.user_id == user_id:
             conversation.status = "closed"
             conversation.assigned_to = None
         session.commit()
@@ -309,6 +320,77 @@ def _text(run: Any) -> str:
     return content if isinstance(content, str) else str(content)
 
 
+def _begin_message(message_id: UUID) -> bool:
+    with Session(get_engine()) as session:
+        row = session.get(ChannelMessage, message_id, with_for_update=True)
+        if row is None or row.status not in {"received", RETRYING}:
+            return False
+        row.status = PROCESSING
+        row.meta = {**(row.meta or {}), "processing_since": datetime.now(UTC).timestamp()}
+        session.commit()
+        return True
+
+
+def _message_status(message_id: UUID) -> str | None:
+    with Session(get_engine()) as session:
+        row = session.get(ChannelMessage, message_id)
+        return row.status if row is not None else None
+
+
+async def _cancel_if_erasing(message_id: UUID) -> None:
+    while await asyncio.to_thread(_message_status, message_id) == PROCESSING:
+        await asyncio.sleep(0.25)
+
+
+async def _run_message(target: Any, saved: Saved, text: str, session_id: str, user_id: str) -> Any:
+    running = asyncio.create_task(
+        target.arun(text, session_id=session_id, user_id=user_id, stream=False)
+    )
+    watching = asyncio.create_task(_cancel_if_erasing(saved.message_id))
+    try:
+        async with asyncio.timeout(RUN_TIMEOUT_S):
+            await asyncio.wait({running, watching}, return_when=asyncio.FIRST_COMPLETED)
+            if watching.done():
+                watching.result()
+                return None
+            return running.result()
+    finally:
+        running.cancel()
+        watching.cancel()
+        await asyncio.gather(running, watching, return_exceptions=True)
+
+
+def _request_sender_cancellation(user_id: str) -> list[UUID]:
+    with Session(get_engine()) as session:
+        rows = session.scalars(
+            select(ChannelMessage)
+            .where(
+                ChannelMessage.meta["sender"].astext == user_id,
+                ChannelMessage.status.in_([PROCESSING, CANCEL_REQUESTED]),
+            )
+            .with_for_update()
+        ).all()
+        ids = [row.id for row in rows]
+        for row in rows:
+            row.status = CANCEL_REQUESTED
+        session.commit()
+        return ids
+
+
+async def _cancel_sender(user_id: str) -> None:
+    pending = await asyncio.to_thread(_request_sender_cancellation, user_id)
+    deadline = asyncio.get_running_loop().time() + RUN_TIMEOUT_S + 5
+    while pending:
+        pending = [
+            message_id
+            for message_id in pending
+            if await asyncio.to_thread(_message_status, message_id) == CANCEL_REQUESTED
+        ]
+        if not pending or asyncio.get_running_loop().time() >= deadline:
+            break
+        await asyncio.sleep(0.25)
+
+
 async def answer(
     channel: Channel,
     config: AgentConfig,
@@ -321,14 +403,22 @@ async def answer(
     session_id = str(saved.conversation_id)
     # quem mandou esta mensagem: na thread do Slack não é sempre quem abriu (LLM-04)
     user_id = sender or saved.user_id
+    if not await asyncio.to_thread(_begin_message, saved.message_id):
+        return
     asked: list[str] = []
     try:
         target = await asyncio.to_thread(_responder, config, session_id, user_id)
         if channel.handoff_enabled:
             # a tool só existe no run do canal, onde há para quem passar (ADR-0044)
             target.tools = [*(target.tools or []), _handoff_tool(asked)]
-        run = await target.arun(text, session_id=session_id, user_id=user_id, stream=False)
+        run = await _run_message(target, saved, text, session_id, user_id)
+        if run is None or await asyncio.to_thread(_message_status, saved.message_id) != PROCESSING:
+            await asyncio.to_thread(_mark, saved.message_id, "cancelled")
+            return
     except Exception as exc:
+        if await asyncio.to_thread(_message_status, saved.message_id) != PROCESSING:
+            await asyncio.to_thread(_mark, saved.message_id, "cancelled")
+            return
         logger.warning(
             "canal: agente falhou",
             extra={"channel_id": str(channel.id), "error_type": type(exc).__name__},
@@ -352,10 +442,18 @@ async def answer(
                 status="ignored",
                 error=LATE_REPLY,
                 run_id=run_id,
+                sender_id=user_id,
             )
         else:
             await asyncio.to_thread(
-                deliver, channel, saved.conversation_id, reply, content, "agent", run_id
+                deliver,
+                channel,
+                saved.conversation_id,
+                reply,
+                content,
+                "agent",
+                run_id,
+                sender_id=user_id,
             )
     # run pausado esperando confirmação de tool não tem como seguir pelo canal
     reason = asked[0] if asked else (REASON_PAUSED if paused else None)
@@ -421,11 +519,17 @@ async def handle(channel_id: UUID, messages: list[providers.Inbound], limiter: A
             continue
         if wants_out(channel, inbound.text):
             # a saída vale também com uma pessoa atendendo (ADR-0045)
-            await asyncio.to_thread(_mark, saved.message_id, "answered")
-            await asyncio.to_thread(
-                deliver, channel, saved.conversation_id, inbound.reply_to, EXIT_MESSAGE, "system"
-            )
+            await asyncio.to_thread(_mark, saved.message_id, ANSWERED)
             sender = providers.user_id(channel.kind, inbound.sender)
+            await asyncio.to_thread(
+                deliver,
+                channel,
+                saved.conversation_id,
+                inbound.reply_to,
+                EXIT_MESSAGE if sender == saved.user_id else ERASE_MESSAGE,
+                "system",
+            )
+            await _cancel_sender(sender)
             await asyncio.to_thread(_close_and_erase, channel.id, saved.conversation_id, sender)
             continue
         if saved.status != "bot":
@@ -478,8 +582,15 @@ def _claim_stuck(now: datetime) -> list[UUID]:
             .join(ChannelConversation, ChannelConversation.id == ChannelMessage.conversation_id)
             .where(
                 ChannelMessage.direction == "in",
-                ChannelMessage.status == "received",
-                ChannelMessage.created_at < now - STUCK_AFTER,
+                or_(
+                    (ChannelMessage.status == "received")
+                    & (ChannelMessage.created_at < now - STUCK_AFTER),
+                    ChannelMessage.status.in_([PROCESSING, RETRYING])
+                    & (
+                        ChannelMessage.meta["processing_since"].astext.cast(Float)
+                        < (now - PROCESSING_EXPIRES).timestamp()
+                    ),
+                ),
                 ChannelConversation.status == "bot",
             )
             .with_for_update(of=ChannelMessage, skip_locked=True)
@@ -496,6 +607,7 @@ def _claim_stuck(now: datetime) -> list[UUID]:
                 message.error = "interrompida antes da resposta"
             else:
                 message.status = RETRYING
+                message.meta = {**(message.meta or {}), "processing_since": now.timestamp()}
                 retry_ids.append(message_id)
         session.commit()
         return retry_ids

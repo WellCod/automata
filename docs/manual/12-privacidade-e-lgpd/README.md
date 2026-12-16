@@ -138,6 +138,10 @@ Uma vez por dia, com prazo maior que zero:
 
 ## 7. Problemas e bugs que resolvemos
 
+### Mensagens de canal e exclusões repetidas
+
+A exportação e a exclusão consultam o remetente das mensagens. Se o titular já foi pseudonimizado e recebeu um orçamento mais recente, a exclusão mantém os limites mais recentes no pseudônimo.
+
 ### O Agno não exclui por usuário
 
 - **Causa:** o Agno só tem `delete_session`, por sessão, e não cobre todas as tabelas.

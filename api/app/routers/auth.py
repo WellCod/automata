@@ -178,6 +178,7 @@ def reset_password_with_token(
     if not get_settings().password_login and role != UserRole.owner:
         # sem login por senha, só o owner entra assim (ADR-0042)
         raise HTTPException(status_code=403, detail="Login por senha desligado")
+    request.state.user_id = user_id
     return TokenResponse(access_token=issue_token(user_id, ROLE_SCOPES[role]))
 
 

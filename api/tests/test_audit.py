@@ -414,3 +414,14 @@ def test_leitura_sensivel_e_login_na_trilha_com_exportacao(client: TestClient) -
     assert text.startswith("quando;quem;acao") and "POST /api/v1/auth/login" in text
     assert "ninguem@x.com" not in text
     assert client.get("/api/v1/audit/export", headers=_h("v", _viewer())).status_code == 403
+
+
+def test_leituras_de_execucao_e_aprovacao_entram_na_trilha() -> None:
+    from app.audit import sensitive_read
+
+    for route in (
+        "/api/v1/runs/ficticio/trace",
+        "/api/v1/runs/ficticio/reviews",
+        "/api/v1/approvals",
+    ):
+        assert sensitive_read("GET", route)
