@@ -524,3 +524,43 @@ def test_corte_recusa_tokens_ate_o_instante_da_troca(db_and_keys: None) -> None:
     token = issue_token("owner", [], issued_after=cutoff)
     claims = jwt.decode(token, options={"verify_signature": False})
     assert not cache.is_revoked(None, "owner", claims["iat"])
+
+
+def test_configuracoes_concorrentes_respeitam_limite_do_plano(
+    db_and_keys: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from sqlalchemy.orm import Session
+
+    from app.db import get_engine
+    from app.repositories.config import ConfigRepository
+    from app.services.config import ConfigService, PlanLimitError
+
+    with Session(get_engine()) as session:
+        limit = ConfigRepository(session).count_configs() + 1
+    monkeypatch.setenv("PLAN_MAX_CONFIGS", str(limit))
+    get_settings.cache_clear()
+    start = Barrier(2)
+
+    def create(index: int) -> bool:
+        with Session(get_engine()) as session:
+            start.wait(timeout=5)
+            try:
+                ConfigService(ConfigRepository(session)).create_config(
+                    f"Configuração fictícia {index}", "Validação do limite do plano"
+                )
+            except PlanLimitError:
+                return False
+            session.commit()
+            return True
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            assert sorted(pool.map(create, range(2))) == [False, True]
+        with Session(get_engine()) as session:
+            assert ConfigRepository(session).count_configs() == limit
+    finally:
+        monkeypatch.delenv("PLAN_MAX_CONFIGS")
+        get_settings.cache_clear()
