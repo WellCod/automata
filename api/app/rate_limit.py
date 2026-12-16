@@ -11,6 +11,9 @@ from redis.exceptions import RedisError
 
 logger = logging.getLogger(__name__)
 
+LOGIN_FAILURES_BEFORE_WAIT = 30
+LOGIN_BACKOFF_STEPS = 5
+
 
 def _retry_after(seconds: float) -> None:
     raise HTTPException(
@@ -73,8 +76,13 @@ class MemoryRateLimiter:
         with self._lock:
             self._sweep(now)
             count, _, expires = self._backoff.get(key, (0, 0.0, 0.0))
-            count = min(count + 1, 8) if expires > now else 1
-            wait = 0 if count < 3 else 2 ** (count - 3)
+            max_failures = LOGIN_FAILURES_BEFORE_WAIT + LOGIN_BACKOFF_STEPS
+            count = min(count + 1, max_failures) if expires > now else 1
+            wait = (
+                0
+                if count < LOGIN_FAILURES_BEFORE_WAIT
+                else 2 ** (count - LOGIN_FAILURES_BEFORE_WAIT)
+            )
             self._backoff[key] = (count, now + wait, now + 60)
 
     def clear_login(self, key: str) -> None:
@@ -133,10 +141,14 @@ class RedisRateLimiter:
         try:
             self._client.eval(
                 "local n=redis.call('INCR',KEYS[1]); redis.call('EXPIRE',KEYS[1],60); "
-                "if n>=3 then redis.call('SET',KEYS[2],'1','EX',2^math.min(n-3,5)) end",
+                "local threshold=tonumber(ARGV[1]); local steps=tonumber(ARGV[2]); "
+                "if n>=threshold then "
+                "redis.call('SET',KEYS[2],'1','EX',2^math.min(n-threshold,steps)) end",
                 2,
                 f"{key}:failures",
                 f"{key}:wait",
+                LOGIN_FAILURES_BEFORE_WAIT,
+                LOGIN_BACKOFF_STEPS,
             )
         except RedisError:
             self._fallback.login_failure(key)

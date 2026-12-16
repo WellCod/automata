@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import HTTPException
 
-from app.rate_limit import MemoryRateLimiter, RedisRateLimiter
+from app.rate_limit import LOGIN_FAILURES_BEFORE_WAIT, MemoryRateLimiter, RedisRateLimiter
 
 
 def test_memoria_bloqueia_apos_limite() -> None:
@@ -49,7 +49,7 @@ def test_espera_cresce_e_chaves_expiradas_saem_da_memoria(monkeypatch: pytest.Mo
     monkeypatch.setattr("app.rate_limit.time.monotonic", lambda: now)
     limiter = MemoryRateLimiter()
     limiter.check("ip-ficticio", window=60)
-    for _ in range(3):
+    for _ in range(LOGIN_FAILURES_BEFORE_WAIT):
         limiter.login_wait("conta-ficticia")
         limiter.login_failure("conta-ficticia")
     with pytest.raises(HTTPException) as first:
