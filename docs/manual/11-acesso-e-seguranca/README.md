@@ -48,7 +48,7 @@ O navegador nunca fala direto com a API: um intermediário no servidor do painel
 
 ### SSO
 
-Configurado por variável de ambiente (`OIDC_*`). Aparece um botão com o nome do provedor na tela de login. O papel vem de um grupo do provedor (`OIDC_ROLE_MAP`, por exemplo `ti-admins=owner`) e é sincronizado a cada login. Com `PASSWORD_LOGIN=false`, só o owner entra por senha.
+Configurado por variável de ambiente (`OIDC_*`). Aparece um botão com o nome do provedor na tela de login. O papel vem de um grupo do provedor (`OIDC_ROLE_MAP`, por exemplo `ti-admins=owner`) e é sincronizado a cada login. Com `PASSWORD_LOGIN=false`, só um owner com conta local entra por senha. Ao ligar uma conta ao SSO, a senha local é removida. A partir desse vínculo, a entrada e a recuperação da conta dependem do provedor.
 
 ### Chaves e trilha (owner)
 
@@ -82,7 +82,7 @@ flowchart LR
 ### Invalidação de sessão
 
 - **Logout:** grava o `jti` em `revoked_token`.
-- **Corte:** `user_account.tokens_valid_after`. Token com `iat` anterior ao corte é recusado. Mudar papel, desativar, trocar ou redefinir senha move o corte.
+- **Corte:** `user_account.tokens_valid_after`. Token com `iat` igual ou anterior ao corte é recusado. Mudar papel, desativar, trocar ou redefinir senha move o corte.
 - **Usuário removido:** recusado mesmo sem linha no banco.
 - `RevokedTokens` guarda tudo isso em cache e relê do banco a cada 30 s. Na réplica que fez a ação vale na hora; nas outras, em até 30 s.
 
@@ -161,6 +161,12 @@ Do mais externo para o mais interno: bloqueio de WebSocket → request-id → he
 
 ## 7. Problemas e bugs que resolvemos
 
+### Limites do login, da recuperação e do painel
+
+- O limite por IP continua quando o IP é conhecido. A partir de 30 falhas consecutivas, o login aplica espera crescente por e-mail. Após um login bem-sucedido ou um minuto sem falhas, a espera volta ao início.
+- A recuperação limita pedidos por conta e e-mail a três por hora. O link anterior continua válido se o novo e-mail não foi enviado.
+- O Compose confia por padrão na sua própria sub-rede para receber o IP do proxy. O painel limita os corpos do BFF a 1 MB, com até 25 MB nos uploads de arquivo. O webhook de canais limita a leitura a 256 KB.
+
 ### Leitura de execuções e recuperação de senha
 
 A trilha registra as leituras de traces, revisões e aprovações pendentes. A recuperação de senha registra a conta quando o link é aceito.
@@ -189,7 +195,7 @@ A trilha registra as leituras de traces, revisões e aprovações pendentes. A r
 
 - **Sintoma:** token emitido no mesmo segundo do corte escapava ou era recusado de forma inconsistente.
 - **Causa:** o `iat` do JWT é em segundos inteiros; o corte, em microssegundos.
-- **Solução:** recusa quando `iat < ceil(corte)`. Onde um token novo sai junto com o corte (troca de senha, reset, SSO que muda o papel), o corte é truncado no segundo, senão o próprio token novo seria recusado.
+- **Solução atual:** o JWT conserva a precisão do instante de emissão. A API recusa `iat` igual ou anterior ao corte. Login e emissão de sessão leem a conta sob lock na mesma transação que valida seu estado e papel.
 - **Onde:** Fase 47.
 
 ### Sessão do SSO roubável pelo `state`
@@ -204,6 +210,11 @@ A trilha registra as leituras de traces, revisões e aprovações pendentes. A r
 - **Sintoma:** num provedor com cadastro aberto, alguém entrava como `ceo@empresa.com` e ocupava a conta do dono real. E-mail com maiúscula gerava uma segunda conta.
 - **Solução:** conta nova, ligação por e-mail e filtro de domínio exigem `email_verified` (há provedor que manda `"true"` como texto); e-mail comparado sem diferença de caixa.
 - **Onde:** #323, Fase 49.
+
+### Conta ligada ao SSO mantém um único método de login
+
+- **Solução:** a ligação por e-mail remove a senha local e corta sessões anteriores. O painel e a API reservam a redefinição para contas locais. A troca pela própria pessoa só vale enquanto a conta estiver ativa.
+- **Onde:** Fase 59.
 
 ### Service accounts do AgentOS
 

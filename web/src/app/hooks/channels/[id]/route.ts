@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { boundedBody, WEBHOOK_BODY_LIMIT } from "@/lib/bff/body";
 import { clientIp } from "@/lib/bff/client-ip";
+import { csrfCheck } from "@/lib/bff/request-auth";
 
 const API_URL = process.env.AUTOMATA_API_URL ?? "http://localhost:8000";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -16,6 +18,8 @@ const FORWARDED = [
 // webhook dos canais (ADR-0044): o WhatsApp e o Slack chamam o painel, que é o único
 // endereço público; a API fica na rede interna. Sem cookie, a assinatura é a proteção
 async function forward(req: NextRequest, id: string, method: "GET" | "POST") {
+  const csrfError = csrfCheck(req);
+  if (csrfError) return csrfError;
   // id fora do formato não chega à API: a rota é pública e o id vai no path
   if (!UUID.test(id)) return NextResponse.json({ detail: "Not Found" }, { status: 404 });
   const headers: Record<string, string> = {};
@@ -27,10 +31,12 @@ async function forward(req: NextRequest, id: string, method: "GET" | "POST") {
   if (ip) headers["X-Forwarded-For"] = ip;
   // o GET é a verificação do webhook do WhatsApp, com o desafio na query
   const query = method === "GET" ? req.nextUrl.search : "";
+  const body = method === "POST" ? await boundedBody(req, WEBHOOK_BODY_LIMIT) : undefined;
+  if (body === null) return new NextResponse("Corpo acima do limite", { status: 413 });
   const upstream = await fetch(`${API_URL}/hooks/channels/${id}${query}`, {
     method,
     headers,
-    body: method === "POST" ? await req.arrayBuffer() : undefined,
+    body,
   });
   return new NextResponse(await upstream.arrayBuffer(), {
     status: upstream.status,

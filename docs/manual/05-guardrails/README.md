@@ -102,10 +102,9 @@ Desde o #403, o `RuntimePrivacyMiddleware` descarta os pedaços do stream e só 
 ### O classificador
 
 - Recebe o texto entre marcas `<mensagem>` e precisa responder só um JSON `{verdict, category, reason}`.
-- Prazo de 10 s. Na entrada lê até 20 mil caracteres; acima disso, o começo e o fim.
+- Cada chamada assíncrona tem prazo de 10 s. Entrada, saída e resultado de ferramenta são examinados em até cinco blocos de 20 mil caracteres. Acima desse limite vale a opção de falha.
 - Resposta fora do formato **bloqueia sempre**. Modelo fora do catálogo, timeout ou erro seguem a opção de falha (deixar passar ou bloquear).
-- Na saída, examina a resposta em blocos de 20 mil caracteres; acima de 5 blocos vale a opção de falha.
-- No resultado de ferramenta, só a checagem de injeção, no máximo 20 vezes por run. Para agentes com MCP ou base de conhecimento, o runtime usa o classificador de entrada quando configurado ou o modelo principal do agente. O replay da demo mantém a triagem por termos.
+- No resultado de ferramenta, só a checagem de injeção, no máximo 20 resultados por run. Para agentes com MCP ou base de conhecimento, o runtime usa o classificador de entrada quando configurado ou o modelo principal do agente. O replay da demo mantém a triagem por termos.
 - O consumo vira `usage_event` do agente, com o `run_id`.
 
 ### O piso da instância
@@ -156,6 +155,8 @@ O primeiro rascunho de agente ou time que não manda a seção de guardrails já
 
 ## 7. Problemas e bugs que resolvemos
 
+A triagem por termos retira resultados JSON acima do teto de leitura, pois um recorte não pode ser decodificado por inteiro.
+
 ### Run bloqueado gravado com o dado
 
 - **Sintoma:** o CPF que levou ao bloqueio aparecia na sessão gravada.
@@ -197,6 +198,11 @@ O primeiro rascunho de agente ou time que não manda a seção de guardrails já
 - **Causas:** instrução escrita depois do teto de leitura; resposta quebrada pelo próprio texto classificado, tratada como falha aberta; caractere de largura zero partindo o termo.
 - **Solução:** janela com começo e fim; JSON estrito em que resposta fora do formato bloqueia; caracteres invisíveis removidos; teto de 20 classificações por run.
 - **Onde:** #230, Fase 33.
+
+### Verificação de textos longos e valores estruturados
+
+- **Solução:** os classificadores examinam todos os blocos dentro do limite. A triagem de ferramentas normaliza os valores textuais do JSON, e o schema de saída verifica quantificadores na estrutura da expressão regular.
+- **Onde:** Fase 59.
 
 ### O piso era anulado pelo agente
 

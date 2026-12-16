@@ -6,14 +6,13 @@ bloqueado nos argumentos a tool não roda e o modelo recebe um aviso; com a más
 dados pessoais ligada na saída, os textos dos argumentos chegam mascarados à tool.
 """
 
-import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from app.guardrails.input import BlockLog, normalize
+from app.guardrails.input import BlockLog, json_texts, normalize
 from app.guardrails.pii import CustomPattern, PiiType, find_pii, mask
 from app.schemas.config import GuardrailSettings
 
@@ -62,11 +61,12 @@ class ArgumentGuard:
     def check(self, tool: str, arguments: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
         """(argumentos a usar, motivo); None quando a tool não deve rodar."""
         if self.terms:
-            text = normalize(json.dumps(arguments, ensure_ascii=False, default=str))
-            for term in self.terms:
-                if term in text:
-                    self._note(tool, RULE_TOOL_ARGS_TERM, term)
-                    return None, RULE_TOOL_ARGS_TERM
+            for value in json_texts(arguments):
+                text = normalize(value)
+                for term in self.terms:
+                    if term in text:
+                        self._note(tool, RULE_TOOL_ARGS_TERM, term)
+                        return None, RULE_TOOL_ARGS_TERM
         if self.pii_types or self.custom:
             masked = _mask_value(arguments, self.pii_types, self.custom)
             if masked != arguments:

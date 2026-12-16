@@ -279,6 +279,28 @@ def test_conta_existente_ligada_por_email_e_depois_pelo_sujeito(
     first = _login(client, idp, sub=sub, email=email, email_verified=True)
     assert first.status_code == 200, first.text
     assert _me(client, first.json()["access_token"])["id"] == user_id
+
+    from datetime import UTC, datetime
+
+    from sqlalchemy.orm import Session
+
+    from app.auth import issue_token
+    from app.db import get_engine
+    from app.models.user import User
+    from app.repositories.user import UserRepository
+    from app.services.user import UserService
+
+    with Session(get_engine()) as session:
+        linked = session.get(User, uuid.UUID(user_id))
+        assert linked is not None
+        assert linked.hashed_password is None
+        assert linked.must_change_password is False
+        assert UserService(UserRepository(session)).request_reset(email, datetime.now(UTC)) is None
+    owner = {"Authorization": f"Bearer {issue_token('owner-sso', ['agent_os:admin'])}"}
+    reset = client.post(
+        f"/api/v1/users/{user_id}/password", json={"password": "Ficticia-Forte-456"}, headers=owner
+    )
+    assert reset.status_code == 409
     # o e-mail mudou no provedor: a conta segue pelo sujeito
     second = _login(client, idp, sub=sub, email=f"novo-{email}", email_verified=True)
     assert _me(client, second.json()["access_token"])["id"] == user_id
@@ -412,3 +434,155 @@ def test_email_com_maiuscula_cadastrado_pelo_owner_e_ligado(
     resp = _login(client, idp, sub=f"s-{u}", email=f"fulano.{u}@empresa.com", email_verified=True)
     assert resp.status_code == 200, resp.text
     assert _me(client, resp.json()["access_token"])["id"] == user_id
+
+
+def test_dois_primeiros_logins_respeitam_o_ultimo_assento(
+    db_and_keys: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from sqlalchemy.orm import Session
+
+    from app.db import get_engine
+    from app.models.user import UserRole
+    from app.repositories.user import UserRepository
+    from app.services.user import UserService
+
+    with Session(get_engine()) as session:
+        limit = UserRepository(session).count() + 1
+    monkeypatch.setenv("PLAN_MAX_USERS", str(limit))
+    get_settings.cache_clear()
+    start = Barrier(2)
+
+    def enter(index: int) -> bool:
+        with Session(get_engine()) as session:
+            start.wait(timeout=5)
+            try:
+                UserService(UserRepository(session)).sso_login(
+                    issuer=ISSUER,
+                    subject=f"assento-{index}",
+                    email=f"assento-{index}@example.com",
+                    email_verified=True,
+                    role=UserRole.viewer,
+                )
+            except PermissionError as exc:
+                assert "usuários" in str(exc)
+                return False
+            session.commit()
+            return True
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            assert sorted(pool.map(enter, range(2))) == [False, True]
+        with Session(get_engine()) as session:
+            assert UserRepository(session).count() == limit
+    finally:
+        monkeypatch.delenv("PLAN_MAX_USERS")
+        get_settings.cache_clear()
+
+
+def test_banco_rejeita_email_duplicado_independente_da_caixa(db_and_keys: None) -> None:
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.orm import Session
+
+    from app.db import get_engine
+    from app.models.user import User, UserRole
+
+    with Session(get_engine()) as session:
+        session.add(User(email="duplicata@example.com", role=UserRole.viewer))
+        session.flush()
+        session.add(User(email="Duplicata@example.com", role=UserRole.viewer))
+        with pytest.raises(IntegrityError, match="ix_user_account_email_lower"):
+            session.flush()
+
+
+def test_login_aguarda_desativacao_concorrente(db_and_keys: None) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from uuid import UUID
+
+    from sqlalchemy.orm import Session
+
+    from app.db import get_engine
+    from app.models.user import UserRole
+    from app.repositories.user import UserRepository
+    from app.services.user import UserService
+
+    email, password = "desativacao@example.com", "senha-ficticia-longa"
+    with Session(get_engine(), expire_on_commit=False) as session:
+        user = UserService(UserRepository(session)).create_user(email, password, UserRole.viewer)
+        session.commit()
+        user_id: UUID = user.id
+
+    started = Event()
+
+    def login() -> None:
+        with Session(get_engine()) as session, pytest.raises(ValueError):
+            started.set()
+            UserService(UserRepository(session)).authenticate(email, password)
+
+    with ThreadPoolExecutor(max_workers=1) as pool, Session(get_engine()) as session:
+        UserService(UserRepository(session)).update(user_id, role=None, is_active=False)
+        checking = pool.submit(login)
+        assert started.wait(5)
+        session.commit()
+        checking.result(timeout=10)
+
+
+def test_corte_recusa_tokens_ate_o_instante_da_troca(db_and_keys: None) -> None:
+    from datetime import UTC, datetime
+
+    from app.auth import issue_token
+    from app.integrations import RevokedTokens
+
+    cutoff = datetime.now(UTC).replace(microsecond=100000)
+    cache = RevokedTokens()
+    assert not cache.is_revoked(None, "owner", cutoff.timestamp())
+    cache.cut_now("owner", cutoff.timestamp())
+    assert cache.is_revoked(None, "owner", cutoff.timestamp() - 0.01)
+    assert cache.is_revoked(None, "owner", cutoff.timestamp())
+    assert not cache.is_revoked(None, "owner", cutoff.timestamp() + 0.01)
+    token = issue_token("owner", [], issued_after=cutoff)
+    claims = jwt.decode(token, options={"verify_signature": False})
+    assert not cache.is_revoked(None, "owner", claims["iat"])
+
+
+def test_configuracoes_concorrentes_respeitam_limite_do_plano(
+    db_and_keys: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from sqlalchemy.orm import Session
+
+    from app.db import get_engine
+    from app.repositories.config import ConfigRepository
+    from app.services.config import ConfigService, PlanLimitError
+
+    with Session(get_engine()) as session:
+        limit = ConfigRepository(session).count_configs() + 1
+    monkeypatch.setenv("PLAN_MAX_CONFIGS", str(limit))
+    get_settings.cache_clear()
+    start = Barrier(2)
+
+    def create(index: int) -> bool:
+        with Session(get_engine()) as session:
+            start.wait(timeout=5)
+            try:
+                ConfigService(ConfigRepository(session)).create_config(
+                    f"Configuração fictícia {index}", "Validação do limite do plano"
+                )
+            except PlanLimitError:
+                return False
+            session.commit()
+            return True
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            assert sorted(pool.map(create, range(2))) == [False, True]
+        with Session(get_engine()) as session:
+            assert ConfigRepository(session).count_configs() == limit
+    finally:
+        monkeypatch.delenv("PLAN_MAX_CONFIGS")
+        get_settings.cache_clear()

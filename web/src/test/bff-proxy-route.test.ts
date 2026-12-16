@@ -1,14 +1,21 @@
 // @vitest-environment node
-import { SignJWT } from "jose";
+import { exportSPKI, generateKeyPair, SignJWT } from "jose";
 import { NextRequest } from "next/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GET, POST } from "@/app/api/[...proxy]/route";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 async function token(): Promise<string> {
   const exp = Math.floor(Date.now() / 1000) + 3600;
-  return new SignJWT({ exp }).setProtectedHeader({ alg: "HS256" }).sign(new Uint8Array(32));
+  const { publicKey, privateKey } = await generateKeyPair("RS256");
+  vi.stubEnv("JWT_PUBLIC_KEY", await exportSPKI(publicKey));
+  return new SignJWT({ exp, aud: "automata" })
+    .setProtectedHeader({ alg: "RS256" })
+    .sign(privateKey);
 }
 
 function req(path: string, cookie: string, method = "GET"): NextRequest {
