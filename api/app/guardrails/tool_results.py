@@ -127,8 +127,12 @@ class ToolScreen:
         if text is None:
             return self._unverifiable(tool)
         if len(text) > MAX_TOOL_RESULT_CHARS:
+            prefix = text[:MAX_TOOL_RESULT_CHARS]
+            # Um recorte de JSON não permite conferir os valores decodificados.
+            if self.terms and prefix.lstrip().startswith(("{", "[")):
+                return self._unverifiable(tool)
             return (
-                f"{text[:MAX_TOOL_RESULT_CHARS]}\n"
+                f"{prefix}\n"
                 f"[resultado cortado em {MAX_TOOL_RESULT_CHARS} caracteres pelo exame de tool]"
             )
         # O exame é de texto. Mídia e metadados do envelope não passam por ele.

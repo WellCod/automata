@@ -155,6 +155,8 @@ O primeiro rascunho de agente ou time que não manda a seção de guardrails já
 
 ## 7. Problemas e bugs que resolvemos
 
+A triagem por termos retira resultados JSON acima do teto de leitura, pois um recorte não pode ser decodificado por inteiro.
+
 ### Run bloqueado gravado com o dado
 
 - **Sintoma:** o CPF que levou ao bloqueio aparecia na sessão gravada.

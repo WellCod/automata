@@ -368,3 +368,16 @@ def test_triagem_normaliza_texto_de_um_resultado_estruturado() -> None:
     result = {"dados": [{"nome": "manual\tfictício"}]}
     assert screen.by_terms("catalogo", result) is not result
     assert len(log.screened) == 1
+
+
+def test_triagem_de_termos_nao_encaminha_json_truncado() -> None:
+    from app.guardrails.input import BlockLog
+    from app.guardrails.tool_results import ToolScreen
+
+    log = BlockLog()
+    screen = ToolScreen(terms=["manual fictício"], rule=None, log=log)
+    oversized = {"title": "Arquivo de teste", "text": "x" * 200_000}
+    result = screen._screen_sync_result("catalogo", oversized)
+
+    assert isinstance(result, str) and "formato não verificável" in result
+    assert log.screened[-1]["tool"] == "catalogo"
