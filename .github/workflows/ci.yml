@@ -213,6 +213,9 @@ jobs:
           docker build -t automata-backup-test deploy/backup
           docker run --rm --network none --entrypoint /bin/sh \
             -v "$PWD/deploy/backup:/checks:ro" automata-backup-test /checks/test.sh
+          docker run --rm --user 0 --entrypoint sh \
+            -v "$PWD/deploy/backup:/checks:ro" automata-backup-test \
+            -ec 'apk add --no-cache openssh >/dev/null; sh /checks/test-ssh-host.sh'
       - name: .env com chaves novas
         run: |
           priv=$(openssl genrsa 2048 2>/dev/null)

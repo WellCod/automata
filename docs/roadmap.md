@@ -2129,7 +2129,7 @@ Resultado: 44 achados confirmados pela segunda checagem, nenhum alto, 8 médios 
   - a listagem do S3 não tem o teto de itens que Drive, GCS e SharePoint ganharam;
   - apagar um conector durante a sincronização deixa trechos órfãos que os agentes ainda acham.
 - [ ] Guardrails: a varredura de termos em argumentos e resultados em JSON não vê o termo com espaço escapado (` `); o filtro de ReDoS dos padrões do schema de saída não pega grupo aninhado como `((a+))+`.
-- [ ] Operação: o backup cifrado não tem checagem de integridade, e o SSH do `demo-reset.yml` não fixa a chave do host.
+- [x] Operação: o backup cifrado não tem checagem de integridade, e o SSH do `demo-reset.yml` não fixa a chave do host.
 - [ ] Primitiva, sem ataque sozinha: o histórico da sessão de um token de integração não é preso ao `factory_input.end_user`. Só vale se o integrador repassar `session_id` vindo do cliente e o id de outra sessão vazar.
 
 ### Plano

@@ -197,14 +197,29 @@ head -c "$((encrypted_size - 1))" "$FIXTURE_BUCKET/$backup" \
   >"$FIXTURE_BUCKET/daily/truncado.dump.enc"
 printf '%s\n' 'conteúdo fictício sem formato de dump' \
   | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:BACKUP_PASSPHRASE \
-    -out "$FIXTURE_BUCKET/daily/invalido.dump.enc"
+    -out "$test_dir/invalido.cipher"
+python3 "$scripts/backup_integrity.py" seal invalido.dump.enc "$test_dir/invalido.cipher" "$FIXTURE_BUCKET/daily/invalido.dump.enc"
 
 assert_refused 'restaurar backup criptografado truncado' daily/truncado.dump.enc \
-  'bad decrypt|wrong final block length'
+  'integridade autenticada'
 assert_refused 'restaurar arquivo criptografado com dump inválido' daily/invalido.dump.enc 'pg_restore: error:'
 BACKUP_PASSPHRASE="outra-$BACKUP_PASSPHRASE" \
   assert_refused 'restaurar backup válido com frase secreta incorreta' "$backup" \
-    'bad decrypt|pg_restore: error:'
+    'integridade autenticada'
+
+# Confere autenticação do conteúdo e do nome em testes separados.
+cp "$FIXTURE_BUCKET/$backup" "$FIXTURE_BUCKET/daily/renomeado.dump.enc"
+assert_refused 'validar backup com nome diferente' daily/renomeado.dump.enc 'integridade autenticada' --validate
+mkdir "$FIXTURE_BUCKET/alterado"
+python3 - "$FIXTURE_BUCKET/$backup" "$FIXTURE_BUCKET/alterado/$(basename "$backup")" <<'PYTHON'
+import sys
+from pathlib import Path
+
+data = bytearray(Path(sys.argv[1]).read_bytes())
+data[len(data) // 2] ^= 1
+Path(sys.argv[2]).write_bytes(data)
+PYTHON
+assert_refused 'validar backup alterado' "alterado/$(basename "$backup")" 'integridade autenticada' --validate
 
 # Sem banco configurado e sem um socket acessível, um backup válido ainda passa.
 : >"$FIXTURE_RESTORE_STEPS"
@@ -217,21 +232,23 @@ grep -Fxq "backup validado: $backup" "$test_dir/output"
 assert_destination_unchanged 'validar backup válido'
 
 assert_refused 'validar backup criptografado truncado' daily/truncado.dump.enc \
-  'bad decrypt|wrong final block length' --validate
+  'integridade autenticada' --validate
 assert_refused 'validar arquivo criptografado com dump inválido' daily/invalido.dump.enc \
   'pg_restore: error:' --validate
 BACKUP_PASSPHRASE="outra-$BACKUP_PASSPHRASE" \
   assert_refused 'validar backup com frase secreta incorreta' "$backup" \
-    'bad decrypt|pg_restore: error:' --validate
+    'integridade autenticada' --validate
 
 # O catálogo ainda pode ser listado mesmo quando falta parte dos dados no fim.
+python3 "$scripts/backup_integrity.py" open "$(basename "$backup")" "$FIXTURE_BUCKET/$backup" "$test_dir/inteiro.cipher"
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE \
-  -in "$FIXTURE_BUCKET/$backup" -out "$test_dir/inteiro.dump"
+  -in "$test_dir/inteiro.cipher" -out "$test_dir/inteiro.dump"
 dump_size=$(wc -c <"$test_dir/inteiro.dump")
 head -c "$((dump_size - 24))" "$test_dir/inteiro.dump" >"$test_dir/sem-dados.dump"
 pg_restore --list "$test_dir/sem-dados.dump" >/dev/null
 openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:BACKUP_PASSPHRASE \
-  -in "$test_dir/sem-dados.dump" -out "$FIXTURE_BUCKET/daily/sem-dados.dump.enc"
+  -in "$test_dir/sem-dados.dump" -out "$test_dir/sem-dados.cipher"
+python3 "$scripts/backup_integrity.py" seal sem-dados.dump.enc "$test_dir/sem-dados.cipher" "$FIXTURE_BUCKET/daily/sem-dados.dump.enc"
 assert_refused 'validar dump com catálogo legível e dados truncados' daily/sem-dados.dump.enc \
   'pg_restore: error:' --validate
 assert_refused 'restaurar dump com catálogo legível e dados truncados' daily/sem-dados.dump.enc \
