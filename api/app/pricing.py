@@ -15,6 +15,7 @@ import json
 import logging
 from dataclasses import dataclass
 from functools import lru_cache
+from math import isfinite
 from typing import Any
 
 from pydantic import ValidationError
@@ -78,6 +79,16 @@ def prices() -> dict[str, ModelPrice]:
         if model.input_price is not None and model.output_price is not None
     }
     return {**_PRICES, **extras, **_overrides(_raw_overrides())}
+
+
+def missing_prices(model_ids: tuple[str, ...]) -> tuple[str, ...]:
+    table = prices()
+    return tuple(
+        model_id
+        for model_id in dict.fromkeys(model_ids)
+        if (price := table.get(model_id)) is None
+        or not all(isfinite(value) and value >= 0 for value in (price.input, price.output))
+    )
 
 
 def estimate_cost(model_id: str | None, input_tokens: int, output_tokens: int) -> float | None:

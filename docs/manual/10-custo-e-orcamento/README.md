@@ -118,6 +118,10 @@ Se o dia tem consumo de origem desconhecida ou a origem comparada tem eventos se
 
 ## 7. Problemas e bugs que resolvemos
 
+### Modelo sem preço
+
+O painel sinaliza as versões ativas que usam modelos sem preço, incluindo modelos reserva. Com teto bloqueante, cadastre o preço para liberar a execução. Sem teto bloqueante, o custo exibido pode ser parcial.
+
 ### Custo vazio com provedor real
 
 - **Sintoma:** custo, orçamento e analytics vazios com chave real; só a demo mostrava números.

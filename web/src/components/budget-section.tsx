@@ -95,6 +95,14 @@ function BudgetCard({ configId, data }: { configId: string; data: Budget }) {
           {data.level && ` · ${LEVEL_TEXT[data.level]}`}
         </span>
       </div>
+      {!!data.models_without_price?.length && (
+        <p className="text-foreground text-[12px]">
+          Sem preço cadastrado para {data.models_without_price.join(", ")}.
+          {data.hard_stop && data.monthly_usd != null
+            ? " Cadastre o preço para liberar as execuções."
+            : " O gasto exibido pode estar incompleto."}
+        </p>
+      )}
       {data.level && (
         <div
           className="bg-muted h-1.5 overflow-hidden rounded"

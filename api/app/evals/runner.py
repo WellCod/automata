@@ -29,7 +29,7 @@ from app.agents.workflow_factory import (
     load_workflow,
     rule_matches,
 )
-from app.budget import RULE_BUDGET
+from app.budget import RULE_BUDGET, BudgetGuardrail, hard_limit, month_spend
 from app.db import get_db, get_engine
 from app.evals.judge import JudgeUsage, metered
 from app.evals.workflow_case import WorkflowUnderTest
@@ -515,7 +515,26 @@ async def execute(run_id: UUID) -> None:
             unavailable = JUDGE_WITHOUT_MODEL
         else:
             # sempre um modelo nosso: sem judge_model o Agno cairia num modelo da OpenAI
-            judge, usage = metered(models_map.resolve_model(judge_model))
+            budget_model = judge_model
+
+            def check_judge_budget() -> None:
+                from app.models.config import AgentConfig
+
+                with Session(get_engine()) as session:
+                    config = session.get(AgentConfig, config_id)
+                    limit = hard_limit(config) if config is not None else None
+                    if limit is None:
+                        return
+                    accrued = cost_or_estimate(
+                        usage.cost, budget_model, usage.input_tokens, usage.output_tokens
+                    )
+                    guardrail = BudgetGuardrail(config_id, limit, model_ids=(budget_model,))
+                    guardrail.check_spend(month_spend(session, config_id) + (accrued or 0.0))
+
+            async def before_judge() -> None:
+                await asyncio.to_thread(check_judge_budget)
+
+            judge, usage = metered(models_map.resolve_model(judge_model), before_call=before_judge)
         planned = await asyncio.to_thread(
             lambda: [
                 plan_case(position, snapshot, config_id, kind, version_id, unavailable, actor)

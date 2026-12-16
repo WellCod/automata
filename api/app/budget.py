@@ -22,8 +22,10 @@ from app.db import get_engine
 from app.guardrails.input import AnyInput, BlockLog, _block, _Guardrail
 from app.models.config import AgentConfig
 from app.models.usage import UsageEvent
+from app.pricing import missing_prices
 
 RULE_BUDGET = "budget_exceeded"
+MISSING_PRICE_MESSAGE = "Configure o preço do modelo antes de executar com orçamento bloqueante."
 BUDGET_MESSAGE = (
     "O orçamento deste agente para o mês acabou. Fale com quem administra o agente "
     "para aumentar o limite."
@@ -122,15 +124,35 @@ def hard_limit(config: AgentConfig) -> float | None:
     return float(config.budget_monthly_usd)
 
 
+def require_prices(model_ids: tuple[str, ...]) -> None:
+    missing = missing_prices(model_ids)
+    if missing:
+        raise _block(
+            MISSING_PRICE_MESSAGE,
+            CheckTrigger.INPUT_NOT_ALLOWED,
+            RULE_BUDGET,
+            models_without_price=missing,
+        )
+
+
 class BudgetGuardrail(_Guardrail):
     """Pre-hook que barra o run quando o gasto do mês do config chegou ao limite."""
 
-    def __init__(self, config_id: UUID, limit_usd: float, log: BlockLog | None = None) -> None:
+    def __init__(
+        self,
+        config_id: UUID,
+        limit_usd: float,
+        log: BlockLog | None = None,
+        *,
+        model_ids: tuple[str, ...] = (),
+    ) -> None:
         super().__init__(BUDGET_MESSAGE, log)
         self.config_id = config_id
         self.limit_usd = limit_usd
+        self.model_ids = model_ids
 
-    def _verdict(self, spent: float) -> None:
+    def check_spend(self, spent: float) -> None:
+        require_prices(self.model_ids)
         if spent >= self.limit_usd:
             raise _block(
                 self.blocked_message,
@@ -141,7 +163,7 @@ class BudgetGuardrail(_Guardrail):
             )
 
     def _check(self, run_input: AnyInput) -> None:
-        self._verdict(cached_spend(self.config_id))
+        self.check_spend(cached_spend(self.config_id))
 
     async def _acheck(self, run_input: AnyInput) -> None:
-        self._verdict(await asyncio.to_thread(cached_spend, self.config_id))
+        self.check_spend(await asyncio.to_thread(cached_spend, self.config_id))

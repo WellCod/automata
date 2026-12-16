@@ -9,9 +9,11 @@ from app import budget
 from app.audit import note
 from app.authz import Scope, require_scopes
 from app.db import SessionDep
-from app.models.config import AgentConfig
+from app.models.config import AgentConfig, AgentConfigVersion
+from app.pricing import missing_prices
 from app.repositories.config import ConfigRepository
 from app.schemas.budget import BudgetInput, BudgetResponse
+from app.schemas.config import ConfigPayload
 
 router = APIRouter(
     prefix="/api/v1/configs/{config_id}/budget",
@@ -31,7 +33,19 @@ def _response(session: SessionDep, config: AgentConfig) -> BudgetResponse:
     """Orçamento do config com o gasto e o nível de alerta do mês corrente."""
     period = budget.current_period()
     state = budget.state_for(config, budget.month_spend(session, config.id, period))
+    version = (
+        session.get(AgentConfigVersion, config.current_version_id)
+        if config.current_version_id
+        else None
+    )
+    unpriced: tuple[str, ...] = ()
+    if version is not None:
+        payload = ConfigPayload.model_validate(version.payload)
+        unpriced = missing_prices(
+            tuple(model for model in (payload.model_id, *payload.run.fallback_models) if model)
+        )
     return BudgetResponse(
+        models_without_price=list(unpriced),
         monthly_usd=state.limit_usd,
         alert_percent=state.alert_percent,
         hard_stop=state.hard_stop,

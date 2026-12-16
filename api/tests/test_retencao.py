@@ -154,6 +154,7 @@ def _count(table_key: str, user_id: str) -> int:
 
 
 def test_retencao_apaga_a_conversa_vencida_e_mantem_metricas(client: TestClient) -> None:
+    from app.data_subjects import pseudonym
     from app.db import get_engine
     from app.models.channel import ChannelConversation, ChannelMessage
     from app.models.run import AgentRun
@@ -171,7 +172,12 @@ def test_retencao_apaga_a_conversa_vencida_e_mantem_metricas(client: TestClient)
     with Session(get_engine()) as session:
         for user in (ANA, BIA):
             session.add(
-                UsageEvent(agent_config_id=agent_id, user_id=user, model_id="x", period="202611")
+                UsageEvent(
+                    agent_config_id=agent_id,
+                    user_id=user,
+                    model_id="x",
+                    period=OLD.strftime("%Y%m"),
+                )
             )
         session.commit()
     _backdate(ANA)
@@ -190,7 +196,7 @@ def test_retencao_apaga_a_conversa_vencida_e_mantem_metricas(client: TestClient)
         users = sorted(r.user_id for r in runs)
         assert users == sorted([BIA, EXPIRED_USER])
         usage = session.scalars(select(UsageEvent.user_id)).all()
-        assert ANA not in usage and BIA in usage
+        assert pseudonym(ANA) in usage and BIA in usage
         texts = session.scalars(select(ChannelMessage.text)).all()
         assert texts == [f"oi, aqui é {BIA}"]
         conversations = session.scalars(select(ChannelConversation.user_id)).all()
@@ -363,7 +369,7 @@ def test_expira_detalhes_da_suite_sem_apagar_resultados_ou_metricas(client: Test
                 user_id="teste",
                 model_id="fixture",
                 eval_run_id=old.id,
-                period="202611",
+                period=OLD.strftime("%Y%m"),
                 input_tokens=300,
                 output_tokens=100,
                 cost=0.25,
@@ -400,3 +406,47 @@ def test_expira_detalhes_da_suite_sem_apagar_resultados_ou_metricas(client: Test
             and float(usage.cost or 0) == 0.25
         )
     assert purge(NOW, 30)["eval_runs_expired"] == 0
+
+
+def test_retencao_preserva_gasto_corrente_e_pseudonimiza_competencia_antiga(
+    client: TestClient,
+) -> None:
+    from app.budget import current_period
+    from app.caller_budget import month_spend
+    from app.data_subjects import pseudonym
+    from app.db import get_engine
+    from app.models.usage import UsageEvent
+    from app.retention import purge
+
+    user = "teste-retencao-custo"
+    current, previous = current_period(NOW), current_period(OLD)
+    agent = _agent(client)
+    with Session(get_engine()) as session:
+        for period in (current, previous):
+            session.add(
+                UsageEvent(
+                    agent_config_id=agent,
+                    user_id=user,
+                    model_id="ficticio",
+                    period=period,
+                    cost=2,
+                    created_at=OLD,
+                )
+            )
+        session.commit()
+        assert month_spend(session, user, current) == 2
+
+    purge(NOW, 30)
+    with Session(get_engine()) as session:
+        assert month_spend(session, user, current) == 2
+        assert month_spend(session, user, previous) == 2
+        owners = dict(
+            session.execute(
+                select(UsageEvent.period, UsageEvent.user_id).where(
+                    UsageEvent.agent_config_id == agent
+                )
+            )
+            .tuples()
+            .all()
+        )
+        assert owners == {current: user, previous: pseudonym(user)}

@@ -3294,6 +3294,8 @@ export interface components {
     };
     /** BudgetResponse */
     BudgetResponse: {
+      /** Models Without Price */
+      models_without_price: string[];
       /** Monthly Usd */
       monthly_usd: number | null;
       /** Alert Percent */
