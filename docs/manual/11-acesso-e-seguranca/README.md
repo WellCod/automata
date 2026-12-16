@@ -48,7 +48,7 @@ O navegador nunca fala direto com a API: um intermediário no servidor do painel
 
 ### SSO
 
-Configurado por variável de ambiente (`OIDC_*`). Aparece um botão com o nome do provedor na tela de login. O papel vem de um grupo do provedor (`OIDC_ROLE_MAP`, por exemplo `ti-admins=owner`) e é sincronizado a cada login. Com `PASSWORD_LOGIN=false`, só o owner entra por senha.
+Configurado por variável de ambiente (`OIDC_*`). Aparece um botão com o nome do provedor na tela de login. O papel vem de um grupo do provedor (`OIDC_ROLE_MAP`, por exemplo `ti-admins=owner`) e é sincronizado a cada login. Com `PASSWORD_LOGIN=false`, só um owner com conta local entra por senha. Ao ligar uma conta ao SSO, a senha local é removida. A partir desse vínculo, a entrada e a recuperação da conta dependem do provedor.
 
 ### Chaves e trilha (owner)
 
@@ -200,6 +200,11 @@ Do mais externo para o mais interno: bloqueio de WebSocket → request-id → he
 - **Sintoma:** num provedor com cadastro aberto, alguém entrava como `ceo@empresa.com` e ocupava a conta do dono real. E-mail com maiúscula gerava uma segunda conta.
 - **Solução:** conta nova, ligação por e-mail e filtro de domínio exigem `email_verified` (há provedor que manda `"true"` como texto); e-mail comparado sem diferença de caixa.
 - **Onde:** #323, Fase 49.
+
+### Conta ligada ao SSO mantém um único método de login
+
+- **Solução:** a ligação por e-mail remove a senha local e corta sessões anteriores. O painel e a API reservam a redefinição para contas locais. A troca pela própria pessoa só vale enquanto a conta estiver ativa.
+- **Onde:** Fase 59.
 
 ### Service accounts do AgentOS
 
