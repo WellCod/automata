@@ -69,6 +69,24 @@ def subject_hash(user_id: str) -> str:
     return hashlib.sha256(user_id.encode()).hexdigest()
 
 
+def _lock_erase_admission(session: Session, digest: str) -> None:
+    # Pedido de exclusão e admissão de mensagem concorrem pelo mesmo titular entre réplicas.
+    lock_id = int.from_bytes(bytes.fromhex(digest[:16]), byteorder="big", signed=True)
+    session.execute(select(func.pg_advisory_xact_lock(lock_id)))
+
+
+def erase_in_progress(session: Session, user_id: str) -> bool:
+    """Consulta a exclusão sob trava, mantida até o commit ou rollback da admissão."""
+    digest = subject_hash(user_id)
+    _lock_erase_admission(session, digest)
+    active = select(DataSubjectRequest.id).where(
+        DataSubjectRequest.subject_hash == digest,
+        DataSubjectRequest.kind == "erase",
+        DataSubjectRequest.status.in_(("pending", "running")),
+    )
+    return bool(session.scalar(select(active.exists())))
+
+
 @lru_cache(maxsize=1)
 def agno_table_names() -> dict[str, str]:
     """Nome de cada tabela do Agno, lido do próprio `PostgresDb` para seguir a versão instalada."""
@@ -442,10 +460,12 @@ def new_erase_request(session: Session, user_id: str, actor: str, source: str) -
 
     Quem chama roda `run_erase(id, user_id)` em seguida, com o id só no argumento.
     """
+    digest = subject_hash(user_id)
+    _lock_erase_admission(session, digest)
     erase_request = DataSubjectRequest(
         kind="erase",
         subject=None,
-        subject_hash=subject_hash(user_id),
+        subject_hash=digest,
         status="pending",
         requested_by=actor,
         source=source,

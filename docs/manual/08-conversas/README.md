@@ -139,7 +139,7 @@ flowchart TB
 
 ### Saída em threads compartilhadas
 
-A pessoa que abriu a thread pode encerrar a conversa. A saída de outro participante apaga as mensagens atribuídas a ele e preserva a thread. A retomada espera o prazo de processamento registrado antes de repetir uma mensagem.
+A pessoa que abriu a thread pode encerrar a conversa. A saída de outro participante apaga as mensagens atribuídas a ele e preserva a thread. A retomada espera o prazo de processamento registrado antes de repetir uma mensagem. Durante uma exclusão pendente ou em execução, o canal pausa a admissão de mensagens do titular, inclusive as que já estavam na fila.
 
 ### Redis lento no webhook
 
