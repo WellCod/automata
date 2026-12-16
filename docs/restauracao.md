@@ -77,3 +77,9 @@ O ensaio usou o checkout `0e8a690`, Postgres 17 com pgvector, dados fictícios e
 Para repetir, use um projeto Compose exclusivo, um bucket local e credenciais fictícias. Escolha o banco de destino antes de chamar `restore.sh` e confira que ele está vazio. Mantenha o banco de origem separado até validar o resultado.
 
 Repita o teste a cada atualização que mude o banco de forma relevante e pelo menos uma vez por trimestre em cada cliente.
+
+### Integridade dos arquivos
+
+O backup atual autentica o conteúdo cifrado e o nome com a data. A validação e a restauração
+recusam arquivos adulterados, renomeados e backups anteriores ao formato autenticado.
+Confirme a restauração em um destino vazio com um backup gerado pela nova imagem.

@@ -169,3 +169,18 @@ Não vão para produção: `api/tests/**`, `web/e2e/**`, `scripts/**`, `docker-c
 - G1 O navegador nunca fala direto com a API; todo acesso passa pelo BFF. Enforced: `web/src/app/api/[...proxy]/route.ts`.
 - G2 Toda conexão de saída para endereço que um usuário ou provedor escolhe usa o cliente com IP fixado em endereço público. Enforced: `api/app/mcp/egress.py` `guarded_client`.
 - G3 Nenhum segredo cifrado, token ou senha aparece em log, trace, trilha ou resposta. Enforced: `api/app/privacy.py` `redact_text`, `api/app/audit.py`.
+
+- G4 A restauração autentica o arquivo cifrado e seu nome antes da validação do dump e da conexão ao banco. Controle: deploy/backup/backup_integrity.py (authenticate) e deploy/backup/restore.sh.
+- G5 O reset da demo só abre SSH se o host corresponder à chave previamente verificada. Controle: .github/workflows/demo-reset.yml (Reset via SSH).
+
+### Invariantes de aceite da Fase 59
+
+Os controles abaixo passam a valer após a integração dos PRs indicados no roadmap.
+
+- A: classificadores recebem blocos contíguos até o limite configurado. A triagem também lê o texto decodificado do JSON. Controles: guardrails/classifier.py (classify, aclassify), guardrails/input.py (json_texts) e guardrails/tool_results.py (by_terms).
+- B: conta ligada ao SSO usa o provedor para autenticar. A troca de senha verifica o estado ativo. Controles: services/user.py (authenticate, sso_login, change_own_password).
+- C: a emissão da sessão observa o estado da conta na mesma transação. O corte inclui seu instante exato. Controles: routers/auth.py (login, oidc_callback) e integrations.py (RevokedTokens.is_revoked).
+- D: o painel limita o corpo por rota, e o login preserva o teto por IP conhecido. Controles: web/src/lib/bff/body.ts (boundedBody, bodyLimit, proxyPath) e routers/auth.py (login).
+- E: downloads têm limite de leitura e descompressão. A ingestão confere se o conteúdo ainda existe antes de publicar trechos. Controles: knowledge/fetch.py (bounded_body) e knowledge/ingest.py (ingest).
+- F: o canal atribui mensagens ao remetente. A retomada aguarda o prazo de processamento. Controles: channels/service.py (answer, _claim_stuck) e channels/subject.py (_messages_of).
+- G: o orçamento exige preço para execuções com teto bloqueante. A retenção preserva a contabilização do período corrente. Controles: budget.py (require_prices) e retention.py (purge).

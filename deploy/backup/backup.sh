@@ -45,13 +45,17 @@ once() (
   name="automata-$stamp.dump.enc"
   backup_dir=$(mktemp -d) || exit 1
   encrypted_dump="$backup_dir/$name"
-  trap 'rm -f "$encrypted_dump"; rmdir "$backup_dir"' EXIT
+  raw_cipher="$backup_dir/cipher"
+  checked_cipher="$backup_dir/checked"
+  trap 'rm -f "$encrypted_dump" "$raw_cipher" "$checked_cipher"; rmdir "$backup_dir"' EXIT
   # O modo agendado chama once em um teste condicional. Verifique cada etapa
   # explicitamente, pois o shell desativa set -e nesse contexto.
   pg_dump -Fc --no-owner --no-privileges \
-    | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:BACKUP_PASSPHRASE -out "$encrypted_dump" || exit 1
-  if ! openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE \
-    -in "$encrypted_dump" | validate_dump; then
+    | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:BACKUP_PASSPHRASE -out "$raw_cipher" || exit 1
+  backup_integrity seal "$name" "$raw_cipher" "$encrypted_dump" || exit 1
+  if ! backup_integrity open "$name" "$encrypted_dump" "$checked_cipher" ||
+     ! openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE \
+    -in "$checked_cipher" | validate_dump; then
     log "validação do backup falhou: $name"
     exit 1
   fi

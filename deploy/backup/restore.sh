@@ -22,16 +22,18 @@ fi
 BUCKET="${BACKUP_BUCKET%/}"
 restore_dir=$(mktemp -d)
 encrypted_dump="$restore_dir/restore.enc"
+cipher="$restore_dir/checked"
 dump="$restore_dir/restore.dump"
-trap 'rm -f "$encrypted_dump" "$dump"; rmdir "$restore_dir"' EXIT
+trap 'rm -f "$encrypted_dump" "$cipher" "$dump"; rmdir "$restore_dir"' EXIT
 
 if [ -n "${BACKUP_ENDPOINT_URL:-}" ]; then
   aws --endpoint-url "$BACKUP_ENDPOINT_URL" s3 cp --only-show-errors "$BUCKET/$object" "$encrypted_dump"
 else
   aws s3 cp --only-show-errors "$BUCKET/$object" "$encrypted_dump"
 fi
+backup_integrity open "${object##*/}" "$encrypted_dump" "$cipher"
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE \
-  -in "$encrypted_dump" -out "$dump"
+  -in "$cipher" -out "$dump"
 validate_dump "$dump"
 echo "backup validado: $object"
 if [ "$mode" = validate ]; then

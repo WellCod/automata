@@ -153,6 +153,12 @@ O dependabot abre PRs semanais (npm e uv) e mensais (actions e Docker). Ficam ig
 
 ## 7. Problemas e bugs que resolvemos
 
+### Integridade do backup e identidade da demo
+
+A restauração valida a autenticação do arquivo cifrado e do seu nome antes de descriptografar.
+O reset manual da demo exige o secret DEMO_SSH_KNOWN_HOSTS com a chave do host verificada.
+Se a chave mudar, valide a nova chave antes de atualizar o secret.
+
 ### Backup incompleto e restauração parcial
 
 - **Sintoma:** um dump com erro podia ser enviado como backup válido. Uma restauração interrompida podia deixar parte das tabelas no banco.
