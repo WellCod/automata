@@ -281,3 +281,22 @@ def test_falha_da_exclusao_do_titular_nao_grava_a_mensagem_da_excecao(
         stored = session.get(DataSubjectRequest, request_id)
     assert stored is not None and stored.status == "failed"
     assert "titular-secreto" not in (stored.error or "")
+
+
+def test_exclusao_repetida_preserva_o_orcamento_mais_recente(client: TestClient) -> None:
+    from app.data_subjects import erase, pseudonym
+    from app.db import get_engine
+    from app.models.caller_budget import CallerBudget
+
+    subject = _token("orcamento-pos-exclusao")
+    path = f"/api/v1/caller-budgets/{subject}"
+    client.put(path, json={"monthly_usd": 2, "hard_stop": True}).raise_for_status()
+    erase(subject)
+    client.put(path, json={"monthly_usd": 5, "hard_stop": True}).raise_for_status()
+    erase(subject)
+    erase(subject)
+
+    with Session(get_engine()) as session:
+        assert session.get(CallerBudget, subject) is None
+        budget = session.get(CallerBudget, pseudonym(subject))
+        assert budget is not None and budget.monthly_usd == 5 and budget.hard_stop

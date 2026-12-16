@@ -13,7 +13,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import Float, or_, select
+from sqlalchemy import Float, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -242,9 +242,16 @@ def wants_out(channel: Channel, text: str) -> bool:
     )
 
 
-def _close_and_erase(channel_id: UUID, conversation_id: UUID, user_id: str) -> None:
+def _erase_request(channel_id: UUID, user_id: str) -> UUID:
+    from app.data_subjects import new_erase_request
+
+    with Session(get_engine()) as session:
+        return new_erase_request(session, user_id, f"channel:{channel_id}", "channel")
+
+
+def _close_and_erase(request_id: UUID, conversation_id: UUID, user_id: str) -> None:
     """Encerra a conversa e apaga o titular, como um pedido de exclusão de origem canal."""
-    from app.data_subjects import new_erase_request, run_erase
+    from app.data_subjects import run_erase
 
     with Session(get_engine()) as session:
         conversation = session.get(ChannelConversation, conversation_id)
@@ -252,7 +259,6 @@ def _close_and_erase(channel_id: UUID, conversation_id: UUID, user_id: str) -> N
             conversation.status = "closed"
             conversation.assigned_to = None
         session.commit()
-        request_id = new_erase_request(session, user_id, f"channel:{channel_id}", "channel")
     run_erase(request_id, user_id)
 
 
@@ -529,8 +535,9 @@ async def handle(channel_id: UUID, messages: list[providers.Inbound], limiter: A
                 EXIT_MESSAGE if sender == saved.user_id else ERASE_MESSAGE,
                 "system",
             )
+            request_id = await asyncio.to_thread(_erase_request, channel.id, sender)
             await _cancel_sender(sender)
-            await asyncio.to_thread(_close_and_erase, channel.id, saved.conversation_id, sender)
+            await asyncio.to_thread(_close_and_erase, request_id, saved.conversation_id, sender)
             continue
         if saved.status != "bot":
             # com uma pessoa atendendo, a mensagem espera na fila de conversas; marcada à
@@ -587,7 +594,10 @@ def _claim_stuck(now: datetime) -> list[UUID]:
                     & (ChannelMessage.created_at < now - STUCK_AFTER),
                     ChannelMessage.status.in_([PROCESSING, RETRYING])
                     & (
-                        ChannelMessage.meta["processing_since"].astext.cast(Float)
+                        func.coalesce(
+                            ChannelMessage.meta["processing_since"].astext.cast(Float),
+                            func.extract("epoch", ChannelMessage.created_at),
+                        )
                         < (now - PROCESSING_EXPIRES).timestamp()
                     ),
                 ),
