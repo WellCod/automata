@@ -2099,8 +2099,8 @@ Resultado: 44 achados confirmados pela segunda checagem, nenhum alto, 8 médios 
 - [x] Os classificadores de entrada e de resultado de ferramenta julgam só os primeiros e os últimos 10 mil caracteres de um texto acima de 20 mil (`window` em `classifier.py`), e o modelo recebe o texto inteiro. O de saída já examina por blocos desde a Fase 43. O de entrada é condicional: vale quando `max_input_chars` está vazio ou acima de 20 mil.
 - [x] Conta ligada ao SSO pelo e-mail guarda a senha do painel. Quem o provedor remove ou rebaixa segue entrando por senha com o último papel sincronizado. O reset pelo owner e o link de reset por e-mail também dão senha a uma conta do SSO (condicional: com `PASSWORD_LOGIN` ligado).
 - [x] A troca da própria senha (`POST /api/v1/me/password`) emite token sem conferir se a conta está ativa e move o corte de sessão para depois da desativação (condicional: o token anterior ainda vale, dentro dos 30 s do cache).
-- [ ] A busca de URL das bases e o download dos conectores contam o teto de tamanho depois de o httpx descomprimir. Um pedaço pequeno com compressão empilhada vira centenas de MB em memória antes da conta.
-- [ ] O filtro de saída para a rede aceita endereços NAT64 (`64:ff9b::/96`), que a rede da instância pode traduzir para IPv4 interno (condicional: rede com NAT64).
+- [x] A busca de URL das bases e o download dos conectores contam o teto de tamanho depois de o httpx descomprimir. Um pedaço pequeno com compressão empilhada vira centenas de MB em memória antes da conta.
+- [x] O filtro de saída para a rede aceita endereços NAT64 (`64:ff9b::/96`), que a rede da instância pode traduzir para IPv4 interno (condicional: rede com NAT64).
 
 ### Baixos
 
@@ -2124,7 +2124,7 @@ Resultado: 44 achados confirmados pela segunda checagem, nenhum alto, 8 médios 
   - modelo sem preço grava custo nulo e nunca bate o teto;
   - o juiz da suíte não passa pelo orçamento;
   - a retenção de conversas tira o id de quem chamou do consumo do mês corrente, e o teto por chamador recomeça.
-- [ ] Conectores e bases:
+- [x] Conectores e bases:
   - trocar o endereço de um conector mantém a credencial salva, que segue para o host novo;
   - a listagem do S3 não tem o teto de itens que Drive, GCS e SharePoint ganharam;
   - apagar um conector durante a sincronização deixa trechos órfãos que os agentes ainda acham.

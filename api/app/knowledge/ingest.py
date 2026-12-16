@@ -191,9 +191,6 @@ def ingest(content_id: UUID, data: bytes, *, replace: bool = False) -> None:
         # primeiro aqui faz o erro real (chave inválida, cota) virar a mensagem.
         # O MeteredEmbedder guarda esse vetor: o insert não paga de novo
         docs[0].embed(vector_db.embedder)
-        if replace:
-            remove_chunks(base, content_id)
-            removed = True
         for doc in docs:
             doc.content_id = str(content_id)
             doc.meta_data = {
@@ -206,7 +203,13 @@ def ingest(content_id: UUID, data: bytes, *, replace: bool = False) -> None:
                 "fields": content.fields or {},
             }
         digest = hashlib.sha256(data).hexdigest()
-        vector_db.insert(content_hash=digest, documents=docs)
+        with Session(get_engine()) as session:
+            if session.get(KnowledgeContent, content_id, with_for_update=True) is None:
+                return
+            if replace:
+                remove_chunks(base, content_id)
+                removed = True
+            vector_db.insert(content_hash=digest, documents=docs)
         stored = count_chunks(base, content_id)
         # o insert pula em silêncio o trecho que falha: indexação parcial vira falha inteira
         if stored < len(docs):
