@@ -1,6 +1,6 @@
 """Classificador por modelo na entrada (ADR-0030).
 
-Uma chamada por mensagem, depois das regras por termo. O texto do usuário vai
+A classificação roda depois das regras por termo. O texto do usuário vai
 delimitado e marcado como dado: o classificador julga o texto, não obedece a ele.
 Resposta fora do formato conta como falha, e a falha segue `on_failure`.
 """
@@ -9,6 +9,7 @@ import asyncio
 import json
 import logging
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -27,8 +28,8 @@ logger = logging.getLogger(__name__)
 
 RULE_CLASSIFIER = "classifier"
 TIMEOUT_SECONDS = 10.0
-# o resto da mensagem não muda o veredito e só custaria token
 MAX_CLASSIFIED_CHARS = 20_000
+MAX_CLASSIFICATION_BLOCKS = 5
 
 AnyClassifierRule = ClassifierRule | OutputClassifierRule
 
@@ -112,18 +113,18 @@ _MARK = re.compile(r"<\s*/?\s*mensagem\s*>", re.IGNORECASE)
 _FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
 
 
-def window(text: str, limit: int) -> str:
-    """Começo e fim do texto: a instrução posta depois do teto também é vista."""
-    if len(text) <= limit:
-        return text
-    half = limit // 2
-    return f"{text[:half]}\n[... trecho do meio omitido ...]\n{text[-half:]}"
+def _blocks(text: str) -> Iterator[str]:
+    """Aplica o limite antes de pagar qualquer chamada do classificador."""
+    if len(text) > MAX_CLASSIFIED_CHARS * MAX_CLASSIFICATION_BLOCKS:
+        raise ClassifierUnavailable("texto com mais de cinco blocos para classificar")
+    for offset in range(0, max(len(text), 1), MAX_CLASSIFIED_CHARS):
+        yield text[offset : offset + MAX_CLASSIFIED_CHARS]
 
 
 def user_message(text: str) -> str:
-    """Texto julgado entre as marcas `<mensagem>`, com o teto de tamanho aplicado."""
+    """Texto julgado entre as marcas `<mensagem>`, para um bloco de classificação."""
     # nenhuma marca do texto pode abrir ou fechar o bloco antes da hora
-    body = _MARK.sub("[marca removida]", window(text, MAX_CLASSIFIED_CHARS))
+    body = _MARK.sub("[marca removida]", text)
     return f"<mensagem>\n{body}\n</mensagem>"
 
 
@@ -162,24 +163,34 @@ def _messages(rule: AnyClassifierRule, text: str) -> list[Message]:
 
 async def aclassify(model: Model, rule: AnyClassifierRule, text: str) -> Verdict:
     """Classifica o texto com prazo; erro do modelo vira ClassifierUnavailable."""
-    try:
-        response = await asyncio.wait_for(
-            model.aresponse(messages=_messages(rule, text)), timeout=TIMEOUT_SECONDS
-        )
-    except TimeoutError as exc:
-        raise ClassifierUnavailable(f"sem resposta em {TIMEOUT_SECONDS:.0f} s") from exc
-    except Exception as exc:
-        raise ClassifierUnavailable(f"{type(exc).__name__}: {exc}") from exc
-    return parse_verdict(response.content, [str(check) for check in rule.checks])
+    checks = [str(check) for check in rule.checks]
+    for block in _blocks(text):
+        try:
+            response = await asyncio.wait_for(
+                model.aresponse(messages=_messages(rule, block)), timeout=TIMEOUT_SECONDS
+            )
+        except TimeoutError as exc:
+            raise ClassifierUnavailable(f"sem resposta em {TIMEOUT_SECONDS:.0f} s") from exc
+        except Exception as exc:
+            raise ClassifierUnavailable(f"{type(exc).__name__}: {exc}") from exc
+        verdict = parse_verdict(response.content, checks)
+        if verdict.block:
+            return verdict
+    return Verdict(False, None, "")
 
 
 def classify(model: Model, rule: AnyClassifierRule, text: str) -> Verdict:
-    """Versão síncrona de `aclassify`, sem prazo próprio."""
-    try:
-        response = model.response(messages=_messages(rule, text))
-    except Exception as exc:
-        raise ClassifierUnavailable(f"{type(exc).__name__}: {exc}") from exc
-    return parse_verdict(response.content, [str(check) for check in rule.checks])
+    """Versão síncrona de aclassify, sem prazo próprio."""
+    checks = [str(check) for check in rule.checks]
+    for block in _blocks(text):
+        try:
+            response = model.response(messages=_messages(rule, block))
+        except Exception as exc:
+            raise ClassifierUnavailable(f"{type(exc).__name__}: {exc}") from exc
+        verdict = parse_verdict(response.content, checks)
+        if verdict.block:
+            return verdict
+    return Verdict(False, None, "")
 
 
 class ClassifierGuardrail(_Guardrail):

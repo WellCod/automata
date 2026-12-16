@@ -58,8 +58,10 @@ def _base_or_404(session: Session, base_id: UUID) -> KnowledgeBase:
     return base
 
 
-def _connector_or_404(session: Session, base_id: UUID, connector_id: UUID) -> KnowledgeConnector:
-    connector = session.get(KnowledgeConnector, connector_id)
+def _connector_or_404(
+    session: Session, base_id: UUID, connector_id: UUID, *, lock: bool = False
+) -> KnowledgeConnector:
+    connector = session.get(KnowledgeConnector, connector_id, with_for_update=lock)
     if connector is None or connector.base_id != base_id:
         raise HTTPException(status_code=404, detail="Conector não encontrado")
     return connector
@@ -182,10 +184,24 @@ def create_connector(
 def update_connector(
     base_id: UUID, connector_id: UUID, body: ConnectorInput, session: SessionDep
 ) -> ConnectorResponse:
-    connector = _connector_or_404(session, base_id, connector_id)
+    connector = _connector_or_404(session, base_id, connector_id, lock=True)
     if body.kind != connector.kind:
         raise HTTPException(status_code=422, detail="o tipo do conector não muda; crie outro")
     settings = _settings(body)
+    destination_keys = {
+        "github": ("api_url", "repo"),
+        "s3": ("endpoint_url", "bucket", "region"),
+        "sharepoint": ("hostname", "site_path", "tenant_id", "client_id"),
+        "gdrive": ("folder_id",),
+        "gcs": ("bucket",),
+    }[body.kind]
+    previous = SETTINGS_BY_KIND[body.kind].model_validate(connector.settings).model_dump()
+    if (
+        connector.secret_encrypted
+        and body.secret is None
+        and any(previous.get(key) != settings.get(key) for key in destination_keys)
+    ):
+        raise HTTPException(status_code=422, detail="Informe a credencial para o novo destino")
     # segredo ausente mantém o gravado; presente troca inteiro
     if body.secret is not None:
         sealed = _sealed(body.kind, body.secret)
@@ -205,9 +221,14 @@ def update_connector(
 def delete_connector(base_id: UUID, connector_id: UUID, session: SessionDep) -> Response:
     """Os conteúdos do conector saem com ele, e os trechos antes."""
     base = _base_or_404(session, base_id)
-    connector = _connector_or_404(session, base_id, connector_id)
+    connector = _connector_or_404(session, base_id, connector_id, lock=True)
+    if connector.last_status == "running":
+        raise HTTPException(status_code=409, detail="Sincronização em andamento")
     content_ids = session.scalars(
-        select(KnowledgeContent.id).where(KnowledgeContent.connector_id == connector_id)
+        select(KnowledgeContent.id)
+        .where(KnowledgeContent.connector_id == connector_id)
+        .order_by(KnowledgeContent.id)
+        .with_for_update()
     ).all()
     for content_id in content_ids:
         remove_chunks(base, content_id)
@@ -267,7 +288,7 @@ def sync_connector(
     base_id: UUID, connector_id: UUID, session: SessionDep, background: BackgroundTasks
 ) -> ConnectorResponse:
     """Marca o conector como em sincronização e dispara a sincronização em background."""
-    connector = _connector_or_404(session, base_id, connector_id)
+    connector = _connector_or_404(session, base_id, connector_id, lock=True)
     if connector.last_status == "running":
         raise HTTPException(status_code=409, detail="Sincronização em andamento")
     connector.last_status = "running"

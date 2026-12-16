@@ -91,6 +91,8 @@ def change_own_password(
         )
     except LookupError as exc:
         raise HTTPException(status_code=403, detail="Só usuário do painel troca senha") from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
@@ -166,6 +168,8 @@ def reset_password(
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     session.commit()
     _cut(request, user, sessions_cutoff)
     logger.info("senha redefinida", extra={"user_id": str(user.id), "by": _actor(request)})

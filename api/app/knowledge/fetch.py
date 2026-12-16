@@ -4,6 +4,7 @@ Os redirects são seguidos à mão para checar cada salto: seguidos pelo cliente
 um 302 levaria a requisição para a rede interna sem passar pela checagem.
 """
 
+import zlib
 from dataclasses import dataclass
 from urllib.parse import urljoin
 
@@ -17,6 +18,45 @@ TIMEOUT_SECONDS = 20.0
 
 class FetchFailed(ValueError):
     pass
+
+
+class DownloadTooLarge(FetchFailed):
+    """A representação recebida ou descomprimida passou do teto."""
+
+
+def bounded_body(response: httpx.Response, max_bytes: int) -> bytes:
+    """Lê a resposta sem permitir que a descompressão aloque mais que o teto."""
+    encoding = response.headers.get("content-encoding", "identity").strip().lower()
+    if encoding not in ("identity", "gzip"):
+        raise FetchFailed("Codificação de conteúdo não suportada")
+    declared = response.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > max_bytes:
+        raise DownloadTooLarge("Conteúdo acima do limite de download")
+    if response.is_stream_consumed:
+        # Um transporte em memória pode entregar o corpo já lido.
+        if len(response.content) > max_bytes:
+            raise DownloadTooLarge("Conteúdo acima do limite de download")
+        return response.content
+    decoder = zlib.decompressobj(16 + zlib.MAX_WBITS) if encoding == "gzip" else None
+    output = bytearray()
+    wire_size = 0
+    for raw in response.iter_raw(chunk_size=64 * 1024):
+        wire_size += len(raw)
+        remaining = max_bytes - len(output)
+        if wire_size > max_bytes:
+            raise DownloadTooLarge("Conteúdo acima do limite de download")
+        try:
+            decoded = raw if decoder is None else decoder.decompress(raw, remaining + 1)
+        except zlib.error as exc:
+            raise FetchFailed("Resposta gzip inválida") from exc
+        if len(decoded) > remaining:
+            raise DownloadTooLarge("Conteúdo acima do limite de download")
+        output.extend(decoded)
+        if decoder is not None and decoder.unused_data:
+            raise FetchFailed("Resposta gzip contém dados após o fim")
+    if decoder is not None and not decoder.eof:
+        raise FetchFailed("Resposta gzip incompleta")
+    return bytes(output)
 
 
 @dataclass
@@ -41,7 +81,9 @@ def _fetch_url(url: str, max_bytes: int) -> Fetched:
         for _ in range(MAX_REDIRECTS + 1):
             check_url(current_url)
             with client.stream(
-                "GET", current_url, headers={"User-Agent": "automata-rag/1"}
+                "GET",
+                current_url,
+                headers={"User-Agent": "automata-rag/1", "Accept-Encoding": "gzip, identity"},
             ) as response:
                 if response.is_redirect:
                     location = response.headers.get("location")
@@ -51,16 +93,9 @@ def _fetch_url(url: str, max_bytes: int) -> Fetched:
                     continue
                 if response.status_code >= 400:
                     raise FetchFailed(f"a origem respondeu HTTP {response.status_code}")
-                # lido em pedaços para parar no teto sem trazer o corpo inteiro para a memória
-                chunks: list[bytes] = []
-                size = 0
-                for chunk in response.iter_bytes():
-                    size += len(chunk)
-                    if size > max_bytes:
-                        raise FetchFailed(f"conteúdo maior que {max_bytes // (1024 * 1024)} MB")
-                    chunks.append(chunk)
+                data = bounded_body(response, max_bytes)
                 content_type = (
                     response.headers.get("content-type", "").split(";")[0].strip().lower()
                 )
-                return Fetched(url=current_url, content_type=content_type, data=b"".join(chunks))
+                return Fetched(url=current_url, content_type=content_type, data=data)
     raise FetchFailed(f"mais de {MAX_REDIRECTS} redirects")

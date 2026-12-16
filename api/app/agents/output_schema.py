@@ -9,6 +9,8 @@ com orçamento de nós e recusa padrão perigoso, e a suíte confere fora do eve
 import asyncio
 import json
 import re
+from collections.abc import Iterable
+from importlib import import_module
 from typing import Any
 
 from jsonschema import Draft202012Validator
@@ -23,8 +25,36 @@ MAX_PATTERN_CHARS = 200
 MAX_VALIDATED_CHARS = 200_000
 VALIDATION_TIMEOUT_SECONDS = 5.0
 
-# grupo com quantificador ou alternância dentro, quantificado de novo: (a+)+, (a|aa)*
-_NESTED_QUANTIFIER = re.compile(r"\((?:[^()\\]|\\.)*[+*}|](?:[^()\\]|\\.)*\)\s*[+*{]")
+# O parser do CPython 3.14 conserva os grupos e operadores sem executar a regex.
+_constants = import_module("re._constants")
+_parser = import_module("re._parser")
+_REPEATS = frozenset({_constants.MAX_REPEAT, _constants.MIN_REPEAT, _constants.POSSESSIVE_REPEAT})
+
+
+def _has_nested_repeat(pattern: Iterable[tuple[int, Any]], repeated: bool = False) -> bool:
+    """Confere a árvore sintática da regex sem executá-la contra a resposta."""
+    for opcode, operand in pattern:
+        if opcode in _REPEATS:
+            if repeated or _has_nested_repeat(operand[2], repeated=True):
+                return True
+        elif opcode == _constants.SUBPATTERN:
+            if _has_nested_repeat(operand[3], repeated):
+                return True
+        elif opcode == _constants.BRANCH:
+            if repeated or any(_has_nested_repeat(branch) for branch in operand[1]):
+                return True
+        elif opcode in (_constants.ASSERT, _constants.ASSERT_NOT):
+            if _has_nested_repeat(operand[1], repeated):
+                return True
+        elif opcode == _constants.ATOMIC_GROUP:
+            if _has_nested_repeat(operand, repeated):
+                return True
+        elif opcode == _constants.GROUPREF_EXISTS and (
+            repeated
+            or any(_has_nested_repeat(branch) for branch in operand[1:] if branch is not None)
+        ):
+            return True
+    return False
 
 
 class _TooBig(Exception):
@@ -51,8 +81,12 @@ def _pattern_problem(pattern: Any) -> str | None:
         return None
     if len(pattern) > MAX_PATTERN_CHARS:
         return f"pattern com mais de {MAX_PATTERN_CHARS} caracteres"
-    if _NESTED_QUANTIFIER.search(pattern):
-        return f"pattern com quantificador aninhado: {pattern[:60]}"
+    try:
+        parsed = _parser.parse(pattern, 0)
+    except re.PatternError, OverflowError, RecursionError:
+        return "pattern inválido"
+    if _has_nested_repeat(parsed):
+        return "pattern com quantificador aninhado"
     return None
 
 
