@@ -13,11 +13,15 @@ class UserRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
 
-    def get_by_email(self, email: str) -> User | None:
-        # sem diferença de caixa: o owner cadastra Fulano@, o provedor manda fulano@ (Fase 49)
-        return self._session.scalar(
-            select(User).where(func.lower(User.email) == email.strip().lower())
-        )
+    def get_by_email(self, email: str, *, lock: bool = False) -> User | None:
+        query = select(User).where(func.lower(User.email) == email.strip().lower())
+        if lock:
+            query = query.with_for_update().execution_options(populate_existing=True)
+        return self._session.scalar(query)
+
+    def lock_creation(self) -> None:
+        """Serializa as criações até o commit que reserva o assento."""
+        self._session.execute(select(func.pg_advisory_xact_lock(410001)))
 
     def create(self, email: str, hashed_password: str, role: UserRole) -> User:
         user = User(email=email, hashed_password=hashed_password, role=role)
@@ -25,8 +29,8 @@ class UserRepository:
         self._session.flush()
         return user
 
-    def get(self, user_id: UUID) -> User | None:
-        return self._session.get(User, user_id)
+    def get(self, user_id: UUID, *, lock: bool = False) -> User | None:
+        return self._session.get(User, user_id, with_for_update=lock, populate_existing=lock)
 
     def list_all(self) -> list[User]:
         return list(self._session.scalars(select(User).order_by(User.email)))

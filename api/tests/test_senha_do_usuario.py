@@ -205,6 +205,22 @@ def test_sem_smtp_nao_cria_link(client: TestClient) -> None:
         assert session.scalar(select(func.count()).select_from(PasswordReset)) == before
 
 
+def test_troca_de_senha_exige_conta_ativa() -> None:
+    from unittest.mock import Mock
+    from uuid import uuid4
+
+    from app.models.user import User, UserRole
+    from app.repositories.user import UserRepository
+    from app.services.user import UserService
+
+    user = User(email="conta@exemplo.com", role=UserRole.editor, is_active=False)
+    repository = Mock(spec=UserRepository)
+    repository.get.return_value = user
+    with pytest.raises(PermissionError, match="Conta desativada"):
+        UserService(repository).change_own_password(uuid4(), SENHA_OWNER, SENHA_NOVA)
+    assert user.tokens_valid_after is None
+
+
 def test_recuperacao_mantem_link_anterior_quando_envio_falha(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

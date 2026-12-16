@@ -306,7 +306,9 @@ def refresh_content(
 def delete_content(base_id: UUID, content_id: UUID, session: SessionDep) -> None:
     """Apaga os trechos do vetor e depois o registro do conteúdo."""
     base = _base_or_404(session, base_id)
-    content = _content_or_404(session, base_id, content_id)
+    content = session.get(KnowledgeContent, content_id, with_for_update=True)
+    if content is None or content.base_id != base_id:
+        raise HTTPException(status_code=404, detail="Conteúdo não encontrado")
     remove_chunks(base, content.id)
     session.delete(content)
     session.commit()

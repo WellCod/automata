@@ -2096,16 +2096,16 @@ Resultado: 44 achados confirmados pela segunda checagem, nenhum alto, 8 médios 
 
 ### Médios
 
-- [ ] Os classificadores de entrada e de resultado de ferramenta julgam só os primeiros e os últimos 10 mil caracteres de um texto acima de 20 mil (`window` em `classifier.py`), e o modelo recebe o texto inteiro. O de saída já examina por blocos desde a Fase 43. O de entrada é condicional: vale quando `max_input_chars` está vazio ou acima de 20 mil.
-- [ ] Conta ligada ao SSO pelo e-mail guarda a senha do painel. Quem o provedor remove ou rebaixa segue entrando por senha com o último papel sincronizado. O reset pelo owner e o link de reset por e-mail também dão senha a uma conta do SSO (condicional: com `PASSWORD_LOGIN` ligado).
-- [ ] A troca da própria senha (`POST /api/v1/me/password`) emite token sem conferir se a conta está ativa e move o corte de sessão para depois da desativação (condicional: o token anterior ainda vale, dentro dos 30 s do cache).
-- [ ] A busca de URL das bases e o download dos conectores contam o teto de tamanho depois de o httpx descomprimir. Um pedaço pequeno com compressão empilhada vira centenas de MB em memória antes da conta.
-- [ ] O filtro de saída para a rede aceita endereços NAT64 (`64:ff9b::/96`), que a rede da instância pode traduzir para IPv4 interno (condicional: rede com NAT64).
+- [x] Os classificadores de entrada e de resultado de ferramenta julgam só os primeiros e os últimos 10 mil caracteres de um texto acima de 20 mil (`window` em `classifier.py`), e o modelo recebe o texto inteiro. O de saída já examina por blocos desde a Fase 43. O de entrada é condicional: vale quando `max_input_chars` está vazio ou acima de 20 mil.
+- [x] Conta ligada ao SSO pelo e-mail guarda a senha do painel. Quem o provedor remove ou rebaixa segue entrando por senha com o último papel sincronizado. O reset pelo owner e o link de reset por e-mail também dão senha a uma conta do SSO (condicional: com `PASSWORD_LOGIN` ligado).
+- [x] A troca da própria senha (`POST /api/v1/me/password`) emite token sem conferir se a conta está ativa e move o corte de sessão para depois da desativação (condicional: o token anterior ainda vale, dentro dos 30 s do cache).
+- [x] A busca de URL das bases e o download dos conectores contam o teto de tamanho depois de o httpx descomprimir. Um pedaço pequeno com compressão empilhada vira centenas de MB em memória antes da conta.
+- [x] O filtro de saída para a rede aceita endereços NAT64 (`64:ff9b::/96`), que a rede da instância pode traduzir para IPv4 interno (condicional: rede com NAT64).
 
 ### Baixos
 
-- [ ] Corridas entre login e desativação. Login por senha, SSO, reset por link e troca de papel leem a conta sem travar a linha; um token emitido no mesmo instante de uma desativação ou rebaixamento sai com o papel antigo e passa pelo corte. O corte truncado no segundo também deixa valer um token emitido antes, no mesmo segundo.
-- [ ] Contagem e criação separadas: limite de assentos no primeiro login por SSO, limite de configs do plano e unicidade de e-mail sem distinção de caixa no banco.
+- [x] Corridas entre login e desativação. Login por senha, SSO, reset por link e troca de papel leem a conta sem travar a linha; um token emitido no mesmo instante de uma desativação ou rebaixamento sai com o papel antigo e passa pelo corte. O corte truncado no segundo também deixa valer um token emitido antes, no mesmo segundo.
+- [x] Contagem e criação separadas: limite de assentos no primeiro login por SSO, limite de configs do plano e unicidade de e-mail sem distinção de caixa no banco.
 - [x] Abuso anônimo:
   - travar o login por senha de alguém pelo balde por e-mail;
   - invalidar o link de reset de alguém e encher a caixa dele;
@@ -2124,11 +2124,11 @@ Resultado: 44 achados confirmados pela segunda checagem, nenhum alto, 8 médios 
   - modelo sem preço grava custo nulo e nunca bate o teto;
   - o juiz da suíte não passa pelo orçamento;
   - a retenção de conversas tira o id de quem chamou do consumo do mês corrente, e o teto por chamador recomeça.
-- [ ] Conectores e bases:
+- [x] Conectores e bases:
   - trocar o endereço de um conector mantém a credencial salva, que segue para o host novo;
   - a listagem do S3 não tem o teto de itens que Drive, GCS e SharePoint ganharam;
   - apagar um conector durante a sincronização deixa trechos órfãos que os agentes ainda acham.
-- [ ] Guardrails: a varredura de termos em argumentos e resultados em JSON não vê o termo com espaço escapado (` `); o filtro de ReDoS dos padrões do schema de saída não pega grupo aninhado como `((a+))+`.
+- [x] Guardrails: a varredura de termos em argumentos e resultados em JSON não vê o termo com espaço escapado (` `); o filtro de ReDoS dos padrões do schema de saída não pega grupo aninhado como `((a+))+`.
 - [ ] Operação: o backup cifrado não tem checagem de integridade, e o SSH do `demo-reset.yml` não fixa a chave do host.
 - [ ] Primitiva, sem ataque sozinha: o histórico da sessão de um token de integração não é preso ao `factory_input.end_user`. Só vale se o integrador repassar `session_id` vindo do cliente e o id de outra sessão vazar.
 

@@ -6,7 +6,6 @@ com cache curto, e o middleware recusa o token antes de chegar ao Agno.
 """
 
 import logging
-import math
 import threading
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -123,8 +122,7 @@ class RevokedTokens:
             if jti is not None and jti in self._revoked:
                 return True
             cutoff = self._cutoffs.get(sub) if sub else None
-            # iat é inteiro, então o corte vale até o fim do segundo da mudança.
-            if cutoff is not None and iat is not None and iat < math.ceil(cutoff):
+            if cutoff is not None and iat is not None and iat <= cutoff:
                 return True
             if not self._available:
                 raise RevocationUnavailable

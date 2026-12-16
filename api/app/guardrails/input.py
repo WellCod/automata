@@ -8,6 +8,7 @@ mensagem de bloqueio do agente, e o motivo técnico vai em additional_data.
 
 import os
 import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -66,6 +67,19 @@ def normalize(text: str) -> str:
         if not unicodedata.combining(char) and unicodedata.category(char) != "Cf"
     )
     return " ".join(stripped.split())
+
+
+def json_texts(value: Any) -> Iterator[str]:
+    """Percorre os textos do JSON na forma em que chegam à ferramenta."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield str(key)
+            yield from json_texts(item)
+    elif isinstance(value, list | tuple):
+        for item in value:
+            yield from json_texts(item)
+    elif value is not None:
+        yield str(value)
 
 
 def _block(message: str, trigger: CheckTrigger, rule: str, **extra: Any) -> InputCheckError:
