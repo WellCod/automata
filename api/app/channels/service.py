@@ -344,6 +344,15 @@ def _begin_message(message_id: UUID, user_id: str) -> bool:
         return True
 
 
+def _can_start_model(message_id: UUID, user_id: str) -> bool:
+    """Verifica a autorização para iniciar o modelo depois de montar o agente."""
+    with Session(get_engine()) as session:
+        if erase_in_progress(session, user_id):
+            return False
+        message = session.get(ChannelMessage, message_id)
+        return message is not None and message.status == PROCESSING
+
+
 def _message_status(message_id: UUID) -> str | None:
     with Session(get_engine()) as session:
         row = session.get(ChannelMessage, message_id)
@@ -424,6 +433,9 @@ async def answer(
         if channel.handoff_enabled:
             # a tool só existe no run do canal, onde há para quem passar (ADR-0044)
             target.tools = [*(target.tools or []), _handoff_tool(asked)]
+        if not await asyncio.to_thread(_can_start_model, saved.message_id, user_id):
+            await asyncio.to_thread(_mark, saved.message_id, "cancelled")
+            return
         run = await _run_message(target, saved, text, session_id, user_id)
         if run is None or await asyncio.to_thread(_message_status, saved.message_id) != PROCESSING:
             await asyncio.to_thread(_mark, saved.message_id, "cancelled")
