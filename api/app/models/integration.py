@@ -29,3 +29,12 @@ class IntegrationToken(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class IntegrationSession(Base):
+    """Prova persistida do vínculo da sessão de integração com o titular."""
+
+    __tablename__ = "integration_session"
+
+    session_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    owner_hash: Mapped[str] = mapped_column(String(64), nullable=False)

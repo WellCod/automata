@@ -193,6 +193,8 @@ def create_app(
     for router in PROTECTED_ROUTERS:
         base.include_router(router)
     base.state.enforce_scopes = enable_auth
+    # O JWT do AgentOS inicializa o estado da sessão antes deste middleware.
+    base.add_middleware(SessionIdMiddleware)
 
     # Mantém a política no JWT do Automata (ADR-0005). O Agno 3.3 habilita o
     # cadastro de papéis no banco e monta /authz quando não há provedor explícito.
@@ -262,8 +264,6 @@ def create_app(
     protected.state.rate_limiter = outer.state.rate_limiter
     # cada add_middleware põe o novo por fora: o último adicionado é o primeiro a rodar
     outer.add_middleware(SyncPublishedAgentsMiddleware, published=published)
-    # conversa nova ganha sessão antes da factory: o canário escolhe pela sessão (Fase 49)
-    outer.add_middleware(SessionIdMiddleware)
     # runs por minuto por quem chama, depois de saber o sub (LLM-05)
     outer.add_middleware(RunRateLimitMiddleware)
     # aprovação só da tool pendente, com os argumentos mostrados (LLM-03)

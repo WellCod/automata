@@ -21,6 +21,8 @@ Content-Type: multipart/form-data
 | `factory_input` | não | JSON. `{"end_user": "cliente-42"}` separa a memória de cada pessoa atrás do mesmo token (até 128 caracteres: letras, dígitos e `_.@:+-`) |
 | `files` | não | Anexos, quando o modelo aceita |
 
+Ao informar `factory_input.end_user`, mantenha o mesmo identificador nas novas mensagens da sessão. Para consultar, continuar, cancelar ou retomar um run vinculado, passe `X-Automata-End-User` com o mesmo valor. Em execuções em segundo plano, a chave de idempotência também é isolada por titular. O backend cliente deve obter esse valor da sua própria autenticação. Para ativar o vínculo em uma conversa antiga, inicie uma nova sessão.
+
 Times: `POST /teams/{team_id}/runs`, mesmos campos. Workflows: `POST /workflows/{workflow_id}/runs`.
 
 Status do JSON: `COMPLETED`, `PAUSED` (tool com confirmação humana: alguém aprova no painel, em Aprovações), `ERROR`. Bloqueio por guardrail volta como resposta do agente, com a mensagem configurada.

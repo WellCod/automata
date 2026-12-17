@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.budget import current_period
 from app.data_subjects import _affected, agno_table, pseudonym
 from app.db import get_engine
+from app.integration_sessions import forget_integration_sessions
 from app.models.channel import ChannelConversation, ChannelMessage
 from app.models.run import AgentRun
 from app.models.usage import UsageEvent
@@ -98,6 +99,7 @@ def purge(now: datetime, days: int) -> dict[str, int]:
         for key in ("transcripts", "compactions", "runs", "approvals", "tool_results"):
             counts[key] = _delete_in(conn, agno_table(conn, key), "session_id", session_ids)
         counts["sessions"] = _delete_in(conn, sessions, "session_id", session_ids)
+        forget_integration_sessions(conn, session_ids)
 
         traces = agno_table(conn, "traces")
         trace_ids: list[Any] = []
