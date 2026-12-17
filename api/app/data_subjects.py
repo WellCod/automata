@@ -13,7 +13,7 @@ from functools import lru_cache
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Table, func, inspect, select, update
+from sqlalchemy import ColumnElement, Table, and_, func, inspect, or_, select, update
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.schema import MetaData
@@ -46,6 +46,7 @@ _EXPORT_OMIT = frozenset({"status_message", "exception.message", "exception.stac
 
 EXPORT_TTL = timedelta(days=7)
 AGNO_SCHEMA = "ai"
+_SESSION_HISTORY = frozenset({"sessions", "runs", "approvals", "tool_results", "traces", "jobs"})
 # tabelas do Agno com a coluna user_id, pela chave do nome no PostgresDb
 AGNO_BY_USER: dict[str, str] = {
     "sessions": "session_table_name",
@@ -109,13 +110,6 @@ def agno_table(conn: Connection, key: str) -> Table | None:
     return Table(name, MetaData(), schema=AGNO_SCHEMA, autoload_with=conn)
 
 
-def _count(conn: Connection, table: Table | None, column: str, value: Any) -> int:
-    """Linhas com `column` igual a `value`; tabela ou coluna ausente conta zero."""
-    if table is None or column not in table.c:
-        return 0
-    return int(conn.scalar(select(func.count()).where(table.c[column] == value)) or 0)
-
-
 def _subject_session_ids(conn: Connection, user_id: str) -> list[Any]:
     """Sessões do titular no Agno.
 
@@ -125,7 +119,30 @@ def _subject_session_ids(conn: Connection, user_id: str) -> list[Any]:
     sessions = agno_table(conn, "sessions")
     if sessions is None:
         return []
+    from app.integration_sessions import bound_integration_session_ids, split_integration_subject
+
+    integration_subject = split_integration_subject(user_id)
+    if integration_subject is not None:
+        return bound_integration_session_ids(conn, sessions, *integration_subject)
     return list(conn.scalars(select(sessions.c.session_id).where(sessions.c.user_id == user_id)))
+
+
+def _subject_lookup(
+    key: str, user_id: str, session_ids: list[Any], *, by_binding: bool
+) -> tuple[str, list[Any]]:
+    if key in {"transcripts", "compactions"} or (by_binding and key in _SESSION_HISTORY):
+        return "session_id", session_ids
+    return "user_id", [user_id]
+
+
+def _run_subject_filter(user_id: str, session_ids: list[Any]) -> ColumnElement[bool]:
+    from app.integration_sessions import split_integration_subject
+
+    integration_subject = split_integration_subject(user_id)
+    if integration_subject is not None:
+        actor, _ = integration_subject
+        return and_(AgentRun.user_id == actor, AgentRun.session_id.in_(session_ids))
+    return AgentRun.user_id == user_id
 
 
 def _count_in(conn: Connection, table: Table | None, column: str, values: list[Any]) -> int:
@@ -135,23 +152,31 @@ def _count_in(conn: Connection, table: Table | None, column: str, values: list[A
     return int(conn.scalar(select(func.count()).where(table.c[column].in_(values))) or 0)
 
 
+def _usage_subject_filter(
+    user_id: str, run_filter: ColumnElement[bool], *, by_binding: bool
+) -> ColumnElement[bool]:
+    direct = UsageEvent.user_id == user_id
+    if by_binding:
+        return or_(direct, UsageEvent.run_id.in_(select(AgentRun.run_id).where(run_filter)))
+    return direct
+
+
 def inventory(user_id: str) -> dict[str, int]:
     """Quantas linhas de cada lugar são do titular."""
+    from app.integration_sessions import split_integration_subject
+
     counts: dict[str, int] = {}
-    engine = get_engine()
-    with engine.connect() as conn:
-        for key in AGNO_BY_USER:
-            counts[key] = _count(conn, agno_table(conn, key), "user_id", user_id)
+    engine = get_engine().execution_options(isolation_level="REPEATABLE READ")
+    with engine.connect() as conn, Session(bind=conn) as session:
         session_ids = _subject_session_ids(conn, user_id)
-        for key in ("transcripts", "compactions"):
-            counts[key] = _count_in(conn, agno_table(conn, key), "session_id", session_ids)
-    with Session(engine) as session:
-        counts["agent_runs"] = int(
-            session.scalar(select(func.count()).where(AgentRun.user_id == user_id)) or 0
-        )
-        counts["usage_events"] = int(
-            session.scalar(select(func.count()).where(UsageEvent.user_id == user_id)) or 0
-        )
+        by_binding = split_integration_subject(user_id) is not None
+        for key in (*AGNO_BY_USER, "transcripts", "compactions"):
+            lookup = _subject_lookup(key, user_id, session_ids, by_binding=by_binding)
+            counts[key] = _count_in(conn, agno_table(conn, key), *lookup)
+        run_filter = _run_subject_filter(user_id, session_ids)
+        counts["agent_runs"] = int(session.scalar(select(func.count()).where(run_filter)) or 0)
+        usage_filter = _usage_subject_filter(user_id, run_filter, by_binding=by_binding)
+        counts["usage_events"] = int(session.scalar(select(func.count()).where(usage_filter)) or 0)
         from app.channels import subject as channel_subject
 
         counts["channel_messages"] = channel_subject.count(session, user_id)
@@ -171,25 +196,27 @@ def _rows(
 
 def build_export(user_id: str) -> dict[str, Any]:
     """Tudo o que a instância guarda do titular, no formato das tabelas."""
-    engine = get_engine()
+    from app.integration_sessions import split_integration_subject
+
     export_data: dict[str, Any] = {
         "user_id": user_id,
         "generated_at": datetime.now(UTC).isoformat(),
         "agno": {},
     }
-    with engine.connect() as conn:
-        for key in AGNO_BY_USER:
-            export_data["agno"][key] = _rows(conn, agno_table(conn, key), "user_id", [user_id])
+    engine = get_engine().execution_options(isolation_level="REPEATABLE READ")
+    with engine.connect() as conn, Session(bind=conn) as session:
+        session_ids = _subject_session_ids(conn, user_id)
+        by_binding = split_integration_subject(user_id) is not None
+        for key in (*AGNO_BY_USER, "transcripts", "compactions"):
+            lookup = _subject_lookup(key, user_id, session_ids, by_binding=by_binding)
+            export_data["agno"][key] = _rows(conn, agno_table(conn, key), *lookup)
         # span não tem user_id: vem pelos traces do titular
         trace_ids = [
             trace["trace_id"] for trace in export_data["agno"]["traces"] if trace.get("trace_id")
         ]
         export_data["agno"]["spans"] = _rows(conn, agno_table(conn, "spans"), "trace_id", trace_ids)
-        # o resumo da compactação e a transcrição são a conversa dela, guardados por sessão
-        session_ids = _subject_session_ids(conn, user_id)
-        for key in ("transcripts", "compactions"):
-            export_data["agno"][key] = _rows(conn, agno_table(conn, key), "session_id", session_ids)
-    with Session(engine) as session:
+        run_filter = _run_subject_filter(user_id, session_ids)
+        usage_filter = _usage_subject_filter(user_id, run_filter, by_binding=by_binding)
         export_data["agent_runs"] = [
             {
                 "run_id": run.run_id,
@@ -204,7 +231,7 @@ def build_export(user_id: str) -> dict[str, Any]:
                 "pending_steps": run.pending_steps,
                 "error": run.error,
             }
-            for run in session.scalars(select(AgentRun).where(AgentRun.user_id == user_id))
+            for run in session.scalars(select(AgentRun).where(run_filter))
         ]
         export_data["usage"] = [
             {"period": period, "events": events, "total_tokens": int(tokens or 0), "cost": cost}
@@ -215,7 +242,7 @@ def build_export(user_id: str) -> dict[str, Any]:
                     func.sum(UsageEvent.total_tokens),
                     func.sum(UsageEvent.cost),
                 )
-                .where(UsageEvent.user_id == user_id)
+                .where(usage_filter)
                 .group_by(UsageEvent.period)
                 .order_by(UsageEvent.period)
             )
@@ -350,14 +377,16 @@ def erase(user_id: str) -> dict[str, int]:
     A conversa sai na ordem do `delete_session` do Agno (transcrições, runs e sessão),
     com as compactações junto. No consumo e nos runs registrados, o id vira pseudônimo.
     """
-    from app.integration_sessions import forget_integration_sessions
+    from app.integration_sessions import forget_integration_sessions, split_integration_subject
     from app.models.caller_budget import CallerBudget
     from app.models.eval import EvalCase
 
     counts: dict[str, int] = {}
-    engine = get_engine()
-    with engine.begin() as conn:
+    alias = user_id if user_id.startswith("apagado:") else pseudonym(user_id)
+    with get_engine().begin() as conn, Session(bind=conn) as session:
         session_ids = _subject_session_ids(conn, user_id)
+        by_binding = split_integration_subject(user_id) is not None
+        run_filter = _run_subject_filter(user_id, session_ids)
         counts["transcripts"] = _delete(
             conn, agno_table(conn, "transcripts"), "session_id", session_ids
         )
@@ -367,30 +396,32 @@ def erase(user_id: str) -> dict[str, int]:
         counts["runs"] = _delete(conn, agno_table(conn, "runs"), "session_id", session_ids)
         traces = agno_table(conn, "traces")
         trace_ids: list[Any] = []
-        if traces is not None:
+        trace_column, trace_values = _subject_lookup(
+            "traces", user_id, session_ids, by_binding=by_binding
+        )
+        if traces is not None and trace_column in traces.c:
             trace_ids = list(
-                conn.scalars(select(traces.c.trace_id).where(traces.c.user_id == user_id))
+                conn.scalars(
+                    select(traces.c.trace_id).where(traces.c[trace_column].in_(trace_values))
+                )
             )
         counts["otlp_batches"] = erase_queued_traces(conn, trace_ids)
         counts["spans"] = _delete(conn, agno_table(conn, "spans"), "trace_id", trace_ids)
         for key in AGNO_BY_USER:
-            # runs fora de sessão do titular também saem
-            removed = _delete(conn, agno_table(conn, key), "user_id", [user_id])
+            lookup = _subject_lookup(key, user_id, session_ids, by_binding=by_binding)
+            removed = _delete(conn, agno_table(conn, key), *lookup)
             counts[key] = counts.get(key, 0) + removed
         forget_integration_sessions(conn, session_ids)
-    alias = user_id if user_id.startswith("apagado:") else pseudonym(user_id)
-    with Session(engine) as session:
+
         run_ids = [
             run_id
-            for run_id in session.scalars(
-                select(AgentRun.run_id).where(AgentRun.user_id == user_id)
-            )
+            for run_id in session.scalars(select(AgentRun.run_id).where(run_filter))
             if run_id
         ]
         counts["agent_runs"] = _affected(
             session.execute(
                 update(AgentRun)
-                .where(AgentRun.user_id == user_id)
+                .where(run_filter)
                 .values(
                     user_id=alias,
                     review_log=None,
