@@ -141,7 +141,13 @@ def test_redefinir_pelo_owner_volta_a_exigir_troca(client: TestClient) -> None:
 def test_recuperacao_por_email_com_link_de_uso_unico(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
     import app.mailer as mailer
+    from app.auth import decode_token
+    from app.db import get_engine
+    from app.models.audit import AuditEvent
 
     sent: list[tuple[list[str], str]] = []
     monkeypatch.setattr(mailer, "configured", lambda: True)
@@ -149,6 +155,7 @@ def test_recuperacao_por_email_com_link_de_uso_unico(
         mailer, "send", lambda to, subject, text: sent.append((to, text)) or mailer.SENT
     )
     _new_user(client, "caio@empresa.com")
+    previous_token = str(_login(client, "caio@empresa.com", SENHA_OWNER)["access_token"])
 
     # e-mail que não existe responde igual e não manda nada
     resp = client.post("/api/v1/auth/password/forgot", json={"email": "ninguem@empresa.com"})
@@ -165,7 +172,18 @@ def test_recuperacao_por_email_com_link_de_uso_unico(
     body = {"token": token, "new_password": SENHA_NOVA}
     resp = client.post("/api/v1/auth/password/reset", json=body)
     assert resp.status_code == 200, resp.text
-    assert client.get("/api/v1/configs", headers=_bearer(resp.json()["access_token"])).is_success
+    new_token = resp.json()["access_token"]
+    account_id = decode_token(new_token)["sub"]
+    assert client.get("/api/v1/configs", headers=_bearer(new_token)).is_success
+    assert client.get("/api/v1/me", headers=_bearer(previous_token)).status_code == 401
+    with Session(get_engine()) as session:
+        actor = session.scalar(
+            select(AuditEvent.actor).where(
+                AuditEvent.action == "POST /api/v1/auth/password/reset",
+                AuditEvent.status_code == 200,
+            )
+        )
+    assert actor == account_id
     assert client.post("/api/v1/auth/password/reset", json=body).status_code == 400
     assert _login(client, "caio@empresa.com", SENHA_NOVA)["must_change_password"] is False
 
