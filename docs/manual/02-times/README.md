@@ -96,6 +96,10 @@ O mesmo time é montado também pela suíte de testes, pelos canais (WhatsApp e 
 
 ## 7. Problemas e bugs que resolvemos
 
+### Membro sem preço no orçamento do time
+
+O teto bloqueante valida os modelos do líder e dos membros antes do run. A checagem inclui os modelos reserva das versões selecionadas. O painel sinaliza os modelos sem preço na composição ativa.
+
 ### Membro sorteava o canário
 
 - **Sintoma:** a suíte de testes do time dava resultados diferentes a cada execução.

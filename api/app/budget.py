@@ -23,6 +23,7 @@ from app.guardrails.input import AnyInput, BlockLog, _block, _Guardrail
 from app.models.config import AgentConfig
 from app.models.usage import UsageEvent
 from app.pricing import missing_prices
+from app.schemas.config import ConfigPayload
 
 RULE_BUDGET = "budget_exceeded"
 MISSING_PRICE_MESSAGE = "Configure o preço do modelo antes de executar com orçamento bloqueante."
@@ -122,6 +123,16 @@ def hard_limit(config: AgentConfig) -> float | None:
     if not config.budget_hard_stop or config.budget_monthly_usd is None:
         return None
     return float(config.budget_monthly_usd)
+
+
+def budget_model_ids(*payloads: ConfigPayload) -> tuple[str, ...]:
+    """Modelos principais e reserva das versões que podem executar no run."""
+    return tuple(
+        model_id
+        for payload in payloads
+        for model_id in (payload.model_id, *payload.run.fallback_models)
+        if model_id
+    )
 
 
 def require_prices(model_ids: tuple[str, ...]) -> None:

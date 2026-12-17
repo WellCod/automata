@@ -140,7 +140,7 @@ Uma vez por dia, com prazo maior que zero:
 
 ### Mensagens de canal e exclusões repetidas
 
-A exportação e a exclusão consultam o remetente das mensagens. Se o titular já foi pseudonimizado e recebeu um orçamento mais recente, a exclusão mantém os limites mais recentes no pseudônimo.
+A exportação e a exclusão consultam o remetente das mensagens. O pedido de exclusão impede o início de mensagens desse titular enquanto está pendente ou em execução. Se o titular já foi pseudonimizado e recebeu um orçamento mais recente, a exclusão mantém os limites mais recentes no pseudônimo.
 
 ### Retenção e consumo
 

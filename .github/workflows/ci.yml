@@ -10,6 +10,9 @@ on:
 permissions:
   contents: read
 
+env:
+  CI_PGVECTOR_IMAGE: mirror.gcr.io/pgvector/pgvector:pg17
+
 jobs:
   secrets:
     runs-on: ubuntu-latest
@@ -33,7 +36,7 @@ jobs:
           fi
           docker run --rm --network none --user "$(id -u):$(id -g)" \
             --mount "type=bind,source=$PWD,target=/repo,readonly" --workdir /repo \
-            zricethezav/gitleaks@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055 \
+            ghcr.io/gitleaks/gitleaks@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055 \
             git --redact=100 --no-banner --log-opts="$range" .
 
   changes:
@@ -85,8 +88,10 @@ jobs:
         working-directory: api
       - run: uv run mypy app
         working-directory: api
-      - name: cache imagem postgres (pgvector) para testcontainers
-        run: docker pull pgvector/pgvector:pg17
+      - name: prepara o PostgreSQL para o Testcontainers
+        run: |
+          docker pull "$CI_PGVECTOR_IMAGE"
+          docker tag "$CI_PGVECTOR_IMAGE" pgvector/pgvector:pg17
       - name: prepara o Agno 3.2.1 para os testes de upgrade e rollback
         env:
           AGNO_LEGACY_REF: 48a9a5d08c6a7b8adb7b59bcda2c0970d9f092f9
@@ -104,6 +109,9 @@ jobs:
           echo "AGNO_LEGACY_API=$legacy/api" >> "$GITHUB_ENV"
       - run: uv run pytest -m "not nightly" --cov=app --cov-report=xml
         working-directory: api
+        env:
+          # Mesma versão padrão do Ryuk no Testcontainers fixado no uv.lock.
+          RYUK_CONTAINER_IMAGE: mirror.gcr.io/testcontainers/ryuk:0.8.1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -162,6 +170,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with: &ci-buildx
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ./api
@@ -179,6 +192,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with: *ci-buildx
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -208,9 +222,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        id: buildx
+        with: *ci-buildx
       - name: testa backup e restauração com banco descartável
+        env:
+          CI_BUILDER: ${{ steps.buildx.outputs.name }}
         run: |
-          docker build -t automata-backup-test deploy/backup
+          docker buildx build --builder "$CI_BUILDER" --load -t automata-backup-test deploy/backup
           docker run --rm --network none --entrypoint /bin/sh \
             -v "$PWD/deploy/backup:/checks:ro" automata-backup-test /checks/test.sh
           docker run --rm --user 0 --entrypoint sh \
@@ -235,7 +254,16 @@ jobs:
           } > .env
           echo "OWNER_PASSWORD=Ci$(openssl rand -hex 12)" >> "$GITHUB_ENV"
       - name: sobe o compose de produção
-        run: docker compose up -d --build --wait --wait-timeout 300
+        env:
+          CI_BUILDER: ${{ steps.buildx.outputs.name }}
+        run: |
+          # O Compose usa os nomes originais para os serviços e as imagens recém-construídas.
+          docker pull "$CI_PGVECTOR_IMAGE"
+          docker tag "$CI_PGVECTOR_IMAGE" pgvector/pgvector:pg17
+          docker pull mirror.gcr.io/library/redis:7-alpine
+          docker tag mirror.gcr.io/library/redis:7-alpine redis:7-alpine
+          docker compose build --builder "$CI_BUILDER"
+          docker compose up -d --no-build --pull never --wait --wait-timeout 300
       - name: health, login, persistência do agente e um run pelo painel
         run: |
           set -euo pipefail

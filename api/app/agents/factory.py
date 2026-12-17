@@ -27,7 +27,7 @@ from app.agents.models_map import demo_replay, resolve_model
 from app.agents.replay import ReplayModel
 from app.agents.run_cost import CostCap
 from app.agents.tracking import TrackedAgent, TrackedTeam
-from app.budget import BudgetGuardrail, hard_limit
+from app.budget import BudgetGuardrail, budget_model_ids, hard_limit
 from app.caller_budget import CallerBudgetGuardrail
 from app.db import get_engine
 from app.guardrails.input import BlockLog, input_guardrails
@@ -243,18 +243,18 @@ def compaction_for(payload: ConfigPayload) -> Compaction | None:
 
 
 def pre_hooks_for(
-    config_id: UUID, resolved: ResolvedVersion, blocks: BlockLog, *, budget: bool
+    config_id: UUID,
+    resolved: ResolvedVersion,
+    blocks: BlockLog,
+    *,
+    budget: bool,
+    member_payloads: tuple[ConfigPayload, ...] = (),
 ) -> list[Any] | None:
     """Pre hooks do run: orçamentos (só com `budget`) e depois os guardrails de entrada."""
     # orçamento antes dos guardrails: estourado, nem a moderação (que sai da API) roda
     hooks: list[BaseGuardrail] = []
     if budget:
-        payload = resolved.payload
-        ids = (
-            ()
-            if demo_replay()
-            else tuple(model for model in (payload.model_id, *payload.run.fallback_models) if model)
-        )
+        ids = () if demo_replay() else budget_model_ids(resolved.payload, *member_payloads)
         if resolved.budget_limit_usd is not None:
             hooks.append(
                 BudgetGuardrail(config_id, resolved.budget_limit_usd, blocks, model_ids=ids)
@@ -515,7 +515,13 @@ def team_from(
         fallback_config=fallback_for(leader.payload),
         instructions=build_instructions(leader.payload, leader.bases),
         tools=[*leader.mcp_tools, *leader.knowledge_tools],
-        pre_hooks=pre_hooks_for(config_id, leader, blocks, budget=True),
+        pre_hooks=pre_hooks_for(
+            config_id,
+            leader,
+            blocks,
+            budget=True,
+            member_payloads=tuple(version.payload for _, version in resolved.members),
+        ),
         post_hooks=_post_hooks(output_guardrail(leader.payload.guardrails, blocks, config_id)),
         members=[
             agent_from(
