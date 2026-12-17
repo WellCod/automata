@@ -153,6 +153,13 @@ O dependabot abre PRs semanais (npm e uv) e mensais (actions e Docker). Ficam ig
 
 ## 7. Problemas e bugs que resolvemos
 
+### Downloads de imagens no CI
+
+O limite de requisições e as falhas de autenticação do Docker Hub impediam que a varredura de segredos e os testes começassem.
+O CI baixa o Gitleaks pelo GHCR com o mesmo digest e usa o espelho público do Docker Hub para o BuildKit e as imagens de teste.
+O teste do Compose carrega as imagens de banco e Redis com os mesmos nomes do Compose de produção e sobe a pilha com as imagens já carregadas ou construídas no job.
+A varredura e os testes continuam obrigatórios para o gate.
+
 ### Integridade do backup e identidade da demo
 
 A restauração valida a autenticação do arquivo cifrado e do seu nome antes de descriptografar.

@@ -18,6 +18,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.channels import providers
+from app.data_subjects import erase_in_progress
 from app.db import get_db, get_engine
 from app.models.channel import Channel, ChannelConversation, ChannelMessage
 from app.models.config import AgentConfig
@@ -61,8 +62,11 @@ class Saved:
 
 
 def _save_inbound(channel_id: UUID, kind: str, inbound: providers.Inbound) -> Saved | None:
-    """Grava a mensagem; None quando é reenvio do provedor."""
+    """Grava a mensagem recebida quando o titular pode continuar no canal."""
+    sender = providers.user_id(kind, inbound.sender)
     with Session(get_engine()) as session:
+        if erase_in_progress(session, sender):
+            return None
         conversation = session.scalars(
             select(ChannelConversation)
             .where(
@@ -78,7 +82,7 @@ def _save_inbound(channel_id: UUID, kind: str, inbound: providers.Inbound) -> Sa
                 .values(
                     channel_id=channel_id,
                     external_id=inbound.conversation_key,
-                    user_id=providers.user_id(kind, inbound.sender),
+                    user_id=sender,
                     status="bot",
                 )
                 .on_conflict_do_nothing(index_elements=["channel_id", "external_id"])
@@ -104,7 +108,7 @@ def _save_inbound(channel_id: UUID, kind: str, inbound: providers.Inbound) -> Sa
                 # em thread do Slack quem fala pode não ser quem abriu a conversa (LLM-04)
                 meta={
                     "reply_to": inbound.reply_to,
-                    "sender": providers.user_id(kind, inbound.sender),
+                    "sender": sender,
                 },
             )
             .on_conflict_do_nothing(
@@ -326,8 +330,11 @@ def _text(run: Any) -> str:
     return content if isinstance(content, str) else str(content)
 
 
-def _begin_message(message_id: UUID) -> bool:
+def _begin_message(message_id: UUID, user_id: str) -> bool:
+    """Admite mensagem gravada somente fora de uma exclusão pendente ou em curso."""
     with Session(get_engine()) as session:
+        if erase_in_progress(session, user_id):
+            return False
         row = session.get(ChannelMessage, message_id, with_for_update=True)
         if row is None or row.status not in {"received", RETRYING}:
             return False
@@ -335,6 +342,15 @@ def _begin_message(message_id: UUID) -> bool:
         row.meta = {**(row.meta or {}), "processing_since": datetime.now(UTC).timestamp()}
         session.commit()
         return True
+
+
+def _can_start_model(message_id: UUID, user_id: str) -> bool:
+    """Verifica a autorização para iniciar o modelo depois de montar o agente."""
+    with Session(get_engine()) as session:
+        if erase_in_progress(session, user_id):
+            return False
+        message = session.get(ChannelMessage, message_id)
+        return message is not None and message.status == PROCESSING
 
 
 def _message_status(message_id: UUID) -> str | None:
@@ -409,7 +425,7 @@ async def answer(
     session_id = str(saved.conversation_id)
     # quem mandou esta mensagem: na thread do Slack não é sempre quem abriu (LLM-04)
     user_id = sender or saved.user_id
-    if not await asyncio.to_thread(_begin_message, saved.message_id):
+    if not await asyncio.to_thread(_begin_message, saved.message_id, user_id):
         return
     asked: list[str] = []
     try:
@@ -417,6 +433,9 @@ async def answer(
         if channel.handoff_enabled:
             # a tool só existe no run do canal, onde há para quem passar (ADR-0044)
             target.tools = [*(target.tools or []), _handoff_tool(asked)]
+        if not await asyncio.to_thread(_can_start_model, saved.message_id, user_id):
+            await asyncio.to_thread(_mark, saved.message_id, "cancelled")
+            return
         run = await _run_message(target, saved, text, session_id, user_id)
         if run is None or await asyncio.to_thread(_message_status, saved.message_id) != PROCESSING:
             await asyncio.to_thread(_mark, saved.message_id, "cancelled")
@@ -527,17 +546,19 @@ async def handle(channel_id: UUID, messages: list[providers.Inbound], limiter: A
             # a saída vale também com uma pessoa atendendo (ADR-0045)
             await asyncio.to_thread(_mark, saved.message_id, ANSWERED)
             sender = providers.user_id(channel.kind, inbound.sender)
-            await asyncio.to_thread(
-                deliver,
-                channel,
-                saved.conversation_id,
-                inbound.reply_to,
-                EXIT_MESSAGE if sender == saved.user_id else ERASE_MESSAGE,
-                "system",
-            )
             request_id = await asyncio.to_thread(_erase_request, channel.id, sender)
-            await _cancel_sender(sender)
-            await asyncio.to_thread(_close_and_erase, request_id, saved.conversation_id, sender)
+            try:
+                await asyncio.to_thread(
+                    deliver,
+                    channel,
+                    saved.conversation_id,
+                    inbound.reply_to,
+                    EXIT_MESSAGE if sender == saved.user_id else ERASE_MESSAGE,
+                    "system",
+                )
+            finally:
+                await _cancel_sender(sender)
+                await asyncio.to_thread(_close_and_erase, request_id, saved.conversation_id, sender)
             continue
         if saved.status != "bot":
             # com uma pessoa atendendo, a mensagem espera na fila de conversas; marcada à

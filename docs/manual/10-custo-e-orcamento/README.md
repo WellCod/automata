@@ -120,7 +120,7 @@ Se o dia tem consumo de origem desconhecida ou a origem comparada tem eventos se
 
 ### Modelo sem preço
 
-O painel sinaliza as versões ativas que usam modelos sem preço, incluindo modelos reserva. Com teto bloqueante, cadastre o preço para liberar a execução. Sem teto bloqueante, o custo exibido pode ser parcial.
+O painel sinaliza os modelos sem preço na versão ativa, incluindo os membros de um time e os modelos reserva. Com teto bloqueante, todos os modelos da composição escolhida para o run precisam de preço. Sem teto bloqueante, o custo exibido pode ser parcial.
 
 ### Custo vazio com provedor real
 
@@ -171,7 +171,7 @@ Ver [módulo 02](../02-times/README.md#o-run-do-time-contava-só-o-líder) (#437
 
 ## 8. Limitações conhecidas
 
-- **Teto aproximado:** usa o preço do modelo principal e deixa de fora reserva, compressão, classificador, HyDE e membros. Sem ferramenta, não há checagem. Modelo sem preço nunca para.
+- **Estimativa do teto por run:** usa o preço do modelo principal. A estimativa é checada antes de chamadas de ferramentas e fica sem preço para modelos fora da tabela. Reserva, compressão, classificador, HyDE e membros ficam fora dessa estimativa. A checagem de preço do orçamento mensal vale também quando o run não chama ferramentas.
 - **Orçamento checado antes do run:** um run longo passa do limite. O cache de 30 segundos é por réplica.
 - **Cobertura de preço.** O valor parcial do detalhamento representa a soma disponível. Confira os eventos sem preço antes de usar o valor como total do recorte.
 - **Workflow sem orçamento próprio:** a API recusa com 422 e o consumo cai no orçamento do agente de cada etapa.

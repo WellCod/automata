@@ -41,9 +41,20 @@ def _response(session: SessionDep, config: AgentConfig) -> BudgetResponse:
     unpriced: tuple[str, ...] = ()
     if version is not None:
         payload = ConfigPayload.model_validate(version.payload)
-        unpriced = missing_prices(
-            tuple(model for model in (payload.model_id, *payload.run.fallback_models) if model)
-        )
+        payloads = [payload]
+        repo = ConfigRepository(session)
+        if payload.team is not None:
+            for member in payload.team.members:
+                member_version_id = member.version_id
+                if member_version_id is None:
+                    member_config = repo.get_config(member.agent_id)
+                    member_version_id = member_config.current_version_id if member_config else None
+                if member_version_id is None:
+                    continue
+                member_version = repo.get_version(member_version_id)
+                if member_version is not None and member_version.config_id == member.agent_id:
+                    payloads.append(ConfigPayload.model_validate(member_version.payload))
+        unpriced = missing_prices(budget.budget_model_ids(*payloads))
     return BudgetResponse(
         models_without_price=list(unpriced),
         monthly_usd=state.limit_usd,

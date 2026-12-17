@@ -46,17 +46,26 @@ def recorded_runs(monkeypatch: pytest.MonkeyPatch) -> list[RunRecord]:
     return records
 
 
-def _team_with_one_member() -> Any:
+def _team_with_one_member(
+    *, budget_limit: float | None = None, member_fallback: str | None = None
+) -> Any:
     """Time montado pela factory, com os modelos trocados por falsos de consumo conhecido."""
     member_id = uuid4()
     leader_payload = ConfigPayload.model_validate(
         {"model_id": LEADER_MODEL, "team": {"members": [{"agent_id": str(member_id)}]}}
     )
-    member_payload = ConfigPayload.model_validate({"model_id": MEMBER_MODEL})
+    member_payload = ConfigPayload.model_validate(
+        {
+            "model_id": MEMBER_MODEL,
+            "run": {"fallback_models": [member_fallback] if member_fallback else []},
+        }
+    )
     team = team_from(
         uuid4(),
         ResolvedTeam(
-            leader=ResolvedVersion("Atendimento", "Use para atendimento", leader_payload),
+            leader=ResolvedVersion(
+                "Atendimento", "Use para atendimento", leader_payload, budget_limit_usd=budget_limit
+            ),
             members=[(member_id, ResolvedVersion("Cadastro", "Busca clientes", member_payload))],
         ),
     )
@@ -112,3 +121,29 @@ async def test_coletor_comeca_vazio_no_run_seguinte(recorded_runs: list[RunRecor
 
     first, second = recorded_runs
     assert first.total_tokens == second.total_tokens == 2 * LEADER_TOKENS_PER_CALL + MEMBER_TOKENS
+
+
+@pytest.mark.parametrize("missing_model", [MEMBER_MODEL, "claude-opus-4-7"])
+async def test_teto_do_time_exige_preco_do_membro_e_da_reserva(
+    recorded_runs: list[RunRecord], monkeypatch: pytest.MonkeyPatch, missing_model: str
+) -> None:
+    from app import budget, pricing
+
+    original = pricing.prices()
+    monkeypatch.setattr(
+        pricing,
+        "prices",
+        lambda: {
+            model_id: price for model_id, price in original.items() if model_id != missing_model
+        },
+    )
+    monkeypatch.setattr(budget, "cached_spend", lambda _config_id: 0.0)
+    team = _team_with_one_member(budget_limit=1.0, member_fallback="claude-opus-4-7")
+    await team.arun("consulte o cadastro fictício")
+
+    [record] = recorded_runs
+    assert record.status == "blocked"
+    assert record.blocked_by == budget.RULE_BUDGET
+    assert record.block_detail is not None
+    assert record.block_detail["models_without_price"] == (missing_model,)
+    assert record.total_tokens == 0

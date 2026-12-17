@@ -42,7 +42,9 @@ def test_membro_do_time_grava_bloqueio_no_registro_do_lider(
 
     seen: list[Any] = []
     monkeypatch.setattr(
-        factory, "pre_hooks_for", lambda cid, r, blocks, budget: seen.append(blocks)
+        factory,
+        "pre_hooks_for",
+        lambda _config_id, _resolved, blocks, **_kwargs: seen.append(blocks),
     )
     payload = ConfigPayload(model_id="gpt-4o")
     member = factory.ResolvedVersion(name="m", description="m", payload=payload)

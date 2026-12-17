@@ -128,6 +128,40 @@ def test_sem_preco_avisa_e_so_bloqueia_com_teto(
     assert _run(client, agent) == MISSING_PRICE_MESSAGE
 
 
+@pytest.mark.parametrize("pin_member", [False, True])
+def test_painel_do_time_sinaliza_membro_sem_preco(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, pin_member: bool
+) -> None:
+    from app import pricing
+
+    member_id = _agent(client, "membro com preço desconhecido")
+    member = {"agent_id": member_id}
+    if pin_member:
+        response = client.get(f"/api/v1/configs/{member_id}").raise_for_status()
+        member["version_id"] = response.json()["current_version"]["id"]
+    team = (
+        client.post(
+            "/api/v1/configs", json={"name": "Time fictício", "description": "x", "kind": "team"}
+        )
+        .raise_for_status()
+        .json()["id"]
+    )
+    client.put(
+        f"/api/v1/configs/{team}/draft",
+        json={
+            "name": "Time fictício",
+            "description": "x",
+            "payload": {"model_id": "claude-sonnet-4-6", "team": {"members": [member]}},
+        },
+    ).raise_for_status()
+    client.post(f"/api/v1/configs/{team}/publish").raise_for_status()
+
+    leader_price = pricing.prices()["claude-sonnet-4-6"]
+    monkeypatch.setattr(pricing, "prices", lambda: {"claude-sonnet-4-6": leader_price})
+    response = client.get(f"/api/v1/configs/{team}/budget").raise_for_status()
+    assert response.json()["models_without_price"] == ["claude-haiku-4-5"]
+
+
 @pytest.mark.asyncio
 async def test_juiz_verifica_orcamento_antes_de_chamar_modelo() -> None:
     from unittest.mock import AsyncMock, Mock
