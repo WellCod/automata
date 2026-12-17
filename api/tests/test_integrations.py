@@ -282,3 +282,118 @@ def test_sugestao_de_caso_so_para_quem_teve_a_conversa_ou_admin(client: TestClie
     assert client.get(url, params=params, headers=bob).status_code == 403
     # viewer não escreve caso, então nem pede sugestão
     assert client.get(url, params=params, headers=viewer).status_code == 403
+
+
+def test_sessao_de_integracao_isola_titulares_do_mesmo_token(client: TestClient) -> None:
+    import json
+
+    from agno.session import AgentSession
+
+    from app.db import get_db
+
+    agent_id = _publish(client, "sessões por titular")
+    issued = client.post(
+        "/api/v1/integrations",
+        json={"name": "integração fictícia", "agent_ids": [agent_id]},
+        headers=_owner(),
+    )
+    issued.raise_for_status()
+    headers = _bearer(issued.json()["token"])
+    path = f"/agents/{agent_id}/runs"
+
+    initial = client.post(
+        path,
+        headers=headers,
+        data={
+            "message": "mensagem fictícia da Ana",
+            "stream": "false",
+            "factory_input": json.dumps({"end_user": "ana-ficticia"}),
+        },
+    )
+    assert initial.is_success, initial.text
+    session_id = initial.json()["session_id"]
+    run_id = initial.json()["run_id"]
+
+    for end_user in ("bruno-ficticio", None):
+        other = client.post(
+            path,
+            headers=headers,
+            data={
+                "message": "mensagem de outra identidade",
+                "stream": "false",
+                "session_id": session_id,
+                "factory_input": json.dumps({"end_user": end_user}),
+            },
+        )
+        assert other.status_code == 403
+        session_headers = headers
+        if end_user is not None:
+            session_headers = {**headers, "X-Automata-End-User": end_user}
+        refused_cancel = client.post(
+            f"{path}/{run_id}/cancel", params={"session_id": session_id}, headers=session_headers
+        )
+        assert refused_cancel.status_code == 404
+        refused_history = client.get(
+            f"{path}/{run_id}", params={"session_id": session_id}, headers=session_headers
+        )
+        assert refused_history.status_code == 404
+
+    permitted_history = client.get(
+        f"{path}/{run_id}",
+        params={"session_id": session_id},
+        headers={**headers, "X-Automata-End-User": "ana-ficticia"},
+    )
+    assert permitted_history.is_success, permitted_history.text
+    assert permitted_history.json()["run_id"] == run_id
+
+    followup = client.post(
+        path,
+        headers=headers,
+        data={
+            "message": "segunda mensagem fictícia da Ana",
+            "stream": "false",
+            "session_id": session_id,
+            "factory_input": json.dumps({"end_user": "ana-ficticia"}),
+        },
+    )
+    assert followup.is_success, followup.text
+    assert followup.json()["session_id"] == session_id
+
+    separate = client.post(
+        path,
+        headers=headers,
+        data={
+            "message": "mensagem fictícia do Bruno",
+            "stream": "false",
+            "factory_input": json.dumps({"end_user": "bruno-ficticio"}),
+        },
+    )
+    assert separate.is_success, separate.text
+    other_id = separate.json()["session_id"]
+    assert other_id != session_id
+
+    db = get_db()
+    first_history = db.get_session(session_id)
+    second_history = db.get_session(other_id)
+    assert isinstance(first_history, AgentSession)
+    assert isinstance(second_history, AgentSession)
+    assert {run.run_id for run in first_history.runs or []} == {run_id, followup.json()["run_id"]}
+    assert {run.run_id for run in second_history.runs or []} == {separate.json()["run_id"]}
+
+    queued_ids = []
+    for end_user, own_session in (("ana-ficticia", session_id), ("bruno-ficticio", other_id)):
+        accepted = client.post(
+            path,
+            headers={**headers, "Idempotency-Key": "chave-ficticia-compartilhada"},
+            data={
+                "message": "mensagem fictícia em fila",
+                "stream": "false",
+                "background": "true",
+                "session_id": own_session,
+                "factory_input": json.dumps({"end_user": end_user}),
+            },
+        )
+        assert accepted.status_code == 202, accepted.text
+        assert accepted.json()["session_id"] == own_session
+        queued_ids.append(accepted.json()["run_id"])
+    assert len(set(queued_ids)) == 2

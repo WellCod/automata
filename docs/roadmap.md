@@ -2130,7 +2130,7 @@ Resultado: 44 achados confirmados pela segunda checagem, nenhum alto, 8 médios 
   - apagar um conector durante a sincronização deixa trechos órfãos que os agentes ainda acham.
 - [x] Guardrails: a varredura de termos em argumentos e resultados em JSON não vê o termo com espaço escapado (` `); o filtro de ReDoS dos padrões do schema de saída não pega grupo aninhado como `((a+))+`.
 - [x] Operação: o backup cifrado não tem checagem de integridade, e o SSH do `demo-reset.yml` não fixa a chave do host.
-- [ ] Primitiva, sem ataque sozinha: o histórico da sessão de um token de integração não é preso ao `factory_input.end_user`. Só vale se o integrador repassar `session_id` vindo do cliente e o id de outra sessão vazar.
+- [x] O histórico das novas sessões REST de integração fica vinculado ao `factory_input.end_user` e ao token que as criou.
 
 ### Plano
 
@@ -2199,6 +2199,6 @@ PRs independentes, com base `main`. Antes de cada um, ler a página do manual do
 - `THREAT-MODEL.md`: invariantes que os PRs A a G garantem, com arquivo e símbolo.
 - **Aceite:** restauração recusa arquivo alterado; o passo de SSH falha com chave errada.
 
-A primitiva do histórico da sessão fica registrada: entra no PR F se for barata (sessão de token de integração presa ao `end_user` que a criou).
+O vínculo do histórico de sessão foi concluído na correção complementar da Fase 59 e está descrito no [manual de integrações](manual/13-integracoes/README.md).
 
 **Critério de aceite da fase:** os oito PRs na `main`, cada achado com teste, e uma auditoria incremental da skill (`--baseline` com `--stale-only`) sem os achados acima.

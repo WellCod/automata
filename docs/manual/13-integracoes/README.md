@@ -48,7 +48,9 @@ message=...&session_id=...&factory_input={"end_user":"cliente-123"}
 ```
 
 - `session_id` mantém a conversa ([módulo 08](../08-conversas/README.md)).
-- `factory_input.end_user` identifica o usuário final para a memória. Sem ele, a chamada fica sem memória.
+- `factory_input.end_user` identifica o usuário final para a memória e vincula a sessão ao titular. O backend integrador deve usar a identidade da própria sessão autenticada para preencher esse campo.
+- Repita o mesmo `end_user` ao enviar novas mensagens na sessão. Para consultar o resultado ou usar `continue`, `cancel` e `resume`, informe o titular no cabeçalho `X-Automata-End-User`. A sessão vinculada só aceita o token de integração e o titular que a criaram.
+- Para começar a usar o vínculo em uma integração existente, inicie uma sessão nova. Sessões antigas sem titular continuam no fluxo sem `end_user`. Chamadas sem `end_user` seguem sem memória individual.
 - A referência completa está em [`docs/api-integracao.md`](../../api-integracao.md).
 
 ### Conectar um assistente por MCP
@@ -84,7 +86,7 @@ A API guarda o `jti`, os recursos, a validade e o `kid` da chave que assinou, nu
 2. `RunRateLimitMiddleware` aplica 60 execuções por minuto por token (`RUN_RATE_LIMIT_PER_MINUTE`).
 3. O AgentOS confere assinatura, validade e scope.
 4. A factory monta a versão vigente, com canário. Pedir uma versão específica por `factory_input.version_id` exige `configs:write`.
-5. O Agno força o `sub` do token como `user_id` do run e ignora o `user_id` enviado. Por isso a memória por pessoa usa `end_user`: o dono vira `integration:<id>:<end_user>`.
+5. O Agno força o `sub` do token como `user_id` do run e ignora o `user_id` enviado. A memória por pessoa usa `integration:<id>:<end_user>`. O histórico usa um vínculo persistido entre a sessão, o token de integração e o titular, verificado antes de ler ou continuar a sessão.
 6. Com `user_isolation`, o token só vê as próprias sessões.
 
 A revogação vale na hora na réplica que revogou e em até 30 s nas outras.
@@ -101,6 +103,7 @@ O `/mcp` é o servidor MCP do próprio AgentOS (Streamable HTTP). As ferramentas
 | O quê | Arquivo |
 |---|---|
 | Scopes do token, revogação, quem chama | `api/app/integrations.py` |
+| Vínculo do titular ao histórico | `api/app/integration_sessions.py` |
 | Emissão, lista e revogação | `api/app/routers/integrations.py`, `models/integration.py` |
 | MCP legado e OAuth | `api/app/mcp_auth.py`, `api/app/main.py` (`create_app`), `settings.py` (`validate_mcp_oauth`) |
 | Limite por minuto | `api/app/run_limit.py` |
@@ -159,7 +162,7 @@ Ver [módulo 09](../09-execucao-e-observabilidade/README.md#o-lifespan-do-agento
 
 ## 8. Limitações conhecidas
 
-- **O `/mcp` não repassa `factory_input`:** por MCP não há `end_user` (sem memória) nem versão específica.
+- **O `/mcp` não repassa `factory_input`:** por MCP não há `end_user` nem versão específica. Uma sessão REST vinculada a um titular também exige o vínculo nas operações de histórico e retomada, portanto não pode ser reutilizada pelo MCP.
 - **OAuth sem revogação por token:** para cortar um cliente, tire-o de `MCP_OAUTH_CLIENT_SCOPES` e reinicie. Clientes OAuth não têm orçamento próprio.
 - **O limite por minuto** conta todo `POST /mcp`, inclusive a abertura da sessão e a listagem de ferramentas.
 - **No modo legado,** o `/mcp` aceita também o JWT de sessão do painel.
@@ -171,7 +174,7 @@ Ver [módulo 09](../09-execucao-e-observabilidade/README.md#o-lifespan-do-agento
 
 | Arquivo | O que prova |
 |---|---|
-| `api/tests/test_integrations.py` | O token só vê e roda o liberado; revogação na hora; só owner emite; revogação com banco fora |
+| `api/tests/test_integrations.py` | O token só vê e roda o liberado; revogação na hora; só owner emite; revogação com banco fora; isolamento de dois titulares no mesmo token |
 | `api/tests/test_contrato_integracao.py` | Os campos das rotas de run e do continue não mudam sem querer |
 | `api/tests/test_mcp_auth.py`, `test_mcp_server.py` | 401 sem token; initialize real com o lifespan montado |
 | `api/tests/test_mcp_oauth.py`, `test_mcp_oauth_demo.py` | Tokens recusados por audiência, tipo e validade; cliente só roda o liberado; configuração parcial falha fechada |

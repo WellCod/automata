@@ -350,6 +350,7 @@ def erase(user_id: str) -> dict[str, int]:
     A conversa sai na ordem do `delete_session` do Agno (transcrições, runs e sessão),
     com as compactações junto. No consumo e nos runs registrados, o id vira pseudônimo.
     """
+    from app.integration_sessions import forget_integration_sessions
     from app.models.caller_budget import CallerBudget
     from app.models.eval import EvalCase
 
@@ -376,6 +377,7 @@ def erase(user_id: str) -> dict[str, int]:
             # runs fora de sessão do titular também saem
             removed = _delete(conn, agno_table(conn, key), "user_id", [user_id])
             counts[key] = counts.get(key, 0) + removed
+        forget_integration_sessions(conn, session_ids)
     alias = user_id if user_id.startswith("apagado:") else pseudonym(user_id)
     with Session(engine) as session:
         run_ids = [

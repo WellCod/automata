@@ -8,7 +8,7 @@ from app.models.embedding_usage import EmbeddingUsage
 from app.models.eval import EvalCase, EvalResult, EvalRun, EvalSchedule
 from app.models.ingest_job import IngestJob
 from app.models.instance_guardrails import InstanceGuardrails
-from app.models.integration import IntegrationToken
+from app.models.integration import IntegrationSession, IntegrationToken
 from app.models.knowledge_base import KnowledgeBase
 from app.models.knowledge_connector import KnowledgeConnector
 from app.models.knowledge_content import KnowledgeContent, KnowledgeContentOriginal
@@ -41,6 +41,7 @@ __all__ = [
     "EvalResult",
     "EvalRun",
     "EvalSchedule",
+    "IntegrationSession",
     "IntegrationToken",
     "KnowledgeBase",
     "KnowledgeConnector",

@@ -17,7 +17,7 @@ from agno.team import Team, TeamMode
 from agno.team.factory import TeamFactory
 from agno.tools.function import Function
 from agno.tools.mcp import MCPTools
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.agents.canary import in_canary
@@ -36,6 +36,8 @@ from app.guardrails.instance import for_payload
 from app.guardrails.output import output_guardrail
 from app.guardrails.tool_args import argument_guard
 from app.guardrails.tool_results import tool_screen
+from app.integration_sessions import EndUser, bind_integration_session, session_end_user
+from app.integrations import current_actor
 from app.knowledge.tools import knowledge_instructions, knowledge_tool
 from app.mcp.client import build_mcp_tools
 from app.mcp.egress import EgressDenied
@@ -55,9 +57,7 @@ class FactoryInput(BaseModel):
     comparison: bool = False
     # usuário final do sistema integrado (ADR-0045, LLM-02): separa a memória de cada
     # pessoa atrás de um mesmo token de integração. Ignorado para usuário do painel
-    end_user: str | None = Field(
-        default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.@:+-]+$"
-    )
+    end_user: EndUser | None = None
 
 
 # rascunho e versão revertida contornam o gate da suíte, o canário e o rollback (SEC-04)
@@ -415,8 +415,24 @@ def memory_owner(ctx: RequestContext) -> str | None:
         return None
     if user_id.startswith("integration:"):
         end_user = ctx.input.end_user if isinstance(ctx.input, FactoryInput) else None
+        end_user = end_user or session_end_user.get()
         return f"{user_id}:{end_user}" if end_user else None
     return user_id
+
+
+async def _bind_session(ctx: RequestContext) -> None:
+    """Vincula a sessão do JWT de integração antes de resolver o componente."""
+    actor = current_actor.get()
+    if actor is None or not actor.startswith("integration:"):
+        return
+    end_user = ctx.input.end_user if isinstance(ctx.input, FactoryInput) else None
+    end_user = end_user or session_end_user.get()
+    if ctx.session_id is None:
+        if end_user is not None:
+            raise FactoryValidationError("Informe session_id para vincular o titular")
+        return
+    await asyncio.to_thread(bind_integration_session, ctx.session_id, actor, end_user)
+    session_end_user.set(end_user)
 
 
 def make_agent_factory(config_id: UUID, db: BaseDb | AsyncBaseDb) -> AgentFactory:
@@ -430,6 +446,7 @@ def make_agent_factory(config_id: UUID, db: BaseDb | AsyncBaseDb) -> AgentFactor
     async def build(ctx: RequestContext) -> Agent:
         """Monta o agente da request; chamado pelo AgentFactory do Agno a cada run."""
         version_id = requested_version(ctx)
+        await _bind_session(ctx)
         # leitura síncrona do banco fora do event loop
         resolved = await asyncio.to_thread(
             load_version, config_id, version_id, ctx.session_id, canary=True
@@ -481,6 +498,7 @@ def make_team_factory(config_id: UUID, db: BaseDb | AsyncBaseDb) -> TeamFactory:
     async def build(ctx: RequestContext) -> Team:
         """Monta o time da request; chamado pelo TeamFactory do Agno a cada run."""
         version_id = requested_version(ctx)
+        await _bind_session(ctx)
         resolved = await asyncio.to_thread(
             load_team, config_id, version_id, ctx.session_id, canary=True
         )

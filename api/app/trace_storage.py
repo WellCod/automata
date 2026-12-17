@@ -1,10 +1,14 @@
-"""Filtra o conteúdo dos traces do Agno antes de gravar no Postgres."""
+"""Aplica as proteções de sessões e traces no armazenamento do Agno."""
 
 from dataclasses import replace
+from typing import Any
 
+from agno.db.base import SessionType
 from agno.db.postgres import PostgresDb
+from agno.session import Session
 from agno.tracing.schemas import Span, Trace
 
+from app.integration_sessions import check_integration_session
 from app.privacy import redact_data, redact_text
 
 # O Agno precisa desses identificadores para localizar o trace, autorizar leitura e apagar
@@ -15,6 +19,17 @@ _ERROR_ATTRIBUTES = {"exception.message", "exception.stacktrace"}
 
 
 class PrivacyPostgresDb(PostgresDb):
+    def get_session(
+        self,
+        session_id: str,
+        session_type: SessionType | None = None,
+        user_id: str | None = None,
+        deserialize: bool | None = True,
+        runs_limit: int | None = None,
+    ) -> Session | dict[str, Any] | None:
+        check_integration_session(session_id)
+        return super().get_session(session_id, session_type, user_id, deserialize, runs_limit)
+
     def upsert_trace(self, trace: Trace) -> None:
         super().upsert_trace(replace(trace, name=redact_text(trace.name, personal=True)))
 
