@@ -1078,3 +1078,68 @@ async def test_exclusao_em_andamento_impede_inicio_de_mensagem_da_fila(
         assert session.get(ChannelMessage, saved.message_id) is None
     await service.handle(channel_id, [inbound(4)])
     assert acknowledged == [providers.user_id("slack", "U_OUTRO"), subject]
+
+
+@pytest.mark.asyncio
+async def test_exclusao_iniciada_durante_montagem_impede_chamada_ao_modelo(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    from threading import Event
+    from types import SimpleNamespace
+
+    from sqlalchemy.orm import Session
+
+    from app import data_subjects
+    from app.channels import providers, service
+    from app.db import get_engine
+
+    channel_id = UUID(_channel(client, "slack", _agent(client, "montagem concorrente"), SLACK))
+    inbound = providers.Inbound(
+        external_id="montagem-mensagem-ficticia",
+        conversation_key="montagem-conversa-ficticia",
+        sender="U_MONTAGEM",
+        text="mensagem fictícia",
+        reply_to={},
+    )
+    subject = providers.user_id("slack", inbound.sender)
+    saved = service._save_inbound(channel_id, "slack", inbound)
+    assert saved is not None
+    building = Event()
+    release = Event()
+    model_called = asyncio.Event()
+
+    async def reply(*_args: Any, **_kwargs: Any) -> Any:
+        model_called.set()
+        return SimpleNamespace(content="")
+
+    def build(*_args: Any) -> Any:
+        building.set()
+        if not release.wait(10):
+            raise RuntimeError("o teste não liberou a montagem")
+        return SimpleNamespace(arun=reply, tools=[])
+
+    monkeypatch.setattr(service, "_responder", build)
+    context = service._load(channel_id)
+    assert context is not None
+    channel, config = context
+    answering = asyncio.create_task(service.answer(channel, config, saved, inbound.text, {}))
+    request_id = None
+    try:
+        assert await asyncio.to_thread(building.wait, 5)
+        assert service._message_status(saved.message_id) == service.PROCESSING
+        with Session(get_engine()) as session:
+            request_id = data_subjects.new_erase_request(
+                session, subject, "titular-ficticio", "channel"
+            )
+        release.set()
+        await asyncio.wait_for(answering, 10)
+        assert not model_called.is_set()
+        assert service._message_status(saved.message_id) == "cancelled"
+    finally:
+        release.set()
+        await asyncio.wait_for(answering, 10)
+        if request_id is not None:
+            await asyncio.to_thread(data_subjects.run_erase, request_id, subject)
+
+    assert service._message_status(saved.message_id) is None
