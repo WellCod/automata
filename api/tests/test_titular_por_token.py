@@ -164,3 +164,124 @@ def test_usuario_do_painel_pede_os_proprios_dados(client: TestClient) -> None:
     # token de integração não usa as rotas do próprio usuário
     loja = _token(client, "loja2", True)
     assert client.get("/api/v1/me/data", headers=loja).status_code == 401
+
+
+def test_exportacao_e_exclusao_usam_sessoes_do_titular_da_integracao(client: TestClient) -> None:
+    import gzip
+    import json
+    from datetime import UTC, datetime
+
+    from agno.tracing.schemas import Trace
+
+    from app.db import get_db
+    from tests.test_integrations import _publish
+
+    agent = _publish(client, "histórico de titulares fictícios")
+    issued = client.post(
+        "/api/v1/integrations",
+        json={
+            "name": "integração fictícia de privacidade",
+            "agent_ids": [agent],
+            "data_subjects": True,
+        },
+        headers=_owner(),
+    )
+    issued.raise_for_status()
+    token = issued.json()
+    headers = _bearer(token["token"])
+    principal = f"integration:{token['id']}"
+    subjects = {person: f"{principal}:{person}" for person in ("ana", "bruno")}
+    scoped = {person: {**headers, "X-Automata-End-User": person} for person in subjects}
+    runs = {}
+    traces = {}
+    db = get_db()
+    for person in subjects:
+        response = client.post(
+            f"/agents/{agent}/runs",
+            headers=headers,
+            data={
+                "message": f"histórico fictício de {person}",
+                "stream": "false",
+                "factory_input": json.dumps({"end_user": person}),
+            },
+        )
+        response.raise_for_status()
+        runs[person] = response.json()
+        now = datetime.now(UTC)
+        traces[person] = uuid4().hex
+        db.upsert_trace(
+            Trace(
+                trace_id=traces[person],
+                name="trace fictício",
+                status="OK",
+                start_time=now,
+                end_time=now,
+                duration_ms=0,
+                total_spans=0,
+                error_count=0,
+                run_id=runs[person]["run_id"],
+                session_id=runs[person]["session_id"],
+                user_id=principal,
+                agent_id=agent,
+                team_id=None,
+                workflow_id=None,
+                created_at=now,
+            )
+        )
+
+    downloads = {}
+    for person, subject in subjects.items():
+        response = client.post(f"/api/v1/data-subjects/{subject}/export", headers=scoped[person])
+        assert response.status_code == 202
+        downloads[person] = f"/api/v1/data-subject-requests/{response.json()['id']}/download"
+        archive = client.get(downloads[person], headers=scoped[person])
+        assert archive.status_code == 200
+        exported = json.loads(gzip.decompress(archive.content))
+        assert {row["session_id"] for row in exported["agno"]["sessions"]} == {
+            runs[person]["session_id"]
+        }
+        assert {row["run_id"] for row in exported["agno"]["runs"]} == {runs[person]["run_id"]}
+        assert {row["trace_id"] for row in exported["agno"]["traces"]} == {traces[person]}
+        assert {row["run_id"] for row in exported["agent_runs"]} == {runs[person]["run_id"]}
+
+    assert client.get(downloads["ana"], headers=scoped["bruno"]).status_code == 404
+    bruno_archive = client.get(downloads["bruno"], headers=scoped["bruno"]).content
+    ana = subjects["ana"]
+    assert (
+        client.post(
+            f"/api/v1/data-subjects/{ana}/erase",
+            json={"confirm": ana},
+            headers=scoped["bruno"],
+        ).status_code
+        == 403
+    )
+    erased = client.post(
+        f"/api/v1/data-subjects/{ana}/erase", json={"confirm": ana}, headers=scoped["ana"]
+    )
+    assert erased.status_code == 202
+    assert client.get(downloads["ana"], headers=scoped["ana"]).status_code == 409
+    ana_inventory = client.get(f"/api/v1/data-subjects/{ana}", headers=scoped["ana"]).json()[
+        "counts"
+    ]
+    assert all(ana_inventory[key] == 0 for key in ("sessions", "runs", "traces", "agent_runs"))
+
+    bruno = subjects["bruno"]
+    bruno_inventory = client.get(f"/api/v1/data-subjects/{bruno}", headers=scoped["bruno"]).json()[
+        "counts"
+    ]
+    assert all(bruno_inventory[key] == 1 for key in ("sessions", "runs", "traces", "agent_runs"))
+    assert client.get(downloads["bruno"], headers=scoped["bruno"]).content == bruno_archive
+    repeat = client.post(f"/api/v1/data-subjects/{bruno}/export", headers=scoped["bruno"])
+    assert repeat.status_code == 202
+    repeat_download = f"/api/v1/data-subject-requests/{repeat.json()['id']}/download"
+    fresh_archive = client.get(repeat_download, headers=scoped["bruno"])
+    assert fresh_archive.status_code == 200
+    before = json.loads(gzip.decompress(bruno_archive))
+    after = json.loads(gzip.decompress(fresh_archive.content))
+    for key in ("agno", "agent_runs", "usage"):
+        assert before[key] == after[key]
+    assert client.get(
+        f"/agents/{agent}/runs/{runs['bruno']['run_id']}",
+        params={"session_id": runs["bruno"]["session_id"]},
+        headers=scoped["bruno"],
+    ).is_success

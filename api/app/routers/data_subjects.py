@@ -30,6 +30,7 @@ from app.data_subjects import (
     subject_hash,
 )
 from app.db import SessionDep
+from app.integration_sessions import END_USER_HEADER, end_user_id
 from app.models.data_subject import DataSubjectRequest
 from app.models.user import User
 
@@ -52,12 +53,33 @@ def _is_admin(request: Request) -> bool:
     return has_required_scopes(scopes, [Scope.DATA_SUBJECTS_ADMIN], admin_scope=admin_scope)
 
 
+def _request_subject(request: Request) -> str:
+    """Titular usado para listar e baixar pedidos no contexto da integração."""
+    actor = _actor(request)
+    headers = request.headers.getlist(END_USER_HEADER)
+    if not actor.startswith("integration:") or not headers:
+        return actor
+    if len(headers) != 1:
+        raise HTTPException(status_code=422, detail="Titular inválido")
+    try:
+        end_user = end_user_id.validate_python(headers[0])
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Titular inválido") from exc
+    return f"{actor}:{end_user}"
+
+
 def _own_subject(request: Request, user_id: str) -> None:
     """Token de integração só pede pelo próprio titular (ADR-0036, revisto na Fase 43).
 
     O token pode solicitar seu próprio titular e seus usuários finais separados por prefixo.
     """
     actor = _actor(request)
+    if (
+        not _is_admin(request)
+        and request.headers.getlist(END_USER_HEADER)
+        and _request_subject(request) != user_id
+    ):
+        raise HTTPException(status_code=403, detail="Titular da solicitação não corresponde")
     prefix = actor + ":"
     own_end_user = (
         actor.startswith("integration:")
@@ -259,8 +281,10 @@ def list_requests(session: SessionDep, request: Request) -> list[DataSubjectRequ
     purge_expired(session)
     query = select(DataSubjectRequest)
     if not _is_admin(request):
-        # o token de integração vê só os pedidos dele
-        query = query.where(DataSubjectRequest.requested_by == _actor(request))
+        query = query.where(
+            DataSubjectRequest.requested_by == _actor(request),
+            DataSubjectRequest.subject_hash == subject_hash(_request_subject(request)),
+        )
     rows = session.scalars(query.order_by(DataSubjectRequest.created_at.desc()).limit(100)).all()
     emails = _emails(session, {subject_request.requested_by for subject_request in rows})
     return [_response(subject_request, emails) for subject_request in rows]
@@ -277,7 +301,10 @@ def download(request_id: UUID, session: SessionDep, request: Request) -> Respons
     if (
         export_request is not None
         and not _is_admin(request)
-        and export_request.requested_by != _actor(request)
+        and (
+            export_request.requested_by != _actor(request)
+            or export_request.subject_hash != subject_hash(_request_subject(request))
+        )
     ):
         export_request = None
     return _download(export_request)

@@ -51,6 +51,8 @@ POST /api/v1/data-subjects/{user_id}/export
 POST /api/v1/data-subjects/{user_id}/erase   {"confirm": "<o mesmo user_id>"}
 ```
 
+Para um `end_user`, a consulta, a exportação e a exclusão incluem somente as sessões vinculadas a esse titular. Use `X-Automata-End-User` ao listar os pedidos e baixar a exportação dele. O mesmo cabeçalho pode acompanhar a criação do pedido e deve corresponder ao titular indicado na rota. Sem o cabeçalho, a lista e o download usam o titular do próprio token.
+
 ## MCP
 
 O endpoint `/mcp` usa Streamable HTTP. Instalações com OAuth configurado anunciam o provedor no desafio `WWW-Authenticate` e em `/.well-known/oauth-protected-resource/mcp`. Com as três URLs vazias e sem clientes OAuth configurados, o MCP legado continua aceitando o token de integração. Uma configuração OAuth parcial impede a inicialização.

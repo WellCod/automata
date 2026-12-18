@@ -69,11 +69,11 @@ flowchart TB
 
 ### O titular
 
-É o `user_id` gravado no run. O formato depende da origem: UUID do usuário do painel, `whatsapp:<número>`, `slack:<usuário>` ou `integration:<id>` (o Agno força o `sub` do token como usuário). A memória de usuário final de um integrador usa `integration:<id>:<end_user>` ([módulo 08](../08-conversas/README.md#memória-do-usuário)).
+É o `user_id` gravado no run. O formato depende da origem: UUID do usuário do painel, `whatsapp:<número>`, `slack:<usuário>` ou `integration:<id>` (o Agno força o `sub` do token como usuário). A memória e o histórico vinculado de um usuário final de integração usam o titular `integration:<id>:<end_user>` ([módulo 08](../08-conversas/README.md#memória-do-usuário)).
 
 ### Consulta
 
-Conta, por SQL, as tabelas do Agno que têm `user_id` (sessões, runs, memórias, aprovações, traces, metas, métricas por usuário e outras), as transcrições e compactações pelas sessões do titular, e ainda `agent_run`, `usage_event` e as mensagens de canal. Os nomes das tabelas do Agno vêm do próprio `PostgresDb`.
+Conta, por SQL, as tabelas do Agno que têm `user_id` (sessões, runs, memórias, aprovações, traces, metas, métricas por usuário e outras), as transcrições e compactações pelas sessões do titular, e ainda `agent_run`, `usage_event` e as mensagens de canal. Os nomes das tabelas do Agno vêm do próprio `PostgresDb`. Para um usuário final de integração, a consulta usa o vínculo da sessão para encontrar o histórico daquele titular.
 
 ### Exportação
 
@@ -88,7 +88,11 @@ Conta, por SQL, as tabelas do Agno que têm `user_id` (sessões, runs, memórias
 O pedido é gravado **sem** o id em claro; ele só existe no argumento da tarefa em segundo plano. Exportações pendentes do mesmo titular perdem o arquivo.
 
 1. Numa transação, por SQL no schema `ai`: transcrições, compactações e runs pelas sessões, na ordem do `delete_session` do Agno; traces marcados para a fila OTLP não reenviar; spans e todas as tabelas com `user_id`.
-2. Numa segunda transação: em `agent_run`, o id vira pseudônimo e o conteúdo (erro, pendências, revisões, bloqueio) é limpo; em `usage_event`, o id vira pseudônimo; casos de teste perdem o vínculo com a conversa; a trilha troca o id pelo pseudônimo; as conversas de canal são apagadas; o orçamento de quem chama passa para o pseudônimo.
+2. Na mesma transação, em `agent_run`, o id vira pseudônimo e o conteúdo (erro, pendências, revisões, bloqueio) é limpo; em `usage_event`, o id vira pseudônimo; casos de teste perdem o vínculo com a conversa; a trilha troca o id pelo pseudônimo; as conversas de canal são apagadas; o orçamento de quem chama passa para o pseudônimo.
+
+Ao pedir os dados de um usuário final de integração, a exportação e a exclusão usam apenas as sessões vinculadas a ele. A exclusão remove o vínculo junto com o histórico, e os traces dessas sessões saem também da fila OTLP. O consumo faturado no token continua associado ao orçamento da integração.
+
+Sessões antigas sem vínculo continuam atribuídas ao token. Para separar o histórico por titular, a integração deve começar uma sessão nova com `factory_input.end_user`.
 
 O pseudônimo é `apagado:<16 primeiros caracteres do sha256 do id>`.
 

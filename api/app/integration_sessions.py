@@ -7,11 +7,11 @@ from typing import Annotated
 from agno.factory.utils import FactoryPermissionError
 from fastapi import HTTPException
 from pydantic import StringConstraints, TypeAdapter
-from sqlalchemy import Connection, delete
+from sqlalchemy import Connection, Table, delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.data_subjects import agno_table, subject_hash
+from app.data_subjects import agno_table, erase_in_progress, subject_hash
 from app.db import get_engine
 from app.integrations import current_actor
 from app.models.integration import IntegrationSession
@@ -29,11 +29,39 @@ def _owner_hash(session_id: str, actor: str, end_user: str | None) -> str:
     return subject_hash(json.dumps([session_id, actor, end_user], ensure_ascii=True))
 
 
+def split_integration_subject(user_id: str) -> tuple[str, str] | None:
+    """Separa o token e o usuário final sem alterar identificadores que contêm dois-pontos."""
+    if user_id.startswith("integration:"):
+        token_id, _, end_user = user_id.removeprefix("integration:").partition(":")
+        if token_id and end_user:
+            return f"integration:{token_id}", end_user
+    return None
+
+
+def bound_integration_session_ids(
+    conn: Connection, sessions: Table, actor: str, end_user: str
+) -> list[str]:
+    """Seleciona sessões cujo vínculo existente identifica o titular solicitado."""
+    session_hash = func.encode(func.sha256(func.convert_to(sessions.c.session_id, "UTF8")), "hex")
+    rows = conn.execute(
+        select(sessions.c.session_id, IntegrationSession.owner_hash)
+        .join(IntegrationSession, IntegrationSession.session_hash == session_hash)
+        .where(sessions.c.user_id == actor)
+    )
+    return [
+        session_id
+        for session_id, owner_hash in rows
+        if owner_hash == _owner_hash(session_id, actor, end_user)
+    ]
+
+
 def bind_integration_session(session_id: str, actor: str, end_user: str | None) -> None:
     """Reserva o vínculo entre réplicas antes de o SDK acessar o histórico."""
     session_hash = subject_hash(session_id)
     owner_hash = _owner_hash(session_id, actor, end_user)
     with Session(get_engine()) as session, session.begin():
+        if end_user is not None and erase_in_progress(session, f"{actor}:{end_user}"):
+            raise FactoryPermissionError(UNAVAILABLE)
         inserted = session.scalar(
             insert(IntegrationSession)
             .values(session_hash=session_hash, owner_hash=owner_hash)
