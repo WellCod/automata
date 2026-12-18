@@ -88,6 +88,26 @@ def erase_in_progress(session: Session, user_id: str) -> bool:
     return bool(session.scalar(select(active.exists())))
 
 
+def aggregate_export_blocked(session: Session, user_id: str) -> bool:
+    """Mantém a trava da integração até registrar a exportação ou recusar o pedido."""
+    from app.integration_sessions import split_integration_subject
+
+    if not user_id.startswith("integration:") or split_integration_subject(user_id) is not None:
+        return False
+    digest = subject_hash(user_id)
+    _lock_erase_admission(session, digest)
+    active = select(DataSubjectRequest.id).where(
+        DataSubjectRequest.kind == "erase",
+        DataSubjectRequest.status.in_(("pending", "running")),
+        or_(
+            DataSubjectRequest.subject_hash == digest,
+            # A migração marca os pedidos ativos antigos cuja integração é desconhecida.
+            DataSubjectRequest.integration_hash.in_((digest, "unknown")),
+        ),
+    )
+    return bool(session.scalar(select(active.exists())))
+
+
 @lru_cache(maxsize=1)
 def agno_table_names() -> dict[str, str]:
     """Nome de cada tabela do Agno, lido do próprio `PostgresDb` para seguir a versão instalada."""
@@ -495,17 +515,17 @@ def new_erase_request(session: Session, user_id: str, actor: str, source: str) -
     """
     from app.integration_sessions import split_integration_subject
 
+    integration_subject = split_integration_subject(user_id)
+    integration_digest = subject_hash(integration_subject[0]) if integration_subject else None
+    if integration_digest is not None:
+        _lock_erase_admission(session, integration_digest)
     digest = subject_hash(user_id)
     _lock_erase_admission(session, digest)
-    export_digests = [digest]
-    integration_subject = split_integration_subject(user_id)
-    if integration_subject is not None:
-        integration, _ = integration_subject
-        export_digests.append(subject_hash(integration))
     erase_request = DataSubjectRequest(
         kind="erase",
         subject=None,
         subject_hash=digest,
+        integration_hash=integration_digest,
         status="pending",
         requested_by=actor,
         source=source,
@@ -513,6 +533,9 @@ def new_erase_request(session: Session, user_id: str, actor: str, source: str) -
     )
     session.add(erase_request)
     # O arquivo da integração inteira também pode conter o histórico do titular.
+    export_digests = [digest]
+    if integration_digest is not None:
+        export_digests.append(integration_digest)
     session.execute(
         update(DataSubjectRequest)
         .where(

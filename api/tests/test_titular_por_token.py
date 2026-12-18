@@ -166,13 +166,18 @@ def test_usuario_do_painel_pede_os_proprios_dados(client: TestClient) -> None:
     assert client.get("/api/v1/me/data", headers=loja).status_code == 401
 
 
-def test_exportacao_e_exclusao_usam_sessoes_do_titular_da_integracao(client: TestClient) -> None:
+def test_exportacao_e_exclusao_usam_sessoes_do_titular_da_integracao(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import gzip
     import json
+    from concurrent.futures import ThreadPoolExecutor
     from datetime import UTC, datetime
+    from threading import Event
 
     from agno.tracing.schemas import Trace
 
+    from app import data_subjects
     from app.db import get_db
     from tests.test_integrations import _publish
 
@@ -266,10 +271,47 @@ def test_exportacao_e_exclusao_usam_sessoes_do_titular_da_integracao(client: Tes
         ).status_code
         == 403
     )
-    erased = client.post(
-        f"/api/v1/data-subjects/{ana}/erase", json={"confirm": ana}, headers=scoped["ana"]
-    )
-    assert erased.status_code == 202
+    erasing = Event()
+    resume_erase = Event()
+    erase = data_subjects.erase
+
+    def pause_erase(user_id: str) -> dict[str, int]:
+        assert user_id == ana
+        erasing.set()
+        assert resume_erase.wait(timeout=15)
+        return erase(user_id)
+
+    monkeypatch.setattr(data_subjects, "erase", pause_erase)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        erase_request = executor.submit(
+            client.post,
+            f"/api/v1/data-subjects/{ana}/erase",
+            json={"confirm": ana},
+            headers=scoped["ana"],
+        )
+        try:
+            assert erasing.wait(timeout=10)
+            assert client.get(aggregate_download, headers=headers).status_code == 409
+            blocked = client.post(aggregate_url, headers=headers)
+            assert blocked.status_code == 409
+            bruno_during = client.get(downloads["bruno"], headers=scoped["bruno"])
+            assert bruno_during.status_code == 200
+            assert bruno_during.content == bruno_archive
+            bruno_export = client.post(
+                f"/api/v1/data-subjects/{subjects['bruno']}/export", headers=scoped["bruno"]
+            )
+            assert bruno_export.status_code == 202
+        finally:
+            resume_erase.set()
+        assert erase_request.result(timeout=15).status_code == 202
+
+    new_aggregate = client.post(aggregate_url, headers=headers)
+    assert new_aggregate.status_code == 202
+    new_download = f"/api/v1/data-subject-requests/{new_aggregate.json()['id']}/download"
+    new_archive = client.get(new_download, headers=headers)
+    assert new_archive.status_code == 200
+    remaining = json.loads(gzip.decompress(new_archive.content))["agno"]["sessions"]
+    assert {row["session_id"] for row in remaining} == {runs["bruno"]["session_id"]}
     assert client.get(downloads["ana"], headers=scoped["ana"]).status_code == 409
     assert client.get(aggregate_download, headers=headers).status_code == 409
     ana_inventory = client.get(f"/api/v1/data-subjects/{ana}", headers=scoped["ana"]).json()[
