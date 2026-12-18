@@ -493,8 +493,15 @@ def new_erase_request(session: Session, user_id: str, actor: str, source: str) -
 
     Quem chama roda `run_erase(id, user_id)` em seguida, com o id só no argumento.
     """
+    from app.integration_sessions import split_integration_subject
+
     digest = subject_hash(user_id)
     _lock_erase_admission(session, digest)
+    export_digests = [digest]
+    integration_subject = split_integration_subject(user_id)
+    if integration_subject is not None:
+        integration, _ = integration_subject
+        export_digests.append(subject_hash(integration))
     erase_request = DataSubjectRequest(
         kind="erase",
         subject=None,
@@ -505,17 +512,16 @@ def new_erase_request(session: Session, user_id: str, actor: str, source: str) -
         due_at=due_date(),
     )
     session.add(erase_request)
-    for export_request in session.scalars(
-        select(DataSubjectRequest).where(
+    # O arquivo da integração inteira também pode conter o histórico do titular.
+    session.execute(
+        update(DataSubjectRequest)
+        .where(
             DataSubjectRequest.kind == "export",
-            DataSubjectRequest.subject_hash == erase_request.subject_hash,
+            DataSubjectRequest.subject_hash.in_(export_digests),
+            DataSubjectRequest.status.in_(("pending", "running", "done")),
         )
-    ):
-        export_request.result = None
-        export_request.subject = None
-        export_request.expires_at = None
-        if export_request.status == "done":
-            export_request.status = "expired"
+        .values(result=None, subject=None, expires_at=None, status="expired")
+    )
     session.commit()
     return erase_request.id
 
