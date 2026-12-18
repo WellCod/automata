@@ -18,6 +18,7 @@ class DataSubjectRequest(Base):
     kind: Mapped[str] = mapped_column(String(16), nullable=False)  # export, erase
     # sha256 do user_id: o histórico não guarda o id em claro
     subject_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    integration_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     # id em claro só enquanto o arquivo da exportação vale; a exclusão nunca guarda
     subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")

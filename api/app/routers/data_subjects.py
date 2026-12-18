@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.authz import Scope, scopes_enforced
 from app.data_subjects import (
+    aggregate_export_blocked,
     due_date,
     inventory,
     new_erase_request,
@@ -179,6 +180,10 @@ def create_export(
     session: Session, user_id: str, actor: str, source: Source, background: BackgroundTasks
 ) -> DataSubjectRequest:
     """Registra o pedido de exportação e monta o arquivo em background."""
+    if aggregate_export_blocked(session, user_id):
+        raise HTTPException(
+            status_code=409, detail="Aguarde a exclusão em andamento para exportar a integração."
+        )
     subject_request = DataSubjectRequest(
         kind="export",
         subject=user_id,
