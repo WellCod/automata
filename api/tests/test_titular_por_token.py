@@ -244,6 +244,17 @@ def test_exportacao_e_exclusao_usam_sessoes_do_titular_da_integracao(client: Tes
         assert {row["trace_id"] for row in exported["agno"]["traces"]} == {traces[person]}
         assert {row["run_id"] for row in exported["agent_runs"]} == {runs[person]["run_id"]}
 
+    aggregate_url = f"/api/v1/data-subjects/{principal}/export"
+    aggregate = client.post(aggregate_url, headers=headers)
+    assert aggregate.status_code == 202
+    aggregate_download = f"/api/v1/data-subject-requests/{aggregate.json()['id']}/download"
+    aggregate_archive = client.get(aggregate_download, headers=headers)
+    assert aggregate_archive.status_code == 200
+    exported = json.loads(gzip.decompress(aggregate_archive.content))
+    assert {row["session_id"] for row in exported["agno"]["sessions"]} == {
+        run["session_id"] for run in runs.values()
+    }
+
     assert client.get(downloads["ana"], headers=scoped["bruno"]).status_code == 404
     bruno_archive = client.get(downloads["bruno"], headers=scoped["bruno"]).content
     ana = subjects["ana"]
@@ -260,6 +271,7 @@ def test_exportacao_e_exclusao_usam_sessoes_do_titular_da_integracao(client: Tes
     )
     assert erased.status_code == 202
     assert client.get(downloads["ana"], headers=scoped["ana"]).status_code == 409
+    assert client.get(aggregate_download, headers=headers).status_code == 409
     ana_inventory = client.get(f"/api/v1/data-subjects/{ana}", headers=scoped["ana"]).json()[
         "counts"
     ]

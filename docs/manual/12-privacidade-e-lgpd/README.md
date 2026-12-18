@@ -85,7 +85,7 @@ Conta, por SQL, as tabelas do Agno que têm `user_id` (sessões, runs, memórias
 
 ### Exclusão
 
-O pedido é gravado **sem** o id em claro; ele só existe no argumento da tarefa em segundo plano. Exportações pendentes do mesmo titular perdem o arquivo.
+O pedido é gravado **sem** o id em claro; ele só existe no argumento da tarefa em segundo plano. A exclusão invalida as exportações pendentes, em andamento e concluídas do titular. Para um usuário final de integração, o pedido também invalida as exportações da integração inteira e preserva os arquivos individuais dos outros titulares.
 
 1. Numa transação, por SQL no schema `ai`: transcrições, compactações e runs pelas sessões, na ordem do `delete_session` do Agno; traces marcados para a fila OTLP não reenviar; spans e todas as tabelas com `user_id`.
 2. Na mesma transação, em `agent_run`, o id vira pseudônimo e o conteúdo (erro, pendências, revisões, bloqueio) é limpo; em `usage_event`, o id vira pseudônimo; casos de teste perdem o vínculo com a conversa; a trilha troca o id pelo pseudônimo; as conversas de canal são apagadas; o orçamento de quem chama passa para o pseudônimo.
