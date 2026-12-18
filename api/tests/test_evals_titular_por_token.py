@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from fastapi import HTTPException
+from starlette.datastructures import Headers
 
 from app.integrations import integration_scopes
 from app.models.user import UserRole
@@ -20,6 +21,7 @@ from app.schemas.user import ROLE_SCOPES
 def _request(scopes: list[str], user_id: str = "u", enforce: bool = True) -> Any:
     return SimpleNamespace(
         app=SimpleNamespace(state=SimpleNamespace(enforce_scopes=enforce)),
+        headers=Headers(),
         state=SimpleNamespace(scopes=scopes, admin_scope=None, user_id=user_id),
     )
 
