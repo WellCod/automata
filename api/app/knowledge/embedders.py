@@ -4,6 +4,7 @@ import hashlib
 import math
 import os
 import re
+from array import array
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -131,15 +132,18 @@ def _tokens(usage: dict[str, Any] | None) -> int:
 class MeteredEmbedder(Embedder):
     """Conta os tokens e lembra o que já embedou.
 
-    O cache evita pagar duas vezes pelo mesmo texto: a ingestão embeda o primeiro
-    trecho antes do insert, e a busca embeda a pergunta antes do search do PgVector,
-    que embedaria de novo. Vetor vazio vira erro: o embedder da OpenAI do Agno
+    O cache evita pagar duas vezes pelo mesmo texto: a ingestão embeda os trechos
+    antes do insert, e a busca embeda a pergunta antes do search do PgVector,
+    que embedariam de novo. Vetor vazio vira erro: o embedder da OpenAI do Agno
     devolve [] em vez de levantar quando a chamada falha.
     """
 
     inner: Embedder = field(default_factory=HashEmbedder)
     tokens: int = 0
     _cache: dict[str, tuple[list[float], dict[str, Any] | None]] = field(default_factory=dict)
+    # vetores da ingestão em curso, em float de 4 bytes (a precisão da coluna do pgvector):
+    # em lista do Python, um PDF inteiro não caberia na memória
+    _stored: dict[str, tuple[array[float], dict[str, Any] | None]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.dimensions = self.inner.dimensions
@@ -157,7 +161,17 @@ class MeteredEmbedder(Embedder):
             return "replay"
         return "unknown"
 
+    def embed_ahead(self, text: str) -> None:
+        """Embeda e guarda o vetor até o fim da ingestão, para a escrita não chamar o provedor."""
+        if text in self._stored:
+            return
+        embedding, usage = self.get_embedding_and_usage(text)
+        self._stored[text] = (array("f", embedding), usage)
+
     def get_embedding_and_usage(self, text: str) -> tuple[list[float], dict[str, Any] | None]:
+        stored = self._stored.get(text)
+        if stored is not None:
+            return list(stored[0]), stored[1]
         cached = self._cache.get(text)
         if cached is not None:
             return cached
@@ -165,7 +179,7 @@ class MeteredEmbedder(Embedder):
         if not embedding:
             raise EmbeddingFailed("o embedder não devolveu vetor: confira a chave e a cota")
         self.tokens += _tokens(usage)
-        # poucas entradas bastam (o primeiro trecho, a pergunta); um PDF inteiro não cabe
+        # poucas entradas bastam (a pergunta da busca); um PDF inteiro não cabe
         if len(self._cache) >= _CACHE_SIZE:
             self._cache.pop(next(iter(self._cache)))
         self._cache[text] = (embedding, usage)

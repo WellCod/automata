@@ -183,8 +183,15 @@ function ContentRow({ baseId, content }: { baseId: string; content: KnowledgeCon
           onClose={() => setEditingFields(false)}
         />
       )}
-      {content.status === "failed" && content.status_message && (
-        <p className="text-destructive text-[11px]" role="alert">
+      {/* em "completed" a mensagem diz que a atualização falhou e a versão antiga segue valendo */}
+      {["failed", "completed"].includes(content.status) && content.status_message && (
+        <p
+          className={cn(
+            "text-[11px]",
+            content.status === "failed" ? "text-destructive" : "text-warning",
+          )}
+          role="alert"
+        >
           {content.status_message}
         </p>
       )}

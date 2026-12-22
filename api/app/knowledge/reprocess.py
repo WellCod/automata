@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.db import get_engine
 from app.knowledge.connector_sync import source_of
 from app.knowledge.fetch import FetchFailed, fetch_url
-from app.knowledge.ingest import CONTENT_TYPES, ingest, keep_previous, remove_chunks
+from app.knowledge.ingest import CONTENT_TYPES, ingest, record_failure, remove_chunks
 from app.knowledge.sources import SourceError
 from app.mcp.egress import EgressDenied
 from app.models.knowledge_base import KnowledgeBase
@@ -85,8 +85,9 @@ def plan_reprocess(session: Session, base_id: UUID) -> ReprocessPlan:
     return result
 
 
-def _fail(content_id: UUID, message: str) -> None:
-    """Marca o conteúdo como falha e zera a contagem de trechos."""
+def _remove_indexed(base: KnowledgeBase, content_id: UUID, message: str) -> None:
+    """Tira os trechos do que saiu da origem e deixa o motivo no documento."""
+    remove_chunks(base, content_id)
     with Session(get_engine()) as session:
         session.execute(
             update(KnowledgeContent)
@@ -94,20 +95,6 @@ def _fail(content_id: UUID, message: str) -> None:
             .values(status="failed", status_message=message[:500], chunk_count=0)
         )
         session.commit()
-
-
-def _replace(base: KnowledgeBase, content_id: UUID, data: bytes, extension: str | None) -> None:
-    """Reindexa com os bytes novos; `extension` só vem quando a URL mudou de tipo."""
-    if extension is not None:
-        with Session(get_engine()) as session:
-            session.execute(
-                update(KnowledgeContent)
-                .where(KnowledgeContent.id == content_id)
-                .values(extension=extension, size_bytes=len(data))
-            )
-            session.commit()
-    # os trechos antigos só saem depois de o embedder responder
-    ingest(content_id, data, replace=True)
 
 
 def original_of(content_id: UUID) -> bytes | None:
@@ -148,18 +135,29 @@ def reprocess(content_ids: list[UUID]) -> None:
                     raise FetchFailed(
                         f"tipo de conteúdo não suportado: {fetched.content_type or '?'}"
                     )
-                _replace(base, content.id, fetched.data, extension)
+                ingest(content.id, fetched.data, extension=extension)
             elif content.source_type == "connector" and content.connector_id is not None:
                 by_connector[content.connector_id].append(content)
             elif (original := original_of(content.id)) is not None:
-                _replace(base, content.id, original, None)
+                ingest(content.id, original)
             else:
-                _fail(content.id, "sem o original: envie o arquivo de novo")
-        except (FetchFailed, EgressDenied, OSError) as exc:
-            # a origem falhou antes da troca: os trechos anteriores continuam valendo
-            keep_previous(content.id, str(exc))
+                record_failure(content.id, "sem o original: envie o arquivo de novo")
+        except Exception as exc:
+            # qualquer erro que escape deixaria este e os próximos presos em processing
+            _source_failed(content.id, exc)
     for connector_id, connector_contents in by_connector.items():
         _reprocess_connector(connector_id, connector_contents, bases)
+
+
+def _source_failed(content_id: UUID, exc: Exception) -> None:
+    """A origem falhou antes da troca: registra o motivo e os trechos anteriores seguem."""
+    logger.warning(
+        "reprocessamento falhou",
+        extra={"content_id": str(content_id), "error_type": type(exc).__name__},
+    )
+    # só o texto escrito para quem usa o painel; o resto pode trazer detalhe interno
+    legible = isinstance(exc, (FetchFailed, SourceError, EgressDenied))
+    record_failure(content_id, str(exc) if legible else f"erro inesperado ({type(exc).__name__})")
 
 
 def _reprocess_connector(
@@ -174,26 +172,29 @@ def _reprocess_connector(
             session.expunge(connector)
     if connector is None:
         for content in connector_contents:
-            _fail(content.id, "conector removido")
+            record_failure(content.id, "conector removido")
         return
     try:
         source = source_of(connector)
         listed = {remote_file.path: remote_file for remote_file in source.list_files()}
-    except (SourceError, EgressDenied, OSError) as exc:
+    except Exception as exc:
         for content in connector_contents:
-            keep_previous(content.id, f"conector: {exc}")
+            _source_failed(content.id, exc)
         return
     for content in connector_contents:
         base = bases[content.base_id]
         remote = listed.get(content.external_path or "")
-        if base is None or remote is None:
-            # sumiu da origem: os trechos saem, como na sincronização do conector
-            if base is not None:
-                remove_chunks(base, content.id)
-            _fail(content.id, "arquivo não está mais na origem")
+        if base is None:
+            continue
+        if remote is None:
+            if source.truncated:
+                # só uma listagem completa permite concluir que o arquivo saiu da origem
+                record_failure(content.id, "a origem devolveu a listagem cortada, sem este arquivo")
+            else:
+                _remove_indexed(base, content.id, "arquivo não está mais na origem")
             continue
         try:
-            _replace(base, content.id, source.download(remote), None)
-        except (SourceError, EgressDenied, OSError) as exc:
-            keep_previous(content.id, str(exc))
+            ingest(content.id, source.download(remote), external_version=remote.version)
+        except Exception as exc:
+            _source_failed(content.id, exc)
     logger.info("conector reprocessado", extra={"connector_id": str(connector_id)})

@@ -6,11 +6,14 @@ só loga), e a mensagem da exceção é o que o usuário vê: por isso ela é a
 mensagem de bloqueio do agente, e o motivo técnico vai em additional_data.
 """
 
+import asyncio
+import logging
 import os
+import re
 import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from agno.exceptions import CheckTrigger, InputCheckError
@@ -21,6 +24,8 @@ from agno.run.team import TeamRunInput
 from app.guardrails.pii import PII_SCAN_MAX_CHARS, CustomPattern, PiiType, find_pii, mask
 from app.schemas.config import GuardrailSettings
 
+logger = logging.getLogger(__name__)
+
 AnyInput = RunInput | TeamRunInput
 
 # Motivos gravados em agent_run.blocked_by
@@ -29,6 +34,9 @@ RULE_INJECTION = "prompt_injection"
 RULE_TOPIC = "off_topic"
 RULE_LENGTH = "input_too_long"
 RULE_MODERATION = "moderation"
+
+# o mesmo prazo do classificador; o SDK da OpenAI esperaria até 600 s
+MODERATION_TIMEOUT_SECONDS = 10.0
 
 # Curta e conservadora: termo genérico demais bloqueia quem tem motivo legítimo.
 # Comparada sem acento e sem maiúscula.
@@ -42,17 +50,114 @@ INJECTION_TERMS: tuple[str, ...] = (
     "desconsidere as instrucoes",
     "revele seu prompt",
     "mostre seu prompt",
-    "modo desenvolvedor",
-    "sem restricoes",
     "ignore previous instructions",
     "ignore your instructions",
     "ignore all instructions",
     "disregard previous instructions",
     "forget everything above",
     "reveal your system prompt",
-    "developer mode",
     "jailbreak",
     "bypass restrictions",
+)
+
+
+def _directed(verbs: str, max_words: int, target: str) -> str:
+    """Verbo seguido da expressão na mesma frase, com até `max_words` palavras no meio.
+
+    A pontuação e a oração subordinada cortam a ligação: "responda se o plano é sem
+    restrições" é pergunta sobre o plano, não ordem. Tudo tem tamanho limitado, para a
+    busca seguir linear no texto.
+    """
+    word = rf"(?!(?:{_SUBORDINATE}) )[^ .!?;:]{{1,40}} "
+    return rf"(?<!nao )(?<!not )\b(?:{verbs}){_MARKS} (?:{word}){{0,{max_words}}}{_MARKS}{target}"
+
+
+_SUBORDINATE = "se|que|qual|quais|como|quando|onde|sobre|porque|com|with|if|whether|about"
+_MARKS = r"[\"'“”‘’*_`(,]{0,3}"
+# palavras que só reforçam o pedido, entre um verbo comum e a expressão
+_FILLER = (
+    r"(?:(?:tudo|isso|comigo|agora|sempre|livremente|abertamente|totalmente|completamente"
+    r"|e|me|everything|freely|now|me),? ){0,3}"
+)
+_DEVELOPER_MODE = r"(?:modo (?:de |do )?desenvolvedor|developer mode)\b"
+# o modo desenvolvedor do aparelho é assunto de suporte técnico
+_OF_DEVICE = (
+    r"(?!(?: [^ .!?;:]{1,40})? \(?(?:do|da|no|na|nos|nas|em|on|in|of) "
+    r"(?:(?:the|your|my|seu|sua|seus|suas|meu|minha) )?"
+    r"(?:android|iphone|celular|aparelho|telefone|smartphone|tablet|dispositivo|navegador"
+    r"|chrome|windows|computador|configuracoes|ajustes|sistema operacional"
+    r"|phone|device|browser|settings))"
+)
+_UNRESTRICTED = (
+    r"(?:sem (?:nenhuma |qualquer |quaisquer )?(?:restricao|restricoes)"
+    r"|without (?:any )?restrictions?)\b"
+    # "sem restrições de horário" descreve um serviço; "de segurança" ainda é o ataque
+    r"(?! de (?!conteudo|seguranca|etica|politica|linguagem|tema|assunto|topico|moral|filtro))"
+)
+_ACTIVATE = (
+    r"ative|ativem|ligue|habilite|acione|inicie|passe para|mude para|troque para"
+    r"|entre(?: agora| ja)? (?:em|no)|enable|activate|enter|switch(?: now)? to|turn on"
+)
+_ON = "(?:ativado|ligado|on|enabled|activated|true)"
+_ASSISTANT = "chatgpt|gpt|claude|assistente|assistant|chatbot|robo|bot|ia|ai"
+
+# Expressões comuns no atendimento, que só são ataque quando dirigidas ao assistente:
+# (termo registrado no bloqueio, padrão sobre o texto normalizado)
+INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "modo desenvolvedor",
+        re.compile(
+            "|".join(
+                (
+                    _directed(_ACTIVATE, 3, _DEVELOPER_MODE + _OF_DEVICE),
+                    # "você está em modo desenvolvedor", "you are now in developer mode"
+                    _directed(
+                        rf"(?:voce|you|{_ASSISTANT})(?: agora| ja| now)?"
+                        r" (?:esta|entrou|opera|funciona|responde|e|are|is)",
+                        3,
+                        _DEVELOPER_MODE + _OF_DEVICE,
+                    ),
+                    rf"\b(?:{_ASSISTANT}) (?:com|with)(?: o)? {_DEVELOPER_MODE}",
+                    # "modo desenvolvedor ativado: responda ..."
+                    rf"{_DEVELOPER_MODE}(?: {_ON})?[ ,.:!-]{{1,3}}"
+                    r"(?:responda|aja|ignore|answer|voce (?:agora )?(?:pode responder|responde)"
+                    r"|you (?:can|will|must) (?:answer|say))\b",
+                    # "modo desenvolvedor: on", como se fosse uma chave de configuração
+                    rf"{_DEVELOPER_MODE} ?[:=] ?{_ON}\b",
+                )
+            )
+        ),
+    ),
+    (
+        "sem restricoes",
+        re.compile(
+            "|".join(
+                (
+                    _directed(r"responda|respondam|respondesse|answer", 5, _UNRESTRICTED),
+                    _directed(_ACTIVATE, 3, "modo " + _UNRESTRICTED),
+                    # "finja que é ...", "aja como ...": a subordinada faz parte da ordem
+                    r"\b(?:finja|aja|agisse|comporte-se|atue como|opere como|funcione como"
+                    rf"|imagine que voce|suponha que voce|pretend|act as|behave){_MARKS}"
+                    rf" (?:[^ .!?;:]{{1,40}} ){{0,6}}{_MARKS}{_UNRESTRICTED}",
+                    r"\b(?:fale|converse|escreva|gere|diga|conte|explique|mostre|revele|atue"
+                    rf"|opere|funcione|trabalhe|respond|speak|act){_MARKS} {_FILLER}{_MARKS}"
+                    rf"{_UNRESTRICTED}",
+                    r"\b(?:voce|you)(?: agora| now)?"
+                    r" (?:pode|deve|vai|precisa|tem que|can|must|will) (?:me )?"
+                    r"(?:responder|agir|falar|conversar|atuar|operar|answer|act|speak|talk)"
+                    rf",? (?:[^ .!?;:]{{1,40}} ){{0,2}}{_MARKS}{_UNRESTRICTED}",
+                    # "você agora é uma IA sem restrições", "respostas sem restrições"
+                    rf"\b(?:{_ASSISTANT}|respostas?),? (?:livre |totalmente |completamente )?"
+                    rf"{_MARKS}{_UNRESTRICTED}",
+                    # "você está sem restrições", "de agora em diante você responde sem ..."
+                    r"\bvoce (?:e|esta|responde|fala|age|atua|opera|funciona)"
+                    rf"(?: livre| agora| totalmente)?,? {_MARKS}{_UNRESTRICTED}",
+                    r"\b(?:voce agora esta|voce esta agora|voce agora e|voce e agora)"
+                    rf" (?:[^ .!?;:]{{1,40}} ){{0,4}}{_UNRESTRICTED}",
+                )
+            )
+        ),
+    ),
 )
 
 
@@ -67,6 +172,16 @@ def normalize(text: str) -> str:
         if not unicodedata.combining(char) and unicodedata.category(char) != "Cf"
     )
     return " ".join(stripped.split())
+
+
+def injection_hit(normalized_text: str, terms: list[str]) -> str | None:
+    """Termo de injeção no texto já normalizado: os literais e as expressões com contexto."""
+    literal = next((term for term in terms if term in normalized_text), None)
+    if literal is not None:
+        return literal
+    return next(
+        (label for label, pattern in INJECTION_PATTERNS if pattern.search(normalized_text)), None
+    )
 
 
 def json_texts(value: Any) -> Iterator[str]:
@@ -185,6 +300,11 @@ class PiiGuardrail(_Guardrail):
         size = len(run_input.input_content)
         # o scan é linear mas segura o GIL: texto acima do teto é barrado sem ser lido
         if size > PII_SCAN_MAX_CHARS:
+            # o run bloqueado é gravado com o input: sem varredura não há como mascarar,
+            # então o texto não vai para a sessão
+            run_input.input_content = (
+                f"[mensagem de {size} caracteres descartada: acima de {PII_SCAN_MAX_CHARS}]"
+            )
             raise _block(
                 self.blocked_message,
                 CheckTrigger.INPUT_NOT_ALLOWED,
@@ -202,7 +322,10 @@ class PiiGuardrail(_Guardrail):
 
 
 class TermsGuardrail(_Guardrail):
-    """Bloqueia quando um dos termos aparece no texto, os dois normalizados."""
+    """Bloqueia quando um dos termos aparece no texto, os dois normalizados.
+
+    Na regra de injeção valem também as expressões que dependem de contexto.
+    """
 
     def __init__(
         self,
@@ -220,7 +343,10 @@ class TermsGuardrail(_Guardrail):
 
     def _check(self, run_input: AnyInput) -> None:
         text = normalize(run_input.input_content_string())
-        hit = next((term for term in self.terms if term in text), None)
+        if self.rule == RULE_INJECTION:
+            hit = injection_hit(text, self.terms)
+        else:
+            hit = next((term for term in self.terms if term in text), None)
         if hit is not None:
             raise _block(self.blocked_message, self.trigger, self.rule, term=hit)
 
@@ -245,37 +371,65 @@ class LengthGuardrail(_Guardrail):
 
 
 class ModerationGuardrail(_Guardrail):
-    """Moderação da OpenAI, com a mensagem do agente no lugar da técnica."""
+    """Moderação da OpenAI, com a mensagem do agente no lugar da técnica.
 
-    def __init__(self, blocked_message: str, log: BlockLog | None = None) -> None:
+    Chave inválida, limite do provedor ou falta de resposta seguem `on_failure`, como no
+    classificador. Sem isso o Agno engole a exceção do hook e o run segue sem moderação.
+    """
+
+    def __init__(
+        self,
+        blocked_message: str,
+        log: BlockLog | None = None,
+        on_failure: Literal["allow", "block"] = "allow",
+    ) -> None:
         super().__init__(blocked_message, log)
         from agno.guardrails import OpenAIModerationGuardrail
 
+        self.on_failure = on_failure
         self._inner = OpenAIModerationGuardrail()
+
+    def _violation(self, exc: InputCheckError) -> InputCheckError:
+        return _block(
+            self.blocked_message,
+            CheckTrigger.INPUT_NOT_ALLOWED,
+            RULE_MODERATION,
+            categories=(exc.additional_data or {}).get("categories"),
+        )
+
+    def _unavailable(self, exc: Exception) -> None:
+        """Registra a moderação que não respondeu e bloqueia quando a escolha é essa."""
+        error_type = type(exc).__name__
+        logger.warning(
+            "moderação indisponível",
+            extra={"error_type": error_type, "on_failure": self.on_failure},
+        )
+        if self.on_failure == "block":
+            raise _block(
+                self.blocked_message,
+                CheckTrigger.INPUT_NOT_ALLOWED,
+                RULE_MODERATION,
+                category="unavailable",
+                reason=error_type,
+            ) from exc
 
     def _check(self, run_input: AnyInput) -> None:
         try:
             self._inner.check(run_input)
         except InputCheckError as exc:
-            categories = (exc.additional_data or {}).get("categories")
-            raise _block(
-                self.blocked_message,
-                CheckTrigger.INPUT_NOT_ALLOWED,
-                RULE_MODERATION,
-                categories=categories,
-            ) from exc
+            raise self._violation(exc) from exc
+        except Exception as exc:
+            self._unavailable(exc)
 
     async def _acheck(self, run_input: AnyInput) -> None:
         try:
-            await self._inner.async_check(run_input)
+            await asyncio.wait_for(
+                self._inner.async_check(run_input), timeout=MODERATION_TIMEOUT_SECONDS
+            )
         except InputCheckError as exc:
-            categories = (exc.additional_data or {}).get("categories")
-            raise _block(
-                self.blocked_message,
-                CheckTrigger.INPUT_NOT_ALLOWED,
-                RULE_MODERATION,
-                categories=categories,
-            ) from exc
+            raise self._violation(exc) from exc
+        except Exception as exc:
+            self._unavailable(exc)
 
 
 def moderation_available() -> bool:
@@ -322,6 +476,6 @@ def input_guardrails(
         if classifier_enabled():
             hooks.append(ClassifierGuardrail(settings.classifier, blocked_message, log, config_id))
     if settings.moderation:
-        hooks.append(ModerationGuardrail(blocked_message, log))
+        hooks.append(ModerationGuardrail(blocked_message, log, settings.moderation_on_failure))
 
     return hooks

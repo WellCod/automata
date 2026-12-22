@@ -21,6 +21,7 @@ from app.guardrails.input import (
     RULE_MODERATION,
     RULE_PII,
     RULE_TOPIC,
+    BlockLog,
     LengthGuardrail,
     ModerationGuardrail,
     PiiGuardrail,
@@ -42,6 +43,8 @@ def test_digitos_verificadores() -> None:
     assert cpf_valido(CPF) and cpf_valido("52998224725")
     assert not cpf_valido("529.982.247-26")
     assert not cpf_valido("111.111.111-11")
+    assert cnpj_valido("12.ABC.345/01DE-35") and not cnpj_valido("12.ABC.345/01DE-53")
+    assert not cnpj_valido("12.ABC.345/01DE-3A")  # o verificador é sempre numérico
     assert cnpj_valido(CNPJ) and not cnpj_valido("11.222.333/0001-82")
     assert luhn_valido(CARTAO) and not luhn_valido("4111 1111 1111 1112")
 
@@ -52,6 +55,13 @@ def test_digitos_verificadores() -> None:
         (f"meu CPF:{CPF.replace('.', '').replace('-', '')}", ["cpf"]),
         (f"empresa {CNPJ}", ["cnpj"]),
         (f"cartão {CARTAO}", ["cartao"]),
+        ("cpf 529 982 247 25", ["cpf"]),
+        ("cpf 529.982.247 25, obrigado", ["cpf"]),
+        ("cnpj 11 222 333 0001 81", ["cnpj"]),
+        # exemplo do manual de cálculo da Receita Federal para o CNPJ alfanumérico
+        ("empresa 12.ABC.345/01DE-35", ["cnpj"]),
+        ("empresa 12ABC34501DE35", ["cnpj"]),
+        ("empresa 12.abc.345/01de-35", ["cnpj"]),
         ("me escreve em ana.souza@empresa.com.br", ["email"]),
         ("liga no (11) 98765-4321", ["telefone"]),
         ("whats +55 11 987654321", ["telefone"]),
@@ -69,6 +79,9 @@ def test_detecta_dado_pessoal(texto: str, tipos: list[str]) -> None:
         "protocolo 2026101612345678",
         "custa 1.234,56 e chega em 3 dias",
         "o código é 98765-4321",
+        "série 529 982 247 26",  # agrupado como CPF, dígito verificador errado
+        "empresa 12.ABC.345/01DE-36",  # dígito verificador errado
+        "lote ABCDEFGHIJKL35",
     ],
 )
 def test_nao_confunde_numero_comum(texto: str) -> None:
@@ -162,6 +175,69 @@ def test_moderacao_troca_mensagem_e_motivo(monkeypatch: pytest.MonkeyPatch) -> N
         guard.check(_input("texto"))
     assert exc.value.message == "Não posso ajudar."
     assert exc.value.additional_data == {"rule": RULE_MODERATION, "categories": ["violence"]}
+
+
+class _FakeOpenAI:
+    """Cliente da OpenAI com a moderação fora do ar, no lugar do que o Agno importa."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        self.moderations = self
+
+    async def create(self, **kwargs: Any) -> Any:
+        raise RuntimeError("401 chave inválida")
+
+
+async def test_moderacao_fora_do_ar_segue_a_escolha_e_aparece_no_log(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-teste")
+    monkeypatch.setattr("openai.AsyncOpenAI", _FakeOpenAI)
+    [aberta] = input_guardrails(GuardrailSettings(moderation=True))
+    # o alembic dos testes desliga os loggers já criados: captura direto na chamada
+    warnings: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        "app.guardrails.input.logger.warning",
+        lambda message, extra: warnings.append((message, extra)),
+    )
+    await aberta.async_check(_input("oi"))
+    assert warnings == [
+        ("moderação indisponível", {"error_type": "RuntimeError", "on_failure": "allow"})
+    ]
+
+    log = BlockLog()
+    settings = GuardrailSettings(moderation=True, moderation_on_failure="block")
+    [fechada] = input_guardrails(settings, log)
+    with pytest.raises(InputCheckError):
+        await fechada.async_check(_input("oi"))
+    assert log.last is not None and log.last.rule == RULE_MODERATION
+    assert log.last.detail["category"] == "unavailable"
+
+
+async def test_moderacao_sem_resposta_respeita_o_prazo(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    import app.guardrails.input as guardrails_input
+
+    class Hanging(_FakeOpenAI):
+        async def create(self, **kwargs: Any) -> Any:
+            await asyncio.sleep(30)
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-teste")
+    monkeypatch.setattr("openai.AsyncOpenAI", Hanging)
+    monkeypatch.setattr(guardrails_input, "MODERATION_TIMEOUT_SECONDS", 0.05)
+    guard = ModerationGuardrail("x", on_failure="block")
+    with pytest.raises(InputCheckError):
+        await asyncio.wait_for(guard.async_check(_input("oi")), timeout=5)
+
+
+def test_piso_com_moderacao_fechada_vence_o_agente() -> None:
+    from app.guardrails.instance import effective
+
+    fechada = GuardrailSettings(moderation=True, moderation_on_failure="block")
+    aberta = GuardrailSettings(moderation=True)
+    assert effective(fechada, aberta).moderation_on_failure == "block"
+    assert effective(aberta, fechada).moderation_on_failure == "block"
+    assert effective(aberta, aberta).moderation_on_failure == "allow"
 
 
 def test_ordem_e_desligado_por_padrao() -> None:
@@ -270,6 +346,33 @@ def test_run_bloqueado_nao_chama_o_modelo_e_grava_mascarado(
         )
         assert ok.json()["status"] == "COMPLETED"
         assert len(model.calls) == 1
+
+
+def test_mensagem_acima_do_teto_nao_e_gravada_com_o_dado(
+    db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = CountingModel(id="claude-haiku-4-5")
+    with TestClient(_app(monkeypatch, model)) as client:
+        agent_id = _publica(client, "mensagem-gigante", {"pii": {"mode": "mask"}})
+        resp = client.post(
+            f"/agents/{agent_id}/runs",
+            data={
+                "message": f"meu cpf é {CPF} " + "x" * 100_000,
+                "stream": "false",
+                "session_id": "s-gigante",
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        assert model.calls == []
+        with _engine() as conn:
+            stored = conn.execute(
+                text(
+                    "SELECT string_agg(run_data::text, ' ') FROM ai.agno_runs "
+                    "WHERE session_id = 's-gigante'"
+                )
+            ).scalar_one()
+    assert CPF not in stored
+    assert "caracteres descartada" in stored
 
 
 def _engine() -> Any:

@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_engine
 from app.knowledge.fetch import FetchFailed, fetch_url
-from app.knowledge.ingest import CONTENT_TYPES, ingest, remove_chunks
+from app.knowledge.ingest import CONTENT_TYPES, ingest, record_failure
 from app.mcp.egress import EgressDenied
 from app.models.knowledge_base import KnowledgeBase
 from app.models.knowledge_connector import KnowledgeConnector
@@ -105,19 +105,19 @@ def claim_due(now: datetime | None = None) -> tuple[list[UUID], list[UUID]]:
         )
 
 
-def _fail(content_id: UUID, message: str) -> None:
-    """Marca o conteúdo como falha."""
+def _set_content(content_id: UUID, **values: object) -> None:
     with Session(get_engine()) as session:
         session.execute(
-            update(KnowledgeContent)
-            .where(KnowledgeContent.id == content_id)
-            .values(status="failed", status_message=message[:500])
+            update(KnowledgeContent).where(KnowledgeContent.id == content_id).values(**values)
         )
         session.commit()
 
 
 def refresh_url(content_id: UUID) -> bool:
-    """Baixa a URL de novo e reindexa só se o conteúdo mudou; devolve se reindexou."""
+    """Baixa a URL de novo e reindexa só se o conteúdo mudou; devolve se reindexou.
+
+    A falha fica em `status_message`, e o que já estava indexado continua respondendo.
+    """
     with Session(get_engine()) as session:
         content = session.get(KnowledgeContent, content_id)
         base = session.get(KnowledgeBase, content.base_id) if content else None
@@ -131,31 +131,20 @@ def refresh_url(content_id: UUID) -> bool:
         if extension is None:
             raise FetchFailed(f"tipo de conteúdo não suportado: {fetched.content_type or '?'}")
     except (FetchFailed, EgressDenied, OSError) as exc:
-        # página fora do ar não apaga o que já está indexado: só registra o motivo
         logger.warning(
             "reindexação falhou", extra={"content_id": str(content_id), "error": str(exc)}
         )
-        if content.status != "completed":
-            _fail(content_id, str(exc))
+        record_failure(content_id, str(exc))
         return False
     # mesmo hash da última ingestão boa: nada mudou na página, não paga embedding de novo
     digest = hashlib.sha256(fetched.data).hexdigest()
     if content.status == "completed" and digest == content.content_hash:
+        # a página respondeu: o aviso de uma tentativa anterior que falhou não vale mais
+        if content.status_message is not None:
+            _set_content(content_id, status_message=None)
         return False
-    remove_chunks(base, content_id)
-    with Session(get_engine()) as session:
-        session.execute(
-            update(KnowledgeContent)
-            .where(KnowledgeContent.id == content_id)
-            .values(
-                status="processing",
-                status_message=None,
-                chunk_count=0,
-                extension=extension,
-                size_bytes=len(fetched.data),
-            )
-        )
-        session.commit()
-    ingest(content_id, fetched.data)
+    _set_content(content_id, status="processing", status_message=None)
+    if not ingest(content_id, fetched.data, extension=extension):
+        return False
     logger.info("URL reindexada", extra={"content_id": str(content_id)})
     return True

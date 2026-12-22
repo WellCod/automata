@@ -201,7 +201,12 @@ def test_processing_parado_vira_falha(client: TestClient, base_id: str) -> None:
         session.execute(
             update(KnowledgeContent)
             .where(KnowledgeContent.id == content_id)
-            .values(status="processing", updated_at=datetime.now(UTC) - timedelta(hours=1))
+            .values(
+                status="processing",
+                # primeira ingestão interrompida: ainda sem trecho nenhum
+                chunk_count=0,
+                updated_at=datetime.now(UTC) - timedelta(hours=1),
+            )
         )
         session.commit()
 
@@ -548,7 +553,7 @@ def test_reprocessar_com_embedder_quebrado_mantem_os_trechos(
     assert client.post(f"/api/v1/knowledge-bases/{base_id}/reprocess").status_code == 202
     content = client.get(f"/api/v1/knowledge-bases/{base_id}/contents/{text_id}").json()
     assert content["status"] == "completed"
-    assert content["status_message"].startswith("reprocessamento falhou, seguem os trechos")
+    assert content["status_message"].startswith("atualização falhou, seguem os trechos")
     assert content["chunk_count"] == len(before)
     assert _chunks(base_id, text_id) == before
 

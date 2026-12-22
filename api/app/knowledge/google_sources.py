@@ -14,6 +14,8 @@ import httpx
 import jwt
 
 from app.knowledge.sources import (
+    CONNECTOR_FAILURE,
+    CONNECTOR_FILE_FAILURE,
     MAX_DEPTH,
     MAX_LISTED,
     SUPPORTED,
@@ -24,6 +26,7 @@ from app.knowledge.sources import (
     _inside,
     _raise_for,
     capped_get,
+    legible_errors,
 )
 from app.mcp.egress import guarded_client
 from app.schemas.knowledge_connector import GCSSettings, GDriveSettings
@@ -139,6 +142,7 @@ class GDriveSource:
                 return
             params["pageToken"] = token
 
+    @legible_errors(CONNECTOR_FAILURE)
     def list_files(self) -> list[RemoteFile]:
         files: list[RemoteFile] = []
 
@@ -184,6 +188,7 @@ class GDriveSource:
         walk(self.settings.folder_id, "", 0)
         return [file for file in files if file.extension in SUPPORTED]
 
+    @legible_errors(CONNECTOR_FILE_FAILURE)
     def download(self, file: RemoteFile) -> bytes:
         file_id, _, mime_type = file.ref.partition("|")
         if mime_type in EXPORTS:
@@ -218,6 +223,7 @@ class GCSSource:
             self._http, url, source_label, params=params, headers=self._auth.headers()
         )
 
+    @legible_errors(CONNECTOR_FAILURE)
     def list_files(self) -> list[RemoteFile]:
         prefix = self.settings.prefix.strip("/")
         params: dict[str, Any] = {"prefix": f"{prefix}/" if prefix else "", "maxResults": 1000}
@@ -249,6 +255,7 @@ class GCSSource:
                 return files
             params["pageToken"] = token
 
+    @legible_errors(CONNECTOR_FILE_FAILURE)
     def download(self, file: RemoteFile) -> bytes:
         bucket = quote(self.settings.bucket, safe="")
         url = f"{STORAGE}/b/{bucket}/o/{quote(file.ref, safe='')}"

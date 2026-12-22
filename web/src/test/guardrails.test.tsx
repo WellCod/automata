@@ -61,6 +61,17 @@ describe("GuardrailsEditor", () => {
     );
   });
 
+  it("escolhe o que fazer quando a moderação não responde", async () => {
+    const onValue = vi.fn();
+    render(<Harness onValue={onValue} />);
+    expect(screen.queryByLabelText(/Se a moderação falhar/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("checkbox", { name: /Moderação da OpenAI/ }));
+    await userEvent.selectOptions(screen.getByLabelText(/Se a moderação falhar/), "block");
+    expect(onValue).toHaveBeenLastCalledWith(
+      expect.objectContaining({ moderation: true, moderation_on_failure: "block" }),
+    );
+  });
+
   it("termos por linha, limite vazio vira sem limite e aviso da saída em stream", async () => {
     const onValue = vi.fn();
     render(<Harness onValue={onValue} />);
