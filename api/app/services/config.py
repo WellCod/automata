@@ -111,6 +111,7 @@ class ConfigService:
             raise ValueError("Rascunho não encontrado")
         payload = ConfigPayload.model_validate(draft.payload)
         self._validate_mcp_permissions(payload)
+        self.check_activation(config, payload)
         version = self._repo.create_version(
             config_id=config_id,
             name=draft.name,
@@ -139,15 +140,7 @@ class ConfigService:
 
         payload = ConfigPayload.model_validate(draft.payload)
         self._validate_mcp_permissions(payload)
-        if config.kind != ConfigKind.workflow and self._needs_confirmation(payload):
-            # etapa de workflow sem versão fixa passaria a rodar esta versão (LLM-11)
-            workflows = self._workflows_following(config_id)
-            if workflows:
-                raise ValueError(
-                    "este agente tem tool com confirmação humana, que não roda em workflow, e é"
-                    f" etapa sem versão fixa de: {', '.join(workflows)}. Fixe a versão da etapa"
-                    " ou tire a confirmação"
-                )
+        self.check_activation(config, payload)
         published = self._repo.create_version(
             config_id=config_id,
             name=draft.name,
@@ -168,7 +161,8 @@ class ConfigService:
         Operação de ponteiro apenas — nenhum dado de versão é alterado.
         """
         config = self._get_or_raise(config_id)
-        self.rollback_target(config_id, version_id)
+        version = self.rollback_target(config_id, version_id)
+        self.check_activation(config, ConfigPayload.model_validate(version.payload))
         self._repo.set_current_version(config, version_id)
         stop_canary(config)
         return config
@@ -184,7 +178,17 @@ class ConfigService:
         return version
 
     async def version_mcp_issues(self, payload: ConfigPayload) -> list[str]:
-        """Verifica apenas ferramentas que a versão pode usar, com o catálogo ao vivo."""
+        """Verifica apenas ferramentas que a versão pode usar, com o catálogo ao vivo.
+
+        Em time, inclui as dos membros: o run conecta os servidores deles também.
+        """
+        issues = await self._live_mcp_issues(payload)
+        for name, member in await run_in_threadpool(self._member_payloads, payload):
+            issues += [f"membro '{name}': {issue}" for issue in await self._live_mcp_issues(member)]
+        return issues
+
+    async def _live_mcp_issues(self, payload: ConfigPayload) -> list[str]:
+        """Problemas das ferramentas de um payload só, sem olhar os membros."""
         bindings = [binding for binding in payload.mcp_servers if binding.tools]
         if not bindings:
             return []
@@ -440,41 +444,78 @@ class ConfigService:
                 )
         return errors
 
-    def _workflows_following(self, config_id: UUID) -> list[str]:
-        """Workflows publicados com etapa que segue a versão vigente deste config."""
+    def check_activation(self, config: AgentConfig, payload: ConfigPayload) -> None:
+        """Confere o que depende de outros configs antes de uma versão entrar no ar.
+
+        Vale para publicar, voltar versão, ligar canário e promover. A conferência da escrita
+        não basta: agentes, times e workflows citados mudam depois que o rascunho foi salvo.
+        """
+        errors = [*self._team_errors(config, payload), *self._workflow_errors(config, payload)]
+        # etapa de workflow que segue a vigente passaria a rodar esta versão
+        workflows = self._workflows_blocked_by(config.id, payload)
+        if workflows:
+            errors.append(
+                f"'{config.name}' tem tool com confirmação humana, que não roda em workflow, e é"
+                f" usado sem versão fixa em: {', '.join(workflows)}. Fixe a versão na etapa ou no"
+                " time, ou tire a confirmação"
+            )
+        if errors:
+            raise ValueError("; ".join(errors))
+
+    def _workflows_blocked_by(self, config_id: UUID, payload: ConfigPayload) -> list[str]:
+        """Workflows publicados que rodariam uma tool com confirmação se `payload` valesse.
+
+        Olha a etapa que aponta para o config e a que aponta para um time que o tem como
+        membro, sempre sem versão fixa.
+        """
+        if not self._needs_confirmation(payload):
+            return []
         names: list[str] = []
         configs, _ = self._repo.list_configs(page_size=1000, kind=ConfigKind.workflow)
         for workflow in configs:
-            if workflow.current_version_id is None:
+            settings = self._payload_of(None, workflow.current_version_id)
+            if settings is None or settings.workflow is None:
                 continue
-            version = self._repo.get_version(workflow.current_version_id)
-            if version is None:
-                continue
-            workflow_settings = ConfigPayload.model_validate(version.payload).workflow
-            if workflow_settings is None:
-                continue
-            for step in step_nodes(workflow_settings.steps):
-                if (step.agent_id or step.team_id) == config_id and step.version_id is None:
+            for step in step_nodes(settings.workflow.steps):
+                target_id = step.agent_id or step.team_id
+                if target_id == config_id:
+                    blocked = step.version_id is None
+                else:
+                    team = self._payload_of(target_id, step.version_id) if step.team_id else None
+                    blocked = team is not None and any(
+                        member.agent_id == config_id and member.version_id is None
+                        for member in (team.team.members if team.team else [])
+                    )
+                if blocked:
                     names.append(workflow.name)
                     break
         return names
 
+    def _payload_of(self, config_id: UUID | None, version_id: UUID | None) -> ConfigPayload | None:
+        """Payload da versão fixada ou, sem ela, da vigente; None quando não existe."""
+        if version_id is None:
+            config = self._repo.get_config(config_id) if config_id else None
+            version_id = config.current_version_id if config else None
+        version = self._repo.get_version(version_id) if version_id else None
+        return ConfigPayload.model_validate(version.payload) if version is not None else None
+
+    def _member_payloads(self, payload: ConfigPayload) -> list[tuple[str, ConfigPayload]]:
+        """Nome e payload de cada membro, na versão que o time roda."""
+        members: list[tuple[str, ConfigPayload]] = []
+        for member in payload.team.members if payload.team else []:
+            agent = self._repo.get_config(member.agent_id)
+            member_payload = self._payload_of(member.agent_id, member.version_id)
+            if agent is not None and member_payload is not None:
+                members.append((agent.name, member_payload))
+        return members
+
     def _needs_confirmation(self, payload: ConfigPayload) -> bool:
         """Se o agente, ou algum membro do time na versão que roda, tem tool com confirmação."""
-        if any(binding.require_confirmation for binding in payload.mcp_servers):
-            return True
-        if payload.team is None:
-            return False
-        for member in payload.team.members:
-            agent = self._repo.get_config(member.agent_id)
-            member_version_id = member.version_id or (agent.current_version_id if agent else None)
-            version = self._repo.get_version(member_version_id) if member_version_id else None
-            if version is not None and any(
-                binding.require_confirmation
-                for binding in ConfigPayload.model_validate(version.payload).mcp_servers
-            ):
-                return True
-        return False
+        return any(
+            binding.require_confirmation
+            for runs in [payload, *(member for _, member in self._member_payloads(payload))]
+            for binding in runs.mcp_servers
+        )
 
     def _team_errors(self, config: AgentConfig, payload: ConfigPayload) -> list[str]:
         """Membros existem, são agentes publicados e a versão fixada é deles (ADR-0011)."""
@@ -524,6 +565,8 @@ class ConfigService:
 
     def _validate_mcp_permissions(self, payload: ConfigPayload) -> None:
         errors = self._mcp_errors(payload)
+        for name, member in self._member_payloads(payload):
+            errors += [f"membro '{name}': {error}" for error in self._mcp_errors(member)]
         if errors:
             raise ValueError("; ".join(errors))
 

@@ -69,7 +69,7 @@ O mesmo time é montado também pela suíte de testes, pelos canais (WhatsApp e 
 
 - **Schema (422):** de 1 a 20 membros, sem repetição; máximo de iterações de 1 a 50; modo entre os quatro.
 - **Serviço (400):** membro que não existe; membro que é outro time (time dentro de time não é suportado); membro sem versão publicada; versão fixada que não é publicada ou não é daquele agente; compactação de conversa no time.
-- **Ao publicar:** time com membro que tem ferramenta de confirmação humana não pode ser etapa sem versão fixa de um workflow publicado.
+- **Ao publicar, voltar versão, ligar canário e promover:** os membros e as ferramentas MCP deles são conferidos de novo, porque podem ter mudado desde o rascunho. E um time com membro que tem ferramenta de confirmação humana não pode ser etapa sem versão fixa de um workflow publicado, nem o membro pode ganhar a confirmação depois.
 
 ## 5. Onde está o código
 
@@ -149,7 +149,6 @@ O teto bloqueante valida os modelos do líder e dos membros antes do run. A chec
 - **Compactação:** o líder mantém a janela de 5 turnos. A configuração de compactação de um agente vale nas conversas diretas dele. Dentro de um time, o membro segue sem compactar a sessão compartilhada.
 - **Membros não têm orçamento, canário, memória nem run próprio** dentro do time.
 - **Configurações do membro valem dentro do time:** limite de ferramentas, teto, reservas e saída estruturada da versão do membro são aplicados quando ele roda no time.
-- **Rollback e canário do time** revalidam as ferramentas MCP do líder, não as dos membros.
 - **Máximo de iterações** só tem efeito no modo tarefas, mas o painel mostra o campo em todos os modos.
 - **Editor do time** não tem linter, estimativa de custo nem editor de schema de saída (só pela API).
 - **Confirmação humana em ferramenta de membro:** o time inteiro pausa, e a decisão sai em Aprovações ou no modo teste, com o nome do membro. Ver [Ferramentas MCP e aprovações](../06-ferramentas-mcp-e-aprovacoes/README.md#confirmação-e-continue).

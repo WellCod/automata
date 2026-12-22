@@ -396,3 +396,117 @@ def test_stream_de_time_interrompido_no_membro_grava_o_run_do_time(cenario: Cena
         time.sleep(0.1)
     [run] = runs
     assert (run["run_id"], run["status"]) == (run_do_time, "cancelled")
+
+
+def _workflow(cenario: Cenario, nome: str, alvo: dict[str, str]) -> str:
+    etapa = {"type": "step", "name": "atende", **alvo}
+    return cenario.publish("workflow", nome, {"workflow": {"steps": [etapa]}})
+
+
+def test_confirmacao_nao_entra_em_workflow_por_nenhum_caminho(cenario: Cenario) -> None:
+    livre: dict[str, Any] = {"model_id": "claude-haiku-4-5"}
+    # v1 com confirmação, vigente sem: rollback e canário trariam a confirmação de volta
+    agente = cenario.agent("etapa")
+    [com_confirmacao] = [
+        versao["id"]
+        for versao in cenario.client.get(
+            f"/api/v1/configs/{agente}/versions", headers=cenario.owner
+        ).json()
+        if versao["status"] == "published"
+    ]
+    cenario.draft(agente, livre)
+    cenario.republish(agente)
+    membro = cenario.publish("agent", "membro da etapa", livre)
+    time_id = cenario.team("time da etapa", membro)
+    _workflow(cenario, "fluxo do agente", {"agent_id": agente})
+    _workflow(cenario, "fluxo do time", {"team_id": time_id})
+
+    def posta(caminho: str, corpo: dict[str, Any] | None = None) -> Any:
+        return cenario.client.post(f"/api/v1/configs/{caminho}", json=corpo, headers=cenario.owner)
+
+    for resposta in (
+        posta(f"{agente}/rollback", {"version_id": com_confirmacao}),
+        posta(f"{agente}/canary", {"version_id": com_confirmacao, "percent": 10}),
+    ):
+        assert resposta.status_code == 400, resposta.text
+        assert "fluxo do agente" in resposta.json()["detail"]
+    cenario.draft(agente, cenario.agent_payload())
+    canario = posta(f"{agente}/canary", {"percent": 10})
+    assert canario.status_code == 400 and "fluxo do agente" in canario.json()["detail"]
+
+    # o membro segue a vigente num time que é etapa: a trava olha através do time
+    cenario.draft(membro, cenario.agent_payload())
+    publicado = posta(f"{membro}/publish")
+    assert publicado.status_code == 400, publicado.text
+    assert "fluxo do time" in publicado.json()["detail"]
+
+
+def test_promover_canario_antigo_com_confirmacao_e_recusado(cenario: Cenario) -> None:
+    livre: dict[str, Any] = {"model_id": "claude-haiku-4-5"}
+    agente = cenario.publish("agent", "promovido", livre)
+    cenario.draft(agente, cenario.agent_payload())
+    canario = cenario.client.post(
+        f"/api/v1/configs/{agente}/canary", json={"percent": 10}, headers=cenario.owner
+    )
+    assert canario.status_code == 201, canario.text
+    # o workflow entrou depois de o canário ligar
+    _workflow(cenario, "fluxo novo", {"agent_id": agente})
+    promovido = cenario.client.post(
+        f"/api/v1/configs/{agente}/canary/promote", headers=cenario.owner
+    )
+    assert promovido.status_code == 400, promovido.text
+    assert "fluxo novo" in promovido.json()["detail"]
+
+
+def test_rascunho_antigo_de_workflow_e_conferido_ao_publicar(cenario: Cenario) -> None:
+    livre: dict[str, Any] = {"model_id": "claude-haiku-4-5"}
+    agente = cenario.publish("agent", "mudou depois", livre)
+    criado = cenario.client.post(
+        "/api/v1/configs",
+        json={"name": "fluxo antigo", "description": "Use para fluxo", "kind": "workflow"},
+        headers=cenario.owner,
+    )
+    fluxo = criado.json()["id"]
+    cenario.draft(
+        fluxo,
+        {"workflow": {"steps": [{"type": "step", "name": "atende", "agent_id": agente}]}},
+    )
+    # nenhum workflow publicado usa o agente, então ele pode ganhar a confirmação
+    cenario.draft(agente, cenario.agent_payload())
+    cenario.republish(agente)
+    publicado = cenario.client.post(f"/api/v1/configs/{fluxo}/publish", headers=cenario.owner)
+    assert publicado.status_code == 400, publicado.text
+    assert "confirmação humana" in publicado.json()["detail"]
+
+
+def test_publicar_time_revalida_as_ferramentas_dos_membros(cenario: Cenario) -> None:
+    from app.db import get_engine
+    from app.models.mcp_server import McpServer
+
+    membro = cenario.agent("membro sem ferramenta")
+    time_id = cenario.team("time revalidado", membro)
+    detalhe = cenario.client.get(f"/api/v1/configs/{time_id}", headers=cenario.owner)
+    vigente = detalhe.json()["current_version"]["id"]
+    cenario.draft(
+        time_id,
+        {"model_id": "claude-haiku-4-5", "team": {"members": [{"agent_id": membro}]}},
+    )
+    with Session(get_engine()) as session:
+        server = session.get_one(McpServer, cenario.server_id)
+        catalogo, observado = server.tools_snapshot, server.observed_tools
+        server.tools_snapshot, server.observed_tools = [], []
+        session.commit()
+    try:
+        publicado = cenario.client.post(f"/api/v1/configs/{time_id}/publish", headers=cenario.owner)
+        conferencia = cenario.client.get(
+            f"/api/v1/configs/{time_id}/versions/{vigente}/mcp-check", headers=cenario.owner
+        )
+    finally:
+        with Session(get_engine()) as session:
+            server = session.get_one(McpServer, cenario.server_id)
+            server.tools_snapshot, server.observed_tools = catalogo, observado
+            session.commit()
+    assert publicado.status_code == 400, publicado.text
+    assert "membro 'membro sem ferramenta'" in publicado.json()["detail"]
+    [problema] = conferencia.json()["issues"]
+    assert "membro 'membro sem ferramenta'" in problema

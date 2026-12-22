@@ -61,7 +61,7 @@ def test_membro_do_time_grava_bloqueio_no_registro_do_lider(
 def test_publicar_etapa_com_confirmacao_ve_o_workflow(monkeypatch: pytest.MonkeyPatch) -> None:
     from uuid import uuid4
 
-    from app.schemas.config import ConfigKind
+    from app.schemas.config import ConfigKind, ConfigPayload
     from app.services.config import ConfigService
 
     agent_id = uuid4()
@@ -87,4 +87,7 @@ def test_publicar_etapa_com_confirmacao_ve_o_workflow(monkeypatch: pytest.Monkey
     )
     service = ConfigService(repo)  # type: ignore[arg-type]
     # só o workflow que segue a vigente do agente passaria a rodar a tool com confirmação
-    assert service._workflows_following(agent_id) == ["Atendimento"]
+    confirms = {"server_id": str(uuid4()), "tools": ["baixar"], "require_confirmation": ["baixar"]}
+    payload = ConfigPayload.model_validate({"model_id": "m", "mcp_servers": [confirms]})
+    assert service._workflows_blocked_by(agent_id, payload) == ["Atendimento"]
+    assert service._workflows_blocked_by(agent_id, ConfigPayload(model_id="m")) == []
