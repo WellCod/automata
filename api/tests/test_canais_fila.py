@@ -1,0 +1,340 @@
+"""Fila por conversa, pedidos na entrada e entregas recusadas nos canais (ADR-0051)."""
+
+import asyncio
+import json
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from agno.models.response import ModelResponse
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from tests.fake_models import FixedReplyModel
+from tests.test_channels import (
+    REPLY,
+    SLACK,
+    WA,
+    FakeProviders,
+    _agent,
+    _channel,
+    _slack_post,
+    _wa_body,
+    _wa_post,
+    client,
+    db_url,
+    fake,
+)
+
+__all__ = ["client", "db_url", "fake"]
+
+
+class NothingAllowed:
+    """Limitador que recusa tudo."""
+
+    def check(self, key: str, limit: int, window: int = 60) -> None:
+        raise HTTPException(status_code=429)
+
+
+def _inbound(sender: str, text: str | None) -> Any:
+    from app.channels import providers
+
+    return providers.Inbound(
+        external_id=f"wamid.{uuid.uuid4().hex}",
+        conversation_key=sender,
+        sender=sender,
+        text=text,
+        reply_to={"to": sender},
+    )
+
+
+def _messages(channel: str) -> list[Any]:
+    from app.db import get_engine
+    from app.models.channel import ChannelMessage
+
+    with Session(get_engine()) as session:
+        rows = session.scalars(
+            select(ChannelMessage)
+            .where(ChannelMessage.channel_id == uuid.UUID(channel))
+            .order_by(ChannelMessage.created_at)
+        ).all()
+        session.expunge_all()
+        return list(rows)
+
+
+def _texts(fake: FakeProviders) -> list[str]:
+    return [body["text"]["body"] for _, body in fake.sent if "to" in body]
+
+
+def _set_welcome(client: TestClient, channel: str, text: str) -> None:
+    current = next(c for c in client.get("/api/v1/channels").json() if c["id"] == channel)
+    client.put(
+        f"/api/v1/channels/{channel}", json={**current, "welcome_message": text, "credentials": {}}
+    ).raise_for_status()
+
+
+def test_mensagem_gravada_antes_do_200(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.channels import service
+
+    async def process_that_never_ran(*_args: Any, **_kwargs: Any) -> None:
+        """Como se o processo caísse logo depois do 200."""
+
+    monkeypatch.setattr(service, "handle", process_that_never_ran)
+    monkeypatch.setattr(service, "process", process_that_never_ran, raising=False)
+    channel = _channel(client, "whatsapp", _agent(client, "gravar antes"), WA)
+    assert _wa_post(client, channel, _wa_body("5511800000001", "oi")).status_code == 200
+    assert [(m.text, m.status) for m in _messages(channel)] == [("oi", "received")]
+
+
+def test_sair_vale_acima_do_limite(client: TestClient, fake: FakeProviders) -> None:
+    from app.channels import service
+
+    channel = _channel(client, "whatsapp", _agent(client, "sair no limite"), WA)
+    asyncio.run(
+        service.handle(uuid.UUID(channel), [_inbound("5511800000002", "sair")], NothingAllowed())
+    )
+    assert _texts(fake) == [service.EXIT_MESSAGE]
+    assert _messages(channel) == []
+
+
+def test_pedido_de_atendente_vale_acima_do_limite(client: TestClient) -> None:
+    from app.channels import service
+
+    channel = _channel(client, "whatsapp", _agent(client, "atendente no limite"), WA)
+    asyncio.run(
+        service.handle(
+            uuid.UUID(channel),
+            [_inbound("5511800000003", "quero falar com atendente")],
+            NothingAllowed(),
+        )
+    )
+    (conversation,) = client.get(f"/api/v1/conversations?channel_id={channel}").json()
+    assert conversation["status"] == "human"
+
+
+def test_mencao_no_slack_nao_atrapalha_a_palavra_de_saida(
+    client: TestClient, fake: FakeProviders
+) -> None:
+    from app.channels import service
+
+    channel = _channel(client, "slack", _agent(client, "menção"), SLACK)
+    event = {
+        "type": "event_callback",
+        "event_id": "Ev-mencao",
+        "event": {
+            "type": "app_mention",
+            "user": "U_MENCAO",
+            "text": "<@U0BOT> sair",
+            "channel": "C1",
+            "ts": "1700000000.111100",
+        },
+    }
+    assert _slack_post(client, channel, event).status_code == 200
+    assert [body.get("text") for _, body in fake.sent] == [service.EXIT_MESSAGE]
+
+
+def test_evento_de_outro_numero_do_whatsapp_e_ignorado(
+    client: TestClient, fake: FakeProviders
+) -> None:
+    channel = _channel(client, "whatsapp", _agent(client, "outro número"), WA)
+    payload = json.loads(_wa_body("5511800000004", "oi"))
+    value = payload["entry"][0]["changes"][0]["value"]
+    value["metadata"] = {"phone_number_id": "9999999999"}
+    assert _wa_post(client, channel, json.dumps(payload).encode()).status_code == 200
+    assert fake.sent == [] and _messages(channel) == []
+
+    value["metadata"] = {"phone_number_id": WA["phone_number_id"]}
+    _wa_post(client, channel, json.dumps(payload).encode())
+    assert _texts(fake) == [REPLY]
+
+
+def test_entrega_recusada_depois_do_envio_vira_falha(client: TestClient) -> None:
+    channel = _channel(client, "whatsapp", _agent(client, "entrega"), WA)
+    _wa_post(client, channel, _wa_body("5511800000005", "oi"))
+    sent = next(m for m in _messages(channel) if m.direction == "out")
+    status = {
+        "id": sent.external_id.removeprefix("out:"),
+        "status": "failed",
+        "errors": [{"code": 131047, "title": "detalhe da Meta"}],
+    }
+    payload = {"entry": [{"changes": [{"value": {"statuses": [status]}}]}]}
+    assert _wa_post(client, channel, json.dumps(payload).encode()).status_code == 200
+    failed = next(m for m in _messages(channel) if m.id == sent.id)
+    assert failed.status == "failed"
+    assert "24 horas" in failed.error and "detalhe da Meta" not in failed.error
+
+
+def test_aviso_sai_mesmo_quando_a_primeira_mensagem_e_midia(
+    client: TestClient, fake: FakeProviders
+) -> None:
+    from app.channels import service
+
+    channel = _channel(client, "whatsapp", _agent(client, "aviso com áudio"), WA)
+    _set_welcome(client, channel, "Sou um assistente automático.")
+    _wa_post(client, channel, _wa_body("5511800000006", None))
+    _wa_post(client, channel, _wa_body("5511800000006", "oi"))
+    assert _texts(fake) == ["Sou um assistente automático.", service.ONLY_TEXT, REPLY]
+
+
+def test_aviso_recusado_pelo_provedor_volta_a_sair(client: TestClient, fake: FakeProviders) -> None:
+    channel = _channel(client, "whatsapp", _agent(client, "aviso recusado"), WA)
+    _set_welcome(client, channel, "Sou um assistente automático.")
+    fake.fail_status = 500
+    _wa_post(client, channel, _wa_body("5511800000007", "oi"))
+    fake.fail_status = None
+    fake.sent.clear()
+    _wa_post(client, channel, _wa_body("5511800000007", "alô?"))
+    assert _texts(fake) == ["Sou um assistente automático.", REPLY]
+
+
+class RecordingModel(FixedReplyModel):
+    """Guarda o que cada chamada recebeu e segura a primeira até o teste liberar."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(id="claude-haiku-4-5", reply=REPLY, tokens=1, **kwargs)
+        self.turns: list[str] = []
+        self.systems: list[str] = []
+        self.running = 0
+        self.peak = 0
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def ainvoke(self, *args: Any, **kwargs: Any) -> ModelResponse:
+        messages = kwargs.get("messages") or args[0]
+        self.turns.append(next(m.content for m in reversed(messages) if m.role == "user"))
+        self.systems.append("\n".join(str(m.content) for m in messages if m.role == "system"))
+        self.running += 1
+        self.peak = max(self.peak, self.running)
+        self.entered.set()
+        try:
+            await self.release.wait()
+        finally:
+            self.running -= 1
+        return await super().ainvoke(*args, **kwargs)
+
+
+def _use_model(monkeypatch: pytest.MonkeyPatch) -> RecordingModel:
+    from app.agents import factory
+
+    model = RecordingModel()
+    monkeypatch.setattr(factory, "resolve_model", lambda *_args, **_kwargs: model)
+    return model
+
+
+@pytest.mark.asyncio
+async def test_mensagens_seguidas_viram_um_turno_em_ordem(
+    client: TestClient, fake: FakeProviders, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.channels import service
+
+    model = _use_model(monkeypatch)
+    channel = _channel(client, "whatsapp", _agent(client, "rajada"), WA)
+    channel_id, person = uuid.UUID(channel), "5511800000008"
+    first = asyncio.create_task(service.handle(channel_id, [_inbound(person, "oi")]))
+    await asyncio.wait_for(model.entered.wait(), 20)
+    # chegam enquanto o agente pensa na primeira
+    others = []
+    for text in ("meu pedido", "é o 4421"):
+        others.append(asyncio.create_task(service.handle(channel_id, [_inbound(person, text)])))
+        await asyncio.sleep(1)
+    turns_while_busy = list(model.turns)
+    model.release.set()
+    await asyncio.wait_for(asyncio.gather(first, *others), 30)
+    assert turns_while_busy == ["oi"]
+    assert model.turns == ["oi", "meu pedido\né o 4421"]
+    assert model.peak == 1
+    assert _texts(fake) == [REPLY, REPLY]
+    assert {m.status for m in _messages(channel) if m.direction == "in"} == {"answered"}
+
+
+@pytest.mark.asyncio
+async def test_sair_durante_a_resposta_descarta_o_que_o_agente_disser(
+    client: TestClient, fake: FakeProviders, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.channels import service
+
+    model = _use_model(monkeypatch)
+    channel = _channel(client, "whatsapp", _agent(client, "sair no meio"), WA)
+    channel_id, person = uuid.UUID(channel), "5511800000009"
+    first = asyncio.create_task(service.handle(channel_id, [_inbound(person, "oi")]))
+    await asyncio.wait_for(model.entered.wait(), 20)
+    leaving = asyncio.create_task(service.handle(channel_id, [_inbound(person, "sair")]))
+    await asyncio.sleep(1)
+    model.release.set()
+    await asyncio.wait_for(asyncio.gather(first, leaving), 60)
+    assert _texts(fake) == [service.EXIT_MESSAGE]
+    assert _messages(channel) == []
+
+
+@pytest.mark.asyncio
+async def test_teto_de_respostas_ao_mesmo_tempo(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.channels import service
+    from app.settings import get_settings
+
+    monkeypatch.setattr(get_settings(), "channel_max_concurrent", 1, raising=False)
+    model = _use_model(monkeypatch)
+    channel_id = uuid.UUID(_channel(client, "whatsapp", _agent(client, "teto"), WA))
+    both = asyncio.gather(
+        *(service.handle(channel_id, [_inbound(f"551180000001{n}", "oi")]) for n in range(2))
+    )
+    await asyncio.wait_for(model.entered.wait(), 20)
+    # tempo de sobra para a segunda conversa entrar, se o teto não valesse
+    await asyncio.sleep(3)
+    model.release.set()
+    await asyncio.wait_for(both, 30)
+    assert len(model.turns) == 2 and model.peak == 1
+
+
+@pytest.mark.asyncio
+async def test_agente_recebe_o_que_o_atendente_disse(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.channels import service
+
+    model = _use_model(monkeypatch)
+    model.release.set()
+    channel = _channel(client, "whatsapp", _agent(client, "volta do atendente"), WA)
+    channel_id, person = uuid.UUID(channel), "5511800000012"
+    await service.handle(channel_id, [_inbound(person, "oi")])
+    assert "pessoa da equipe" not in model.systems[-1]
+    (conversation,) = client.get(f"/api/v1/conversations?channel_id={channel}").json()
+    url = f"/api/v1/conversations/{conversation['id']}"
+    client.post(f"{url}/take").raise_for_status()
+    client.post(
+        f"{url}/reply", json={"text": "Troca aprovada, CPF 529.982.247-25."}
+    ).raise_for_status()
+    client.post(f"{url}/release").raise_for_status()
+    await service.handle(channel_id, [_inbound(person, "e agora?")])
+    assert "Troca aprovada" in model.systems[-1]
+    assert "529.982.247-25" not in model.systems[-1]
+
+
+def test_retomada_cumpre_o_pedido_de_saida(
+    client: TestClient, fake: FakeProviders, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.channels import service
+    from app.db import get_engine
+    from app.models.channel import ChannelMessage
+
+    async def process_that_never_ran(*_args: Any, **_kwargs: Any) -> None:
+        """Como se o processo caísse logo depois do 200."""
+
+    channel = _channel(client, "whatsapp", _agent(client, "saída presa"), WA)
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "process", process_that_never_ran, raising=False)
+        _wa_post(client, channel, _wa_body("5511800000013", "sair"))
+    with Session(get_engine()) as session:
+        # mais de uma hora parada: a mensagem comum caduca, o pedido de saída não
+        for message in session.scalars(
+            select(ChannelMessage).where(ChannelMessage.channel_id == uuid.UUID(channel))
+        ):
+            message.created_at = datetime.now(UTC) - timedelta(hours=3)
+        session.commit()
+    asyncio.run(service.retry_stuck())
+    assert _texts(fake) == [service.EXIT_MESSAGE]
+    assert _messages(channel) == []

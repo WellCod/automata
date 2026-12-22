@@ -6,7 +6,10 @@ texto e mandar a resposta. A saída passa pelo `guarded_client`.
 
 import hashlib
 import hmac
+import logging
+import re
 import time
+from collections.abc import Iterator
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
@@ -15,8 +18,13 @@ import httpx
 
 from app.mcp.egress import guarded_client
 
+logger = logging.getLogger(__name__)
+
 GRAPH_URL = "https://graph.facebook.com/v21.0"
 SLACK_URL = "https://slack.com/api"
+# fora das 24 horas depois da última mensagem do contato, a Meta só aceita modelo aprovado
+WINDOW_CLOSED_CODE = 131047
+WINDOW_CLOSED = "A janela de 24 horas está fechada."
 TIMEOUT_S = 15.0
 # 5 minutos de tolerância no relógio do Slack, como a documentação dele pede
 SLACK_MAX_AGE_S = 300
@@ -67,33 +75,69 @@ def whatsapp_signature_ok(creds: dict[str, str], body: bytes, header: str | None
     return _hmac_ok(creds["app_secret"], body, header.removeprefix("sha256="))
 
 
-def whatsapp_messages(payload: dict[str, Any]) -> list[Inbound]:
-    """Mensagens de quem fala com o número; status de entrega e leitura ficam de fora."""
-    inbound_messages: list[Inbound] = []
+def _whatsapp_values(
+    payload: dict[str, Any], phone_number_id: str | None
+) -> Iterator[dict[str, Any]]:
+    """Blocos do webhook que são do número do canal.
+
+    O app da Meta manda ao mesmo endereço os eventos de todos os números dele: sem a
+    conferência, o agente responderia por um número quem escreveu a outro.
+    """
     for entry in payload.get("entry") or []:
         for change in entry.get("changes") or []:
             value = change.get("value") or {}
-            for message in value.get("messages") or []:
-                sender = str(message.get("from") or "")
-                message_id = str(message.get("id") or "")
-                if not sender or not message_id:
-                    continue
-                # mídia, localização e afins entram com texto None
-                body = (
-                    (message.get("text") or {}).get("body")
-                    if message.get("type") == "text"
-                    else None
+            destination = (value.get("metadata") or {}).get("phone_number_id")
+            if phone_number_id and destination and str(destination) != phone_number_id:
+                logger.warning("canal: evento de outro número do WhatsApp ignorado")
+                continue
+            yield value
+
+
+def whatsapp_messages(payload: dict[str, Any], phone_number_id: str | None = None) -> list[Inbound]:
+    """Mensagens de quem fala com o número do canal."""
+    inbound_messages: list[Inbound] = []
+    for value in _whatsapp_values(payload, phone_number_id):
+        for message in value.get("messages") or []:
+            sender = str(message.get("from") or "")
+            message_id = str(message.get("id") or "")
+            if not sender or not message_id:
+                continue
+            # mídia, localização e afins entram com texto None
+            body = (
+                (message.get("text") or {}).get("body") if message.get("type") == "text" else None
+            )
+            inbound_messages.append(
+                Inbound(
+                    external_id=message_id,
+                    conversation_key=sender,
+                    sender=sender,
+                    text=str(body) if body else None,
+                    reply_to={"to": sender},
                 )
-                inbound_messages.append(
-                    Inbound(
-                        external_id=message_id,
-                        conversation_key=sender,
-                        sender=sender,
-                        text=str(body) if body else None,
-                        reply_to={"to": sender},
-                    )
-                )
+            )
     return inbound_messages
+
+
+def whatsapp_failures(
+    payload: dict[str, Any], phone_number_id: str | None = None
+) -> dict[str, str]:
+    """Mensagens nossas que a Meta aceitou e depois não entregou: id e motivo."""
+    failures: dict[str, str] = {}
+    for value in _whatsapp_values(payload, phone_number_id):
+        for status in value.get("statuses") or []:
+            if status.get("status") != "failed" or not status.get("id"):
+                continue
+            code = ((status.get("errors") or [{}])[0] or {}).get("code")
+            failures[str(status["id"])] = _whatsapp_reason(
+                "WhatsApp não entregou", code if type(code) is int else None
+            )
+    return failures
+
+
+def _whatsapp_reason(prefix: str, code: int | None) -> str:
+    """Motivo legível a partir do código da Meta, sem reutilizar o texto recebido."""
+    reason = f"{prefix} (código {code})" if code is not None else prefix
+    return f"{reason}. {WINDOW_CLOSED}" if code == WINDOW_CLOSED_CODE else reason
 
 
 def whatsapp_send(creds: dict[str, str], reply_to: dict[str, str], text: str) -> str | None:
@@ -120,8 +164,8 @@ def whatsapp_send(creds: dict[str, str], reply_to: dict[str, str], text: str) ->
         # O motivo conhecido fica legível sem reutilizar o texto recebido.
         detail = f", código {code}" if type(code) is int else ""
         message = f"WhatsApp recusou ({response.status_code}{detail})"
-        if code == 131047:
-            message += ". A janela de 24 horas está fechada."
+        if code == WINDOW_CLOSED_CODE:
+            message += f". {WINDOW_CLOSED}"
         raise SendError(message)
     messages = response.json().get("messages") or [{}]
     return str(messages[0].get("id")) if messages[0].get("id") else None
@@ -150,6 +194,10 @@ def slack_signature_ok(
     return _hmac_ok(creds["signing_secret"], signed_base, signature.removeprefix("v0="))
 
 
+# menção no começo do texto ("<@U123> sair"): é o endereço, não faz parte da mensagem
+_LEADING_MENTIONS = re.compile(r"^(?:\s*<@[A-Z0-9]+(?:\|[^>]*)?>[\s,:]*)+")
+
+
 def slack_messages(payload: dict[str, Any]) -> list[Inbound]:
     """Mensagem direta ou menção ao app; mensagem de bot (inclusive a nossa) fica de fora."""
     if payload.get("type") != "event_callback":
@@ -162,6 +210,8 @@ def slack_messages(payload: dict[str, Any]) -> list[Inbound]:
     user, channel, text = event.get("user"), event.get("channel"), event.get("text")
     if not user or not channel:
         return []
+    # quem só menciona o app, sem mais nada, ainda recebe resposta
+    text = _LEADING_MENTIONS.sub("", str(text)) or str(text) if text else None
     is_dm = event.get("channel_type") == "im"
     message_ts = event.get("ts")
     thread = str(event.get("thread_ts") or message_ts or "")
@@ -180,7 +230,7 @@ def slack_messages(payload: dict[str, Any]) -> list[Inbound]:
             ),
             conversation_key=conversation_key,
             sender=str(user),
-            text=str(text) if text else None,
+            text=text,
             reply_to=reply_target,
         )
     ]

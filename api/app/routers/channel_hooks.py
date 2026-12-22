@@ -1,7 +1,7 @@
 """Webhook público de cada canal (ADR-0044), no app externo, fora do JWT.
 
-Sem a assinatura do provedor, nada além do canal é lido do banco. A resposta sai na
-hora e a mensagem é processada em segundo plano: o provedor reenvia o que demora.
+Sem a assinatura do provedor, nada além do canal é lido do banco. A mensagem é gravada
+antes do 200 e respondida em segundo plano: o provedor reenvia o que falha ou demora.
 """
 
 import hmac
@@ -85,7 +85,7 @@ async def verify(channel_id: UUID, request: Request) -> Response:
 
 @router.post("/{channel_id}")
 async def receive(channel_id: UUID, request: Request, background: BackgroundTasks) -> Response:
-    """Recebe a mensagem do provedor, confere a assinatura e responde antes de processar."""
+    """Confere a assinatura, grava a mensagem e responde 200 antes de rodar o agente."""
     await _limit_ip(request)
     # o corpo cru é o que o provedor assinou: ler antes de qualquer parse
     body = await _body(request)
@@ -116,11 +116,17 @@ async def receive(channel_id: UUID, request: Request, background: BackgroundTask
     # o Slack confere a URL do evento devolvendo o challenge, uma vez no cadastro
     if kind == "slack" and payload.get("type") == "url_verification":
         return JSONResponse({"challenge": payload.get("challenge", "")})
-    messages = (
-        providers.whatsapp_messages(payload)
-        if kind == "whatsapp"
-        else providers.slack_messages(payload)
-    )
+    if kind == "whatsapp":
+        number = credentials["phone_number_id"]
+        messages = providers.whatsapp_messages(payload, number)
+        failures = providers.whatsapp_failures(payload, number)
+        if failures:
+            await run_in_threadpool(service.mark_undelivered, channel_id, failures)
+    else:
+        messages = providers.slack_messages(payload)
     if messages:
-        background.add_task(service.handle, channel_id, messages, request.app.state.rate_limiter)
+        # gravada antes do 200: depois dele o provedor não manda de novo, e uma queda
+        # neste intervalo perderia a mensagem
+        accepted = await run_in_threadpool(service.accept, channel_id, messages)
+        background.add_task(service.process, channel_id, accepted, request.app.state.rate_limiter)
     return JSONResponse({"ok": True})
