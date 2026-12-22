@@ -30,7 +30,7 @@ Esta técnica se chama **RAG** (Retrieval-Augmented Generation): recuperar o tex
 ### Criar a base e enviar documentos
 
 1. Em **Conhecimento**, clique em **Nova base**: nome, descrição e embedder (Voyage ou OpenAI). A **descrição** importa: é ela que o agente lê para saber quando buscar. O identificador vira o nome da ferramenta (`buscar_politicas`) e não muda depois.
-2. Na aba **Documentos**, arraste arquivos, cole uma URL ou um texto. Cada documento aparece como *processando*, depois *concluído* com a contagem de trechos, ou *falhou* com o motivo legível.
+2. Na aba **Documentos**, arraste arquivos, cole uma URL ou um texto. Cada documento aparece como *processando*, depois *concluído* com a contagem de trechos, ou *falhou* com o motivo legível. Se a atualização de um documento que já respondia falhar (página com 404, embedder fora), ele continua *concluído* com o conteúdo anterior, e a API devolve o motivo em `status_message`.
 3. Uma URL pode ser baixada de novo todo dia ou toda semana; a base só reindexa se a página mudou.
 4. Cada documento pode ter **campos** (até 10), como `produto: plano-ouro` ou `ano: 2026`, que servem de filtro na busca.
 
@@ -82,16 +82,16 @@ flowchart LR
     Q -- não --> BG["BackgroundTasks da API"]
     W --> I["ingest()"]
     BG --> I
-    I --> R["Ler e cortar"] --> E1["Embedar o 1º trecho<br/>(erro vira mensagem)"]
-    E1 --> V[("ai.kb_‹id›")]
-    V --> C["Conferir a contagem<br/>e varrer injeção"]
+    I --> R["Ler e cortar"] --> E1["Embedar todos os trechos<br/>(erro vira mensagem)"]
+    E1 --> C["Varrer injeção"]
+    C --> V[("ai.kb_‹id›<br/>troca numa transação")]
 ```
 
 1. O documento é gravado em `knowledge_content` com status *processando*; arquivo e texto também guardam o original, para poder reprocessar.
 2. Com `INGEST_WORKER=true` (padrão no compose de produção), a API só cria um job na fila `ingest_job`, e um worker separado processa: PDF grande não ocupa a CPU que atende as conversas.
 3. A leitura transforma HTML em texto sem menus e scripts, recusa zip (docx, xlsx) que passa de 200 MB descomprimido e corta pelo método da base.
-4. O **primeiro trecho é embedado antes** do insert: chave inválida ou cota estourada vira uma mensagem de falha legível.
-5. Depois do insert, os trechos são **contados**: se faltar algum, tudo é apagado e o documento falha.
+4. **Todos os trechos são embedados antes** de qualquer escrita: chave inválida, cota estourada ou provedor que cai no meio vira uma mensagem de falha legível, sem tocar no que já está indexado.
+5. A **troca é uma transação só**: saem os trechos antigos do documento, entram os novos e a contagem é conferida. Se faltar algum, tudo é desfeito. Repetir o job de um worker que morreu não duplica nada, porque a troca sempre começa apagando os trechos daquele documento.
 6. Os trechos passam pela lista de termos de injeção; o documento com trecho suspeito fica marcado, mas o trecho continua indexado.
 7. O consumo de embedding é gravado em `embedding_usage`, inclusive quando a ingestão falha no meio.
 
@@ -106,8 +106,8 @@ flowchart LR
 
 ### Conectores, agendamento e webhook
 
-- **Sincronização:** lista a origem (até 5 mil itens), aplica o filtro por nome, as extensões aceitas e o tamanho, e processa até 500 arquivos. Compara pela versão remota de cada arquivo (sha do GitHub, ETag do S3, eTag do SharePoint, md5 do Drive, generation do Cloud Storage). Um inventário parcial preserva os documentos já indexados. O limite de download também preserva arquivos que continuam na origem. O token do SharePoint fica restrito ao Microsoft Graph durante a paginação.
-- **Agendamento:** um laço da API, a cada minuto, reivindica até 10 conectores e 10 URLs vencidos com `SKIP LOCKED`. Conector preso em *sincronizando* sem sinal de vida há 2 horas é liberado.
+- **Sincronização:** lista a origem (até 5 mil itens), aplica o filtro por nome, as extensões aceitas e o tamanho, e processa até 500 arquivos. Compara pela versão remota de cada arquivo (sha do GitHub, ETag do S3, eTag do SharePoint, md5 do Drive, generation do Cloud Storage). Um inventário parcial preserva os documentos já indexados. O limite de download também preserva arquivos que continuam na origem. A versão remota só é gravada quando a indexação termina: arquivo que falhou é tentado de novo na próxima. O token do SharePoint fica restrito ao Microsoft Graph durante a paginação.
+- **Agendamento:** um laço da API, a cada minuto, reivindica até 10 conectores e 10 URLs vencidos com `SKIP LOCKED`. Conector preso em *sincronizando* sem sinal de vida há 2 horas é liberado. Documento preso em *processando* por queda do processo também: volta a *concluído* se ainda tem os trechos anteriores, ou vira *falhou*.
 - **Webhook da origem:** rota pública que confere a assinatura HMAC do corpo, limitada a 60 chamadas por minuto por IP e a uma sincronização por minuto por conector.
 - **Google:** a conta de serviço gera o próprio JWT; o `token_uri` que vem no JSON é ignorado, para um JSON adulterado não mandar a assinatura a outro host.
 
@@ -149,8 +149,22 @@ flowchart LR
 
 - **Sintoma:** documento "concluído" sem trecho nenhum na base.
 - **Causa:** o `PgVector.insert` do Agno pula em silêncio o trecho cujo embedding falhou.
-- **Solução:** embedar o primeiro trecho antes, para o erro aparecer, e conferir a contagem depois do insert.
+- **Solução:** embedar antes do insert, para o erro aparecer, e conferir a contagem depois.
 - **Onde:** #88, Fase 13.
+
+### Ingestão interrompida duplicava ou deixava pela metade
+
+- **Sintoma:** worker que morria no meio deixava o documento com trechos repetidos na nova tentativa; embedder que caía no centésimo trecho deixava os cem primeiros respondendo, com o documento em *falhou*.
+- **Causa:** o `PgVector.insert` do Agno abre a própria sessão e confirma a cada lote de 100, então a gravação nunca foi atômica.
+- **Solução:** embedar tudo antes e prender o `PgVector` à conexão da transação da API, com savepoint: a confirmação de cada lote só vale no commit de fora.
+- **Onde:** `ingest.py` (`_replace_chunks`).
+
+### Origem fora do ar prendia documentos e dava 500
+
+- **Sintoma:** timeout da origem no meio do reprocessamento deixava os documentos em *processando*; no teste do conector, virava 500.
+- **Causa:** os erros do `httpx` não são `OSError` e escapavam de quem tratava só a falha da origem.
+- **Solução:** a listagem e o download de cada origem traduzem erro de rede e resposta inesperada num erro só (`legible_errors`), e o reprocessamento registra qualquer falha no próprio documento.
+- **Onde:** `sources.py`, `reprocess.py`.
 
 ### A busca devolvia "nada encontrado" quando o embedder caía
 
@@ -223,8 +237,8 @@ flowchart LR
 
 - **Trocar o embedder exige recriar a base** e reenviar tudo.
 - **Documentos de antes da Fase 31** (arquivo ou texto sem o original guardado) não reprocessam: aparecem como "reenviar".
-- **Sincronização de conector e reindexação de URL apagam os trechos antes de reingerir.** Se o embedder falhar no meio, o documento fica sem trechos e falha. Só o reprocessamento troca depois.
-- **A busca não filtra por status:** durante o reprocessamento, os trechos antigos continuam respondendo.
+- **A busca não filtra por status:** durante uma atualização, e depois de uma que falhou, os trechos anteriores continuam respondendo.
+- **O painel só mostra o motivo de documento em *falhou*.** O motivo da atualização que falhou com o conteúdo anterior mantido está na API (`status_message`).
 - **Custo de embedding fora do orçamento.** Fica em `embedding_usage`, separado do consumo dos agentes, e não entra no orçamento mensal. Na busca de teste, HyDE e cross-encoder são mostrados mas não gravados.
 - **A varredura de injeção só marca.** Usa termos fixos e deixa imagens de fora (risco aceito no ADR-0030).
 - **Agendamento depende do laço da API** (`EVAL_SCHEDULER_ENABLED=true`, fora do modo replay), com até 10 conectores e 10 URLs por minuto.
@@ -244,6 +258,7 @@ flowchart LR
 | `api/tests/test_agent_knowledge.py` | Agente busca na base num run real e vê a fonte; base em uso não pode ser removida. |
 | `api/tests/test_retrieval_strategy.py` | MMR, recência, HyDE, cross-encoder e filtros. |
 | `api/tests/test_evals_retrieval.py` | O documento certo volta entre os 3 primeiros: versão literal em todo PR, versão semântica com a Voyage na avaliação noturna. |
+| `api/tests/test_falhas_de_ingestao.py` | Queda no meio não duplica nem deixa trecho parcial; origem fora do ar; URL com 404. |
 | `api/tests/test_knowledge_connectors.py`, `test_evals_conectores*.py`, `test_google_sources.py` | Sincronização pela versão remota, filtro, webhook com assinatura, worker e job travado. |
 | `api/tests/test_path_filter.py`, `test_zip_bomb.py` | Glob linear e recusa de zip que explode. |
 | `web/src/test/knowledge*.test.tsx`, `chunking-compression.test.tsx` | Painel: lista, abas, busca comparada, conectores, campos, corte e prévia. |

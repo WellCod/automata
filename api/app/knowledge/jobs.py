@@ -10,13 +10,13 @@ from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import BackgroundTasks
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_engine
 from app.knowledge.connector_sync import sync
 from app.knowledge.fetch import FetchFailed, fetch_url
-from app.knowledge.ingest import CONTENT_TYPES, ingest
+from app.knowledge.ingest import CONTENT_TYPES, ingest, record_failure
 from app.knowledge.reprocess import original_of, reprocess
 from app.knowledge.schedule import refresh_url
 from app.mcp.egress import EgressDenied
@@ -35,17 +35,6 @@ def worker_enabled() -> bool:
     return get_settings().ingest_worker
 
 
-def fail_content(content_id: UUID, message: str) -> None:
-    """Marca o conteúdo como falha antes de chegar à ingestão."""
-    with Session(get_engine()) as session:
-        session.execute(
-            update(KnowledgeContent)
-            .where(KnowledgeContent.id == content_id)
-            .values(status="failed", status_message=message[:500])
-        )
-        session.commit()
-
-
 def ingest_url(content_id: UUID) -> None:
     """Baixa a URL do conteúdo e indexa; a resposta do POST não espera o site."""
     with Session(get_engine()) as session:
@@ -61,24 +50,17 @@ def ingest_url(content_id: UUID) -> None:
         if extension is None:
             raise FetchFailed(f"tipo de conteúdo não suportado: {fetched.content_type or '?'}")
     except (FetchFailed, EgressDenied, OSError) as exc:
-        fail_content(content_id, str(exc))
+        record_failure(content_id, str(exc))
         logger.warning("download falhou", extra={"content_id": str(content_id), "error": str(exc)})
         return
-    with Session(get_engine()) as session:
-        session.execute(
-            update(KnowledgeContent)
-            .where(KnowledgeContent.id == content_id)
-            .values(extension=extension, size_bytes=len(fetched.data))
-        )
-        session.commit()
-    ingest(content_id, fetched.data)
+    ingest(content_id, fetched.data, extension=extension)
 
 
 def ingest_original(content_id: UUID) -> None:
     """Arquivo e texto pelo original guardado (ADR-0029): o job não carrega os bytes."""
     data = original_of(content_id)
     if data is None:
-        fail_content(content_id, "sem o original: envie o arquivo de novo")
+        record_failure(content_id, "sem o original: envie o arquivo de novo")
         return
     ingest(content_id, data)
 

@@ -1,8 +1,8 @@
 """Sincronização de um conector com a base (ADR-0024).
 
 Compara pela versão remota: arquivo novo é ingerido, versão mudada é reindexada
-(os trechos antigos saem antes), arquivo que sumiu da origem sai da base e
-versão igual não baixa de novo. Roda em background e nunca levanta: o resultado
+(os trechos antigos só saem quando os novos entram), arquivo que sumiu da origem sai
+da base e versão igual não baixa de novo. Roda em background e nunca levanta: o resultado
 fica no próprio conector.
 """
 
@@ -156,13 +156,6 @@ def _beat(connector_id: UUID) -> None:
         session.commit()
 
 
-def _status_of(content_id: UUID) -> str:
-    """Status do conteúdo depois da ingestão; apagado no meio do caminho conta como falha."""
-    with Session(get_engine()) as session:
-        content = session.get(KnowledgeContent, content_id)
-        return content.status if content is not None else "failed"
-
-
 def _upsert(
     connector: KnowledgeConnector,
     base: KnowledgeBase,
@@ -170,20 +163,17 @@ def _upsert(
     existing: UUID | None,
     size: int,
 ) -> UUID:
-    """Registra o arquivo como processing; o existente perde os trechos antigos antes."""
+    """Registra o arquivo como processing.
+
+    O existente guarda os trechos e a versão remota antigos até a ingestão trocar tudo:
+    com a versão nova já gravada, uma falha do embedder não seria tentada de novo.
+    """
     with Session(get_engine()) as session:
         if existing is not None:
-            remove_chunks(base, existing)
             session.execute(
                 update(KnowledgeContent)
                 .where(KnowledgeContent.id == existing)
-                .values(
-                    status="processing",
-                    status_message=None,
-                    chunk_count=0,
-                    external_version=file.version,
-                    size_bytes=size,
-                )
+                .values(status="processing", status_message=None)
             )
             session.commit()
             return existing
@@ -249,8 +239,7 @@ def sync(connector_id: UUID) -> SyncSummary:
                 continue
             _beat(connector_id)
             content_id = _upsert(connector, base, file, existing, len(file_bytes))
-            ingest(content_id, file_bytes)
-            if _status_of(content_id) != "completed":
+            if not ingest(content_id, file_bytes, external_version=file.version):
                 summary.failed += 1
             elif existing is None:
                 summary.added += 1

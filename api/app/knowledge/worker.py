@@ -15,14 +15,16 @@ from types import FrameType
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import ColumnElement, delete, select, update
 from sqlalchemy.orm import Session
 
 from app.db import get_engine
-from app.knowledge.jobs import CONTENT_KINDS, execute, fail_content
+from app.knowledge.ingest import record_failure
+from app.knowledge.jobs import CONTENT_KINDS, execute
 from app.logging_config import configure_logging
 from app.models.ingest_job import IngestJob
 from app.models.knowledge_connector import KnowledgeConnector
+from app.models.knowledge_content import KnowledgeContent
 
 logger = logging.getLogger(__name__)
 
@@ -44,11 +46,28 @@ class Claimed:
     payload: dict[str, Any] | None
 
 
-def _fail_target(kind: str, target_id: UUID, message: str) -> None:
-    """Leva a falha do job ao alvo (conteúdo ou conector), onde o painel mostra."""
+def _release_contents(condition: ColumnElement[bool], message: str) -> None:
+    """Tira de `processing` os conteúdos que o job interrompido deixou para trás."""
+    with Session(get_engine()) as session:
+        stuck_ids = session.scalars(
+            select(KnowledgeContent.id).where(KnowledgeContent.status == "processing", condition)
+        ).all()
+    for content_id in stuck_ids:
+        record_failure(content_id, message)
+
+
+def _fail_target(
+    kind: str, target_id: UUID, message: str, payload: dict[str, Any] | None = None
+) -> None:
+    """Leva a falha do job ao alvo (conteúdos ou conector), onde o painel mostra."""
     if kind in CONTENT_KINDS:
-        fail_content(target_id, message)
+        record_failure(target_id, message)
+    elif kind == "reprocess":
+        # o alvo é a base; os conteúdos marcados como processing vêm no payload
+        content_ids = [UUID(str(item)) for item in (payload or {}).get("content_ids") or []]
+        _release_contents(KnowledgeContent.id.in_(content_ids), message)
     elif kind == "sync":
+        _release_contents(KnowledgeContent.connector_id == target_id, message)
         with Session(get_engine()) as session:
             session.execute(
                 update(KnowledgeConnector)
@@ -70,7 +89,7 @@ def recover_stale(now: datetime | None = None) -> tuple[int, int]:
                 .with_for_update(skip_locked=True)
             )
         )
-        to_fail: list[tuple[str, UUID]] = []
+        to_fail: list[tuple[str, UUID, dict[str, Any] | None]] = []
         for job in stale:
             if job.attempts < MAX_ATTEMPTS:
                 job.status = "queued"
@@ -80,11 +99,12 @@ def recover_stale(now: datetime | None = None) -> tuple[int, int]:
                 job.status = "failed"
                 job.error = "interrompido duas vezes no worker"
                 job.finished_at = datetime.now(UTC)
-                to_fail.append((job.kind, job.target_id))
+                to_fail.append((job.kind, job.target_id, job.payload))
                 failed += 1
         session.commit()
-    for kind, target_id in to_fail:
-        _fail_target(kind, target_id, "interrompido duas vezes no worker de ingestão; reenvie")
+    for kind, target_id, payload in to_fail:
+        message = "interrompido duas vezes no worker de ingestão; reenvie"
+        _fail_target(kind, target_id, message, payload)
     return requeued, failed
 
 
@@ -150,7 +170,7 @@ def run_once() -> bool:
         # os caminhos gravam a própria falha; aqui fica o que escapou deles
         logger.exception("job de ingestão falhou", extra=log_extra)
         _finish(job.id, "failed", str(exc)[:500])
-        _fail_target(job.kind, job.target_id, f"falha na ingestão: {exc}")
+        _fail_target(job.kind, job.target_id, f"falha na ingestão: {exc}", job.payload)
         return True
     finally:
         stop_heartbeat.set()

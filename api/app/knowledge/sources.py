@@ -12,8 +12,9 @@ URL configurável (GitHub Enterprise, endpoint de S3) passa pelo filtro de saíd
 dos servidores MCP a cada chamada, e nenhum cliente segue redirect sozinho.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from functools import wraps
 from pathlib import PurePosixPath
 from typing import Any, Protocol
 from urllib.parse import quote, urlsplit
@@ -59,6 +60,38 @@ class SourceError(ValueError):
 
 class TooLarge(SourceError):
     """Arquivo acima do limite de upload: conta como pulado, não como falha."""
+
+
+def legible_errors[**P, R](message: str) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    """Rede fora, timeout e resposta fora do formato viram SourceError com `message`.
+
+    Os erros do httpx não são OSError: escapavam de quem trata só a falha da origem, e um
+    timeout derrubava o teste do conector com 500 ou parava o reprocessamento no meio.
+    """
+
+    def decorate(method: Callable[P, R]) -> Callable[P, R]:
+        @wraps(method)
+        def guarded(*args: P.args, **kwargs: P.kwargs) -> R:
+            try:
+                return method(*args, **kwargs)
+            except SourceError, EgressDenied:
+                raise
+            except (
+                httpx.HTTPError,
+                httpx.InvalidURL,
+                httpx.StreamError,
+                OSError,
+                # JSON quebrado ou sem o campo esperado
+                ValueError,
+                KeyError,
+                TypeError,
+                AttributeError,
+            ) as exc:
+                raise SourceError(message) from exc
+
+        return guarded
+
+    return decorate
 
 
 def max_download() -> int:
@@ -190,6 +223,7 @@ class GitHubSource:
                 client, url, f"GitHub {self.settings.repo}", headers={**self._headers, **headers}
             )
 
+    @legible_errors(CONNECTOR_FAILURE)
     def list_files(self) -> list[RemoteFile]:
         github = self.settings
         # a árvore recursiva vem numa chamada só; o GitHub corta e marca `truncated` se for enorme
@@ -214,6 +248,7 @@ class GitHubSource:
         self.truncated = bool(tree.get("truncated"))
         return files
 
+    @legible_errors(CONNECTOR_FILE_FAILURE)
     def download(self, file: RemoteFile) -> bytes:
         github = self.settings
         url = (
@@ -269,6 +304,7 @@ class S3Source:
             pin_s3_endpoint(client, self.settings.endpoint_url)
         return client
 
+    @legible_errors(CONNECTOR_FAILURE)
     def list_files(self) -> list[RemoteFile]:
         prefix = self.settings.prefix.strip("/")
         files: list[RemoteFile] = []
@@ -302,6 +338,7 @@ class S3Source:
             raise SourceError(CONNECTOR_FAILURE) from exc
         return files
 
+    @legible_errors(CONNECTOR_FILE_FAILURE)
     def download(self, file: RemoteFile) -> bytes:
         try:
             s3_object = self._client().get_object(Bucket=self.settings.bucket, Key=file.ref)
@@ -385,6 +422,7 @@ class SharePointSource:
             yield from page.get("value", [])
             url = page.get("@odata.nextLink")
 
+    @legible_errors(CONNECTOR_FAILURE)
     def list_files(self) -> list[RemoteFile]:
         site = self._site_id()
         root = self.settings.folder_path.strip("/")
@@ -420,6 +458,7 @@ class SharePointSource:
         walk(root, "", 0)
         return files
 
+    @legible_errors(CONNECTOR_FILE_FAILURE)
     def download(self, file: RemoteFile) -> bytes:
         # URL assinada e curta do próprio Graph; sem cabeçalho de autorização
         check_url(file.ref)
