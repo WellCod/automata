@@ -69,12 +69,42 @@ def memory_db() -> MaskingDb:
 
 
 class AgentMemoryManager(MemoryManager):
-    """Lê só as memórias que este agente, ou este time, guardou para o usuário."""
+    """Lê só as memórias que este agente, ou este time, guardou para o usuário.
 
-    def __init__(self, agent_id: str, *, team: bool = False, **kwargs: Any) -> None:
+    O dono é fixado na montagem: em run de integração, o Agno passa o `sub` do token como
+    usuário, que é o mesmo para todas as pessoas atrás dele, e a memória é de uma só.
+    """
+
+    def __init__(
+        self, agent_id: str, *, owner_id: str | None = None, team: bool = False, **kwargs: Any
+    ) -> None:
         super().__init__(**kwargs)
         self.agent_id = agent_id
+        self.owner_id = owner_id
         self.team = team
+
+    # as entradas que o agente e o time do Agno chamam com o usuário do run: contexto,
+    # captura depois do run e tool de memória
+    def get_user_memories(self, user_id: str | None = None) -> list[UserMemory] | None:
+        return super().get_user_memories(user_id=self.owner_id or user_id)
+
+    async def aget_user_memories(self, user_id: str | None = None) -> list[UserMemory] | None:
+        return await super().aget_user_memories(user_id=self.owner_id or user_id)
+
+    def create_user_memories(self, *args: Any, **kwargs: Any) -> str:
+        return super().create_user_memories(*args, **self._as_owner(kwargs))
+
+    async def acreate_user_memories(self, *args: Any, **kwargs: Any) -> str:
+        return await super().acreate_user_memories(*args, **self._as_owner(kwargs))
+
+    def update_memory_task(self, *args: Any, **kwargs: Any) -> str:
+        return super().update_memory_task(*args, **self._as_owner(kwargs))
+
+    async def aupdate_memory_task(self, *args: Any, **kwargs: Any) -> str:
+        return await super().aupdate_memory_task(*args, **self._as_owner(kwargs))
+
+    def _as_owner(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+        return {**kwargs, "user_id": self.owner_id or kwargs.get("user_id")}
 
     def _read(self, user_id: str | None) -> dict[str, list[UserMemory]] | None:
         """Memórias do usuário filtradas pelo dono, no formato que o MemoryManager guarda."""
@@ -123,6 +153,7 @@ def memory_kwargs(
     return {
         "memory_manager": AgentMemoryManager(
             agent_id=agent_id,
+            owner_id=user_id,
             team=team,
             db=memory_db(),
             memory_capture_instructions=instructions,

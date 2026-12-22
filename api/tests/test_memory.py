@@ -1,5 +1,6 @@
 """Memória do usuário entre sessões (ADR-0025): só do agente, só do usuário, mascarada."""
 
+import json
 import os
 from collections.abc import Generator
 from dataclasses import dataclass
@@ -38,6 +39,25 @@ class MemoryAwareModel(ReplayModel):
 
     async def ainvoke_stream(self, *args: Any, **kwargs: Any) -> Any:
         yield self._respond(kwargs.get("messages"))
+
+
+@dataclass
+class MemoryCapturingModel(MemoryAwareModel):
+    """No pedido de extração, guarda o fato quando o usuário manda anotar."""
+
+    async def ainvoke(self, *args: Any, **kwargs: Any) -> ModelResponse:
+        messages = kwargs.get("messages") or []
+        offered = {(tool.get("function") or {}).get("name") for tool in kwargs.get("tools") or []}
+        asked = any("anote" in str(getattr(m, "content", "") or "") for m in messages)
+        answered = any(getattr(m, "role", None) == "tool" for m in messages)
+        if "add_memory" not in offered or not asked or answered:
+            return self._respond(messages)
+        arguments = json.dumps({"memory": FACT, "topics": ["tamanho"]})
+        function = {"name": "add_memory", "arguments": arguments}
+        return ModelResponse(
+            role="assistant",
+            tool_calls=[{"id": "call_1", "type": "function", "function": function}],
+        )
 
 
 @pytest.fixture(scope="module")
@@ -113,6 +133,39 @@ def test_memoria_so_do_agente_e_so_do_usuario(client: TestClient) -> None:
     assert _ask(client, loja, None) == "não lembro"
     # memória desligada não lê nem o que já estava gravado
     assert _ask(client, desligada, "cliente-1") == "não lembro"
+
+
+def test_usuarios_finais_da_mesma_integracao_nao_dividem_memoria(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.agents.factory as factory
+    from app.agents.memory import memory_db
+
+    monkeypatch.setattr(
+        factory, "resolve_model", lambda *a, **k: MemoryCapturingModel(id="claude-haiku-4-5")
+    )
+    agent = _published(client, "site", {"enabled": True})
+
+    def ask(end_user: str, message: str) -> str:
+        response = client.post(
+            f"/agents/{agent}/runs",
+            data={
+                "message": message,
+                "stream": "false",
+                # o Agno força o sub do token como usuário do run
+                "user_id": "integration:site",
+                "factory_input": json.dumps({"end_user": end_user}),
+            },
+        )
+        assert response.status_code == 200, response.text
+        return str(response.json()["content"])
+
+    ask("ana", "anote o tamanho da minha camiseta")
+    [saved] = memory_db().get_user_memories(agent_id=agent)
+    assert isinstance(saved, UserMemory)
+    assert saved.user_id == "integration:site:ana"
+    assert ask("ana", "que tamanho eu visto?") == "lembro do tamanho"
+    assert ask("bruno", "que tamanho eu visto?") == "não lembro"
 
 
 def test_dado_pessoal_sai_mascarado_da_memoria(client: TestClient) -> None:
