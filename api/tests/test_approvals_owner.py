@@ -316,6 +316,43 @@ def test_caixa_de_entrada_respeita_dono_e_nao_expoe_erro(client: TestClient) -> 
     assert [item["id"] for item in matching] == [str(ana)]
 
 
+def test_falha_de_workflow_aparece_uma_vez_na_caixa_de_entrada(client: TestClient) -> None:
+    from uuid import uuid4
+
+    from app.db import get_engine
+    from app.models.run import AgentRun
+
+    owner = _h("owner", ["agent_os:admin"])
+    ids = {}
+    for name, kind in (("etapa", "agent"), ("fluxo", "workflow")):
+        body = {"name": name, "description": "Teste local", "kind": kind}
+        created = client.post("/api/v1/configs", headers=owner, json=body).raise_for_status()
+        ids[name] = created.json()["id"]
+    failed_flow, failed_step, tolerated_step = uuid4(), uuid4(), uuid4()
+    with Session(get_engine()) as session:
+        for record, config, run_id, status, parent in (
+            (failed_flow, "fluxo", "fluxo-1", "error", None),
+            (failed_step, "etapa", "etapa-1", "error", "fluxo-1"),
+            # a etapa falhou e o fluxo seguiu (on_error=skip): só ela mostra a falha
+            (uuid4(), "fluxo", "fluxo-2", "success", None),
+            (tolerated_step, "etapa", "etapa-2", "error", "fluxo-2"),
+        ):
+            session.add(
+                AgentRun(
+                    id=record,
+                    agent_config_id=ids[config],
+                    user_id="ana",
+                    run_id=run_id,
+                    status=status,
+                    parent_run_id=parent,
+                )
+            )
+        session.commit()
+    listed = client.get("/api/v1/operations/failed-runs", headers=owner).raise_for_status().json()
+    mine = [item["id"] for item in listed if item["config_id"] in ids.values()]
+    assert sorted(mine) == sorted([str(failed_flow), str(tolerated_step)])
+
+
 def test_resumo_de_conectores_omite_configuracao_e_segredos(client: TestClient) -> None:
     from app.authz import Scope
     from app.db import get_engine

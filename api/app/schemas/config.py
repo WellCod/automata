@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.guardrails.pii import PII_TYPES, CustomPattern, PiiType
+from app.schemas.names import ResourceName
 from app.schemas.workflow import WorkflowSettings
 
 
@@ -438,9 +439,17 @@ class AgentConfigDetail(AgentConfigResponse):
 
 
 class DraftInput(BaseModel):
-    name: str
+    name: ResourceName
     description: str = Field(min_length=1)
     payload: ConfigPayload
+    base_version_id: UUID | None = Field(
+        default=None,
+        description=(
+            "Versão que o editor carregou: `draft_version.id` ou, sem rascunho,"
+            " `current_version.id`; `null` se não havia nenhuma. Se outra pessoa salvou depois"
+            " dela, a API responde 409. Fora do corpo, salva sem conferir."
+        ),
+    )
 
 
 class AgentConfigVersionDetail(AgentConfigVersionSummary):
@@ -465,7 +474,7 @@ class InitialAgentDraft(BaseModel):
 
 
 class CreateConfigInput(BaseModel):
-    name: str
+    name: ResourceName
     description: str = Field(min_length=1)
     kind: ConfigKind = ConfigKind.agent
     initial_draft: InitialAgentDraft | None = None

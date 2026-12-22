@@ -31,6 +31,7 @@ from app.models.caller_budget import CallerBudget
 from app.models.integration import Integration, IntegrationToken
 from app.repositories.config import ConfigRepository
 from app.schemas.config import ConfigKind
+from app.schemas.names import ResourceName
 from app.settings import get_settings
 
 router = APIRouter(
@@ -49,7 +50,7 @@ _DATA_SUBJECTS_SCOPE = Scope.DATA_SUBJECTS_REQUEST
 
 
 class IntegrationUpdate(BaseModel):
-    name: str = Field(min_length=1, max_length=255)
+    name: ResourceName = Field(min_length=1)
     agent_ids: list[UUID] = Field(default_factory=list)
     team_ids: list[UUID] = Field(default_factory=list)
     # agentes e times cuja suíte de testes o token pode rodar e consultar

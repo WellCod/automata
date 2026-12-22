@@ -5,12 +5,14 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, HttpUrl, field_validator
 
+from app.schemas.names import ResourceName
+
 _SLUG = r"^[a-z][a-z0-9_]{1,30}$"
 _HEADER = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 
 
 class McpServerInput(BaseModel):
-    name: str = Field(min_length=1, max_length=255)
+    name: ResourceName = Field(min_length=1)
     slug: str = Field(pattern=_SLUG, description="Prefixo das tools deste servidor")
     url: HttpUrl
     timeout_seconds: int = Field(default=30, ge=1, le=120)

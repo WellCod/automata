@@ -31,6 +31,7 @@ from app.schemas.mcp_server import (
     McpToolReviewPage,
     McpToolReviewRecord,
 )
+from app.schemas.names import NAME_TOO_LONG
 from app.secrets import SecretsKeyMissing, encrypt_json
 from app.services.dependencies import mcp_tool_impact
 
@@ -44,7 +45,9 @@ class McpServerRoute(APIRoute):
                 return await handler(request)
             except RequestValidationError as exc:
                 # Os detalhes padrão podem incluir o corpo ou os valores dos headers.
-                raise HTTPException(status_code=422, detail="Configuração MCP inválida") from exc
+                name_too_long = any(error["type"] == "name_too_long" for error in exc.errors())
+                detail = NAME_TOO_LONG if name_too_long else "Configuração MCP inválida"
+                raise HTTPException(status_code=422, detail=detail) from exc
 
         return handle
 

@@ -51,11 +51,14 @@ def test_pino_de_ip_do_httpx_ainda_alcanca_o_backend() -> None:
 def test_internos_do_agno_usados_pelo_app() -> None:
     from agno.knowledge.reranker.cohere import CohereReranker
     from agno.tools.mcp import MCPTools
+    from agno.vectordb.pgvector import PgVector
     from agno.workflow.workflow import STEP_TYPE_MAPPING
 
     assert isinstance(STEP_TYPE_MAPPING, dict)
     assert callable(getattr(CohereReranker, "_rerank", None))
     assert callable(getattr(MCPTools, "_connect", None))
+    # `app/knowledge/hybrid.py` restringe a busca aos candidatos por este ponto
+    assert "_apply_user_scope" in PgVector.hybrid_search.__code__.co_names
     # `app/mcp/client.py` fecha a sessão parcial por ele quando a conexão falha
     assert callable(getattr(MCPTools, "_safe_cleanup", None))
 

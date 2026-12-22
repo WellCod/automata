@@ -162,6 +162,8 @@ describe("sessão vencida no meio do uso", () => {
     session = null;
     void fetchWithSession("/api/api/v1/approvals");
     const dialog = await screen.findByRole("dialog", { name: "Sua sessão terminou" });
+    // sem o foco aqui, o Escape iria para o diálogo de baixo
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
     await userEvent.keyboard("{Escape}");
     await login(dialog);
     await waitFor(() => expect(screen.queryByText("Sua sessão terminou")).not.toBeInTheDocument());

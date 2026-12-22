@@ -186,6 +186,11 @@ A fila do OTLP no banco, o isolamento por destino e o tratamento de recusas est�
 - **Solução:** destino por HMAC; os lotes antigos ficam isolados.
 - **Onde:** #430.
 
+### Falha de workflow aparecia duas vezes na caixa de entrada
+
+- **Causa:** a etapa com erro e o workflow que ela derrubou são dois registros, e a lista mostrava os dois.
+- **Solução:** a etapa sai da lista quando o workflow dela também falhou. A que falhou num fluxo que seguiu (`on_error` de pular) continua aparecendo, porque é o único sinal do problema.
+
 ## 8. Limitações conhecidas
 
 - **Diagnóstico de erro:** o histórico e a árvore mostram ao owner o tipo da falha e o ID de requisição quando for um UUID. A mensagem permanece genérica para todos os papéis.
