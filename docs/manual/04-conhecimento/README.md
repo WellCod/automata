@@ -108,7 +108,7 @@ flowchart LR
 
 - **Sincronização:** lista a origem (até 5 mil itens), aplica o filtro por nome, as extensões aceitas e o tamanho, e processa até 500 arquivos. Compara pela versão remota de cada arquivo (sha do GitHub, ETag do S3, eTag do SharePoint, md5 do Drive, generation do Cloud Storage). Um inventário parcial preserva os documentos já indexados. O limite de download também preserva arquivos que continuam na origem. A versão remota só é gravada quando a indexação termina: arquivo que falhou é tentado de novo na próxima. O token do SharePoint fica restrito ao Microsoft Graph durante a paginação.
 - **Agendamento:** um laço da API, a cada minuto, reivindica até 10 conectores e 10 URLs vencidos com `SKIP LOCKED`. Conector preso em *sincronizando* sem sinal de vida há 2 horas é liberado. Documento preso em *processando* por queda do processo também: volta a *concluído* se ainda tem os trechos anteriores, ou vira *falhou*.
-- **Webhook da origem:** rota pública que confere a assinatura HMAC do corpo, limitada a 60 chamadas por minuto por IP e a uma sincronização por minuto por conector.
+- **Webhook da origem:** rota pública que confere a assinatura HMAC do corpo, limitada a 60 chamadas por minuto por IP e a uma sincronização por minuto por conector. O evento que chega durante uma sincronização pede outra rodada, que começa assim que a atual termina; o que passa do limite por minuto responde 429 e fica agendado para o minuto seguinte (com `EVAL_SCHEDULER_ENABLED=true`).
 - **Google:** a conta de serviço gera o próprio JWT; o `token_uri` que vem no JSON é ignorado, para um JSON adulterado não mandar a assinatura a outro host.
 
 - **Endereços e diagnósticos.** Configure credenciais nos campos próprios. A listagem oculta credenciais em endereços antigos e devolve mensagens genéricas de erro. Atualize o cadastro legado antes da próxima sincronização se ele dependia de credencial na URL.
@@ -172,6 +172,13 @@ flowchart LR
 - **Causa:** a listagem cortada no teto era lida como se fosse completa.
 - **Solução:** só uma listagem completa permite concluir que o arquivo sumiu; na cortada, os trechos ficam e o motivo aparece no documento.
 - **Onde:** `reprocess.py`.
+
+### Evento da origem durante a sincronização se perdia
+
+- **Sintoma:** um push no meio da sincronização só entrava na base no próximo agendamento.
+- **Causa:** o webhook respondia "em curso" supondo que a listagem pegaria a mudança, mas ela podia já ter sido lida.
+- **Solução:** o evento antecipa a próxima sincronização, e a atual repete ao terminar.
+- **Onde:** `connector_webhook.py`, `connector_sync.py`.
 
 ### A busca devolvia "nada encontrado" quando o embedder caía
 
@@ -265,7 +272,7 @@ flowchart LR
 | `api/tests/test_agent_knowledge.py` | Agente busca na base num run real e vê a fonte; base em uso não pode ser removida. |
 | `api/tests/test_retrieval_strategy.py` | MMR, recência, HyDE, cross-encoder e filtros. |
 | `api/tests/test_evals_retrieval.py` | O documento certo volta entre os 3 primeiros: versão literal em todo PR, versão semântica com a Voyage na avaliação noturna. |
-| `api/tests/test_falhas_de_ingestao.py` | Queda no meio não duplica nem deixa trecho parcial; origem fora do ar; listagem cortada; URL com 404. |
+| `api/tests/test_falhas_de_ingestao.py` | Queda no meio não duplica nem deixa trecho parcial; origem fora do ar; listagem cortada; webhook durante a sincronização; URL com 404. |
 | `api/tests/test_knowledge_connectors.py`, `test_evals_conectores*.py`, `test_google_sources.py` | Sincronização pela versão remota, filtro, webhook com assinatura, worker e job travado. |
 | `api/tests/test_path_filter.py`, `test_zip_bomb.py` | Glob linear e recusa de zip que explode. |
 | `web/src/test/knowledge*.test.tsx`, `chunking-compression.test.tsx` | Painel: lista, abas, busca comparada, conectores, campos, corte e prévia. |

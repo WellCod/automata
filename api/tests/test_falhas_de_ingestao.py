@@ -4,6 +4,8 @@ O que precisa valer: os trechos de um documento são trocados inteiros ou não s
 a falha da última tentativa aparece na API, e nenhum documento fica em `processing`.
 """
 
+import hashlib
+import hmac
 import os
 from datetime import UTC, datetime
 from typing import Any
@@ -362,6 +364,83 @@ def test_resposta_inesperada_da_origem_vira_erro_da_origem(
     )
     with pytest.raises(SourceError):
         GitHubSource(GitHubSettings(repo="acme/docs"), {}).list_files()
+
+
+# --- webhook durante a sincronização ---
+
+
+def _webhook(client: TestClient, base_id: str, connector_id: str) -> Any:  # noqa: F811
+    """Devolve uma função que manda um evento assinado da origem."""
+    issued = client.post(
+        f"/api/v1/knowledge-bases/{base_id}/connectors/{connector_id}/webhook"
+    ).json()
+    body = b"{}"
+    signature = "sha256=" + hmac.new(issued["secret"].encode(), body, hashlib.sha256).hexdigest()
+    return lambda: client.post(
+        issued["path"], content=body, headers={"X-Hub-Signature-256": signature}
+    )
+
+
+def _connector(connector_id: str) -> KnowledgeConnector:
+    with Session(get_engine()) as session:
+        connector = session.get(KnowledgeConnector, UUID(connector_id))
+        assert connector is not None
+        session.expunge(connector)
+        return connector
+
+
+def test_webhook_durante_a_sincronizacao_pede_nova_rodada(
+    client: TestClient,  # noqa: F811
+    base_id: str,
+    source: FakeSource,
+    connector_id: str,
+) -> None:
+    send = _webhook(client, base_id, connector_id)
+    source.listings = 0
+    responses: list[Any] = []
+
+    def push_after_listing() -> None:
+        # o arquivo muda depois de a listagem em curso já ter sido lida
+        if source.listings == 1:
+            responses.append(send())
+            responses.append(send())
+        elif source.listings == 2:
+            source.files["a.md"] = "Troca em 7 dias."
+            source.versions["a.md"] = "v7"
+
+    source.on_list = push_after_listing
+    _set_running(connector_id)
+    connector_sync.sync(UUID(connector_id))
+    # eventos seguidos durante a mesma sincronização pedem uma rodada só
+    assert [response.json() for response in responses] == [{"status": "running"}] * 2
+    assert source.listings == 2
+    connector = _connector(connector_id)
+    assert connector.last_status == "ok" and connector.next_sync_at is None
+    assert _texts(base_id, _by_path(client, base_id)["a.md"]["id"]) == ["Troca em 7 dias."]
+
+
+def _set_running(connector_id: str) -> None:
+    with Session(get_engine()) as session:
+        session.execute(
+            update(KnowledgeConnector)
+            .where(KnowledgeConnector.id == UUID(connector_id))
+            .values(last_status="running", sync_heartbeat_at=datetime.now(UTC))
+        )
+        session.commit()
+
+
+def test_webhook_acima_do_limite_fica_agendado(
+    client: TestClient,  # noqa: F811
+    base_id: str,
+    source: FakeSource,
+    connector_id: str,
+) -> None:
+    send = _webhook(client, base_id, connector_id)
+    assert send().status_code == 202
+    assert send().status_code == 429
+    pending = _connector(connector_id).next_sync_at
+    # o evento recusado pelo limite vira uma sincronização no minuto seguinte
+    assert pending is not None and pending > datetime.now(UTC)
 
 
 # --- atualização de URL ---

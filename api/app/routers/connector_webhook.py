@@ -9,7 +9,7 @@ import asyncio
 import hashlib
 import hmac
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -78,12 +78,23 @@ def _claim(connector_id: UUID, body: bytes, header: str | None, limiter: Any) ->
             raise _not_found() from exc
         if not signature_ok(secret, body, header):
             raise HTTPException(status_code=401, detail="Assinatura inválida")
-        if limiter is not None:
-            limiter.check(f"connector-webhook:{connector_id}", limit=PER_MINUTE)
+        now = datetime.now(UTC)
         if connector.last_status == "running":
+            # a listagem em curso pode ser anterior à mudança: outra rodada logo depois dela
+            connector.next_sync_at = now
+            session.commit()
             return "running"
+        try:
+            if limiter is not None:
+                limiter.check(f"connector-webhook:{connector_id}", limit=PER_MINUTE)
+        except HTTPException:
+            # a origem não reenvia o evento recusado: ele fica para o minuto seguinte
+            retry_at = now + timedelta(minutes=1)
+            connector.next_sync_at = min(connector.next_sync_at or retry_at, retry_at)
+            session.commit()
+            raise
         connector.last_status = "running"
-        connector.sync_heartbeat_at = datetime.now(UTC)
+        connector.sync_heartbeat_at = now
         connector.last_message = None
         session.commit()
     return "queued"
@@ -104,7 +115,7 @@ async def receive(
         "x-automata-signature"
     )
     claim_status = await asyncio.to_thread(_claim, connector_id, body, header, limiter)
-    # sincronização já em curso pega a mudança nova quando listar a origem
+    # a sincronização em curso repete ao terminar, com a listagem nova
     if claim_status == "running":
         return {"status": "running"}
     logger.info(

@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.db import get_engine
 from app.knowledge.ingest import ingest, remove_chunks
 from app.knowledge.path_filter import allowed
+from app.knowledge.schedule import next_at
 from app.knowledge.sources import (
     CONNECTOR_FAILURE,
     CONNECTOR_FILE_FAILURE,
@@ -129,20 +130,29 @@ def plan(known: Known, files: list[RemoteFile], *, observed_paths: Set[str] | No
     return SyncPlan(fetch=fetch, unchanged=unchanged, gone=gone)
 
 
-def _finish(connector_id: UUID, status: str, message: str | None, summary: SyncSummary) -> None:
-    """Grava no conector o resultado da sincronização."""
+def _finish(connector_id: UUID, status: str, message: str | None, summary: SyncSummary) -> bool:
+    """Grava no conector o resultado; devolve se há outra rodada pedida para agora.
+
+    O evento da origem que chega durante a sincronização antecipa o `next_sync_at`: a
+    listagem em curso pode ter sido lida antes da mudança. O conector trava na linha,
+    então o pedido é visto aqui ou encontra o conector já parado, nunca se perde.
+    """
+    now = datetime.now(UTC)
     with Session(get_engine()) as session:
-        session.execute(
-            update(KnowledgeConnector)
-            .where(KnowledgeConnector.id == connector_id)
-            .values(
-                last_status=status,
-                last_message=message,
-                last_summary=asdict(summary),
-                last_sync_at=datetime.now(UTC),
-            )
-        )
+        connector = session.get(KnowledgeConnector, connector_id, with_for_update=True)
+        if connector is None:
+            return False
+        connector.last_status = status
+        connector.last_message = message
+        connector.last_summary = asdict(summary)
+        connector.last_sync_at = now
+        run_again = connector.next_sync_at is not None and connector.next_sync_at <= now
+        if run_again:
+            connector.last_status = "running"
+            connector.sync_heartbeat_at = now
+            connector.next_sync_at = next_at(connector.sync_every_hours, now)
         session.commit()
+        return run_again
 
 
 def _beat(connector_id: UUID) -> None:
@@ -196,14 +206,25 @@ def _upsert(
 
 
 def sync(connector_id: UUID) -> SyncSummary:
-    """Sincroniza o conector com a base e grava o resumo nele; nunca levanta."""
+    """Sincroniza o conector com a base e grava o resumo nele; nunca levanta.
+
+    Repete enquanto houver rodada pedida pela origem durante a anterior.
+    """
+    while True:
+        summary, run_again = _sync_once(connector_id)
+        if not run_again:
+            return summary
+
+
+def _sync_once(connector_id: UUID) -> tuple[SyncSummary, bool]:
+    """Uma rodada da sincronização; devolve o resumo e se outra já foi pedida."""
     summary = SyncSummary()
     try:
         with Session(get_engine()) as session:
             connector = session.get(KnowledgeConnector, connector_id)
             base = session.get(KnowledgeBase, connector.base_id) if connector else None
             if connector is None or base is None:
-                return summary
+                return summary, False
             known: Known = {
                 content.external_path: (content.id, content.external_version, content.status)
                 for content in session.scalars(
@@ -262,19 +283,17 @@ def sync(connector_id: UUID) -> SyncSummary:
             "conector falhou",
             extra={"connector_id": str(connector_id), "error_type": type(exc).__name__},
         )
-        _finish(connector_id, "failed", CONNECTOR_FAILURE, summary)
-        return summary
+        return summary, _finish(connector_id, "failed", CONNECTOR_FAILURE, summary)
     except Exception as exc:
         logger.warning(
             "sincronização falhou",
             extra={"connector_id": str(connector_id), "error_type": type(exc).__name__},
         )
-        _finish(connector_id, "failed", CONNECTOR_FAILURE, summary)
-        return summary
+        return summary, _finish(connector_id, "failed", CONNECTOR_FAILURE, summary)
     # falha só quando nada entrou: um arquivo ruim não marca a sincronização inteira
     status = "failed" if summary.failed and not (summary.added or summary.updated) else "ok"
-    _finish(connector_id, status, None, summary)
+    run_again = _finish(connector_id, status, None, summary)
     logger.info(
         "conector sincronizado", extra={"connector_id": str(connector_id), **asdict(summary)}
     )
-    return summary
+    return summary, run_again
