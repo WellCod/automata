@@ -152,6 +152,12 @@ flowchart TB
 - **Solução:** uma resposta por vez na conversa, com o que chegou no meio junto num turno só, e teto de respostas por processo.
 - **Onde:** Fase 60.
 
+### Turno com várias mensagens respondido de novo
+
+- **Causa:** só a primeira mensagem do turno guardava que o modelo já tinha sido chamado. Se a API caísse ali, a retomada tratava as outras como não vistas e respondia de novo.
+- **Solução:** a marca (`meta.model_started`) vai em todas as mensagens do turno, e a queda vira falha para o turno inteiro.
+- **Onde:** Fase 60.
+
 ### Canal parado sem ninguém saber
 
 - **Sintoma:** com o token do provedor vencido, os clientes ficavam sem resposta e nada aparecia fora da conversa.

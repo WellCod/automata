@@ -431,15 +431,22 @@ def _begin_message(message_id: UUID, user_id: str) -> bool:
         return True
 
 
-def _admit_model(message_id: UUID, subjects: tuple[str, ...]) -> bool:
-    """Registra a admissão antes de chamar o modelo, mesmo se o worker cair depois."""
+def _admit_model(message_ids: tuple[UUID, ...], subjects: tuple[str, ...]) -> bool:
+    """Registra a admissão antes de chamar o modelo, mesmo se o worker cair depois.
+
+    Vale para o turno inteiro: sem a marca nas mensagens juntadas, a retomada responderia
+    de novo o que a resposta interrompida já podia ter coberto.
+    """
     with Session(get_engine()) as session:
         if any(erase_in_progress(session, subject) for subject in subjects):
             return False
-        message = session.get(ChannelMessage, message_id, with_for_update=True)
-        if message is None or message.status != PROCESSING:
+        first = session.get(ChannelMessage, message_ids[0], with_for_update=True)
+        if first is None or first.status != PROCESSING:
             return False
-        message.meta = {**(message.meta or {}), "model_started": True}
+        for message_id in message_ids:
+            message = session.get(ChannelMessage, message_id, with_for_update=True)
+            if message is not None:
+                message.meta = {**(message.meta or {}), "model_started": True}
         session.commit()
         return True
 
@@ -617,7 +624,7 @@ async def _answer(
         if channel.handoff_enabled:
             # a tool só existe no run do canal, onde há para quem passar (ADR-0044)
             target.tools = [*(target.tools or []), _handoff_tool(asked)]
-        if not await asyncio.to_thread(_admit_model, saved.message_id, subjects):
+        if not await asyncio.to_thread(_admit_model, message_ids, subjects):
             await asyncio.to_thread(_mark_turn, message_ids, "cancelled")
             return True
         run = await _run_message(target, saved, text, session_id, user_id)

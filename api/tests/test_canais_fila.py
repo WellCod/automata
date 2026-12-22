@@ -418,3 +418,31 @@ def test_dois_atendentes_nao_respondem_a_mesma_conversa(
     assert refused.status_code == 409 and "Outra pessoa" in refused.json()["detail"]
     client.post(f"{url}/take").raise_for_status()
     assert client.post(f"{url}/reply", json={"text": "Assumi"}).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_queda_no_meio_do_turno_nao_responde_a_mensagem_juntada(
+    client: TestClient, fake: FakeProviders, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.channels import service
+
+    class ProcessDied(BaseException):
+        """O processo caiu com o modelo já chamado: nada mais deste turno roda."""
+
+    async def die(*_args: Any, **_kwargs: Any) -> None:
+        raise ProcessDied
+
+    channel = _channel(client, "whatsapp", _agent(client, "queda no turno"), WA)
+    channel_id, person = uuid.UUID(channel), "5511800000021"
+    accepted = await asyncio.to_thread(
+        service.accept, channel_id, [_inbound(person, "meu pedido"), _inbound(person, "é o 4421")]
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "_run_message", die)
+        with pytest.raises(ProcessDied):
+            await service.process(channel_id, accepted)
+    await service.retry_stuck(datetime.now(UTC) + timedelta(minutes=5))
+    # a resposta do turno pode ter saído antes da queda: responder só a segunda a repetiria.
+    # Só as desta pessoa: a retomada também responde o que outros testes deixaram na fila
+    assert [body for _, body in fake.sent if body.get("to") == person] == []
+    assert [m.status for m in _messages(channel)] == ["failed", "failed"]
