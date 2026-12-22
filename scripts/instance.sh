@@ -9,6 +9,7 @@
 #   scripts/instance.sh upgrade v1.6.0   backup, troca arquivos e imagens, sobe e confere o /health
 #   scripts/instance.sh backup           um backup agora
 #   scripts/instance.sh status           /health da instância
+#   scripts/instance.sh doctor           confere .env, DNS, portas, TLS, espaço e imagem, sem mudar nada
 #
 # Passo a passo em docs/atualizacao.md e docs/restauracao.md.
 set +x
@@ -161,10 +162,152 @@ upgrade() {
   log "instância em $version"
 }
 
+doctor_failures=0
+ok() { echo "  ok       $*"; }
+warn() { echo "  atenção  $*"; }
+bad() { echo "  falha    $*"; doctor_failures=$((doctor_failures + 1)); }
+
+# Valor de uma variável do .env, sem aspas nem comentário. Só para testar se está
+# preenchida ou para endereço e versão: segredo nunca vai para a saída.
+env_value() {
+  local value
+  value="$(sed -n "s/^$1=//p" .env | tail -n 1)"
+  value="${value%%[[:space:]]#*}"
+  value="$(printf '%s' "$value" | tr -d "\"'\r" | sed 's/[[:space:]]*$//')"
+  printf '%s' "$value"
+}
+
+doctor_env() {
+  local key mode missing=()
+  for key in POSTGRES_PASSWORD DATABASE_URL JWT_PRIVATE_KEY JWT_PUBLIC_KEY MCP_SECRETS_KEY DOMAIN PUBLIC_URL; do
+    [ -n "$(env_value "$key")" ] || missing+=("$key")
+  done
+  if [ "${#missing[@]}" -gt 0 ]; then bad ".env sem valor em: ${missing[*]}"; else ok ".env com o obrigatório preenchido"; fi
+  if [[ "$(env_value DATABASE_URL)" == *"<password>"* ]]; then bad "DATABASE_URL ainda tem a senha de exemplo"; fi
+  if grep -qxF "$PENDING" .env; then bad "o provision não terminou; rode de novo"; fi
+  mode="$(stat -c %a .env 2>/dev/null || true)"
+  if [ "$mode" = 600 ] || [ "$mode" = 400 ]; then
+    ok ".env legível só pelo dono"
+  else
+    bad ".env com permissão ${mode:-desconhecida}; rode chmod 600 .env"
+  fi
+  if [ -z "$(env_value ANTHROPIC_API_KEY)$(env_value OPENAI_API_KEY)$(env_value EXTRA_MODELS)" ]; then
+    warn "nenhuma chave de modelo: os agentes não respondem"
+  fi
+  if ! has_backup; then
+    warn "BACKUP_BUCKET vazio: a instância está sem backup"
+  elif [ -z "$(env_value BACKUP_PASSPHRASE)" ]; then
+    bad "BACKUP_BUCKET sem BACKUP_PASSPHRASE: o backup não sobe"
+  fi
+}
+
+doctor_ports() {
+  local port listening
+  if [ -n "$("${COMPOSE[@]}" --profile tls ps --status running -q caddy 2>/dev/null)" ]; then
+    caddy_running=true
+    ok "portas 80 e 443 com o Caddy desta instância"
+    return 0
+  fi
+  if ! command -v ss >/dev/null; then
+    warn "Caddy parado e sem o comando ss: não dá para ver quem usa as portas 80 e 443"
+    return 0
+  fi
+  for port in 80 443; do
+    listening="$(ss -Hltn "sport = :$port" 2>/dev/null || true)"
+    if [ -n "$listening" ]; then
+      bad "porta $port ocupada por outro programa: o Caddy não vai subir"
+    else
+      warn "porta $port livre, com o Caddy parado"
+    fi
+  done
+}
+
+# DNS e certificado de um endereço público da instância
+doctor_host() {
+  local host="$1" address certificate
+  address="$(getent ahosts "$host" 2>/dev/null | awk 'NR == 1 {print $1}' || true)"
+  if [ -z "$address" ]; then
+    bad "$host não resolve no DNS: sem ele não há certificado"
+    return 0
+  fi
+  ok "$host aponta para $address (confira se é este servidor)"
+  if [ "$caddy_running" != true ]; then
+    warn "TLS de $host não conferido: o Caddy está parado"
+    return 0
+  fi
+  # -verify_return_error: certificado vencido, de outro nome ou autoassinado não passa
+  if ! certificate="$(timeout 15 openssl s_client -connect "$host:443" -servername "$host" \
+    -verify_hostname "$host" -verify_return_error </dev/null 2>/dev/null)"; then
+    bad "$host não entregou um certificado válido na porta 443; veja o firewall e docker compose logs caddy"
+  elif ! printf '%s\n' "$certificate" | openssl x509 -noout -checkend 1209600 >/dev/null 2>&1; then
+    # o Caddy renova com 30 dias de folga: chegar a 14 quer dizer que a renovação falhou
+    warn "certificado de $host vence em menos de 14 dias"
+  else
+    ok "certificado de $host válido"
+  fi
+}
+
+doctor_disk() {
+  local directory free_kb free_gb
+  directory="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)"
+  [ -d "$directory" ] || directory=.
+  free_kb="$(df -Pk "$directory" | awk 'NR == 2 {print $4}')"
+  free_gb=$((free_kb / 1048576))
+  # uma atualização baixa as imagens novas com as antigas ainda no disco
+  if [ "$free_gb" -lt 2 ]; then
+    bad "só $free_gb GB livres no disco do Docker"
+  elif [ "$free_gb" -lt 5 ]; then
+    warn "$free_gb GB livres no disco do Docker: pouco para uma atualização"
+  else
+    ok "$free_gb GB livres no disco do Docker"
+  fi
+}
+
+doctor_images() {
+  local version service image
+  version="$(env_value AUTOMATA_VERSION)"
+  if [ -z "$version" ] || [ "$version" = latest ]; then
+    warn "AUTOMATA_VERSION sem versão fixa: uma atualização pode vir sem querer"
+    version=latest
+  fi
+  for service in api web; do
+    image="ghcr.io/wellcod/automata-$service:$version"
+    if docker image inspect "$image" >/dev/null 2>&1; then
+      ok "imagem $image nesta máquina"
+    elif docker manifest inspect "$image" >/dev/null 2>&1; then
+      ok "imagem $image disponível no registro"
+    else
+      bad "imagem $image não está na máquina nem no registro"
+    fi
+  done
+}
+
+# O que o painel não vê (ADR-0053). Só lê: não muda arquivo, container nem rede.
+# Sai com 1 se achar alguma falha; "atenção" não conta.
+doctor() {
+  local key host caddy_running=false
+  [ -f .env ] || die ".env não encontrado; comece por instance.sh provision"
+  doctor_env
+  if docker info >/dev/null 2>&1; then
+    doctor_ports
+    doctor_disk
+    doctor_images
+  else
+    bad "o Docker não responde para este usuário"
+  fi
+  for key in DOMAIN API_DOMAIN; do
+    host="$(env_value "$key")"
+    if [ -n "$host" ]; then doctor_host "$host"; fi
+  done
+  [ "$doctor_failures" -eq 0 ] || die "$doctor_failures falha(s) acima"
+  log "nenhuma falha encontrada"
+}
+
 case "${1:-}" in
   provision) provision ;;
   upgrade) upgrade "${2:-}" ;;
   backup) backup ;;
   status) health 1 ;;
-  *) die "uso: instance.sh provision | upgrade <versão> | backup | status" ;;
+  doctor) doctor ;;
+  *) die "uso: instance.sh provision | upgrade <versão> | backup | status | doctor" ;;
 esac

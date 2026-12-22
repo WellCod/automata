@@ -18,6 +18,9 @@ case "$*" in
   *" pull"*) [ -z "${FAIL_PULL:-}" ] ;;
   *"wget -q -O -"*) echo '{"status":"ok"}' ;;
   *seed_owner.py*) [ -z "${FAIL_SEED:-}" ] ;;
+  "info --format"*) echo / ;;
+  *"ps --status running -q caddy"*) [ -n "${CADDY_DOWN:-}" ] || echo abc123 ;;
+  "image inspect"*|"manifest inspect"*) [ -z "${NO_IMAGE:-}" ] ;;
 esac
 DOCKER
 chmod +x "$test_dir/bin/docker"
@@ -71,4 +74,65 @@ git checkout -q docker-compose.yml
 if run upgrade v9.9.9; then fail "upgrade aceitou uma versão que não existe"; fi
 grep -q '^AUTOMATA_VERSION=v1.1.0$' .env || fail "a versão mudou para uma que não existe"
 
-echo "instance.sh: provision retomável e upgrade completo"
+# doctor: comandos do servidor trocados por falsos, porque o resultado depende da máquina
+cat >"$test_dir/bin/stat" <<'STAT'
+#!/usr/bin/env bash
+echo "${ENV_MODE:-600}"
+STAT
+cat >"$test_dir/bin/df" <<'DF'
+#!/usr/bin/env bash
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/sda 1 1 %s 1%% /\n' "${FREE_KB:-52428800}"
+DF
+cat >"$test_dir/bin/getent" <<'GETENT'
+#!/usr/bin/env bash
+[ "$2" != "${NO_DNS:-}" ] || exit 2
+echo '203.0.113.10 STREAM'
+GETENT
+cat >"$test_dir/bin/ss" <<'SS'
+#!/usr/bin/env bash
+if [ -n "${PORT_TAKEN:-}" ]; then echo 'LISTEN 0 511 0.0.0.0:80'; fi
+SS
+cat >"$test_dir/bin/openssl" <<'OPENSSL'
+#!/usr/bin/env bash
+case "$1" in
+  s_client) [ -z "${BAD_TLS:-}" ] && echo certificado ;;
+  x509) cat >/dev/null; [ -z "${EXPIRING:-}" ] ;;
+esac
+OPENSSL
+chmod +x "$test_dir"/bin/*
+
+says() { grep -q "$1" "$test_dir/output" || fail "o doctor não disse: $1"; }
+echo 'ANTHROPIC_API_KEY=segredo-de-teste-123' >>.env
+cp .env "$test_dir/env-antes"
+: >"$DOCKER_CALLS"
+run doctor || fail "o doctor recusou uma instância saudável"
+says 'nenhuma falha encontrada'
+cmp -s .env "$test_dir/env-antes" || fail "o doctor mudou o .env"
+[ -z "$(git status --porcelain)" ] || fail "o doctor deixou arquivo no clone"
+if [ -n "$(grep -Ev '^(info|image inspect|manifest inspect)|ps --status' "$DOCKER_CALLS")" ]; then
+  fail "o doctor chamou um comando do Docker que não é de leitura"
+fi
+for key in ANTHROPIC_API_KEY POSTGRES_PASSWORD MCP_SECRETS_KEY BACKUP_PASSPHRASE; do
+  secret="$(sed -n "s/^$key=//p" .env | tail -n 1)"
+  if grep -qF -- "$secret" "$test_dir/output"; then fail "o doctor imprimiu $key"; fi
+done
+
+if ENV_MODE=644 run doctor; then fail "aceitou .env aberto"; fi
+says 'permissão 644'
+if NO_DNS=agentes.exemplo.com run doctor; then fail "aceitou domínio sem DNS"; fi
+says 'agentes.exemplo.com não resolve'
+if BAD_TLS=1 run doctor; then fail "aceitou certificado inválido"; fi
+says 'não entregou um certificado válido'
+if FREE_KB=1000000 run doctor; then fail "aceitou disco cheio"; fi
+if NO_IMAGE=1 run doctor; then fail "aceitou imagem que não existe"; fi
+if CADDY_DOWN=1 PORT_TAKEN=1 run doctor; then fail "aceitou porta ocupada"; fi
+says 'porta 80 ocupada'
+CADDY_DOWN=1 run doctor || fail "Caddy parado com portas livres é atenção, não falha"
+says 'TLS de agentes.exemplo.com não conferido'
+EXPIRING=1 run doctor || fail "certificado perto de vencer é atenção, não falha"
+says 'vence em menos de 14 dias'
+sed -i 's/^MCP_SECRETS_KEY=.*/MCP_SECRETS_KEY=   # preencha/' .env
+if run doctor; then fail "aceitou variável obrigatória vazia"; fi
+says 'sem valor em: MCP_SECRETS_KEY'
+
+echo "instance.sh: provision retomável, upgrade completo e doctor só de leitura"

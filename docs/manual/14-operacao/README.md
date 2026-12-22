@@ -64,10 +64,12 @@ DOMAIN=... OWNER_EMAIL=... scripts/instance.sh provision
 scripts/instance.sh upgrade vX.Y.Z
 scripts/instance.sh backup
 scripts/instance.sh status
+scripts/instance.sh doctor
 ```
 
 - `provision` gera o `.env` a partir do `.env.example`, com par RSA novo, senha do banco, chave de cifra e senha do backup; sobe com `tls` (e `backup`, se houver bucket); cria o owner com senha provisória. Se falhar no meio (DNS, download), rode o mesmo comando de novo: ele continua com as chaves já geradas.
 - `upgrade` faz backup, leva o clone do git para a tag pedida (compose, Caddyfile e scripts), troca `AUTOMATA_VERSION`, baixa as imagens, reconstrói a do backup e sobe. Arquivo versionado alterado à mão ou versão que não existe: recusa antes de mudar qualquer coisa.
+- `doctor` confere no servidor o que o painel não vê: `.env` (obrigatórias preenchidas e permissão), DNS e certificado de `DOMAIN` e `API_DOMAIN`, quem está nas portas 80 e 443, espaço em disco e a imagem da versão. Só lê, nunca mostra o valor de um segredo e sai com 1 quando acha falha; "atenção" não conta como falha.
 - Voltar uma versão: [`docs/atualizacao.md`](../../atualizacao.md). Restaurar o backup: [`docs/restauracao.md`](../../restauracao.md).
 
 ## 4. Como funciona por dentro
@@ -112,7 +114,7 @@ Uma tag `v*` dispara `publish.yml`: imagens da API e do painel no GHCR com as ta
 |---|---|
 | `secrets` | gitleaks nos commits do PR |
 | `changes` | Decide se roda API, painel ou infraestrutura |
-| `infra` | shellcheck, `provision` e `upgrade` com um `docker` falso, validação dos arquivos do compose e do Caddyfile |
+| `infra` | shellcheck, `provision`, `upgrade` e `doctor` com um `docker` falso, validação dos arquivos do compose e do Caddyfile |
 | `api` | `pip-audit`, ruff, mypy, pytest com cobertura mínima de 70% |
 | `web` | `pnpm audit`, tipos gerados, `tsc`, lint, prettier, Vitest |
 | `e2e` | Playwright |
@@ -242,6 +244,7 @@ Se a chave mudar, valide a nova chave antes de atualizar o secret.
 O [ensaio da Fase 55](../../restauracao.md#ensaio-da-fase-55) registra o build local e a verificação da instalação e da recuperação antes da primeira release.
 
 - **Nenhuma tag `v*` publicada ainda:** a publicação nunca rodou, e `AUTOMATA_VERSION=latest` depende de uma imagem que provavelmente não existe no GHCR.
+- **O `doctor` não vê o firewall do provedor nem se o DNS aponta para esta máquina:** ele mostra o endereço, e o certificado só é conferido com o Caddy no ar.
 - **O worker de ingestão não tem healthcheck**, e o `/health` da API não sabe dele.
 - **Backup** depende de um bucket do operador; falha de envio só vai para o log.
 - **Demo remota:** a execução periódica do reset depende de configurar um servidor e as credenciais do workflow. O script local já descobre as tabelas públicas atuais.
@@ -263,7 +266,7 @@ O [ensaio da Fase 55](../../restauracao.md#ensaio-da-fase-55) registra o build l
 | `api/tests/test_migracoes_ida_e_volta.py` | `downgrade base` e `upgrade head`; imagem velha recusa banco novo; lock com o índice concorrente |
 | `api/tests/test_agno_migrations.py` | Banco novo migra e a segunda rodada não muda nada |
 | `api/tests/test_compose_env.py` | `env_file` no compose, `.env.example` completo, log limitado, painel local |
-| `scripts/tests/instance-test.sh` | `provision` retomável, `upgrade` com arquivos e imagem do backup, recusas |
+| `scripts/tests/instance-test.sh` | `provision` retomável, `upgrade` com arquivos e imagem do backup, recusas; `doctor` só de leitura, sem segredo na saída |
 | `deploy/backup/test.sh` | Backup, validação e restauração nos cenários de falha e de sucesso |
 | `api/tests/test_health.py` | Banco fora, versão, migration, poller |
 | `api/tests/test_contrato_agno.py` | Internos do Agno e do httpx que o projeto usa |

@@ -546,7 +546,7 @@ O `.env` inteiro chega à API (`env_file`), então SSO, OTLP, preços e retenç�
 
 Para expor a integração por REST, MCP ou webhooks de conectores, configure `API_DOMAIN` no mesmo Caddy, com um DNS separado do painel. Se `PUBLIC_BASE_URL` estiver vazio, o Compose usa `https://<API_DOMAIN>`. Veja [como configurar o subdomínio](docs/atualizacao.md#configurar-o-subdomínio-opcional-da-api).
 
-O script `scripts/instance.sh` faz `provision`, `upgrade`, `backup` e `status` sem perguntas, para rodar por SSH. O painel expõe `/api/health` com a versão, a migration, o Redis e a idade da última rodada do poller, para um monitor externo.
+O script `scripts/instance.sh` faz `provision`, `upgrade`, `backup`, `status` e `doctor` (confere `.env`, DNS, portas, TLS, espaço e imagem, sem mudar nada) sem perguntas, para rodar por SSH. O painel expõe `/api/health` com a versão, a migration, o Redis e a idade da última rodada do poller, para um monitor externo.
 
 Para quem opera o painel: [guia de uso](docs/guia-de-uso.md). Para quem integra: [rotas da integração](docs/api-integracao.md), congeladas por teste. Minutas de DPA, sub-operadores, incidentes e uso aceitável, para revisão jurídica, em [`docs/legal/`](docs/legal/README.md).
 
