@@ -303,6 +303,12 @@ A matriz fica no código:
 - **Solução:** rollback, início, aumento e promoção do canário revalidam o catálogo MCP ao vivo e respondem 409 com o motivo.
 - **Onde:** #418 a #420.
 
+### Nome longo demais dava erro interno
+
+- **Sintoma:** nome de agente, time ou workflow com mais de 255 caracteres respondia 500.
+- **Causa:** a coluna tem 255 posições e o schema não limitava. Os outros cadastros já limitavam, com a mensagem em inglês.
+- **Solução:** `ResourceName` (`api/app/schemas/names.py`) em todos os cadastros, com 422 e a mensagem em português.
+
 ## 8. Limitações conhecidas
 
 - **Matriz de modelos no código.** Modelo novo exige `EXTRA_MODELS` ou uma versão nova do Automata, e o mesmo vale para os preços.
@@ -322,6 +328,7 @@ A matriz fica no código:
 | Arquivo | O que prova |
 |---|---|
 | `api/tests/test_config_service.py` | Publicar cria versão nova; rollback só move o ponteiro. |
+| `api/tests/test_rascunho_e_nomes.py` | Nome acima de 255 é 422. |
 | `api/tests/test_padroes_seguros.py` | Agente novo nasce com defesas; número de versão é único. |
 | `api/tests/test_factory_runtime.py` | Versão de outro agente recusada; publicar sem restart grava o run; conversa leva os turnos anteriores; rollback bloqueado por ferramenta removida. |
 | `api/tests/test_registry.py` | Sincronização da lista, TTL e banco fora do ar. |

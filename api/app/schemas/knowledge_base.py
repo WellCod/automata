@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import AfterValidator, BaseModel, Field, HttpUrl, model_validator
 
 from app.knowledge.embedders import EmbedderName
+from app.schemas.names import ResourceName
 
 _SLUG = r"^[a-z][a-z0-9_]{1,30}$"
 
@@ -91,7 +92,7 @@ def overlap_problem(chunk_size: int, chunking: ChunkingSettings | None) -> str |
 
 
 class KnowledgeBaseUpdate(BaseModel):
-    name: str = Field(min_length=1, max_length=255)
+    name: ResourceName = Field(min_length=1)
     description: str = Field(
         default="", max_length=2000, description="Usada pelo agente para decidir quando buscar"
     )
@@ -173,7 +174,7 @@ class ContentFieldsInput(BaseModel):
 
 class UrlContentInput(BaseModel):
     url: HttpUrl
-    name: str | None = Field(default=None, max_length=255)
+    name: ResourceName | None = None
     # baixa de novo nesse intervalo e reindexa se mudou (ADR-0024); vazio = nunca
     refresh_every_hours: int | None = Field(default=None, ge=1, le=168)
     fields: DocumentFields = None
@@ -184,7 +185,7 @@ class ContentScheduleInput(BaseModel):
 
 
 class TextContentInput(BaseModel):
-    name: str = Field(min_length=1, max_length=255)
+    name: ResourceName = Field(min_length=1)
     text: str = Field(min_length=1)
     fields: DocumentFields = None
 
