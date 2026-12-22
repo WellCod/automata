@@ -25,6 +25,7 @@ from starlette.types import Message
 
 from app.authz import scopes_enforced, sees_everyone
 from app.db import get_engine
+from app.job_queue import release_paused
 from app.models.run import AgentRun
 from app.schemas.config import ApproverPolicy
 
@@ -186,6 +187,8 @@ class ApproverMiddleware(BaseHTTPMiddleware):
         foreign = scopes_enforced(request) and decider.user_id != run.requester
         if not allowed and run.policies:
             return JSONResponse({"detail": NOT_APPROVER}, status_code=403)
+        if allowed:
+            await run_in_threadpool(release_paused, match["run_id"])
         if not run.policies and not (allowed and foreign):
             # o próprio dono, ou alguém sem direito: o AgentOS já trata os dois
             return await call_next(request)  # type: ignore[operator, no-any-return]

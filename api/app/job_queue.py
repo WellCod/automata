@@ -35,6 +35,16 @@ def durable() -> bool:
     return get_settings().background_queue_durable
 
 
+def release_paused(run_id: str) -> None:
+    """Encerra na fila o job do run que parou para aprovação, antes da decisão.
+
+    Enquanto o job está pausado, o Agno só aceita o continue em background. Por ali o run
+    voltaria na versão vigente, sem o nome de quem decidiu nem a conferência do aprovador.
+    Fora da fila, o continue segue o caminho dos outros runs. Sem job pausado, não faz nada.
+    """
+    jobs_db().settle_paused_job(run_id, "completed")
+
+
 def _when(epoch: Any) -> datetime | None:
     """Época em segundos, como o Agno grava os jobs, em datetime UTC."""
     return datetime.fromtimestamp(int(epoch), UTC) if epoch else None
