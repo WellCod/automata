@@ -7,6 +7,7 @@ import { AgentRow } from "@/components/agent-row";
 import { FirstAgent } from "@/components/first-agent";
 import { ArchivedConfigs } from "@/components/archived-configs";
 import { ImportConfig } from "@/components/import-config";
+import { SetupNotice } from "@/components/instance-setup";
 import { NewAgentDialog } from "@/components/new-agent-dialog";
 import { Button } from "@/components/ui/button";
 import client from "@/lib/api/client";
@@ -96,6 +97,8 @@ export default function AgentsPage() {
           </div>
         )}
       </header>
+
+      <SetupNotice />
 
       <p className="text-muted-foreground mb-3 text-sm empty:mb-0" role="status">
         {data && !isNewInstance && (

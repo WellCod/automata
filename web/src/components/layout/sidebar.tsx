@@ -10,6 +10,7 @@ import {
   ChevronDown,
   CircleUserRound,
   FileLock,
+  HeartPulse,
   History,
   Inbox,
   KeyRound,
@@ -267,6 +268,7 @@ export function Sidebar({
     { href: "/analytics", label: "Analytics", icon: BarChart3 },
     { href: "/alertas", label: "Alertas", icon: Bell, roles: OWNER },
     { href: "/fila", label: "Fila", icon: ListOrdered, roles: OWNER },
+    { href: "/instancia", label: "Saúde da instância", icon: HeartPulse, roles: OWNER },
   ];
   const visibleConnections = connections.filter(canSee);
   const visibleSecurity = security.filter(canSee);

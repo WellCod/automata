@@ -16,6 +16,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/analytics": "Analytics",
   "/alertas": "Alertas",
   "/fila": "Fila",
+  "/instancia": "Saúde da instância",
   "/integracoes": "Integrações",
   "/mcp": "Servidores MCP",
   "/canais": "Canais",
