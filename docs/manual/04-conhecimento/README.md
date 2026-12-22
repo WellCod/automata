@@ -159,6 +159,13 @@ flowchart LR
 - **Solução:** embedar tudo antes e prender o `PgVector` à conexão da transação da API, com savepoint: a confirmação de cada lote só vale no commit de fora.
 - **Onde:** `ingest.py` (`_replace_chunks`).
 
+### Duas ingestões do mesmo documento ao mesmo tempo
+
+- **Sintoma:** documento *concluído* que não aparecia em busca nenhuma, ou trecho de arquivo já removido que seguia respondendo.
+- **Causa:** a limpeza dos trechos rodava sem travar o registro. A ingestão que falhou apagava os trechos da que terminou logo antes, e uma ingestão que terminava durante a remoção gravava trechos órfãos.
+- **Solução:** apagar trechos exige o registro travado (`FOR UPDATE`) até o fim, como na troca e na remoção pelo painel.
+- **Onde:** `ingest.py` (`remove_content`, `_remove_leftovers`), `reprocess.py`.
+
 ### Origem fora do ar prendia documentos e dava 500
 
 - **Sintoma:** timeout da origem no meio do reprocessamento deixava os documentos em *processando*; no teste do conector, virava 500.
