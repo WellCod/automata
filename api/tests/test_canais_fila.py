@@ -420,6 +420,31 @@ def test_dois_atendentes_nao_respondem_a_mesma_conversa(
     assert client.post(f"{url}/reply", json={"text": "Assumi"}).status_code == 200
 
 
+def _wa_batch(sender: str, texts: list[str | None]) -> bytes:
+    """Um webhook com várias mensagens da mesma pessoa, como a Meta manda sob carga."""
+    payload = json.loads(_wa_body(sender, texts[0]))
+    messages = payload["entry"][0]["changes"][0]["value"]["messages"]
+    for text in texts[1:]:
+        extra = json.loads(_wa_body(sender, text))
+        messages += extra["entry"][0]["changes"][0]["value"]["messages"]
+    return json.dumps(payload).encode()
+
+
+def test_sair_no_mesmo_webhook_passa_na_frente(
+    client: TestClient, fake: FakeProviders, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.channels import service
+
+    model = _use_model(monkeypatch)
+    model.release.set()
+    channel = _channel(client, "whatsapp", _agent(client, "sair no lote"), WA)
+    body = _wa_batch("5511800000020", ["oi", None, "sair"])
+    assert _wa_post(client, channel, body).status_code == 200
+    assert model.turns == []
+    assert _texts(fake) == [service.EXIT_MESSAGE]
+    assert _messages(channel) == []
+
+
 @pytest.mark.asyncio
 async def test_queda_no_meio_do_turno_nao_responde_a_mensagem_juntada(
     client: TestClient, fake: FakeProviders, monkeypatch: pytest.MonkeyPatch
@@ -446,3 +471,29 @@ async def test_queda_no_meio_do_turno_nao_responde_a_mensagem_juntada(
     # Só as desta pessoa: a retomada também responde o que outros testes deixaram na fila
     assert [body for _, body in fake.sent if body.get("to") == person] == []
     assert [m.status for m in _messages(channel)] == ["failed", "failed"]
+
+
+@pytest.mark.asyncio
+async def test_turno_ja_respondido_por_outro_nao_abandona_a_mensagem_seguinte(
+    client: TestClient, fake: FakeProviders, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.channels import service
+
+    channel_id = uuid.UUID(_channel(client, "whatsapp", _agent(client, "turno velho"), WA))
+    person = "5511800000025"
+    (first,) = await asyncio.to_thread(service.accept, channel_id, [_inbound(person, "oi")])
+    conversation_id = first.saved.conversation_id
+    # turno montado antes da espera por vaga; outro worker respondeu à mensagem nesse meio tempo
+    stale = await asyncio.to_thread(service._next_turn, conversation_id)
+    await asyncio.to_thread(service._mark, first.saved.message_id, service.ANSWERED)
+    await asyncio.to_thread(service.accept, channel_id, [_inbound(person, "e o prazo?")])
+    read_queue, stale_turns = service._next_turn, [stale]
+    monkeypatch.setattr(
+        service,
+        "_next_turn",
+        lambda conversation: stale_turns.pop() if stale_turns else read_queue(conversation),
+    )
+    loaded = await asyncio.to_thread(service._load, channel_id)
+    assert loaded is not None
+    await asyncio.wait_for(service.drain(*loaded, conversation_id), 30)
+    assert _texts(fake) == [REPLY]

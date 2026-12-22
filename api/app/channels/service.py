@@ -764,7 +764,8 @@ async def process(channel_id: UUID, accepted: Sequence[Accepted], limiter: Any =
     if loaded is None:
         return
     channel, config = loaded
-    for item in accepted:
+    # um webhook pode trazer várias mensagens: o pedido não espera as respostas às outras
+    for item in sorted(accepted, key=lambda entry: entry.command is None):
         saved, inbound = item.saved, item.inbound
         sender = providers.user_id(channel.kind, inbound.sender)
         # saída e pedido de atendente valem mesmo acima do limite e com o agente ocupado
@@ -773,6 +774,9 @@ async def process(channel_id: UUID, accepted: Sequence[Accepted], limiter: Any =
             continue
         if item.command == HUMAN:
             await _to_human(channel, saved, inbound.reply_to)
+            continue
+        if await asyncio.to_thread(_message_status, saved.message_id) is None:
+            # apagada pela saída da mesma pessoa, tratada antes
             continue
         if limiter is not None:
             # o limitador fala com o Redis de forma síncrona: fora do event loop
@@ -871,14 +875,18 @@ async def drain(channel: Channel, config: AgentConfig, conversation_id: UUID) ->
     """Responde a fila da conversa até esvaziar.
 
     Se outro worker já está na conversa, sai: ele confere a fila de novo depois de soltar
-    a reserva, e a mensagem já estava gravada antes desta tentativa.
+    a reserva, e a mensagem já estava gravada antes desta tentativa. Só sai quando a fila
+    continua no mesmo ponto: o turno pode ter sido respondido por outro durante a espera por
+    vaga, e a mensagem seguinte ficaria sem ninguém até a retomada.
     """
+    refused: UUID | None = None
     while (turn := await asyncio.to_thread(_next_turn, conversation_id)) is not None:
+        if turn.saved.message_id == refused:
+            return
         progressed = await answer(
             channel, config, turn.saved, turn.text, turn.reply_to, turn.sender, turn.others
         )
-        if not progressed:
-            return
+        refused = None if progressed else turn.saved.message_id
 
 
 # mensagem recebida e não respondida: o processo caiu entre o 200 ao provedor e a resposta
