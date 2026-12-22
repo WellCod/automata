@@ -66,7 +66,7 @@ scripts/instance.sh backup
 scripts/instance.sh status
 ```
 
-- `provision` gera o `.env` a partir do `.env.example`, com par RSA novo, senha do banco, chave de cifra e senha do backup; sobe com `tls` (e `backup`, se houver bucket); cria o owner com senha provisória. Se falhar no meio (DNS, download), rode o mesmo comando de novo: ele continua com as chaves já geradas.
+- `provision` gera o `.env` a partir do `.env.example`, com par RSA novo, senha do banco, chave de cifra e senha do backup; sobe com `tls` (e `backup`, se houver bucket); cria o owner com senha provisória. Se falhar no meio (DNS, download), rode de novo: ele continua com as chaves já geradas e aplica o que vier do ambiente, como `DOMAIN` ou `AUTOMATA_VERSION` corrigidos.
 - `upgrade` faz backup, leva o clone do git para a tag pedida (compose, Caddyfile e scripts), troca `AUTOMATA_VERSION`, baixa as imagens, reconstrói a do backup e sobe. Arquivo versionado alterado à mão ou versão que não existe: recusa antes de mudar qualquer coisa.
 - Voltar uma versão: [`docs/atualizacao.md`](../../atualizacao.md). Restaurar o backup: [`docs/restauracao.md`](../../restauracao.md).
 
@@ -161,6 +161,12 @@ O dependabot abre PRs semanais (npm e uv) e mensais (actions e Docker). Ficam ig
 - **Causa:** `aws s3 ls` sai com 1, sem mensagem, quando o prefixo não tem objeto, e `weekly/` ainda estava vazio.
 - **Solução:** saída 1 sem mensagem é lista vazia; erro com mensagem continua interrompendo.
 - **Onde:** Fase 60.
+
+### Retomada do `provision` mantinha o valor errado
+
+- **Sintoma:** com `DOMAIN` ou `AUTOMATA_VERSION` errado, corrigir e rodar de novo repetia a mesma falha. Uma chave que não fosse gerada ficava vazia, e a retomada subia assim.
+- **Solução:** o `.env` só aparece com todas as chaves, e as variáveis do ambiente são aplicadas a cada tentativa.
+- **Onde:** revisão da Fase 60.
 
 ### Atualização só trocava as imagens
 
