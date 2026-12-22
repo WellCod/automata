@@ -98,7 +98,7 @@ O cookie dura 1 hora. Quando uma chamada volta 401, `lib/session.ts` a segura e 
 
 - O botão do provedor (SSO) e "Esqueci minha senha" abrem em outra aba. O diálogo consulta `/api/v1/me` a cada 3 segundos e ao voltar para a janela, e fecha quando a sessão existe.
 - Senha provisória: o diálogo aponta para a troca em outra aba e continua depois dela.
-- Entrar com outra conta não libera as chamadas em espera: a tela é de quem estava ali. Ou entra a conta anterior, ou a página recarrega com a nova.
+- Entrar com outra conta não libera as chamadas em espera, e as novas (consultas periódicas) também esperam enquanto o diálogo está aberto: a tela é de quem estava ali. Ou entra a conta anterior, ou a página recarrega com a nova.
 - Chamada nova que não usa o client gerado passa por `fetchWithSession`, não por `fetch`.
 
 ### Polling

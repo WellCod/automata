@@ -43,6 +43,8 @@ function ExpiredSession() {
       setMustChangePassword(true);
       return;
     }
+    // senha já trocada: o formulário volta, para a conta anterior poder entrar
+    setMustChangePassword(false);
     // a tela e as chamadas em espera são de quem estava aqui: não passam para outra conta
     if (previousUser && previousUser.id !== user.id) {
       setOtherAccount(user.email ?? user.id);

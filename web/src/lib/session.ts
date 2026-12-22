@@ -87,8 +87,12 @@ export async function fetchWithSession(
   // o corpo de um Request só pode ser lido uma vez: cada envio usa uma cópia
   const isRequest = input instanceof Request;
   const send = () => fetch(isRequest ? input.clone() : input, init);
+  const signal = init?.signal ?? (isRequest ? input.signal : null);
+  // com o login aberto o cookie já pode ser de outra conta: uma consulta periódica traria os
+  // dados dela para a tela de quem estava aqui
+  if (expired) await waitForSession(signal);
   const response = await send();
   if (response.status !== 401) return response;
-  const restored = await waitForSession(init?.signal ?? (isRequest ? input.signal : null));
+  const restored = await waitForSession(signal);
   return restored ? send() : response;
 }

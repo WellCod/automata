@@ -143,6 +143,42 @@ describe("sessão vencida no meio do uso", () => {
     await waitFor(() => expect(saved).toHaveLength(1));
   });
 
+  it("chamada nova também espera enquanto a sessão é de outra conta", async () => {
+    const bia = { ...ana, id: "u2", email: "bia@exemplo.com" };
+    loginResult = { account: bia };
+    const dialog = await saveWithExpiredSession();
+    await login(dialog);
+    await within(dialog).findByRole("alert");
+
+    // uma consulta periódica da tela da Ana: com o cookie da Bia, traria os dados dela
+    const accountsServed: (string | undefined)[] = [];
+    const answered = fetchWithSession("/api/api/v1/me").then(async (response) => {
+      accountsServed.push(((await response.json()) as typeof ana).email);
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(accountsServed).toEqual([]);
+
+    loginResult = { account: ana };
+    await login(dialog);
+    await answered;
+    expect(accountsServed).toEqual(["ana@exemplo.com"]);
+  });
+
+  it("outra conta com senha provisória ainda deixa a anterior entrar de novo", async () => {
+    const bia = { ...ana, id: "u2", email: "bia@exemplo.com" };
+    loginResult = { account: { ...bia, scopes: [] }, must_change_password: true };
+    const dialog = await saveWithExpiredSession();
+    await login(dialog);
+    await within(dialog).findByRole("link", { name: /troque a senha/i });
+
+    session = bia; // trocou a senha na outra aba
+    window.dispatchEvent(new Event("focus"));
+    expect(await within(dialog).findByText(/você entrou como bia@exemplo.com/i)).toBeVisible();
+    loginResult = { account: ana };
+    await login(dialog);
+    await waitFor(() => expect(saved).toHaveLength(1));
+  });
+
   it("o provedor abre em outra aba e a volta fecha o diálogo", async () => {
     ssoEnabled = true;
     const dialog = await saveWithExpiredSession();
