@@ -1,6 +1,6 @@
 ---
 tags: [módulo, integrações, mcp]
-adrs: [0009, 0016, 0026, 0036, 0045]
+adrs: [0009, 0016, 0026, 0036, 0045, 0052]
 ---
 
 # 13 · Integrações
@@ -16,7 +16,7 @@ Outros sistemas (o site da empresa, um CRM, um assistente como o Claude Desktop 
 | **API REST** | Sistemas que já sabem o que querem chamar | `POST /agents/{id}/runs` do AgentOS |
 | **MCP server mode** | Assistentes de IA | Conectam em `/mcp` e passam a ter "rodar agente" como ferramenta |
 
-O owner emite na página **Integrações** um **token** que só abre os agentes e times escolhidos. O token vale até 90 dias, aparece uma vez só e pode ser revogado na hora. Cada token tem limite de execuções por minuto, nasce com orçamento mensal e, opcionalmente, também dispara a suíte de testes ou faz pedidos de titular.
+O owner emite na página **Integrações** um **token** que só abre os agentes e times escolhidos. A **integração** é o cadastro do sistema: nome e acesso. O **token** é uma credencial dela: vale até 90 dias, aparece uma vez só, pode ser revogado na hora e renovado sem perder memória, conversas nem orçamento. Cada integração tem limite de execuções por minuto, nasce com orçamento mensal e, opcionalmente, também dispara a suíte de testes ou faz pedidos de titular.
 
 Para o MCP há também um **modo OAuth**: tokens curtos emitidos por um provedor externo, com permissões por cliente definidas no ambiente.
 
@@ -27,6 +27,7 @@ Para o MCP há também um **modo OAuth**: tokens curtos emitidos por um provedor
 - **O agente precisa estar onde o cliente está:** no site, no app, no sistema interno.
 - **Acesso mínimo:** o sistema do site só precisa do agente de atendimento, não de todos.
 - **Token vazado:** revogação imediata, validade curta, limite por minuto e orçamento evitam que um token vire um proxy de LLM pago.
+- **Trocar o token sem recomeçar:** a identidade é da integração, então renovar a credencial não muda quem é o cliente.
 - **Um cliente, uma memória:** o integrador identifica o usuário final para cada pessoa ter a própria memória.
 
 ## 3. Como usar
@@ -36,7 +37,19 @@ Para o MCP há também um **modo OAuth**: tokens curtos emitidos por um provedor
 1. Em **Integrações** (owner), clique em **Nova integração**.
 2. Dê um nome, escolha os agentes e times publicados, a validade (até 90 dias) e, se precisar, as suítes de teste e os pedidos de titular.
 3. Copie o token: ele não aparece de novo. Com o modo MCP legado, o painel mostra também o JSON pronto para o cliente MCP com os IDs, nomes e descrições dos agentes e times liberados.
-4. Para cortar, clique em **Revogar**.
+4. Para cortar, clique em **Revogar**: caem a integração e todas as credenciais dela.
+
+### Renovar
+
+1. Na integração, clique em **Renovar** e escolha a validade da nova credencial e por quantos dias a anterior ainda vale (7 por padrão).
+2. Copie o token novo e troque no sistema dentro desse prazo. Nesse tempo os dois valem.
+3. No fim da sobreposição, a anterior cai sozinha. Com zero dias, cai na hora: use quando o token vazou.
+
+São no máximo duas credenciais ativas. Para renovar de novo antes do fim da sobreposição, revogue uma delas na lista. Um destino de aviso que assine **Credencial de integração perto de vencer** (página Alertas) recebe o aviso 14, 7 e 1 dia antes.
+
+### Mudar o acesso
+
+**Editar acesso** muda nome, agentes, times, suítes e pedidos do titular. Vale para os tokens já emitidos, em até 30 segundos.
 
 ### Chamar pela API
 
@@ -63,9 +76,11 @@ Na instância vazia, o painel oferece **modelos prontos** (`/api/v1/templates`):
 
 ## 4. Como funciona por dentro
 
-### O token
+### A integração e as credenciais
 
-É um JWT assinado pela API, como o do painel, com `sub = integration:<id>`, um `jti` próprio e scopes por recurso:
+`integration` guarda nome, recursos liberados, scopes e revogação. `integration_token` guarda as credenciais: `jti`, validade, `kid`, fim da sobreposição (`overlap_ends_at`) e o último aviso de vencimento mandado. Memória, sessões, orçamento, trilha e dados do titular usam `integration:<id da integração>`.
+
+O token é um JWT assinado pela API, como o do painel, com esse `sub`, um `jti` próprio e scopes por recurso:
 
 | Scope | Libera |
 |---|---|
@@ -74,15 +89,25 @@ Na instância vazia, o painel oferece **modelos prontos** (`/api/v1/templates`):
 | `evals:<id>:read`, `evals:<id>:run` | A suíte de um config ([módulo 07](../07-testes-e-evals/README.md)) |
 | `data_subjects:request` | Pedidos do próprio titular ([módulo 12](../12-privacidade-e-lgpd/README.md)) |
 
-A API guarda o `jti`, os recursos, a validade e o `kid` da chave que assinou, nunca o token. Token assinado com a chave anterior aparece marcado ([módulo 11](../11-acesso-e-seguranca/README.md#troca-de-chaves)).
+Quem decide o acesso são os scopes **da integração**. O `RevocationMiddleware` os lê do cache de revogação e, quando diferem dos gravados no JWT, assina de novo as mesmas claims com os scopes atuais e troca o cabeçalho só dentro da requisição. O AgentOS, o `/mcp` e as rotas próprias leem os scopes por caminhos diferentes, e a troca num ponto só cobre todos.
+
+A API guarda o `jti`, a validade e o `kid` da chave que assinou, nunca o token. Token assinado com a chave anterior aparece marcado ([módulo 11](../11-acesso-e-seguranca/README.md#troca-de-chaves)).
 
 ### Emissão
 
 `POST /api/v1/integrations` (só owner) recusa agente ou time inexistente, de outro tipo ou não publicado, e suíte de workflow. Com `DEFAULT_INTEGRATION_BUDGET_USD` maior que zero (padrão 50), cria junto um orçamento mensal com bloqueio para `integration:<id>`.
 
+### Renovação
+
+`POST /api/v1/integrations/{id}/credentials` trava a linha da integração, conta as credenciais ativas, marca o fim da sobreposição na anterior e grava a nova. A trava é a mesma da revogação e da mudança de acesso: renovações simultâneas não passam de duas ativas, e nenhuma credencial nasce depois de a integração ser revogada. O fim da sobreposição vale no segundo exato, não na recarga do cache.
+
+### Aviso de vencimento
+
+O poller de avisos confere, a cada minuto, a credencial ativa mais nova de cada integração. O marco (14, 7 ou 1 dia) fica gravado na credencial, então sai uma vez, mesmo com mais de uma réplica. Credencial emitida com validade menor que um marco não avisa sobre ele. Sem destino que assine o evento, nada é marcado.
+
 ### Uma chamada
 
-1. `RevocationMiddleware` lê o token (com ou sem `Bearer`) e recusa `jti` revogado. Define quem está chamando.
+1. `RevocationMiddleware` lê o token (com ou sem `Bearer`) e recusa `jti` revogado ou com a sobreposição encerrada. Aplica os scopes atuais da integração e define quem está chamando.
 2. `RunRateLimitMiddleware` aplica 60 execuções por minuto por token (`RUN_RATE_LIMIT_PER_MINUTE`).
 3. O AgentOS confere assinatura, validade e scope.
 4. A factory monta a versão vigente, com canário. Pedir uma versão específica por `factory_input.version_id` exige `configs:write`.
@@ -104,13 +129,14 @@ O `/mcp` é o servidor MCP do próprio AgentOS (Streamable HTTP). As ferramentas
 |---|---|
 | Scopes do token, revogação, quem chama | `api/app/integrations.py` |
 | Vínculo do titular ao histórico | `api/app/integration_sessions.py` |
-| Emissão, lista e revogação | `api/app/routers/integrations.py`, `models/integration.py` |
+| Criação, renovação, acesso e revogação | `api/app/routers/integrations.py`, `models/integration.py` |
+| Aviso de vencimento | `api/app/integration_expiry.py` |
 | MCP legado e OAuth | `api/app/mcp_auth.py`, `api/app/main.py` (`create_app`), `settings.py` (`validate_mcp_oauth`) |
 | Limite por minuto | `api/app/run_limit.py` |
 | `end_user` e dono da memória | `api/app/agents/factory.py` (`FactoryInput`, `memory_owner`) |
 | Modelos prontos | `api/app/routers/templates.py`, `web/src/components/first-agent.tsx` |
-| Migrations | `0011` (tokens), `0012` (revogação), `0024` (suítes), `0035` (kid) |
-| Painel | `web/src/app/integracoes/`, `web/src/lib/mcp-snippet.ts` |
+| Migrations | `0011` (tokens), `0012` (revogação), `0024` (suítes), `0035` (kid), `0079` (integração separada da credencial) |
+| Painel | `web/src/app/integracoes/`, `web/src/components/integration-credentials.tsx`, `web/src/lib/mcp-snippet.ts` |
 | Referência e demo OAuth | [`docs/api-integracao.md`](../../api-integracao.md), `api/scripts/mcp_oauth_demo/`, [`DEMO.md`](../../../DEMO.md) |
 
 ## 6. Decisões
@@ -122,6 +148,7 @@ O `/mcp` é o servidor MCP do próprio AgentOS (Streamable HTTP). As ferramentas
 | [0026](../../adr/0026-rotacao-de-chaves.md) | `kid` no token e chave anterior aceita durante a troca | Troca sem janela, derrubando as integrações |
 | [0036](../../adr/0036-pedido-do-titular-e-prazo.md) | Token pede só o próprio titular | Token com acesso a qualquer titular |
 | [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | `end_user` no `factory_input`; orçamento padrão; limite por minuto | Memória compartilhada por token |
+| [0052](../../adr/0052-integracao-com-credencial-renovavel.md) | A integração é a identidade e o token, uma credencial renovável com sobreposição | Token sem validade; refresh token OAuth; copiar os dados para a identidade nova |
 
 O modo OAuth do MCP (#413) não tem ADR próprio.
 
@@ -149,6 +176,19 @@ Ver [módulo 09](../09-execucao-e-observabilidade/README.md#o-lifespan-do-agento
 - **Solução:** memória desligada sem identificação (#338), depois `end_user` (#349).
 - **Onde:** Fases 51 e 53.
 
+### Renovar o token apagava o histórico dos clientes
+
+- **Causa:** o `sub` levava o id do próprio token. O token novo era outra identidade: memória e sessões ficavam na antiga.
+- **Solução:** o id é da integração, e a migration 0079 criou uma integração com o mesmo id de cada token existente.
+- **O que não pode voltar:** gravar dado de cliente pelo id da credencial ou pelo `jti`.
+
+### `end_user` separava a memória só no nome
+
+- **Sintoma:** com `end_user` informado, a memória de uma pessoa aparecia para as outras do mesmo token.
+- **Causa:** o dono calculado só ligava a memória. O Agno lia e gravava com o usuário do run, que é o `sub` do token.
+- **Solução:** o `AgentMemoryManager` fixa o dono na montagem e ignora o usuário que o Agno passa. O que foi gravado antes em `integration:<id>` deixa de ser lido e sai pela retenção ou por um pedido de exclusão desse titular.
+- **O que não pode voltar:** teste de memória de integração que só confere se ela está ligada, sem duas pessoas.
+
 ### Token vazado como proxy de LLM pago
 
 - **Causa:** as rotas de run e o `/mcp` não tinham limite.
@@ -167,7 +207,8 @@ Ver [módulo 09](../09-execucao-e-observabilidade/README.md#o-lifespan-do-agento
 - **O limite por minuto** conta todo `POST /mcp`, inclusive a abertura da sessão e a listagem de ferramentas.
 - **No modo legado,** o `/mcp` aceita também o JWT de sessão do painel.
 - **Workflow** não entra em token de integração (o OAuth aceita).
-- **O token não acompanha o config:** liberar mais agentes exige outro token.
+- **Scopes gravados no JWT ficam desatualizados** depois de editar o acesso: quem decodifica o token vê os da emissão. A API usa os da integração.
+- **Voltar a migration 0079** revoga as credenciais em sobreposição e as que têm no JWT acesso já retirado, porque o código anterior não conhece nenhum dos dois.
 - **Exposição no Compose:** defina `API_DOMAIN` no perfil `tls` para receber REST e `/mcp` no subdomínio da API. O proxy do painel continua usando somente a sessão do navegador.
 
 ## 9. Como testar
@@ -175,9 +216,12 @@ Ver [módulo 09](../09-execucao-e-observabilidade/README.md#o-lifespan-do-agento
 | Arquivo | O que prova |
 |---|---|
 | `api/tests/test_integrations.py` | O token só vê e roda o liberado; revogação na hora; só owner emite; revogação com banco fora; isolamento de dois titulares no mesmo token |
+| `api/tests/test_integracao_renovavel.py` | Memória, sessão e orçamento depois de renovar; sobreposição; limite de duas; corrida; acesso novo no token antigo por REST e MCP; aviso uma vez por marco |
+| `api/tests/test_migracao_0079_integracao.py` | Ids preservados na ida e na volta |
+| `api/tests/test_memory.py` | Duas pessoas da mesma integração não dividem memória |
 | `api/tests/test_contrato_integracao.py` | Os campos das rotas de run e do continue não mudam sem querer |
 | `api/tests/test_mcp_auth.py`, `test_mcp_server.py` | 401 sem token; initialize real com o lifespan montado |
 | `api/tests/test_mcp_oauth.py`, `test_mcp_oauth_demo.py` | Tokens recusados por audiência, tipo e validade; cliente só roda o liberado; configuração parcial falha fechada |
 | `api/tests/test_limite_de_runs.py`, `test_padroes_seguros.py` | Orçamento na emissão, 429 acima do limite, memória por usuário final |
 | `api/tests/test_primeiro_agente.py` | Modelo pronto com defesas |
-| `web/src/test/integrations.test.tsx` | Token mostrado uma vez, snippet MCP, token só de suíte |
+| `web/src/test/integrations.test.tsx` | Token mostrado uma vez, snippet MCP, token só de suíte, renovação, credenciais e edição do acesso |

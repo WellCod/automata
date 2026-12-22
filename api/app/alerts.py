@@ -338,6 +338,7 @@ def poll_once(now: datetime | None = None) -> None:
     from app.caller_budget import check_caller_budgets
     from app.data_subjects import check_requests
     from app.evals.runner import check_stale_runs
+    from app.integration_expiry import check_expiring_credentials
     from app.job_queue import check_jobs
     from app.reconciliation import check_divergence
     from app.retention import check_retention
@@ -352,6 +353,7 @@ def poll_once(now: datetime | None = None) -> None:
         check_caller_budgets,
         check_errors,
         check_channels,
+        check_expiring_credentials,
         check_requests,
         check_jobs,
         check_divergence,

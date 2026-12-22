@@ -32,3 +32,4 @@ def revocation_db_available(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(integrations, "_load_revoked", set)
     monkeypatch.setattr(integrations, "_load_cutoffs", dict)
     monkeypatch.setattr(integrations, "_load_users", set)
+    monkeypatch.setattr(integrations, "_load_integration_access", integrations.IntegrationAccess)

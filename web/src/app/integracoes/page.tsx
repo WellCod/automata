@@ -9,6 +9,12 @@ import { apiErrorMessage } from "@/lib/api/errors";
 import { mcpSnippet } from "@/lib/mcp-snippet";
 import type { components } from "@/lib/api/schema.d.ts";
 import { CallerBudgetEditor } from "@/components/caller-budget";
+import {
+  AccessForm,
+  CredentialList,
+  isUsable,
+  RenewForm,
+} from "@/components/integration-credentials";
 import { Button } from "@/components/ui/button";
 import { useCan } from "@/lib/api/users";
 
@@ -259,8 +265,8 @@ function NewIntegration({ onIssued }: { onIssued: (issued: Issued) => void }) {
         </label>
         {dataSubjects && (
           <p className="text-[11px] text-amber-600 dark:text-amber-400">
-            O token pede pelo próprio titular, que reúne todas as conversas feitas com ele. Para
-            separar clientes finais, use um token por sistema.
+            O token pede pelo próprio titular, que reúne todas as conversas da integração. Para
+            separar clientes finais, use uma integração por sistema.
           </p>
         )}
       </fieldset>
@@ -283,9 +289,30 @@ function NewIntegration({ onIssued }: { onIssued: (issued: Issued) => void }) {
   );
 }
 
+function EditAccess({ item, onClose }: { item: Integration; onClose: () => void }) {
+  const { data: agents } = usePublished("agent");
+  const { data: teams } = usePublished("team");
+  const { data: testableAgents } = useTestable("agent");
+  const { data: testableTeams } = useTestable("team");
+  // sem as listas, um config liberado apareceria pelo id
+  if (!agents || !teams || !testableAgents || !testableTeams)
+    return <p className="text-muted-foreground w-full text-[13px]">Carregando…</p>;
+  return (
+    <AccessForm
+      integration={item}
+      agents={agents}
+      teams={teams}
+      testable={[...testableAgents, ...testableTeams]}
+      onClose={onClose}
+    />
+  );
+}
+
 function IntegrationRow({ item, names }: { item: Integration; names: Record<string, string> }) {
   const queryClient = useQueryClient();
   const [confirm, setConfirm] = useState(false);
+  const [open, setOpen] = useState<"renew" | "access" | null>(null);
+  const [renewed, setRenewed] = useState<Issued | null>(null);
   const revoke = useMutation({
     mutationFn: async () => {
       const result = await client.DELETE("/api/v1/integrations/{integration_id}", {
@@ -295,8 +322,8 @@ function IntegrationRow({ item, names }: { item: Integration; names: Record<stri
     },
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["integrations"] }),
   });
-  const expired = new Date(item.expires_at) < new Date();
-  const status = item.revoked_at ? "revogado" : expired ? "expirado" : "ativo";
+  const usable = item.credentials.some(isUsable);
+  const status = item.revoked_at ? "revogada" : usable ? "ativa" : "sem credencial válida";
   const resources = [...item.agent_ids, ...item.team_ids].map((i) => names[i] ?? i);
   const suites = item.eval_ids.map((i) => names[i] ?? i);
 
@@ -306,14 +333,14 @@ function IntegrationRow({ item, names }: { item: Integration; names: Record<stri
         <span className="text-foreground text-[13px] font-medium">
           {item.name}{" "}
           <span
-            className={`ml-1 text-[11px] ${status === "ativo" ? "text-accent" : "text-muted-foreground"}`}
+            className={`ml-1 text-[11px] ${status === "ativa" ? "text-accent" : "text-muted-foreground"}`}
           >
             {status}
           </span>
-          {status === "ativo" && !item.on_current_key && (
+          {status === "ativa" && !item.on_current_key && (
             <span
               className="ml-1 text-[11px] text-amber-600 dark:text-amber-400"
-              title="Assinado com a chave JWT anterior ou antes do kid: emita um novo antes de tirar a chave anterior"
+              title="Assinado com a chave JWT anterior ou antes do kid: renove antes de tirar a chave anterior"
             >
               chave anterior
             </span>
@@ -335,14 +362,14 @@ function IntegrationRow({ item, names }: { item: Integration; names: Record<stri
           </span>
         )}
         <span className="text-muted-foreground text-[11px]">
-          emitido por {item.created_by} em {formatDate(item.created_at)} · expira em{" "}
-          {formatDate(item.expires_at)}
+          criada por {item.created_by} em {formatDate(item.created_at)}
         </span>
-        {status === "ativo" && (
+        <CredentialList integration={item} />
+        {!item.revoked_at && (
           <CallerBudgetEditor subject={`integration:${item.id}`} label={item.name} />
         )}
       </div>
-      {status === "ativo" &&
+      {!item.revoked_at &&
         (confirm ? (
           <div className="flex gap-2">
             <Button
@@ -357,10 +384,43 @@ function IntegrationRow({ item, names }: { item: Integration; names: Record<stri
             </Button>
           </div>
         ) : (
-          <Button onClick={() => setConfirm(true)} variant="subtleDestructive">
-            Revogar
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => setOpen("renew")} aria-label={`Renovar ${item.name}`}>
+              Renovar
+            </Button>
+            <Button
+              onClick={() => setOpen("access")}
+              variant="muted"
+              aria-label={`Editar acesso de ${item.name}`}
+            >
+              Editar acesso
+            </Button>
+            <Button onClick={() => setConfirm(true)} variant="subtleDestructive">
+              Revogar
+            </Button>
+          </div>
         ))}
+      {revoke.isError && (
+        <p className="text-destructive w-full text-[13px]" role="alert">
+          {revoke.error.message}
+        </p>
+      )}
+      {open === "renew" && (
+        <RenewForm
+          integration={item}
+          onIssued={(issued) => {
+            setOpen(null);
+            setRenewed(issued);
+          }}
+          onCancel={() => setOpen(null)}
+        />
+      )}
+      {open === "access" && <EditAccess item={item} onClose={() => setOpen(null)} />}
+      {renewed && (
+        <div className="w-full">
+          <IssuedToken issued={renewed} onClose={() => setRenewed(null)} />
+        </div>
+      )}
     </li>
   );
 }

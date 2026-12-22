@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plug } from "lucide-react";
+import { Plug, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { McpToolReview } from "@/components/mcp-tool-review";
 import { McpToolReviewHistory } from "@/components/mcp-tool-review-history";
@@ -11,6 +11,7 @@ import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
 import { useDiscoverMcpServer } from "@/lib/api/mcp-servers";
 import { useCan } from "@/lib/api/users";
+import { changedToolsWarning, mcpToolStatus, toolCountSummary } from "@/lib/mcp-tool-status";
 import { Button } from "@/components/ui/button";
 
 function formatDate(iso: string | null | undefined): string {
@@ -20,6 +21,7 @@ function formatDate(iso: string | null | undefined): string {
 
 function ServerCard({ server, onEdit }: { server: McpServer; onEdit: () => void }) {
   const queryClient = useQueryClient();
+  const status = mcpToolStatus(server);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const discover = useDiscoverMcpServer(server.id);
@@ -90,14 +92,26 @@ function ServerCard({ server, onEdit }: { server: McpServer; onEdit: () => void 
           </dd>
         </div>
         <div>
-          <dt className="text-[var(--text-label)]">Tools</dt>
-          <dd className="text-foreground">{server.tools ? server.tools.length : "—"}</dd>
+          <dt className="text-[var(--text-label)]">Ferramentas aprovadas</dt>
+          <dd className="text-foreground">
+            {server.tools ? `${status.approved} de ${status.found}` : "—"}
+          </dd>
         </div>
         <div>
           <dt className="text-[var(--text-label)]">Última descoberta</dt>
           <dd className="text-foreground">{formatDate(server.tools_discovered_at)}</dd>
         </div>
       </dl>
+
+      {status.changed.length > 0 && (
+        <p
+          className="flex items-start gap-1.5 text-[13px] text-amber-700 dark:text-amber-400"
+          role="status"
+        >
+          <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+          {changedToolsWarning(status.changed.length)}
+        </p>
+      )}
 
       <div aria-live="polite">
         {discover.isError && (
@@ -107,7 +121,10 @@ function ServerCard({ server, onEdit }: { server: McpServer; onEdit: () => void 
         )}
         {discover.isSuccess && (
           <p className="text-accent text-[13px]">
-            Conectado: {discover.data.tools?.length ?? 0} tools encontradas.
+            Conectado: {toolCountSummary(mcpToolStatus(discover.data))}.
+            {discover.data.tool_changes?.length
+              ? " Revise abaixo as que aguardam aprovação do proprietário."
+              : ""}
           </p>
         )}
         {remove.isError && (

@@ -30,11 +30,11 @@ def _owner_hash(session_id: str, actor: str, end_user: str | None) -> str:
 
 
 def split_integration_subject(user_id: str) -> tuple[str, str] | None:
-    """Separa o token e o usuário final sem alterar identificadores que contêm dois-pontos."""
+    """Separa a integração e o usuário final sem alterar identificadores que contêm dois-pontos."""
     if user_id.startswith("integration:"):
-        token_id, _, end_user = user_id.removeprefix("integration:").partition(":")
-        if token_id and end_user:
-            return f"integration:{token_id}", end_user
+        integration_id, _, end_user = user_id.removeprefix("integration:").partition(":")
+        if integration_id and end_user:
+            return f"integration:{integration_id}", end_user
     return None
 
 

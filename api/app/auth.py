@@ -86,12 +86,11 @@ def issue_token(
     painel (Next.js Route Handler) e pelos testes de integração. Nunca pelo
     browser diretamente (ADR-0005).
     """
-    settings = get_settings()
     now = datetime.now(UTC)
     issued_at = now.timestamp()
     if issued_after is not None:
         issued_at = max(issued_at, nextafter(issued_after.timestamp(), inf))
-    payload: dict[str, object] = {
+    payload: dict[str, Any] = {
         "sub": user_id,
         "scopes": scopes,
         "aud": audience,
@@ -101,6 +100,20 @@ def issue_token(
         "jti": jti or uuid4().hex,
         **(extra or {}),
     }
+    return _sign(payload)
+
+
+def with_scopes(claims: dict[str, Any], scopes: list[str]) -> str:
+    """Assina de novo as claims já verificadas de um token, trocando só os scopes.
+
+    Serve à integração cujo acesso mudou depois da emissão (ADR-0052). O resultado fica
+    dentro da requisição: `jti`, emissão e validade continuam os do token original.
+    """
+    return _sign({**claims, "scopes": scopes})
+
+
+def _sign(payload: dict[str, Any]) -> str:
+    settings = get_settings()
     return jwt.encode(
         payload,
         settings.jwt_private_key,

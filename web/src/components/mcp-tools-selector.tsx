@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useId } from "react";
 import client from "@/lib/api/client";
 import type { components } from "@/lib/api/schema.d.ts";
+import { mcpToolStatus } from "@/lib/mcp-tool-status";
 
 export type McpServer = components["schemas"]["McpServerResponse"];
 export type McpBinding = {
@@ -43,6 +44,7 @@ function ServerBinding({
 }) {
   const baseId = useId();
   const tools = server.tools ?? [];
+  const changedTools = new Set(mcpToolStatus(server).changed);
   const enabled = binding !== undefined;
   const needsReview = binding?.tools === null;
   const selected = new Set(binding?.tools ?? []);
@@ -153,6 +155,15 @@ function ServerBinding({
                           <code className="text-foreground text-[12px]">{tool.name}</code>
                           {tool.description && (
                             <span className={`${hintCls} block`}>{tool.description}</span>
+                          )}
+                          {changedTools.has(tool.name) && (
+                            <span className="block text-[11px] text-amber-700 dark:text-amber-400">
+                              Mudou no servidor: bloqueada até a revisão em{" "}
+                              <Link href="/mcp" className="underline underline-offset-2">
+                                Servidores MCP
+                              </Link>
+                              .
+                            </span>
                           )}
                         </span>
                       </label>

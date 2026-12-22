@@ -175,6 +175,7 @@ def test_revogacao_bloqueia_na_queda_e_reavalia_quando_o_banco_volta(
     monkeypatch.setattr(integrations, "_load_revoked", load_revoked)
     monkeypatch.setattr(integrations, "_load_cutoffs", dict)
     monkeypatch.setattr(integrations, "_load_users", set)
+    monkeypatch.setattr(integrations, "_load_integration_access", integrations.IntegrationAccess)
     monkeypatch.setattr(integrations, "monotonic", lambda: agora)
     monkeypatch.setattr(integrations, "decode_token", lambda token: {"jti": token, "sub": "owner"})
 

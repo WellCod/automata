@@ -16,7 +16,7 @@ from app.budget import current_period
 from app.caller_budget import forget, month_spend, state_for
 from app.db import SessionDep
 from app.models.caller_budget import CallerBudget
-from app.models.integration import IntegrationToken
+from app.models.integration import Integration
 from app.models.user import User
 
 router = APIRouter(
@@ -36,7 +36,7 @@ class CallerBudgetInput(BaseModel):
 
 class CallerBudgetResponse(BaseModel):
     subject: str
-    # e-mail do usuário ou nome do token de integração
+    # e-mail do usuário ou nome da integração
     label: str
     kind: str  # user, integration
     monthly_usd: float
@@ -52,9 +52,9 @@ def _label(session: Session, subject: str) -> tuple[str, str] | None:
     """Nome e tipo de quem chama; None quando o sujeito não existe na instância."""
     if subject.startswith(_INTEGRATION):
         with contextlib.suppress(ValueError):
-            token = session.get(IntegrationToken, UUID(subject.removeprefix(_INTEGRATION)))
-            if token is not None:
-                return token.name, "integration"
+            integration = session.get(Integration, UUID(subject.removeprefix(_INTEGRATION)))
+            if integration is not None:
+                return integration.name, "integration"
         return None
     with contextlib.suppress(ValueError):
         user = session.get(User, UUID(subject))
@@ -104,7 +104,7 @@ def put_budget(
 ) -> CallerBudgetResponse:
     """Cria ou troca o orçamento do usuário ou token, com o antes e o depois na trilha."""
     if _label(session, subject) is None:
-        raise HTTPException(status_code=404, detail="Usuário ou token de integração não encontrado")
+        raise HTTPException(status_code=404, detail="Usuário ou integração não encontrado")
     budget = session.get(CallerBudget, subject)
     note(request, before=_snapshot(budget), after=body.model_dump(mode="json"))
     if budget is None:

@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field, model_validator
 
+from app.schemas.names import ResourceName
+
 AlertEvent = Literal[
     "budget.warning",
     "budget.exceeded",
@@ -26,11 +28,13 @@ AlertEvent = Literal[
     # aprovação ou conversa de canal esperando uma pessoa (ADR-0049)
     "approval.waiting",
     "conversation.waiting",
+    # credencial de integração perto de vencer (ADR-0052)
+    "integration.expiring",
 ]
 
 
 class AlertDestinationCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=255)
+    name: ResourceName = Field(min_length=1)
     kind: Literal["webhook", "email"] = "webhook"
     url: str | None = Field(default=None, min_length=8, max_length=2000)
     # só no tipo e-mail (ADR-0037)
@@ -48,7 +52,7 @@ class AlertDestinationCreate(BaseModel):
 
 
 class AlertDestinationUpdate(BaseModel):
-    name: str = Field(min_length=1, max_length=255)
+    name: ResourceName = Field(min_length=1)
     events: list[AlertEvent] = Field(min_length=1)
 
 

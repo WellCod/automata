@@ -82,6 +82,7 @@ flowchart LR
 - `agent_config` guarda os dados exibidos no editor e os ponteiros. O runtime e o catálogo usam o nome e a descrição gravados na versão. Salvar o rascunho não muda esses valores em produção, e a reversão recupera os da versão selecionada.
 - `agent_config_version` guarda cada versão: o `payload` (toda a configuração, em JSONB), o número e o status (`draft` ou `published`).
 - **Salvar rascunho** cria uma linha nova e move `draft_version_id` para ela.
+- **Duas pessoas no mesmo rascunho:** `PUT /configs/{id}/draft` aceita `base_version_id`, a versão que o editor carregou (`null` se não havia nenhuma). Se o conteúdo mudou depois dela, a API responde 409 e nada é gravado. Publicar, ligar canário e reverter não contam como mudança. Sem o campo, a API salva sem conferir, para não quebrar quem já a usa.
 - **Publicar** cria **outra** linha nova, com status `published`, copiando o payload, o nome e a descrição do rascunho; move `current_version_id` para ela e limpa o rascunho.
 - **Rollback** só move `current_version_id` para uma versão publicada do mesmo agente.
 
@@ -303,6 +304,18 @@ A matriz fica no código:
 - **Solução:** rollback, início, aumento e promoção do canário revalidam o catálogo MCP ao vivo e respondem 409 com o motivo.
 - **Onde:** #418 a #420.
 
+### Dois editores salvavam por cima um do outro
+
+- **Sintoma:** duas pessoas (ou duas abas) abriam o mesmo rascunho, e quem salvava por último apagava o trabalho da outra sem aviso. A publicação já conferia, o salvamento não.
+- **Solução:** `base_version_id` no salvamento e 409 quando o conteúdo mudou. A comparação é pelo conteúdo, e não só pelo id: publicar copia o rascunho para uma versão nova, e isso não apaga a edição de ninguém.
+- **Onde:** `ConfigService.check_draft_base`.
+
+### Nome longo demais dava erro interno
+
+- **Sintoma:** nome de agente, time ou workflow com mais de 255 caracteres respondia 500.
+- **Causa:** a coluna tem 255 posições e o schema não limitava. Os outros cadastros já limitavam, com a mensagem em inglês.
+- **Solução:** `ResourceName` (`api/app/schemas/names.py`) em todos os cadastros, com 422 e a mensagem em português.
+
 ## 8. Limitações conhecidas
 
 - **Matriz de modelos no código.** Modelo novo exige `EXTRA_MODELS` ou uma versão nova do Automata, e o mesmo vale para os preços.
@@ -315,6 +328,7 @@ A matriz fica no código:
   - corpo de requisição que não é formulário, ou acima de 10 MB, fica sem sessão gerada, e a primeira mensagem é sorteada à parte.
 - **Estimativa de custo fixa.** A prévia supõe 1.000 tokens de entrada e 300 de saída por chamada.
 - **Publicar revalida só o MCP.** Modelo e capabilities são conferidos ao salvar o rascunho, não de novo ao publicar.
+- **Conflito de rascunho só para quem informa a base.** Cliente da API que não manda `base_version_id` ainda sobrescreve sem aviso.
 - **Autor da versão.** As rotas gravam `panel` como autor; quem fez de fato fica na trilha de auditoria.
 
 ## 9. Como testar
@@ -322,6 +336,7 @@ A matriz fica no código:
 | Arquivo | O que prova |
 |---|---|
 | `api/tests/test_config_service.py` | Publicar cria versão nova; rollback só move o ponteiro. |
+| `api/tests/test_rascunho_e_nomes.py` | Salvar sobre rascunho mudado por outra pessoa dá 409; publicar e reverter não; nome acima de 255 é 422. |
 | `api/tests/test_padroes_seguros.py` | Agente novo nasce com defesas; número de versão é único. |
 | `api/tests/test_factory_runtime.py` | Versão de outro agente recusada; publicar sem restart grava o run; conversa leva os turnos anteriores; rollback bloqueado por ferramenta removida. |
 | `api/tests/test_registry.py` | Sincronização da lista, TTL e banco fora do ar. |

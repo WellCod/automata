@@ -69,7 +69,7 @@ flowchart LR
     X --> DB["MaskingDb<br/>mascara dado pessoal"] --> T[("agno_memories")]
 ```
 
-- **Dono** da memória: o `agent_id` do agente ou o `team_id` do time. O `AgentMemoryManager` sobrescreve a leitura do Agno, que só filtra por usuário, para ler pelo par usuário + dono.
+- **Dono** da memória: o `agent_id` do agente ou o `team_id` do time. O `AgentMemoryManager` sobrescreve a leitura do Agno, que só filtra por usuário, para ler pelo par usuário + dono, e fixa o usuário da memória na montagem do agente.
 - **Quem é o usuário:**
 
   | Origem do run | Usuário da memória |
@@ -206,7 +206,8 @@ Durante uma exclusão pendente ou em execução, o canal pausa a admissão de me
 
 - **Causa:** num token de integração, o Agno força o `sub` do token como usuário e ignora o enviado.
 - **Solução:** memória desligada nesse caso (#338) e, depois, o `end_user` mandado pelo integrador (#349).
-- **Onde:** Fases 51 e 53.
+- **Não bastou:** o dono calculado só ligava a memória; o Agno continuava lendo e gravando pelo `sub`, e as pessoas do mesmo token seguiam dividindo. O `AgentMemoryManager` agora fixa o dono na montagem.
+- **Onde:** Fases 51 e 53, e a revisão do módulo de integrações.
 
 ### Na thread do Slack, uma pessoa lia a memória de outra
 
