@@ -6,11 +6,13 @@ só loga), e a mensagem da exceção é o que o usuário vê: por isso ela é a
 mensagem de bloqueio do agente, e o motivo técnico vai em additional_data.
 """
 
+import asyncio
+import logging
 import os
 import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from agno.exceptions import CheckTrigger, InputCheckError
@@ -21,6 +23,8 @@ from agno.run.team import TeamRunInput
 from app.guardrails.pii import PII_SCAN_MAX_CHARS, CustomPattern, PiiType, find_pii, mask
 from app.schemas.config import GuardrailSettings
 
+logger = logging.getLogger(__name__)
+
 AnyInput = RunInput | TeamRunInput
 
 # Motivos gravados em agent_run.blocked_by
@@ -29,6 +33,9 @@ RULE_INJECTION = "prompt_injection"
 RULE_TOPIC = "off_topic"
 RULE_LENGTH = "input_too_long"
 RULE_MODERATION = "moderation"
+
+# o mesmo prazo do classificador; o SDK da OpenAI esperaria até 600 s
+MODERATION_TIMEOUT_SECONDS = 10.0
 
 # Curta e conservadora: termo genérico demais bloqueia quem tem motivo legítimo.
 # Comparada sem acento e sem maiúscula.
@@ -244,37 +251,65 @@ class LengthGuardrail(_Guardrail):
 
 
 class ModerationGuardrail(_Guardrail):
-    """Moderação da OpenAI, com a mensagem do agente no lugar da técnica."""
+    """Moderação da OpenAI, com a mensagem do agente no lugar da técnica.
 
-    def __init__(self, blocked_message: str, log: BlockLog | None = None) -> None:
+    Chave inválida, limite do provedor ou falta de resposta seguem `on_failure`, como no
+    classificador. Sem isso o Agno engole a exceção do hook e o run segue sem moderação.
+    """
+
+    def __init__(
+        self,
+        blocked_message: str,
+        log: BlockLog | None = None,
+        on_failure: Literal["allow", "block"] = "allow",
+    ) -> None:
         super().__init__(blocked_message, log)
         from agno.guardrails import OpenAIModerationGuardrail
 
+        self.on_failure = on_failure
         self._inner = OpenAIModerationGuardrail()
+
+    def _violation(self, exc: InputCheckError) -> InputCheckError:
+        return _block(
+            self.blocked_message,
+            CheckTrigger.INPUT_NOT_ALLOWED,
+            RULE_MODERATION,
+            categories=(exc.additional_data or {}).get("categories"),
+        )
+
+    def _unavailable(self, exc: Exception) -> None:
+        """Registra a moderação que não respondeu e bloqueia quando a escolha é essa."""
+        error_type = type(exc).__name__
+        logger.warning(
+            "moderação indisponível",
+            extra={"error_type": error_type, "on_failure": self.on_failure},
+        )
+        if self.on_failure == "block":
+            raise _block(
+                self.blocked_message,
+                CheckTrigger.INPUT_NOT_ALLOWED,
+                RULE_MODERATION,
+                category="unavailable",
+                reason=error_type,
+            ) from exc
 
     def _check(self, run_input: AnyInput) -> None:
         try:
             self._inner.check(run_input)
         except InputCheckError as exc:
-            categories = (exc.additional_data or {}).get("categories")
-            raise _block(
-                self.blocked_message,
-                CheckTrigger.INPUT_NOT_ALLOWED,
-                RULE_MODERATION,
-                categories=categories,
-            ) from exc
+            raise self._violation(exc) from exc
+        except Exception as exc:
+            self._unavailable(exc)
 
     async def _acheck(self, run_input: AnyInput) -> None:
         try:
-            await self._inner.async_check(run_input)
+            await asyncio.wait_for(
+                self._inner.async_check(run_input), timeout=MODERATION_TIMEOUT_SECONDS
+            )
         except InputCheckError as exc:
-            categories = (exc.additional_data or {}).get("categories")
-            raise _block(
-                self.blocked_message,
-                CheckTrigger.INPUT_NOT_ALLOWED,
-                RULE_MODERATION,
-                categories=categories,
-            ) from exc
+            raise self._violation(exc) from exc
+        except Exception as exc:
+            self._unavailable(exc)
 
 
 def moderation_available() -> bool:
@@ -321,6 +356,6 @@ def input_guardrails(
         if classifier_enabled():
             hooks.append(ClassifierGuardrail(settings.classifier, blocked_message, log, config_id))
     if settings.moderation:
-        hooks.append(ModerationGuardrail(blocked_message, log))
+        hooks.append(ModerationGuardrail(blocked_message, log, settings.moderation_on_failure))
 
     return hooks

@@ -122,6 +122,9 @@ def effective(base: GuardrailSettings | None, own: GuardrailSettings) -> Guardra
             "blocked_topics": _union(base.blocked_topics, own.blocked_topics),
             "max_input_chars": min(limits) if limits else None,
             "moderation": base.moderation or own.moderation,
+            "moderation_on_failure": "block"
+            if "block" in (base.moderation_on_failure, own.moderation_on_failure)
+            else "allow",
             "classifier": merge_classifier(base.classifier, own.classifier),
             "tool_results": _tool_results(base.tool_results, own.tool_results),
             "output": _output(base.output, own.output),

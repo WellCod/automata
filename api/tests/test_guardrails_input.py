@@ -21,6 +21,7 @@ from app.guardrails.input import (
     RULE_MODERATION,
     RULE_PII,
     RULE_TOPIC,
+    BlockLog,
     LengthGuardrail,
     ModerationGuardrail,
     PiiGuardrail,
@@ -174,6 +175,64 @@ def test_moderacao_troca_mensagem_e_motivo(monkeypatch: pytest.MonkeyPatch) -> N
         guard.check(_input("texto"))
     assert exc.value.message == "Não posso ajudar."
     assert exc.value.additional_data == {"rule": RULE_MODERATION, "categories": ["violence"]}
+
+
+class _FakeOpenAI:
+    """Cliente da OpenAI com a moderação fora do ar, no lugar do que o Agno importa."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        self.moderations = self
+
+    async def create(self, **kwargs: Any) -> Any:
+        raise RuntimeError("401 chave inválida")
+
+
+async def test_moderacao_fora_do_ar_segue_a_escolha_e_aparece_no_log(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-teste")
+    monkeypatch.setattr("openai.AsyncOpenAI", _FakeOpenAI)
+    [aberta] = input_guardrails(GuardrailSettings(moderation=True))
+    with caplog.at_level("WARNING", logger="app.guardrails.input"):
+        await aberta.async_check(_input("oi"))
+    [record] = [r for r in caplog.records if r.getMessage() == "moderação indisponível"]
+    assert record.__dict__["error_type"] == "RuntimeError"
+    assert record.__dict__["on_failure"] == "allow"
+
+    log = BlockLog()
+    settings = GuardrailSettings(moderation=True, moderation_on_failure="block")
+    [fechada] = input_guardrails(settings, log)
+    with pytest.raises(InputCheckError):
+        await fechada.async_check(_input("oi"))
+    assert log.last is not None and log.last.rule == RULE_MODERATION
+    assert log.last.detail["category"] == "unavailable"
+
+
+async def test_moderacao_sem_resposta_respeita_o_prazo(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    import app.guardrails.input as guardrails_input
+
+    class Hanging(_FakeOpenAI):
+        async def create(self, **kwargs: Any) -> Any:
+            await asyncio.sleep(30)
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-teste")
+    monkeypatch.setattr("openai.AsyncOpenAI", Hanging)
+    monkeypatch.setattr(guardrails_input, "MODERATION_TIMEOUT_SECONDS", 0.05)
+    guard = ModerationGuardrail("x", on_failure="block")
+    with pytest.raises(InputCheckError):
+        await asyncio.wait_for(guard.async_check(_input("oi")), timeout=5)
+
+
+def test_piso_com_moderacao_fechada_vence_o_agente() -> None:
+    from app.guardrails.instance import effective
+
+    fechada = GuardrailSettings(moderation=True, moderation_on_failure="block")
+    aberta = GuardrailSettings(moderation=True)
+    assert effective(fechada, aberta).moderation_on_failure == "block"
+    assert effective(aberta, fechada).moderation_on_failure == "block"
+    assert effective(aberta, aberta).moderation_on_failure == "allow"
 
 
 def test_ordem_e_desligado_por_padrao() -> None:

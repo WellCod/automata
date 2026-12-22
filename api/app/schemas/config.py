@@ -202,6 +202,8 @@ class GuardrailSettings(BaseModel):
     max_input_chars: int | None = Field(default=None, ge=50, le=100_000)
     # API de moderação da OpenAI: uma chamada por mensagem, com o texto saindo da instância
     moderation: bool = False
+    # moderação fora do ar ou sem resposta em 10 s: deixa passar ou bloqueia
+    moderation_on_failure: Literal["allow", "block"] = "allow"
     classifier: ClassifierRule | None = None
     tool_results: ToolResultScreening | None = None
     output: OutputRule = Field(default_factory=OutputRule)

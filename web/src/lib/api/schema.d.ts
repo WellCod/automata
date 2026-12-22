@@ -1303,7 +1303,7 @@ export interface paths {
     };
     /**
      * Get Field Values
-     * @description Campos e valores dos documentos prontos da base: o que o modelo vê na tool.
+     * @description Campos e todos os valores dos documentos prontos da base, os que o filtro aceita.
      */
     get: operations["get_field_values_api_v1_knowledge_bases__base_id__fields_get"];
     put?: never;
@@ -4697,6 +4697,12 @@ export interface components {
        * @default false
        */
       moderation: boolean;
+      /**
+       * Moderation On Failure
+       * @default allow
+       * @enum {string}
+       */
+      moderation_on_failure: "allow" | "block";
       classifier?: components["schemas"]["ClassifierRule"] | null;
       tool_results?: components["schemas"]["ToolResultScreening"] | null;
       output?: components["schemas"]["OutputRule"];

@@ -114,6 +114,7 @@ export const DEFAULT_GUARDRAILS: Guardrails = {
   blocked_topics: [],
   max_input_chars: null,
   moderation: false,
+  moderation_on_failure: "allow",
   classifier: null,
   tool_results: null,
   output: DEFAULT_OUTPUT,

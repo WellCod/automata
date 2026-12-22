@@ -76,7 +76,7 @@ Mascarar primeiro e deixar o que custa por último:
 3. **Injeção**: 20 termos em português e inglês mais os extras do agente.
 4. **Tópicos.**
 5. **Classificador** (não roda no replay da demo).
-6. **Moderação** da OpenAI.
+6. **Moderação** da OpenAI. Fora do ar ou sem resposta em 10 s, segue `moderation_on_failure`: `allow` (padrão) deixa passar e registra no log; `block` bloqueia com `category: unavailable`.
 
 A comparação de termos é por trecho, depois de normalizar: minúscula, sem acento, sem caractere invisível e com espaço único.
 
@@ -116,6 +116,7 @@ Tabela `instance_guardrails` (uma linha só). O agente só endurece:
 | Dado pessoal | O modo mais duro; tipos e padrões próprios em união |
 | Booleanos e listas | Ligado se qualquer lado ligar; listas em união |
 | Tamanho máximo | O menor |
+| Moderação fora do ar | Bloquear se qualquer lado pedir |
 | Classificadores | Modelo e escopo do piso; checagens em união; bloquear se qualquer lado pedir |
 | Mensagem de bloqueio | A do agente |
 
@@ -244,12 +245,20 @@ A triagem por termos retira resultados JSON acima do teto de leitura, pois um re
 - **Solução:** o texto é trocado por um aviso com o tamanho antes de levantar. O bloqueio em si é intencional.
 - **Onde:** `input.py` (`PiiGuardrail`).
 
+### Moderação fora do ar deixava tudo passar em silêncio
+
+- **Sintoma:** com a chave da OpenAI inválida, o agente seguia sem moderação e nada avisava.
+- **Causa:** o Agno só propaga os erros de checagem; qualquer outra exceção de um hook é engolida.
+- **Solução:** a falha sai no log (`moderação indisponível`, com o tipo do erro), a chamada tem prazo de 10 s e `moderation_on_failure` escolhe entre deixar passar (padrão) e bloquear.
+- **Onde:** `input.py` (`ModerationGuardrail`).
+
 ## 8. Limitações conhecidas
 
 - **Imagem não passa pelo classificador**, que é textual. Quem precisa barrar desliga visão no agente (risco aceito no ADR-0030).
 - **O piso não é versionado:** uma versão antiga roda com o piso de hoje.
 - **Workflow não tem guardrails próprios:** cada etapa usa os do agente dela, mais o piso.
 - **Termos comparados por trecho**, sem fronteira de palavra: há risco de falso positivo.
+- **A escolha para a moderação fora do ar só existe na API** (`moderation_on_failure`); o painel mantém o valor salvo, mas não mostra o campo. Com `allow`, a falha aparece no log e não no run.
 - **Classificador e moderação custam e somam latência.** A moderação manda o texto para a OpenAI.
 - **Sem texto incremental no modo teste**, efeito colateral do filtro do stream.
 - **CNPJ alfanumérico sem pontuação só é reconhecido em maiúsculas.** Com pontuação, em qualquer caixa.
