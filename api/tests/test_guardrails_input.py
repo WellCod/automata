@@ -188,16 +188,21 @@ class _FakeOpenAI:
 
 
 async def test_moderacao_fora_do_ar_segue_a_escolha_e_aparece_no_log(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "sk-teste")
     monkeypatch.setattr("openai.AsyncOpenAI", _FakeOpenAI)
     [aberta] = input_guardrails(GuardrailSettings(moderation=True))
-    with caplog.at_level("WARNING", logger="app.guardrails.input"):
-        await aberta.async_check(_input("oi"))
-    [record] = [r for r in caplog.records if r.getMessage() == "moderação indisponível"]
-    assert record.__dict__["error_type"] == "RuntimeError"
-    assert record.__dict__["on_failure"] == "allow"
+    # o alembic dos testes desliga os loggers já criados: captura direto na chamada
+    warnings: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        "app.guardrails.input.logger.warning",
+        lambda message, extra: warnings.append((message, extra)),
+    )
+    await aberta.async_check(_input("oi"))
+    assert warnings == [
+        ("moderação indisponível", {"error_type": "RuntimeError", "on_failure": "allow"})
+    ]
 
     log = BlockLog()
     settings = GuardrailSettings(moderation=True, moderation_on_failure="block")
