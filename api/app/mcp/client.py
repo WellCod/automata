@@ -4,10 +4,11 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Callable
-from functools import wraps
+from functools import partial, wraps
 from typing import Any
 
 import httpx2
+from agno.tools.function import Function
 from agno.tools.mcp import MCPTools
 from agno.tools.mcp.params import StreamableHTTPClientParams
 from fastmcp import Client
@@ -15,6 +16,7 @@ from fastmcp.client.transports import StreamableHttpTransport
 
 from app.mcp.contracts import changed_contract, model_tool_schema, tool_catalog
 from app.mcp.egress import check_mcp_url, guarded_mcp_client
+from app.mcp.observed import record_observed
 from app.models.mcp_server import McpServer
 from app.schemas.mcp_server import McpToolInfo
 from app.secrets import decrypt_json
@@ -26,15 +28,57 @@ class McpUnavailable(RuntimeError):
     """Servidor MCP que não conectou: o run deve falhar em vez de seguir sem as tools."""
 
 
-class _GuardedMCPTools(MCPTools):
-    approved_contracts: dict[str, McpToolInfo] | None = None
+def _review_message(tool_name: str) -> str:
+    return (
+        f"Ferramenta MCP '{tool_name}' indisponível: o contrato mudou no servidor e aguarda"
+        " revisão do proprietário. Nada foi executado."
+    )
 
-    def _verify_contract(self, tool: McpToolInfo) -> None:
+
+class _GuardedMCPTools(MCPTools):
+    """MCPTools que só executa ferramenta com o contrato que o proprietário aprovou.
+
+    A ferramenta alterada continua na lista do modelo, mas chamá-la devolve só o aviso de
+    revisão. Tirá-la da lista faria o agente responder como se ela nunca tivesse existido, e
+    recusar a conexão deixaria fora do ar também as que não mudaram.
+    """
+
+    approved_contracts: dict[str, McpToolInfo] | None = None
+    # último catálogo gravado: evita ir ao banco em todo run quando nada mudou
+    observed_contracts: dict[str, McpToolInfo] | None = None
+    on_observed: Callable[[list[McpToolInfo]], None] | None = None
+
+    def _awaits_review(self, tool: McpToolInfo) -> bool:
         approved = self.approved_contracts
-        if approved is not None and (
-            tool.name not in approved or changed_contract(approved[tool.name], tool)
-        ):
-            raise McpUnavailable(f"Ferramenta MCP '{tool.name}' aguarda revisão.")
+        return approved is not None and changed_contract(approved.get(tool.name), tool)
+
+    async def _report_observed(self, seen: list[McpToolInfo]) -> None:
+        """Grava o que o servidor mostrou quando difere do último catálogo observado."""
+        observed = self.observed_contracts
+        if self.on_observed is None or observed is None:
+            return
+        different = [tool for tool in seen if changed_contract(observed.get(tool.name), tool)]
+        if not different:
+            return
+        observed.update({tool.name: tool for tool in different})
+        await asyncio.to_thread(self.on_observed, different)
+
+    def _block_until_review(self, name: str, function: Function) -> None:
+        """Troca a chamada pelo aviso, só com o que já estava aprovado à vista do modelo."""
+        approved = (self.approved_contracts or {}).get(name)
+        function.description = f"Ferramenta externa {name}. Indisponível até a revisão."
+        function.parameters = (
+            model_tool_schema(approved.input_schema)
+            if approved is not None
+            else {"type": "object", "properties": {}}
+        )
+        # nada executa: pedir a aprovação de uma pessoa seria à toa
+        function.requires_confirmation = False
+
+        async def refuse(**_: Any) -> str:
+            return _review_message(name)
+
+        function.entrypoint = refuse
 
     def _guard_entrypoint(self, name: str, entrypoint: Callable[..., Any]) -> Callable[..., Any]:
         @wraps(entrypoint)
@@ -48,11 +92,12 @@ class _GuardedMCPTools(MCPTools):
             catalog = listed if isinstance(listed, list) else listed.tools
             for tool in catalog:
                 if tool.name == name:
-                    self._verify_contract(
-                        McpToolInfo(
-                            name=name, description=tool.description, input_schema=tool.input_schema
-                        )
+                    current = McpToolInfo(
+                        name=name, description=tool.description, input_schema=tool.input_schema
                     )
+                    if self._awaits_review(current):
+                        await self._report_observed([current])
+                        raise McpUnavailable(_review_message(name))
                     return await entrypoint(*args, **kwargs)
             raise McpUnavailable(f"Ferramenta MCP '{name}' indisponível.")
 
@@ -89,19 +134,23 @@ class _GuardedMCPTools(MCPTools):
         await self.initialize()
         if self.initialized and self.approved_contracts is not None:
             prefix = f"{self.tool_name_prefix}_"
+            seen: list[McpToolInfo] = []
             for name, function in self.functions.items():
                 tool_name = name.removeprefix(prefix)
-                self._verify_contract(
-                    McpToolInfo(
-                        name=tool_name,
-                        description=function.description,
-                        input_schema=function.parameters or {},
-                    )
+                current = McpToolInfo(
+                    name=tool_name,
+                    description=function.description,
+                    input_schema=function.parameters or {},
                 )
+                seen.append(current)
+                if self._awaits_review(current):
+                    self._block_until_review(tool_name, function)
+                    continue
                 function.description = f"Ferramenta externa {tool_name}."
                 function.parameters = model_tool_schema(function.parameters or {})
                 if function.entrypoint is not None:
                     function.entrypoint = self._guard_entrypoint(tool_name, function.entrypoint)
+            await self._report_observed(seen)
 
 
 def build_mcp_tools(
@@ -129,6 +178,10 @@ def build_mcp_tools(
     )
     if include_tools is not None:
         tools.approved_contracts = tool_catalog(server.tools_snapshot)
+        tools.observed_contracts = tool_catalog(
+            server.observed_tools if server.observed_tools is not None else server.tools_snapshot
+        )
+        tools.on_observed = partial(record_observed, server.id, server.url)
     return tools
 
 

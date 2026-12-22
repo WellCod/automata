@@ -15,7 +15,7 @@ No Automata, o owner **cadastra os servidores MCP** da empresa, com a credencial
 
 Uma ferramenta com confirmação pausa a conversa antes de agir. Alguém aprova ou recusa na página **Aprovações** ou no modo teste, e só então a conversa segue.
 
-Se o servidor cair, ou se uma ferramenta mudar de formato sem o owner revisar, o run falha com o motivo em vez de seguir sem a ferramenta ou com uma diferente.
+Se o servidor cair, o run falha com o motivo em vez de seguir sem a ferramenta. Se uma ferramenta mudar de formato, só ela fica bloqueada até o owner revisar: o agente recebe o motivo ao tentar usá-la, e as outras continuam.
 
 ## 2. Que problema resolve
 
@@ -48,9 +48,10 @@ O owner vê todas as pendências; os demais, só as dos próprios runs.
 
 ### Revisar ferramentas novas ou alteradas
 
-1. Ao testar a conexão, ferramentas novas e contratos alterados aparecem como **aguardando revisão**. Uma ferramenta com contrato alterado fica bloqueada no runtime.
-2. O owner abre a revisão: vê o contrato aprovado e o novo, o diff campo a campo e quais agentes, times e workflows são afetados.
-3. Aprova a mudança, ou deixa como está até o servidor voltar ao contrato antigo.
+1. Ao testar a conexão, ferramentas novas e contratos alterados aparecem como **aguardando revisão**, e o resultado diz quantas foram encontradas e quantas estão aprovadas. Uma ferramenta com contrato alterado fica bloqueada no runtime.
+2. A mudança também aparece sem teste nenhum, assim que um agente usa o servidor: em **MCP**, na **Caixa de entrada** e ao lado da ferramenta na configuração do agente.
+3. O owner abre a revisão: vê o contrato aprovado e o novo, o diff campo a campo e quais agentes, times e workflows são afetados.
+4. Aprova a mudança, ou deixa como está até o servidor voltar ao contrato antigo.
 
 ## 4. Como funciona por dentro
 
@@ -90,7 +91,7 @@ Ter MCP liga no agente as defesas de conteúdo de terceiros do [módulo de Guard
 1. `RunTracking._connect_mcp` conecta todos os servidores do agente (e, no time, dos membros) **antes** do run.
 2. `connect_strict` transforma qualquer falha em `McpUnavailable`, e o run termina em erro com `error_type="mcp_unavailable"`. O cliente vê só o nome do servidor; o detalhe vai para o log.
 3. O cliente HTTP (`guarded_mcp_client`) conecta no IP já conferido e valida o TLS pelo nome, o que fecha o DNS rebinding.
-4. Depois do handshake, cada função é comparada com o contrato aprovado. O modelo recebe uma descrição gerada pelo Automata e a estrutura dos parâmetros. As anotações externas ficam disponíveis na revisão. Em cada chamada, `_guard_entrypoint` lista as ferramentas de novo e confere outra vez, porque o servidor pode mudar no meio do run ou durante uma aprovação.
+4. Depois do handshake, cada função é comparada com o contrato aprovado. A que mudou continua na lista do modelo, com o schema aprovado, mas chamá-la devolve só o aviso de revisão: nada vai ao servidor e nenhuma confirmação é pedida. O contrato encontrado é gravado em `observed_tools` (`app/mcp/observed.py`), sem aprovar nada. O modelo recebe uma descrição gerada pelo Automata e a estrutura dos parâmetros. As anotações externas ficam disponíveis na revisão. Em cada chamada, `_guard_entrypoint` lista as ferramentas de novo e confere outra vez, porque o servidor pode mudar no meio do run ou durante uma aprovação.
 
 ### Confirmação e continue
 
@@ -117,6 +118,7 @@ Rollback e canário de versão já publicada fazem uma descoberta ao vivo (`vers
 |---|---|
 | Cliente, conexão estrita, descoberta | `api/app/mcp/client.py` |
 | Contrato e comparação | `api/app/mcp/contracts.py` |
+| Contrato visto no run, gravado para o painel | `api/app/mcp/observed.py` |
 | Saída para a internet (SSRF) | `api/app/mcp/egress.py` (também usado por conectores, webhooks e canais) |
 | Cadastro, revisão, impacto e histórico | `api/app/routers/mcp_servers.py`, `models/mcp_server.py`, `schemas/mcp_server.py` |
 | Vínculo e validação | `api/app/schemas/config.py` (`McpServerBinding`), `services/config.py` (`_mcp_errors`, `version_mcp_issues`) |
@@ -208,11 +210,26 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 - **Solução:** contrato por hash, conferido na conexão e a cada chamada, com revisão do owner.
 - **Onde:** #422–#427.
 
+### Contrato alterado derrubava todos os runs, e o painel não mostrava
+
+- **Sintoma:** o servidor mudava uma ferramenta, e todo agente ligado a ele passava a falhar, mesmo sem usá-la. O painel continuava dizendo que estava tudo certo até alguém clicar em **Testar conexão**.
+- **Causa:** a conferência recusava a conexão inteira, e só a descoberta gravava o que o servidor mostrava.
+- **Solução:** só a ferramenta alterada fica bloqueada, com o motivo devolvido ao modelo, e o run grava o contrato observado. A regra de segurança não mudou: contrato não aprovado nunca executa nem chega ao modelo.
+- **O que não pode voltar:** tirar a ferramenta da lista em silêncio, porque o agente responderia como se ela nunca tivesse existido.
+
+### Primeiro teste dizia "0 tools encontradas"
+
+- **Causa:** a mensagem contava só as ferramentas aprovadas, e no primeiro teste nenhuma está.
+- **Solução:** encontradas e aprovadas em separado (`web/src/lib/mcp-tool-status.ts`).
+
 ## 8. Limitações conhecidas
 
 - **Uma conexão por run**, sem pool; cada chamada de ferramenta faz uma listagem a mais para conferir o contrato (latência não medida).
 - **Ferramenta nova** entra aprovada no retrato sem revisão, mas só chega a um agente se alguém liberar.
 - **Publicar** e canário a partir do rascunho validam pelo catálogo gravado, sem descoberta ao vivo; o runtime barra depois.
+- **Ferramenta removida do servidor** ainda derruba o run inteiro, porque o Agno recusa a conexão quando falta uma ferramenta liberada.
+- **Contrato que muda durante a pausa:** a decisão é consumida e a ferramenta responde com o aviso de revisão, sem executar. É preciso pedir de novo depois da revisão.
+- **Mudança sem uso não aparece:** o painel só sabe dela quando um agente roda ou alguém testa a conexão.
 - **Aprovação em bloco:** na página Aprovações, a decisão vale para todas as ferramentas pendentes do run.
 - **Viewer** vê as próprias pendências, mas não pode decidir.
 - **Excluir um servidor** é bloqueado quando há recursos vinculados e a interface mostra quais são.
@@ -223,7 +240,7 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 |---|---|
 | `api/tests/test_mcp_servers.py` | SSRF na escrita, cifra dos headers, CRUD sem segredo, só owner cadastra, descoberta, histórico de revisões |
 | `api/tests/test_egress.py` | Só endereço global; rebinding barrado; conexão no IP conferido |
-| `api/tests/test_factory_runtime.py` | Ferramenta chamada e ferramenta fora da lista; servidor fora do ar vira erro; pausa e retomada; continue com argumento trocado recusado; contrato alterado bloqueia até a revisão; rollback e canário barram ferramenta removida |
+| `api/tests/test_factory_runtime.py` | Ferramenta chamada e ferramenta fora da lista; servidor fora do ar vira erro; pausa e retomada; continue com argumento trocado recusado; contrato alterado bloqueia só a ferramenta que mudou e aparece no painel sem teste; rollback e canário barram ferramenta removida |
 | `api/tests/test_padroes_seguros.py` | Vínculo legado não conecta; aviso nas instruções só com MCP |
 | `api/tests/test_argumentos_de_tool.py`, `test_approvals_owner.py` | Argumentos conferidos; viewer vê só as suas pendências |
 | `api/tests/test_contrato_agno.py` | Os métodos internos do Agno que usamos continuam existindo |

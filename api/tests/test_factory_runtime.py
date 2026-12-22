@@ -2,6 +2,7 @@
 
 import os
 from collections.abc import Generator
+from typing import Any
 
 import pytest
 from agno.factory.utils import FactoryValidationError
@@ -1004,7 +1005,6 @@ def test_compactacao_resume_conversa_longa_e_time_recusa(
 
 
 def test_compactacao_no_membro_de_time(db_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    from typing import Any
 
     from agno.models.response import ModelResponse
     from fastapi.testclient import TestClient
@@ -1110,6 +1110,12 @@ def test_revisa_contrato_mcp_alterado_e_mostra_impacto(
         calls.append(cliente_id)
         return "Cadastro revisado"
 
+    @fake.tool
+    def listar_planos() -> str:
+        """Lista os planos fictícios."""
+        calls.append("planos")
+        return "Planos fictícios"
+
     model = ToolCallingModel(
         id="claude-haiku-4-5",
         tool_name="crm_revisao_buscar_cliente",
@@ -1121,7 +1127,9 @@ def test_revisa_contrato_mcp_alterado_e_mostra_impacto(
             _app_with_model(monkeypatch, model)  # type: ignore[arg-type]
         ) as client,
     ):
-        agent, server = _agent_with_server(client, url, "crm_revisao", ["buscar_cliente"])
+        agent, server = _agent_with_server(
+            client, url, "crm_revisao", ["buscar_cliente", "listar_planos"]
+        )
         server_path = f"/api/v1/mcp-servers/{server}"
         workflow = (
             client.post(
@@ -1147,19 +1155,37 @@ def test_revisa_contrato_mcp_alterado_e_mostra_impacto(
         ).raise_for_status()
         client.post(workflow_path + "/publish").raise_for_status()
 
-        def run() -> str:
+        def answer() -> dict[str, Any]:
             result = client.post(
                 f"/agents/{agent}/runs",
                 data={"message": "Veja o cadastro fictício", "stream": "false"},
             )
-            return str(result.raise_for_status().json()["status"])
+            return dict(result.raise_for_status().json())
+
+        def run() -> str:
+            return str(answer()["status"])
 
         assert run() == "COMPLETED"
         assert calls == ["42"]
         fake.local_provider.remove_tool("buscar_cliente")
         fake.tool(novo_contrato, name="buscar_cliente")
-        assert run() == "ERROR"
+        # a ferramenta alterada não executa, e o agente recebe o motivo em vez de parar
+        blocked = answer()
+        assert blocked["status"] == "COMPLETED"
+        assert "aguarda revisão" in blocked["content"]
         assert calls == ["42"]
+        # o painel mostra a mudança sem ninguém testar a conexão, e só ela
+        noticed = client.get(server_path).raise_for_status().json()
+        assert [item["name"] for item in noticed["tool_changes"]] == ["buscar_cliente"]
+        assert noticed["tool_changes"][0]["approved"]["description"] == "Busca um cliente fictício."
+        # a que não mudou continua funcionando
+        monkeypatch.setattr(model, "tool_name", "crm_revisao_listar_planos")
+        monkeypatch.setattr(model, "tool_args", tool_args())
+        assert "Planos fictícios" in answer()["content"]
+        assert calls == ["42", "planos"]
+        monkeypatch.setattr(model, "tool_name", "crm_revisao_buscar_cliente")
+        monkeypatch.setattr(model, "tool_args", tool_args(cliente_id="42"))
+        calls.remove("planos")
 
         found = client.post(server_path + "/discover").raise_for_status().json()
         (change,) = found["tool_changes"]

@@ -1,12 +1,13 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Activity, ArrowRight, FolderSync, ShieldCheck } from "lucide-react";
+import { Activity, ArrowRight, FolderSync, Plug, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { CatalogHeader } from "@/components/layout/catalog-header";
 import { usePendingApprovals } from "@/lib/api/approvals";
 import client from "@/lib/api/client";
+import { changedToolsWarning, mcpToolStatus } from "@/lib/mcp-tool-status";
 import { resourceLink } from "@/lib/workspace-url";
 
 const dateFormat = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
@@ -98,6 +99,19 @@ export default function OperationsPage() {
     refetchInterval: 30_000,
     retry: false,
   });
+  const mcpServers = useQuery({
+    queryKey: ["operations", "mcp-changes"],
+    queryFn: async ({ signal }) => {
+      const result = await client.GET("/api/v1/mcp-servers", { signal });
+      if (result.response.status === 403) return null;
+      if (!result.data) throw new Error("Falha ao carregar servidores MCP");
+      return result.data
+        .map((server) => ({ server, changed: mcpToolStatus(server).changed.length }))
+        .filter(({ changed }) => changed > 0);
+    },
+    refetchInterval: 30_000,
+    retry: false,
+  });
 
   return (
     <main className="mx-auto w-full max-w-4xl px-4 py-6 sm:px-6">
@@ -163,6 +177,25 @@ export default function OperationsPage() {
                 href={"/conhecimento/" + item.base_id + "?aba=conectores&conector=" + item.id}
                 name={item.name}
                 detail={item.base_name}
+              />
+            ))}
+          </Section>
+        )}
+        {mcpServers.data !== null && (
+          <Section
+            title="Ferramentas MCP bloqueadas"
+            icon={<Plug className="text-muted-foreground size-4" aria-hidden />}
+            pending={mcpServers.isPending}
+            failed={mcpServers.isError}
+            count={mcpServers.data?.length ?? 0}
+            empty="Nenhuma ferramenta em uso mudou de contrato."
+          >
+            {mcpServers.data?.map(({ server, changed }) => (
+              <Item
+                key={server.id}
+                href="/mcp"
+                name={server.name}
+                detail={changedToolsWarning(changed)}
               />
             ))}
           </Section>
