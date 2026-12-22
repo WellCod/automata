@@ -25,6 +25,8 @@ export const EVENT_LABELS: Record<AlertEvent, string> = {
   // alguém esperando uma pessoa (ADR-0049)
   "approval.waiting": "Aprovação esperando decisão",
   "conversation.waiting": "Conversa esperando atendente",
+  // credencial sem substituta a 14, 7 e 1 dia do vencimento (ADR-0052)
+  "integration.expiring": "Credencial de integração perto de vencer",
 };
 
 export const ALERT_EVENTS = Object.keys(EVENT_LABELS) as AlertEvent[];

@@ -109,7 +109,7 @@ def _status(client: TestClient) -> dict[str, Any]:
 def test_rotacao_completa_do_estado(db_url: str) -> None:
     from app.auth import key_id
     from app.db import get_engine
-    from app.models.integration import IntegrationToken
+    from app.models.integration import Integration, IntegrationToken
     from app.rotate_secrets import main as rotate_secrets
 
     owner = ["agent_os:admin"]
@@ -145,9 +145,12 @@ def test_rotacao_completa_do_estado(db_url: str) -> None:
 
     # token emitido antes do kid existir
     with Session(get_engine()) as session:
+        legacy = Integration(name="legado", created_by="owner")
+        session.add(legacy)
+        session.flush()
         session.add(
             IntegrationToken(
-                name="legado",
+                integration_id=legacy.id,
                 jti="legado",
                 created_by="owner",
                 expires_at=datetime.now(UTC) + timedelta(days=3),

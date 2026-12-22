@@ -26,6 +26,8 @@ AlertEvent = Literal[
     # aprovação ou conversa de canal esperando uma pessoa (ADR-0049)
     "approval.waiting",
     "conversation.waiting",
+    # credencial de integração perto de vencer (ADR-0052)
+    "integration.expiring",
 ]
 
 

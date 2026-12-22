@@ -12,7 +12,7 @@ A página **Chaves** do painel (só para o owner) acompanha a troca. Ela mostra 
 | Situação | Como trocar |
 |---|---|
 | Troca de rotina, saída de alguém do time, prazo da política | Com chave anterior: ninguém cai |
-| **Chave privada JWT exposta** (repositório, log, variável no lugar errado) | **Sem** `JWT_PREVIOUS_PUBLIC_KEY`. Quem tem a privada velha assina tokens novos que a anterior aceitaria. A troca corta todas as sessões e todos os tokens de integração de uma vez; reemita os tokens depois |
+| **Chave privada JWT exposta** (repositório, log, variável no lugar errado) | **Sem** `JWT_PREVIOUS_PUBLIC_KEY`. Quem tem a privada velha assina tokens novos que a anterior aceitaria. A troca corta todas as sessões e todos os tokens de integração de uma vez; renove as integrações depois, com o mesmo id |
 | Chave dos segredos exposta | Com chave anterior, e o comando de recifrar logo em seguida. A anterior só lê o que já está gravado; ela não deixa ninguém gravar |
 
 A ação manual da Fase 11 é o caso do meio: a chave privada foi mandada ao Vercel e o histórico público tem um par de teste. Troque o par **sem** chave anterior.
@@ -68,7 +68,7 @@ No compose: atualize o `.env` e rode `docker compose up -d api web`. Quem usa o 
 ### 4. Migrar quem depende da chave velha
 
 - **Sessões do painel** vencem em 1 hora e voltam com a chave nova no próximo login. Não há o que fazer.
-- **Tokens de integração** aparecem na página Chaves e ficam marcados com "chave anterior" em Integrações. Para cada um: emita um token novo com os mesmos agentes, entregue ao sistema que integra e revogue o antigo depois que ele trocar. Os tokens que não forem reemitidos caem quando a anterior sair, no máximo em 90 dias, que é a validade máxima.
+- **Tokens de integração** aparecem na página Chaves e ficam marcados com "chave anterior" em Integrações. Para cada um: clique em **Renovar**, entregue o token novo ao sistema que integra e troque dentro da sobreposição; a credencial antiga cai sozinha no fim dela. Os tokens que não forem reemitidos caem quando a anterior sair, no máximo em 90 dias, que é a validade máxima.
 
 ### 5. Tirar a anterior
 

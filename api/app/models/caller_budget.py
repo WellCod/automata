@@ -12,7 +12,7 @@ class CallerBudget(Base):
 
     __tablename__ = "caller_budget"
 
-    # id do usuário do painel ou integration:<id> do token, como no usage_event
+    # id do usuário do painel ou integration:<id> da integração, como no usage_event
     subject: Mapped[str] = mapped_column(String(255), primary_key=True)
     monthly_usd: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False)
     warn_percent: Mapped[int] = mapped_column(Integer, nullable=False, default=80)
