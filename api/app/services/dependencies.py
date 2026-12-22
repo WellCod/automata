@@ -98,6 +98,18 @@ def agent_dependencies(
     return AgentDependencies(teams=list(teams.values()), workflows=list(workflows.values()))
 
 
+def workflows_using_team(repo: ConfigRepository, team_id: UUID) -> list[DependencyLink]:
+    """Workflows com etapa que roda o time, na versão vigente, no rascunho ou no canário."""
+    workflows: dict[UUID, DependencyLink] = {}
+    for workflow, version in repo.dependency_versions(ConfigKind.workflow):
+        settings = ConfigPayload.model_validate(version.payload).workflow
+        if settings is not None and any(
+            step.team_id == team_id for step in step_nodes(settings.steps)
+        ):
+            _add_link(workflows, workflow, version.id)
+    return list(workflows.values())
+
+
 def publication_impact(repo: ConfigRepository, config: AgentConfig) -> AgentDependencies:
     if config.kind == ConfigKind.agent:
         return agent_dependencies(repo, config.id, publication_only=True)

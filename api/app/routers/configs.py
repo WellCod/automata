@@ -66,6 +66,7 @@ def _to_detail(config: AgentConfig, payload: ConfigPayload | None) -> AgentConfi
         updated_at=config.updated_at,
         current_version=_to_version_summary(config.current_version),
         draft_version=_to_version_summary(config.draft_version),
+        archived_at=config.archived_at,
         payload=payload,
     )
 
@@ -80,6 +81,7 @@ def _to_response(config: AgentConfig) -> AgentConfigResponse:
         updated_at=config.updated_at,
         current_version=_to_version_summary(config.current_version),
         draft_version=_to_version_summary(config.draft_version),
+        archived_at=config.archived_at,
     )
 
 
@@ -126,6 +128,7 @@ def list_configs(
     q: str | None = Query(default=None, description="Busca por nome (substring) ou ID exato"),
     status: ConfigPayloadStatus | None = Query(default=None),  # noqa: B008
     kind: ConfigKind | None = Query(default=None),  # noqa: B008
+    archived: bool = Query(default=False, description="Só os arquivados"),
 ) -> AgentConfigPage:
     """Lista paginada de configs com busca por nome ou id, status e tipo."""
     config_repo = ConfigRepository(session)
@@ -133,7 +136,7 @@ def list_configs(
         config_repo, McpServerRepository(session), KnowledgeBaseRepository(session)
     )
     items, total = service.list_configs(
-        page=page, page_size=page_size, q=q, status=status, kind=kind
+        page=page, page_size=page_size, q=q, status=status, kind=kind, archived=archived
     )
     return AgentConfigPage(
         items=[_to_response(config) for config in items],
@@ -334,12 +337,13 @@ def publish_draft(
         config_repo, McpServerRepository(session), KnowledgeBaseRepository(session)
     )
     try:
-        version = service.publish(config_id=config_id, author="panel")
+        label = (body.label or "").strip() or None if body is not None else None
+        version = service.publish(config_id=config_id, author="panel", label=label)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     published_summary = _to_version_summary(version)
     session.commit()
-    note(request, current_before=previous_version_id, current_after=version.id)
+    note(request, current_before=previous_version_id, current_after=version.id, label=label)
     # Primeira publicação: o agente passa a responder sem restart
     request.app.state.published_agents.sync()
     logger.info(

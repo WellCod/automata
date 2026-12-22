@@ -41,10 +41,11 @@ def published_configs() -> list[CatalogEntry]:
             )
             .outerjoin(AgentConfigVersion, AgentConfig.current_version_id == AgentConfigVersion.id)
             .where(
+                AgentConfig.archived_at.is_(None),
                 or_(
                     AgentConfig.current_version_id.is_not(None),
                     AgentConfig.draft_version_id.is_not(None),
-                )
+                ),
             )
         )
         return [(row.id, row.kind, row.name, row.description) for row in session.execute(stmt)]
@@ -53,7 +54,7 @@ def published_configs() -> list[CatalogEntry]:
 class PublishedAgents:
     """Listas de factories do AgentOS completadas com os configs publicados depois do boot.
 
-    Só acrescenta: config apagado ou sem versão continua na lista, e a factory recusa o
+    O arquivado sai das listas na mesma sincronização. Entre uma e outra, a factory recusa o
     run ao montar.
     """
 
@@ -126,6 +127,11 @@ class PublishedAgents:
                     added += 1
                 factory.name = name
                 factory.description = description
+            # arquivado sai do catálogo do AgentOS e do /mcp; as listas são as do AgentOS, e
+            # por isso mudam no lugar
+            active = {str(config_id) for config_id, *_ in published}
+            for components in (self._entries, self._teams, self._workflows):
+                components[:] = [item for item in components if str(item.id) in active]
             self._synced_at = monotonic()
         if added:
             logger.info("componentes registrados", extra={"count": added})

@@ -90,9 +90,11 @@ def _check_resources(
     config_repo = ConfigRepository(session)
     resources = []
     for config_id in dict.fromkeys(config_ids):
-        config = config_repo.get_config(config_id)
+        config = config_repo.get_config_to_link(config_id)
         if config is None or config.kind != kind.value:
             raise HTTPException(status_code=400, detail=f"{kind.value} {config_id} não existe")
+        if config.archived_at is not None:
+            raise HTTPException(status_code=400, detail=f"'{config.name}' está arquivado")
         current = config.current_version
         if current is None:
             raise HTTPException(status_code=400, detail=f"'{config.name}' não está publicado")
@@ -106,9 +108,11 @@ def _check_suites(session: SessionDep, config_ids: list[UUID]) -> None:
     # a suíte pode rodar no rascunho: não exige versão publicada, só agente ou time
     config_repo = ConfigRepository(session)
     for config_id in config_ids:
-        config = config_repo.get_config(config_id)
+        config = config_repo.get_config_to_link(config_id)
         if config is None or config.kind == ConfigKind.workflow.value:
             raise HTTPException(status_code=400, detail=f"suíte de {config_id} não existe")
+        if config.archived_at is not None:
+            raise HTTPException(status_code=400, detail=f"'{config.name}' está arquivado")
 
 
 @router.get("", response_model=list[IntegrationResponse])
