@@ -22,14 +22,13 @@ from app.agents.models_map import resolve_model
 from app.agents.tracking import TrackedAgent
 from app.analytics_range import AnalyticsRange
 from app.db import get_db, get_engine
+from app.models.config import AgentConfigVersion
 from app.models.provider_cost import ProviderCost
 from app.models.usage import UsageEvent
-from app.repositories.config import ConfigRepository
 from app.repositories.run import RunRepository
 from app.routers.metrics import get_summary
 from app.routers.usage import export_usage
-from app.schemas.config import ConfigPayload
-from app.services.config import ConfigService
+from app.schemas.config import ConfigPayload, ConfigPayloadStatus
 from app.settings import get_settings
 from tests.agno_migration_fixture import seed_conversations, snapshot
 
@@ -61,12 +60,32 @@ def _snapshot_public_history(engine: Engine) -> dict[str, list[str]]:
 
 
 def _seed_historical_usage(session: Session) -> UUID:
-    service = ConfigService(ConfigRepository(session))
-    resource = service.create_config("Agente fictício da migração", "Histórico da 0072")
-    service.save_draft(resource.id, ConfigPayload(model_id="gpt-4o"), "fixture")
-    published = service.publish(resource.id, "fixture")
+    resource_id = uuid4()
+    # O ORM já conhece colunas posteriores à 0072. O agente entra pelo schema daquela época.
+    session.execute(
+        text("""
+            INSERT INTO agent_config (id, name, description)
+            VALUES (:id, 'Agente fictício da migração', 'Histórico da 0072')
+        """),
+        {"id": resource_id},
+    )
+    published = AgentConfigVersion(
+        config_id=resource_id,
+        version_number=1,
+        name="Agente fictício da migração",
+        description="Histórico da 0072",
+        status=ConfigPayloadStatus.published,
+        payload=ConfigPayload(model_id="gpt-4o").model_dump(mode="json"),
+        author="fixture",
+    )
+    session.add(published)
+    session.flush()
+    session.execute(
+        text("UPDATE agent_config SET current_version_id = :version WHERE id = :id"),
+        {"version": published.id, "id": resource_id},
+    )
     run = RunRepository(session).record(
-        agent_config_id=resource.id,
+        agent_config_id=resource_id,
         user_id="fixture",
         status="success",
         run_id="execucao-0072",
@@ -87,7 +106,7 @@ def _seed_historical_usage(session: Session) -> UUID:
                     30, 15, 45, :cost, :at
                 )
             """),
-            {"id": uuid4(), "resource": resource.id, "cost": cost, "at": HISTORICAL_AT},
+            {"id": uuid4(), "resource": resource_id, "cost": cost, "at": HISTORICAL_AT},
         )
     session.execute(
         text("""
@@ -98,7 +117,7 @@ def _seed_historical_usage(session: Session) -> UUID:
                 :id, :resource, 'search', 'text-embedding-3-small', '202411', 91, 0.00700001, :at
             )
         """),
-        {"id": uuid4(), "resource": resource.id, "at": HISTORICAL_AT},
+        {"id": uuid4(), "resource": resource_id, "at": HISTORICAL_AT},
     )
     session.add(
         ProviderCost(
@@ -108,7 +127,6 @@ def _seed_historical_usage(session: Session) -> UUID:
             fetched_at=HISTORICAL_AT,
         )
     )
-    resource_id = resource.id
     session.commit()
     return resource_id
 
