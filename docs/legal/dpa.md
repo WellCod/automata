@@ -40,7 +40,7 @@ Procedimento em [incidentes.md](incidentes.md). O operador comunica o controlado
 
 ## 10. Retenção e término
 
-Conversas e execuções seguem a retenção configurada (`CONVERSATION_RETENTION_DAYS`). No término do contrato, o operador entrega uma exportação em [formato] e apaga a instância e os backups em até [30] dias, salvo obrigação legal.
+Conversas e execuções seguem a retenção configurada (`CONVERSATION_RETENTION_DAYS`). A trilha de auditoria guarda quem fez cada ação no painel por [365] dias (`AUDIT_RETENTION_DAYS`), mesmo depois de a pessoa pedir a exclusão dos próprios dados, enquanto a conta dela existir. No término do contrato, o operador entrega uma exportação em [formato] e apaga a instância e os backups em até [30] dias, salvo obrigação legal.
 
 ## 11. Auditoria
 
