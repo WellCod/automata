@@ -33,7 +33,7 @@ Por fora dos pedidos, a instância pode apagar sozinha as conversas antigas (**r
 
 ### Owner, pela página Titulares
 
-1. Digite o id do titular. Para quem usa o painel é o id do usuário (UUID); no WhatsApp, `whatsapp:<número>`; no Slack, `slack:<usuário>`; para um token de integração, `integration:<id>`.
+1. Digite o id do titular. Para quem usa o painel é o id do usuário (UUID); no WhatsApp, `whatsapp:<número>`; no Slack, `slack:<usuário>`; para uma integração, `integration:<id>`, que não muda quando a credencial é renovada.
 2. **Consultar** mostra quantos registros existem, por tabela.
 3. **Exportar** gera o arquivo em segundo plano; baixe na lista de pedidos em até 7 dias.
 4. **Apagar** exige digitar o id de novo. A página espera o pedido terminar e reconta.
@@ -207,7 +207,7 @@ Ver [módulo 10](../10-custo-e-orcamento/README.md#exclusão-do-titular-liberava
 
 - **Backups e cópias do integrador** não são alcançados pela exclusão.
 - **Uma pessoa com vários ids** (painel, WhatsApp, Slack) precisa de um pedido por id.
-- **Clientes finais de uma integração:** apagar `integration:<id>` apaga as conversas de todos os clientes daquele token; a memória `integration:<id>:<end_user>` só sai pelo owner.
+- **Clientes finais de uma integração:** apagar `integration:<id>` apaga as conversas de todos os clientes daquela integração; a memória `integration:<id>:<end_user>` só sai pelo owner.
 - **Pseudônimo e hash** são sha256 sem sal; um telefone é reversível por força bruta, e o hash fica para sempre no histórico de pedidos.
 - **A exportação não é cópia integral:** diagnósticos saem mascarados e a trilha de ações da pessoa não entra.
 - **Arquivo exportado** fica 7 dias no banco, só comprimido.

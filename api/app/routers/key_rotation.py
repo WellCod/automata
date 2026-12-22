@@ -14,6 +14,7 @@ from sqlalchemy import func, select
 from app.auth import current_kid, safe_kid
 from app.authz import Scope, require_scopes
 from app.db import SessionDep
+from app.integrations import active_credentials
 from app.models.integration import IntegrationToken
 from app.rotate_secrets import pending
 from app.settings import get_settings
@@ -53,9 +54,7 @@ def rotation_status(session: SessionDep) -> KeyRotationStatus:
     """Quantos tokens e segredos ainda dependem das chaves anteriores."""
     settings = get_settings()
     current_key_id = current_kid()
-    active_filter = (IntegrationToken.revoked_at.is_(None)) & (
-        IntegrationToken.expires_at > datetime.now(UTC)
-    )
+    active_filter = active_credentials(datetime.now(UTC))
     active_count_query = select(func.count()).select_from(IntegrationToken).where(active_filter)
     # token com kid diferente do atual foi assinado com a chave anterior
     other_key_query = active_count_query.where(IntegrationToken.signing_kid.is_not(None))

@@ -1,6 +1,6 @@
 # Integração por API
 
-Referência das rotas que um sistema externo alcança com um **token de integração** (página Integrações, só owner emite). O token vale até 90 dias, carrega só os agentes, times e suítes liberados na emissão e é revogado na hora pelo painel. Use sempre `Authorization: Bearer <token>`.
+Referência das rotas que um sistema externo alcança com um **token de integração** (página Integrações, só owner emite). O token vale até 90 dias e abre só os agentes, times e suítes liberados na integração. O owner pode mudar esse acesso sem emitir outro token, e revogar na hora pelo painel. Use sempre `Authorization: Bearer <token>`.
 
 Com o perfil `tls`, configure `API_DOMAIN=api.suaempresa.com` e aponte esse DNS para o Caddy. Envie chamadas REST, MCP e webhooks de conector a `https://api.suaempresa.com`. O painel continua no host `DOMAIN` e usa o BFF com sessão do navegador. As rotas de execução são as do AgentOS (Agno 3.2.1); o formato abaixo é congelado por `api/tests/test_contrato_integracao.py`, e mudança nele sai nas notas da versão.
 
@@ -27,10 +27,16 @@ Times: `POST /teams/{team_id}/runs`, mesmos campos. Workflows: `POST /workflows/
 
 Status do JSON: `COMPLETED`, `PAUSED` (tool com confirmação humana: alguém aprova no painel, em Aprovações), `ERROR`. Bloqueio por guardrail volta como resposta do agente, com a mensagem configurada.
 
+## Trocar o token
+
+Cada token é uma credencial da integração. Antes do vencimento, o owner clica em **Renovar** e recebe outro token da **mesma** integração: `session_id`, memória por `end_user`, orçamento e pedidos do titular continuam. O token anterior vale durante a sobreposição (7 dias por padrão), tempo para trocar a variável no seu sistema sem parar as chamadas. Depois dela, responde 401. A integração tem no máximo dois tokens ativos.
+
+Não crie outra integração para trocar o token: o id novo é outra identidade, e os usuários finais recomeçam sem histórico.
+
 ## Limites
 
 - `RUN_RATE_LIMIT_PER_MINUTE` execuções por minuto por token (60 por padrão); acima disso, 429.
-- Orçamento mensal do token (US$ 50 por padrão, com bloqueio), editável na página Integrações; estourado, o run volta bloqueado com `budget_exceeded`.
+- Orçamento mensal da integração (US$ 50 por padrão, com bloqueio), editável na página Integrações; estourado, o run volta bloqueado com `budget_exceeded`.
 - O run tem o prazo do provedor (120 s por chamada ao modelo) e o limite de chamadas de tool do agente.
 
 ## Suíte de testes (CI de quem consome o agente)
@@ -44,7 +50,7 @@ GET  /api/v1/configs/{config_id}/eval-runs/{id}                      → verdict
 
 ## Pedidos do titular
 
-Com a opção ligada na emissão, o token pede exportação e exclusão só do próprio titular (`integration:<id>` ou `integration:<id>:<end_user>`):
+Com a opção ligada na integração, o token pede exportação e exclusão só do próprio titular (`integration:<id>` ou `integration:<id>:<end_user>`):
 
 ```
 POST /api/v1/data-subjects/{user_id}/export
@@ -70,7 +76,7 @@ O servidor exige `iss`, `aud`, `exp`, `iat`, `sub`, `client_id` e `jti`. O limit
 
 | Código | Quando |
 |---|---|
-| 401 | Token inválido, vencido ou revogado |
-| 403 | Recurso não liberado no token, ou versão específica sem `configs:write` |
+| 401 | Token inválido, vencido, revogado ou com a sobreposição encerrada |
+| 403 | Recurso não liberado na integração, ou versão específica sem `configs:write` |
 | 409 | Aprovação com tool diferente da pendente |
 | 429 | Limite de execuções por minuto |

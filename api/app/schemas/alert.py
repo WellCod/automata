@@ -21,6 +21,8 @@ AlertEvent = Literal[
     # custo estimado longe do informado pelo provedor num dia fechado (ADR-0037)
     "cost.divergence",
     "otlp.rejected",
+    # credencial de integração perto de vencer (ADR-0052)
+    "integration.expiring",
 ]
 
 

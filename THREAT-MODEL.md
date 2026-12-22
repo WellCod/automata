@@ -85,7 +85,7 @@ Não vão para produção: `api/tests/**`, `web/e2e/**`, `scripts/**`, `docker-c
 - invariants:
   - I1 Toda rota própria declara scope com `require_scopes` ou `require_resource_scope`; o teste de contrato varre as rotas. Enforced: `api/app/authz.py` `require_scopes`, `require_resource_scope`.
   - I2 Token com `jti` revogado, `iat` anterior ao corte do usuário ou de usuário removido é recusado. Enforced: `api/app/integrations.py` `RevokedTokens`, `RevocationMiddleware`.
-  - I3 Token de integração só recebe scopes dos configs liberados. Enforced: `api/app/integrations.py` `integration_scopes`.
+  - I3 Token de integração só recebe scopes dos configs liberados hoje na integração, mesmo que o JWT traga outros. Enforced: `api/app/integrations.py` `integration_scopes`, `RevocationMiddleware`.
   - I4 Quem não é owner vê só as próprias aprovações e execuções. Enforced: `api/app/authz.py` `sees_everyone`.
   - I5 WebSocket recusado na API; runs com limite por chamador; orçamento conferido antes do run. Enforced: `api/app/websocket_guard.py` `NoWebSocketMiddleware`, `api/app/run_limit.py`, `api/app/budget.py`.
   - I6 Toda escrita e leitura sensível entra na trilha, sem o corpo. Enforced: `api/app/audit.py` `AuditMiddleware`.

@@ -2,7 +2,7 @@
 
 import os
 from collections.abc import Generator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -59,21 +59,13 @@ def _agent(client: TestClient, nome: str) -> str:
 
 def _token(name: str) -> str:
     from app.db import get_engine
-    from app.models.integration import IntegrationToken
+    from app.models.integration import Integration
 
-    token_id = uuid4()
+    integration_id = uuid4()
     with Session(get_engine()) as session:
-        session.add(
-            IntegrationToken(
-                id=token_id,
-                name=name,
-                jti=uuid4().hex,
-                created_by="owner",
-                expires_at=datetime.now(UTC) + timedelta(days=30),
-            )
-        )
+        session.add(Integration(id=integration_id, name=name, created_by="owner"))
         session.commit()
-    return f"integration:{token_id}"
+    return f"integration:{integration_id}"
 
 
 def _spend(config_id: str, subject: str, cost: float) -> None:

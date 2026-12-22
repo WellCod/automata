@@ -32,7 +32,7 @@ Os avisos (orçamento, pico de erro, custo divergente) saem por webhook ou e-mai
 ## 3. Como usar
 
 1. **Orçamento do agente ou time:** aba **Desempenho** → **Orçamento**. Valor em dólares por mês, percentual do aviso e bloqueio.
-2. **Orçamento de uma pessoa ou de um token:** páginas **Usuários** e **Integrações** (owner). Token de integração novo já nasce com US$ 50 por mês e bloqueio ligado (`DEFAULT_INTEGRATION_BUDGET_USD`).
+2. **Orçamento de uma pessoa ou de uma integração:** páginas **Usuários** e **Integrações** (owner). Integração nova já nasce com US$ 50 por mês e bloqueio ligado (`DEFAULT_INTEGRATION_BUDGET_USD`).
 3. **Teto por run:** **Controle do run** → custo máximo por execução, de US$ 0,01 a US$ 100.
 4. **Avisos:** página **Alertas**. Cadastre um webhook (o segredo aparece uma vez) ou e-mail (exige `SMTP_*`) e escolha os eventos.
 5. **Consumo.** Na aba **Uso** do agente, veja o consumo do recurso. No **Analytics**, abra **Detalhamento de custos**, selecione **Origem do custo** e clique em **Filtrar custos**. **Exportar recorte (CSV)** baixa todas as linhas filtradas, incluindo as que aparecem nas outras páginas da tabela. O CSV mensal continua disponível pela API em `GET /api/v1/usage/export`.
@@ -64,7 +64,7 @@ flowchart LR
 - O agente e o líder do time recebem, antes dos guardrails de entrada, o `BudgetGuardrail` (orçamento do config) e o `CallerBudgetGuardrail` (orçamento de quem chama).
 - A conta é o gasto do mês (soma de `usage_event`), com cache de 30 segundos por processo. Gasto ≥ limite com bloqueio ligado barra o run com `budget_exceeded`, sem chamar o modelo ([módulo 05](../05-guardrails/README.md)).
 - Mudar o limite vale no próximo run, sem publicar: o orçamento fica fora da versão, para o rollback não levá-lo junto.
-- O orçamento de quem chama usa o id do usuário ou `integration:<id>`.
+- O orçamento de quem chama usa o id do usuário ou `integration:<id>`. Renovar a credencial não zera o gasto nem cria outro orçamento.
 
 ### Teto por run
 
@@ -114,7 +114,7 @@ Se o dia tem consumo de origem desconhecida ou a origem comparada tem eventos se
 | [0027](../../adr/0027-controle-do-run.md) | Custo somado por modelo, com o modelo que respondeu | — |
 | [0031](../../adr/0031-controle-de-custo-no-run.md) | Teto por gancho de ferramenta; orçamento de quem chama em tabela própria | Cancelar no meio da chamada ao modelo (descartaria a resposta); orçamento por par usuário × agente |
 | [0037](../../adr/0037-operacao-fila-conciliacao-e-avisos.md) | Conciliação diária para conferir, sem corrigir o estimado; aviso por e-mail | Atribuir o custo informado aos agentes (o relatório é da organização inteira) |
-| [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | Orçamento padrão em token novo | Só avisar (o aviso chega depois do gasto) |
+| [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | Orçamento padrão em integração nova | Só avisar (o aviso chega depois do gasto) |
 
 ## 7. Problemas e bugs que resolvemos
 
