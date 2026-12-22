@@ -91,6 +91,15 @@ services:
       INGEST_WORKER: ${INGEST_WORKER:-true}
       DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
       DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-20}
+    volumes:
+      # hora do último backup, para a página de saúde (ADR-0053). Só leitura, e `nocopy`
+      # para o volume nascer com o dono da imagem do backup, que é quem escreve
+      - type: volume
+        source: backup_status
+        target: /backup-status
+        read_only: true
+        volume:
+          nocopy: true
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5)"]
       interval: 30s
@@ -185,6 +194,8 @@ services:
       AWS_ACCESS_KEY_ID: ${BACKUP_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${BACKUP_SECRET_ACCESS_KEY:-}
       AWS_DEFAULT_REGION: ${BACKUP_REGION:-us-east-1}
+    volumes:
+      - backup_status:/backup-status
     depends_on:
       db:
         condition: service_healthy
@@ -223,6 +234,7 @@ services:
 
 volumes:
   pg_data:
+  backup_status:
   caddy_data:
   caddy_config:
 
