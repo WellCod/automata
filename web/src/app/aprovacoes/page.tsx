@@ -10,6 +10,7 @@ import {
   usePendingApprovals,
 } from "@/lib/api/approvals";
 import { resourceLink, setWorkspaceParam, useWorkspaceParam } from "@/lib/workspace-url";
+import { failureText } from "@/lib/run-failure";
 import type { components } from "@/lib/api/schema.d.ts";
 import { ReviewHistory } from "@/components/review-history";
 import { StepReviewActions } from "@/components/step-review-actions";
@@ -136,7 +137,11 @@ function ApprovalCard({ item }: { item: ApprovalItem }) {
           body: form,
         },
       );
-      if (!response.ok) throw new Error(`Falha ao registrar a decisão (HTTP ${response.status})`);
+      if (!response.ok) throw new Error(await failureText(response));
+      const run = (await response.json()) as { status?: string };
+      // a decisão valeu, mas o run quebrou depois dela: sem o aviso, o cartão só sumiria
+      if (run.status === "ERROR")
+        throw new Error("A decisão foi registrada, mas a execução terminou com erro.");
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["approvals"] });

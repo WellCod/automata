@@ -194,6 +194,38 @@ describe("TestPanel", () => {
     expect(JSON.parse(form.get("tools") as string)).toEqual([{ ...tool, confirmed: true }]);
   });
 
+  it("servidor MCP fora do ar mantém a confirmação na tela", async () => {
+    const tool = { tool_call_id: "c1", tool_name: "crm_cancelar", requires_confirmation: true };
+    const started = { session_id: "sess-9", run_id: "run-9" };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        body: makeStream([
+          sseChunk("RunStarted", started),
+          sseChunk("RunPaused", { ...started, tools: [tool] }),
+        ]),
+      } as unknown as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        body: makeStream([
+          sseChunk("RunError", {
+            content: "a aprovação continua pendente",
+            error_type: "mcp_unavailable",
+          }),
+        ]),
+      } as unknown as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<TestPanel agentId="agent-1" defaultOpen />);
+    await userEvent.type(screen.getByLabelText("Mensagem para o agente"), "cancela o 7");
+    await userEvent.click(screen.getByRole("button", { name: /enviar/i }));
+    await userEvent.click(await screen.findByRole("button", { name: "Aprovar" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("continua pendente");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("crm_cancelar");
+  });
+
   it("no time, mostra a tool do membro e devolve a decisão em requirements", async () => {
     const requirement = {
       id: "req-1",

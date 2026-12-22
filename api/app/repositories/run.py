@@ -274,7 +274,11 @@ class RunRepository:
             select(AgentRun)
             .where(
                 AgentRun.status == "paused",
-                or_(AgentRun.pending_tools.is_not(None), AgentRun.pending_steps.is_not(None)),
+                # pendência consumida vira `null` de JSON, que não é NULL do banco
+                or_(
+                    func.jsonb_typeof(AgentRun.pending_tools) == "array",
+                    func.jsonb_typeof(AgentRun.pending_steps) == "array",
+                ),
                 AgentRun.eval_run_id.is_(None),
             )
             .order_by(AgentRun.created_at.desc())

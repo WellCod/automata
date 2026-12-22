@@ -40,7 +40,13 @@ from app.agents.member_usage import MemberTotals, MemberUsage, add_costs
 from app.agents.run_cost import COST_LIMIT_MESSAGE, STOP_RUN_COST
 from app.agents.run_usage import InterruptedUsage, metrics_dict, metrics_since
 from app.billing_source import BillingCosts, merge_billing_costs
-from app.continue_guard import MISMATCH, claim_approvals, requirement_origin
+from app.continue_guard import (
+    APPROVAL_KEPT,
+    MISMATCH,
+    claim_approvals,
+    refuse_undecided,
+    requirement_origin,
+)
 from app.db import get_engine
 from app.guardrails.input import BlockLog
 from app.logging_config import request_id_var
@@ -262,16 +268,23 @@ class RunTracking:
         return self._track(result, kwargs)
 
     def acontinue_run(self, *args: Any, **kwargs: Any) -> Any:
+        """Retoma o run; com decisão humana, só depois de conferi-la e consumi-la.
+
+        A ordem importa: primeiro conecta os servidores MCP, depois consome a aprovação e
+        só então chama o Agno. Servidor fora do ar não gasta a decisão, porque nada rodou.
+        Depois de consumida ela não volta, mesmo com falha: a tool pode ter executado.
+        """
         resume = super().acontinue_run  # type: ignore[misc]
         config_id = self.automata_config_id
-        if config_id is None or not kwargs.get("requirements"):
-            given = kwargs.get("run_response") or (args[0] if args else None)
+        given = kwargs.get("run_response") or (args[0] if args else None)
+        if config_id is None or (given is not None and not kwargs.get("requirements")):
             self.automata_resumed_from = metrics_dict(getattr(given, "metrics", None))
             return self._track(resume(*args, **kwargs), kwargs)
+        run_id = kwargs.get("run_id") or getattr(given, "run_id", None)
 
-        async def validated() -> Any:
-            paused = kwargs.get("run_response") or (args[0] if args else None)
-            run_id = kwargs.get("run_id") or getattr(paused, "run_id", None)
+        async def decided() -> Any:
+            """Consome a decisão e devolve o run retomado pelo Agno, ainda sem rodar."""
+            paused = given
             if not run_id:
                 raise HTTPException(status_code=409, detail=MISMATCH)
             if paused is None:
@@ -292,11 +305,40 @@ class RunTracking:
             self.automata_resumed_from = metrics_dict(getattr(paused, "metrics", None))
             return resume(*args, **kwargs)
 
+        async def resumed() -> Any:
+            """Saída ou stream já registrado, pronto para ser aguardado ou iterado."""
+            if not kwargs.get("requirements"):
+                if run_id and not (kwargs.get("fork") or kwargs.get("regenerate")):
+                    await asyncio.to_thread(refuse_undecided, run_id, config_id)
+                return self._track(resume(*args, **kwargs), kwargs)
+            if kwargs.get("background"):
+                # o Agno roda em outra task e conecta lá: a conexão daqui não serviria
+                return self._track(await decided(), kwargs)
+            members = await self._connect_mcp()
+            try:
+                result = await decided()
+            except BaseException:
+                # o Agno não chegou a rodar, então ninguém fecharia estas conexões
+                await _close_all([*self._mcp_tools(), *members])
+                self._mcp_tools_initialized_on_run.clear()
+                raise
+            return self._track(result, kwargs, members)
+
         async def finish() -> Any:
-            return await self._track(await validated(), kwargs)
+            try:
+                tracked = await resumed()
+            except McpUnavailable as exc:
+                raise HTTPException(status_code=424, detail=APPROVAL_KEPT) from exc
+            return await tracked
 
         async def stream() -> AsyncIterator[Any]:
-            async for event in self._track(await validated(), kwargs):
+            try:
+                tracked = await resumed()
+            except McpUnavailable:
+                # sem registro: o run segue pausado, com a mesma pendência
+                yield self._error_event(self._error_output(kwargs, APPROVAL_KEPT), APPROVAL_KEPT)
+                return
+            async for event in tracked:
                 yield event
 
         streaming = kwargs.get("stream")
@@ -304,17 +346,20 @@ class RunTracking:
             streaming = getattr(self, "stream", False)
         return stream() if streaming else finish()
 
-    def _track(self, result: Any, kwargs: dict[str, Any]) -> Any:
+    def _track(
+        self, result: Any, kwargs: dict[str, Any], members: list[MCPTools] | None = None
+    ) -> Any:
         """Envolve a corrotina ou o stream devolvido pelo Agno com o registro do run.
 
         Componente montado fora da factory (sem config) e run em background, que o Agno
-        devolve na hora e a fila executa depois, passam sem registro aqui.
+        devolve na hora e a fila executa depois, passam sem registro aqui. `members` vem
+        preenchido quando quem chamou já conectou os servidores MCP.
         """
         if self.automata_config_id is None or kwargs.get("background"):
             return result
         if asyncio.iscoroutine(result):
-            return self._track_output(result, kwargs)
-        return self._track_stream(result, kwargs)
+            return self._track_output(result, kwargs, members)
+        return self._track_stream(result, kwargs, members)
 
     def _mcp_tools(self) -> list[MCPTools]:
         """Tools MCP do próprio componente."""
@@ -361,11 +406,14 @@ class RunTracking:
         """Evento de erro equivalente a `_error_output`, para o stream."""
         raise NotImplementedError
 
-    async def _track_output(self, coro: Any, kwargs: dict[str, Any]) -> Any:
+    async def _track_output(
+        self, coro: Any, kwargs: dict[str, Any], members: list[MCPTools] | None = None
+    ) -> Any:
         """Run sem stream: aguarda a saída e grava o desfecho, inclusive erro e cancelamento."""
         start = monotonic()
         try:
-            members = await self._connect_mcp()
+            if members is None:
+                members = await self._connect_mcp()
         except McpUnavailable as exc:
             coro.close()
             output = self._error_output(kwargs, EXECUTION_ERROR)
@@ -420,7 +468,12 @@ class RunTracking:
             self._fail_step(record)
         return output
 
-    async def _track_stream(self, stream: AsyncIterator[Any], kwargs: dict[str, Any]) -> Any:
+    async def _track_stream(
+        self,
+        stream: AsyncIterator[Any],
+        kwargs: dict[str, Any],
+        members: list[MCPTools] | None = None,
+    ) -> Any:
         """Run em stream: repassa cada evento e grava o desfecho quando o stream acaba."""
         start = monotonic()
         run_id: str | None = kwargs.get("run_id")
@@ -429,7 +482,8 @@ class RunTracking:
         error_type: str | None = None
         output: AnyOutput | None = None
         try:
-            members = await self._connect_mcp()
+            if members is None:
+                members = await self._connect_mcp()
         except McpUnavailable as exc:
             await stream.aclose()  # type: ignore[attr-defined]
             failed = self._error_output(kwargs, EXECUTION_ERROR)

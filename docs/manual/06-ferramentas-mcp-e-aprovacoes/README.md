@@ -98,7 +98,7 @@ O Agno pausa antes de executar. O tracking grava em `pending_tools` as ferrament
 
 Em time, a ferramenta pode ser de um **membro**. O Agno não a lista em `tools`: ela vem no requisito (`requirements`), com o membro e o run dele. A pendência guarda essa origem em `requirement`, o cartão diz qual membro pediu, e a rota de times recebe a decisão no campo `requirements` (a de agentes recebe em `tools`).
 
-A decisão vai para a rota nativa do AgentOS `POST /agents|teams/{id}/runs/{run_id}/continue`. O `ContinueGuardMiddleware` recusa com 409 uma decisão REST que não corresponda a `pending_tools`. No runtime compartilhado com o MCP, a decisão precisa corresponder à pendência do run, e o Automata reconstrói a chamada com os dados gravados. A retomada reserva e consome a pendência em uma única transação, inclusive entre réplicas. Outra decisão para a mesma pendência é recusada. Antes de executar, os argumentos ainda passam pelos termos bloqueados e pela máscara de dado pessoal.
+A decisão vai para a rota nativa do AgentOS `POST /agents|teams/{id}/runs/{run_id}/continue`. O `ContinueGuardMiddleware` recusa com 409 uma decisão REST que não corresponda a `pending_tools`. No runtime compartilhado com o MCP, a decisão precisa corresponder à pendência do run, e o Automata reconstrói a chamada com os dados gravados. A retomada conecta os servidores MCP e só então consome a pendência, em uma única transação, inclusive entre réplicas. Servidor fora do ar responde 424 (no stream, `mcp_unavailable`), nada roda e a pendência continua. Depois de consumida ela não volta, mesmo se o run quebrar: a ferramenta pode ter executado. Continue de run pausado sem nenhuma decisão é recusado com 409. Outra decisão para a mesma pendência é recusada. Antes de executar, os argumentos ainda passam pelos termos bloqueados e pela máscara de dado pessoal.
 
 ### Revalidação ao ativar uma versão
 
@@ -209,6 +209,13 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 - **Sintoma:** o time ficava `paused` e nada aparecia em Aprovações nem no modo teste. Aprovar a ferramenta do próprio líder respondia 200 e pausava de novo.
 - **Causa:** a pendência era lida só de `output.tools`, que não traz a chamada do membro. E o painel mandava a decisão em `tools`, campo que a rota de times do AgentOS ignora.
 - **Solução:** a pendência sai de `output.requirements`, com o membro e o run de origem; o painel manda `requirements` no time; decisão de time em `tools` é recusada com 422 em vez de sumir.
+- **Onde:** 2026-12-22.
+
+### Servidor fora do ar gastava a aprovação
+
+- **Sintoma:** aprovar com o servidor MCP fora do ar fazia o cartão sumir como se tivesse dado certo, sem a ferramenta rodar.
+- **Causa:** a pendência era consumida antes da conexão, e a falha virava run com erro e HTTP 200.
+- **Solução:** conectar antes de consumir; a tela mostra o motivo e mantém o cartão. De quebra, o continue sem decisão deixou de passar: num time ele pausava de novo e trazia de volta uma aprovação já consumida, que rodaria a mesma ferramenta outra vez.
 - **Onde:** 2026-12-22.
 
 ### Ferramenta com o mesmo nome e outro comportamento

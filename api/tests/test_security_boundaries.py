@@ -61,11 +61,13 @@ async def test_continuacao_direta_usa_a_chamada_gravada(
 
     class Runtime(RunTracking, Model):
         automata_config_id = uuid4()
+        tools: list[Any] = []
+        _mcp_tools_initialized_on_run: list[Any] = []
 
         async def aget_run_output(self, **kwargs: Any) -> Any:
             return SimpleNamespace(requirements=[])
 
-        def _track(self, result: Any, kwargs: dict[str, Any]) -> Any:
+        def _track(self, result: Any, kwargs: dict[str, Any], members: Any = None) -> Any:
             return result
 
     stored = ToolExecution(

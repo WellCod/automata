@@ -68,4 +68,20 @@ describe("aprovação de ferramenta", () => {
       { ...origin, confirmation: true, tool_execution: { ...execution, confirmed: true } },
     ]);
   });
+
+  it("servidor MCP fora do ar mostra o motivo e mantém o cartão", async () => {
+    const detail = "Servidor MCP fora do ar: a aprovação continua pendente.";
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ detail }), { status: 424 }));
+    renderPage([teamItem]);
+    await userEvent.click(await screen.findByRole("button", { name: "Aprovar" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+    expect(screen.getByRole("button", { name: "Aprovar" })).toBeEnabled();
+  });
+
+  it("run que quebra depois da decisão avisa em vez de sumir", async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ status: "ERROR" })));
+    renderPage([teamItem]);
+    await userEvent.click(await screen.findByRole("button", { name: "Aprovar" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("terminou com erro");
+  });
 });

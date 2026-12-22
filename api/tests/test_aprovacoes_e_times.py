@@ -2,7 +2,7 @@
 
 import json
 import os
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from typing import Any
 
 import pytest
@@ -11,6 +11,8 @@ from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
+from sqlalchemy import update
+from sqlalchemy.orm import Session
 from testcontainers.postgres import PostgresContainer
 
 from alembic import command
@@ -229,3 +231,85 @@ def test_ferramenta_de_membro_aparece_em_aprovacoes_e_a_decisao_vale(
     assert cenario.pending(time) == []
     [run] = cenario.runs(time)
     assert (run["run_id"], run["status"]) == (item["run_id"], "success")
+
+
+def _muda_pendencia(run_id: str, **valores: Any) -> None:
+    from app.db import get_engine
+    from app.models.run import AgentRun
+
+    with Session(get_engine()) as session:
+        session.execute(update(AgentRun).where(AgentRun.run_id == run_id).values(**valores))
+        session.commit()
+
+
+@pytest.fixture
+def servidor_fora(cenario: Cenario) -> Generator[Callable[[], None]]:
+    """Derruba o servidor MCP; a função devolvida põe no ar de novo."""
+    from app.db import get_engine
+    from app.models.mcp_server import McpServer
+
+    def aponta(url: str) -> str:
+        with Session(get_engine()) as session:
+            row = session.get_one(McpServer, cenario.server_id)
+            antiga, row.url = row.url, url
+            session.commit()
+        return antiga
+
+    no_ar: list[str] = []
+
+    def alterna() -> None:
+        if no_ar:
+            aponta(no_ar.pop())
+        else:
+            no_ar.append(aponta("http://127.0.0.1:1/mcp"))
+
+    yield alterna
+    if no_ar:
+        alterna()
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("kind", ["agent", "team"])
+def test_servidor_fora_do_ar_nao_consome_a_aprovacao(
+    cenario: Cenario, servidor_fora: Callable[[], None], kind: str, stream: bool
+) -> None:
+    config = cenario.agent(f"fora-{kind}-{stream}")
+    if kind == "team":
+        config = cenario.team(f"time-fora-{stream}", config)
+    cenario.run(f"{kind}s", config, f"s-fora-{kind}-{stream}")
+    [item] = cenario.pending(config)
+
+    servidor_fora()
+    falha = cenario.decide(item, cenario.headers("ana"), stream=stream)
+    if stream:
+        assert "mcp_unavailable" in falha.text and "continua pendente" in falha.text
+    else:
+        assert falha.status_code == 424, falha.text
+        assert "continua pendente" in falha.json()["detail"]
+    assert cenario.pending(config) == [item]
+    assert [run["status"] for run in cenario.runs(config)] == ["paused"]
+
+    servidor_fora()
+    assert cenario.decide(item, cenario.headers("ana"), stream=stream).status_code == 200
+    assert calls.count(CANCELOU) == 1
+    assert cenario.pending(config) == []
+
+
+@pytest.mark.parametrize("kind", ["agent", "team"])
+def test_decisao_consumida_nao_volta_com_continue_sem_decisao(cenario: Cenario, kind: str) -> None:
+    """Queda depois de consumir: a tool pode ter rodado, então ninguém aprova de novo."""
+    config = cenario.agent(f"queda-{kind}")
+    if kind == "team":
+        config = cenario.team("time-queda", config)
+    cenario.run(f"{kind}s", config, f"s-queda-{kind}")
+    [item] = cenario.pending(config)
+    _muda_pendencia(item["run_id"], pending_tools=None)
+
+    resposta = cenario.client.post(
+        f"/{kind}s/{config}/runs/{item['run_id']}/continue",
+        data={"session_id": item["session_id"], "stream": "false"},
+        headers=cenario.headers("ana"),
+    )
+    assert resposta.status_code == 409, resposta.text
+    assert cenario.decide(item, cenario.headers("ana")).status_code == 409
+    assert cenario.pending(config) == [] and calls == []

@@ -28,6 +28,10 @@ from app.models.run import AgentRun
 _CONTINUE = re.compile(r"^/(?P<component>agents|teams)/[^/]+/runs/(?P<run_id>[^/]+)/continue/?$")
 MAX_BODY = 1024 * 1024
 _FORMS = ("application/x-www-form-urlencoded", "multipart/form-data")
+APPROVAL_KEPT = (
+    "Servidor MCP fora do ar: nada foi executado e a aprovação continua pendente. Tente de novo."
+)
+UNDECIDED = "Este run espera uma decisão humana: envie a aprovação ou a recusa da tool"
 MISMATCH = "A tool enviada não é a que estava pendente de aprovação neste run"
 
 
@@ -41,6 +45,20 @@ def _pending(run_id: str, config_id: UUID | None = None) -> list[dict[str, Any]]
             query = query.where(AgentRun.agent_config_id == config_id)
         rows = session.scalars(query.limit(1)).all()
     return rows[0] if rows and rows[0] else None
+
+
+def refuse_undecided(run_id: str, config_id: UUID | None = None) -> None:
+    """409 no continue sem decisão de um run pausado.
+
+    O Agno trataria como recusa (agente) ou pausaria de novo (time). No time, a pausa nova
+    traria de volta uma aprovação já consumida, e a mesma tool poderia rodar duas vezes.
+    """
+    with Session(get_engine()) as session:
+        query = select(AgentRun.id).where(AgentRun.run_id == run_id, AgentRun.status == "paused")
+        if config_id is not None:
+            query = query.where(AgentRun.agent_config_id == config_id)
+        if session.scalar(query.limit(1)) is not None:
+            raise HTTPException(status_code=409, detail=UNDECIDED)
 
 
 def requirement_origin(requirement: RunRequirement) -> dict[str, str | None]:
@@ -179,7 +197,8 @@ class ContinueGuardMiddleware(BaseHTTPMiddleware):
     async def _check(self, request: Request, run_id: str, field: str) -> Response | None:
         """Resposta de recusa, ou None para o continue seguir até a rota do Agno.
 
-        O continue sem decisões segue ao Agno. Cada decisão exige uma tool pendente gravada.
+        Cada decisão exige uma tool pendente gravada. Sem decisão, só passa o continue de
+        run que não está pausado, ou o que cria outro run (`fork`, `regenerate`).
         """
         content_type = request.headers.get("content-type", "")
         if not content_type.startswith(_FORMS):
@@ -201,6 +220,10 @@ class ContinueGuardMiddleware(BaseHTTPMiddleware):
         try:
             decisions_fields = form.getlist(field)
             wrong_field = field == "requirements" and bool(form.getlist("tools"))
+            new_run = any(
+                str(form.get(name) or "").lower() in ("true", "1", "yes", "on")
+                for name in ("fork", "regenerate")
+            )
         finally:
             await form.close()
         invalid = JSONResponse({"detail": f"Campo {field} inválido"}, status_code=422)
@@ -208,14 +231,17 @@ class ContinueGuardMiddleware(BaseHTTPMiddleware):
             # o Agno ignoraria a decisão e pausaria de novo, com 200: parecia ter dado certo
             detail = "A decisão de um time vai no campo requirements"
             return JSONResponse({"detail": detail}, status_code=422)
-        if not decisions_fields:
+        if decisions_fields in ([], [""], ["[]"]):
+            if not new_run:
+                try:
+                    await run_in_threadpool(refuse_undecided, run_id)
+                except HTTPException as exc:
+                    return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
             return None
         if len(decisions_fields) != 1 or not isinstance(
             decisions_field := decisions_fields[0], str
         ):
             return invalid
-        if not decisions_field:
-            return None
         try:
             sent = json.loads(decisions_field)
         except json.JSONDecodeError:
@@ -223,7 +249,7 @@ class ContinueGuardMiddleware(BaseHTTPMiddleware):
         if not isinstance(sent, list):
             return invalid
         if not sent:
-            return None
+            return invalid
         if field == "requirements":
             sent = [_sent_tool(requirement) for requirement in sent]
         pending = await run_in_threadpool(_pending, run_id)
