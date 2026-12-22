@@ -100,7 +100,7 @@ flowchart LR
 1. Com HyDE ligado, um modelo da matriz escreve a resposta hipotética; os tokens entram no consumo do agente que buscou.
 2. A **pergunta é embedada antes** da busca, porque o Agno engole a falha do embedder e devolveria "nada encontrado".
 3. O tamanho do lote cresce quando há reordenação: o cross-encoder recebe até 3 vezes o número pedido.
-4. Busca no `PgVector`, com os filtros pedidos; filtro sem resultado é refeito sem filtro, e o aviso volta para o agente.
+4. Busca no `PgVector`, com os filtros pedidos. A descrição da ferramenta cita os 20 primeiros valores de cada campo e diz quantos ficaram de fora, mas o filtro aceita qualquer valor que exista na base; filtro sem resultado é refeito sem filtro, e o aviso volta para o agente.
 5. Cross-encoder, se ligado; em falha, a busca segue sem ele. Depois MMR ou recência.
 6. A ferramenta devolve um JSON com a base, os trechos, o documento e a fonte de cada um. URL assinada sai só como a origem. O resultado ainda passa pelo exame de resultado de ferramenta (módulo Guardrails).
 
@@ -179,6 +179,13 @@ flowchart LR
 - **Causa:** o webhook respondia "em curso" supondo que a listagem pegaria a mudança, mas ela podia já ter sido lida.
 - **Solução:** o evento antecipa a próxima sincronização, e a atual repete ao terminar.
 - **Onde:** `connector_webhook.py`, `connector_sync.py`.
+
+### Filtro válido era recusado
+
+- **Sintoma:** com mais de 20 valores num campo, o filtro por um valor existente era descartado.
+- **Causa:** a lista encurtada para a descrição da ferramenta era a mesma usada para conferir o filtro.
+- **Solução:** a conferência usa todos os valores; só a descrição é encurtada.
+- **Onde:** `filters.py`.
 
 ### A busca devolvia "nada encontrado" quando o embedder caía
 

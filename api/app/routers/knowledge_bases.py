@@ -136,7 +136,7 @@ def list_embedders() -> list[EmbedderInfo]:
 
 @router.get("/{base_id}/fields", response_model=dict[str, list[str]])
 def get_field_values(base_id: UUID, session: SessionDep) -> dict[str, list[str]]:
-    """Campos e valores dos documentos prontos da base: o que o modelo vê na tool."""
+    """Campos e todos os valores dos documentos prontos da base, os que o filtro aceita."""
     _get_or_404(KnowledgeBaseRepository(session), base_id)
     return field_values(base_id)
 

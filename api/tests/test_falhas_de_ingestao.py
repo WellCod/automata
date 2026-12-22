@@ -495,3 +495,36 @@ def test_reprocessar_url_que_ja_tinha_falhado_continua_em_falha(
     client.post(f"/api/v1/knowledge-bases/{base_id}/reprocess")
     # sem trecho nenhum indexado não há "conteúdo anterior" para manter
     assert client.get(f"{contents}/{content_id}").json()["status"] == "failed"
+
+
+# --- filtros com mais valores do que cabem na descrição ---
+
+
+def test_filtro_aceita_valor_fora_dos_vinte_listados(
+    client: TestClient,  # noqa: F811
+    base_id: str,
+) -> None:
+    from app.knowledge.filters import clean_filters, describe, field_values, forget_field_values
+
+    base = UUID(base_id)
+    with Session(get_engine()) as session:
+        session.add_all(
+            KnowledgeContent(
+                base_id=base,
+                name=f"loja {number}",
+                source_type="text",
+                source="x",
+                extension="txt",
+                status="completed",
+                created_by="teste",
+                fields={"loja": f"loja-{number:02d}"},
+            )
+            for number in range(25)
+        )
+        session.commit()
+    forget_field_values(base)
+    known = field_values(base)
+    assert clean_filters({"loja": "loja-24"}, known) == ({"loja": "loja-24"}, [])
+    assert clean_filters({"loja": "loja-99"}, known) == ({}, ["loja=loja-99"])
+    text = describe(known)
+    assert '"loja-19"' in text and '"loja-20"' not in text and "mais 5" in text
