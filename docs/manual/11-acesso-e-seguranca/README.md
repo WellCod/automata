@@ -123,7 +123,7 @@ O `AuditMiddleware` (`api/app/audit.py`) grava depois da resposta, sem o corpo d
 
 Nas ações de produção (publicar, rollback, canário, usuários, piso), a rota acrescenta o antes e o depois. A retenção é de 365 dias (`AUDIT_RETENTION_DAYS`; zero guarda sem limite), e só o owner lê.
 
-O IP é o da pessoa, repassado pelo painel. Quando a API só conhece o endereço do proxy, a coluna fica vazia. O login por SSO recusado entra com o motivo em código (`provider`, `role`, `domain` ou `account`). Quem tem conta no painel continua como autor mesmo depois de apagar os próprios dados; o pseudônimo entra quando a conta é removida ([ADR-0056](../../adr/0056-trilha-mantem-o-autor-da-conta-ativa.md)).
+O IP é o da pessoa, repassado pelo painel. Quando a API só conhece o endereço do proxy, a coluna fica vazia. O login por SSO recusado entra com o motivo em código (`provider`, `role`, `domain` ou `account`). Quem tem conta no painel continua como autor mesmo depois de apagar os próprios dados; o pseudônimo entra quando a conta é removida ([ADR-0056](../../adr/0056-trilha-do-proprio-titular.md)).
 
 ### Troca de chaves
 
@@ -178,7 +178,7 @@ Do mais externo para o mais interno: bloqueio de WebSocket → request-id → he
 ### "Esqueci a senha" revelava a conta pela demora
 
 - **Causa:** a resposta era igual, mas o envio pelo SMTP acontecia antes dela, só para conta existente.
-- **Solução:** a consulta e o envio rodam depois da resposta.
+- **Solução:** a consulta e o envio rodam depois da resposta, sem transação aberta enquanto o SMTP responde.
 
 ### `AUDIT_RETENTION_DAYS=0` apagava a trilha
 

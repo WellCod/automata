@@ -10,7 +10,7 @@ from alembic.config import Config
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
-from sqlalchemy import Column, MetaData, String, Table, func, select
+from sqlalchemy import Column, MetaData, String, Table, func, select, text
 from sqlalchemy.orm import Session, undefer
 from testcontainers.postgres import PostgresContainer
 
@@ -308,6 +308,37 @@ def test_link_de_senha_sai_depois_da_resposta(
             assert sent == ["caio@exemplo.com"]
             sent.clear()
     assert sent == []
+
+
+def test_envio_do_link_de_senha_nao_segura_transacao(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Com o SMTP lento, cada pedido prendia uma conexão do pool até o envio terminar."""
+    import app.mailer as mailer
+    from app.db import get_engine
+
+    monkeypatch.setenv("PUBLIC_URL", "https://painel.exemplo.com")
+    get_settings.cache_clear()
+    client.post(
+        "/api/v1/users",
+        json={"email": "davi@exemplo.com", "password": _SENHA, "role": "viewer"},
+        headers=_owner(),
+    ).raise_for_status()
+    idle_in_transaction: list[int] = []
+
+    def send(*_: object) -> str:
+        with get_engine().connect() as conn:
+            query = (
+                "SELECT count(*) FROM pg_stat_activity WHERE state = 'idle in transaction'"
+                " AND pid <> pg_backend_pid() AND query ILIKE '%user_account%'"
+            )
+            idle_in_transaction.append(int(conn.execute(text(query)).scalar_one()))
+        return mailer.SENT
+
+    monkeypatch.setattr(mailer, "configured", lambda: True)
+    monkeypatch.setattr(mailer, "send", send)
+    client.post("/api/v1/auth/password/forgot", json={"email": "davi@exemplo.com"})
+    assert idle_in_transaction == [0]
 
 
 def test_sso_recusado_entra_na_trilha(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
