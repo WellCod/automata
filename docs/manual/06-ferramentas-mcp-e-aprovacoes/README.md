@@ -233,6 +233,20 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 - **Solução:** prazo na seção `run`, 72 horas por padrão, vencido pelo mesmo poller das etapas. Entre o vencimento e a rodada, o guard recusa a decisão.
 - **Onde:** [ADR-0049](../../adr/0049-prazo-e-aviso-de-pendencia.md).
 
+### Run em background parado para aprovação não podia ser decidido
+
+- **Sintoma:** decidir em Aprovações respondia 409. Com aprovador designado, ninguém conseguia, e o run só saía pelo prazo.
+- **Causa:** o job pausado continua dono do run, e o Agno só aceita o continue também em background. Por esse caminho o run voltava na versão vigente e sem o nome de quem decidiu.
+- **Solução:** o `ApproverMiddleware` encerra o job pausado (`settle_paused_job`, do Agno) quando quem decide pode decidir, e o continue segue o caminho comum. A aprovação continua sendo consumida uma vez só, em `claim_approvals`.
+- **Onde:** `release_paused` em `api/app/job_queue.py`.
+
+### Aprovação vencida voltava com prazo novo
+
+- **Sintoma:** chamar o continue sem decisão num run já vencido devolvia a pendência do time a Aprovações, com outro prazo inteiro, e ela podia ser aprovada. No agente, o run cancelado virava sucesso.
+- **Causa:** o vencimento muda só o `agent_run`; na sessão do Agno o run segue pausado, e o guard só barrava o continue sem decisão de run `paused`.
+- **Solução:** `refuse_undecided` recusa também o run cancelado por `approval_timeout`.
+- **Onde:** [ADR-0049](../../adr/0049-prazo-e-aviso-de-pendencia.md).
+
 ### Owner via a pendência e não conseguia decidir
 
 - **Sintoma:** o owner aprovava em Aprovações a ferramenta pedida por outra pessoa e recebia 409; em etapa de workflow, 404.
@@ -281,6 +295,7 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 - **Ferramenta removida do servidor** ainda derruba o run inteiro, porque o Agno recusa a conexão quando falta uma ferramenta liberada.
 - **Contrato que muda durante a pausa:** a decisão é consumida e a ferramenta responde com o aviso de revisão, sem executar. É preciso pedir de novo depois da revisão.
 - **Mudança sem uso não aparece:** o painel só sabe dela quando um agente roda ou alguém testa a conexão.
+- **Run iniciado com `background=true`:** depois da decisão ele termina na própria request, fora da fila. Se a API cair nesse meio tempo, não há nova tentativa automática, como em qualquer run aprovado.
 - **Aprovação em bloco:** na página Aprovações, a decisão vale para todas as ferramentas pendentes do run.
 - **Viewer** vê as próprias pendências, mas não pode decidir.
 - **Excluir um servidor** é bloqueado quando há recursos vinculados e a interface mostra quais são.

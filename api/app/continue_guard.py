@@ -16,14 +16,14 @@ from agno.models.response import ToolExecution
 from agno.run.requirement import RunRequirement
 from fastapi import HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request as StarletteRequest
 from starlette.types import Message
 
-from app.agents.review_timeout import is_expired
+from app.agents.review_timeout import STOP_APPROVAL_TIMEOUT, is_expired
 from app.approvers import NOT_APPROVER, decision_checked, policies_of
 from app.db import get_engine
 from app.integrations import current_actor
@@ -59,17 +59,23 @@ def _any_expired(pending: list[dict[str, Any]] | None) -> bool:
 
 
 def refuse_undecided(run_id: str, config_id: UUID | None = None) -> None:
-    """409 no continue sem decisão de um run pausado.
+    """409 no continue sem decisão de um run pausado ou cancelado porque o prazo venceu.
 
     O Agno trataria como recusa (agente) ou pausaria de novo (time). No time, a pausa nova
     traria de volta uma aprovação já consumida, e a mesma tool poderia rodar duas vezes.
+    O vencimento muda só o `agent_run`: na sessão do Agno o run segue pausado, e a pausa nova
+    daria outro prazo inteiro à aprovação vencida.
     """
     with Session(get_engine()) as session:
-        query = select(AgentRun.id).where(AgentRun.run_id == run_id, AgentRun.status == "paused")
+        query = select(AgentRun.status).where(
+            AgentRun.run_id == run_id,
+            or_(AgentRun.status == "paused", AgentRun.stop_reason == STOP_APPROVAL_TIMEOUT),
+        )
         if config_id is not None:
             query = query.where(AgentRun.agent_config_id == config_id)
-        if session.scalar(query.limit(1)) is not None:
-            raise HTTPException(status_code=409, detail=UNDECIDED)
+        status = session.scalar(query.limit(1))
+    if status is not None:
+        raise HTTPException(status_code=409, detail=UNDECIDED if status == "paused" else EXPIRED)
 
 
 def requirement_origin(requirement: RunRequirement) -> dict[str, str | None]:
@@ -230,7 +236,7 @@ class ContinueGuardMiddleware(BaseHTTPMiddleware):
         """Resposta de recusa, ou None para o continue seguir até a rota do Agno.
 
         Cada decisão exige uma tool pendente gravada. Sem decisão, só passa o continue de
-        run que não está pausado, ou o que cria outro run (`fork`, `regenerate`).
+        run que não está pausado nem venceu, ou o que cria outro run (`fork`, `regenerate`).
         """
         content_type = request.headers.get("content-type", "")
         if not content_type.startswith(_FORMS):

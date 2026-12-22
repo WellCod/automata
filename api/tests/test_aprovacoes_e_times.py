@@ -521,6 +521,30 @@ def _vence(horas: float) -> list[str]:
         return expire_reviews(session, datetime.now(UTC) + timedelta(hours=horas))
 
 
+@pytest.mark.parametrize("stream", ["false", "true"])
+@pytest.mark.parametrize("kind", ["agent", "team"])
+def test_aprovacao_vencida_nao_volta_com_continue_sem_decisao(
+    cenario: Cenario, kind: str, stream: str
+) -> None:
+    """No time, o Agno pausava de novo e a aprovação vencida ganhava outras 72 horas."""
+    config = cenario.agent(f"vencida-{kind}-{stream}")
+    if kind == "team":
+        config = cenario.team(f"time-vencida-{stream}", config)
+    cenario.run(f"{kind}s", config, f"s-vencida-{kind}-{stream}")
+    [item] = cenario.pending(config)
+    assert item["run_id"] in _vence(73)
+    resposta = cenario.client.post(
+        f"/{kind}s/{config}/runs/{item['run_id']}/continue",
+        data={"session_id": item["session_id"], "stream": stream},
+        headers=cenario.headers("ana"),
+    )
+    assert resposta.status_code == 409, resposta.text
+    assert "venceu" in resposta.json()["detail"]
+    assert cenario.pending(config) == []
+    assert [run["status"] for run in cenario.runs(config)] == ["cancelled"]
+    assert calls == []
+
+
 @pytest.mark.parametrize("kind", ["agent", "team"])
 def test_aprovacao_sem_decisao_vence_em_72_horas(cenario: Cenario, kind: str) -> None:
     config = cenario.agent(f"prazo-{kind}")
@@ -635,6 +659,60 @@ def test_aprovador_designado_decide_a_pendencia_de_outra_pessoa(
         f"/api/v1/runs/{item['run_id']}/reviews", headers=cenario.owner
     ).json()
     assert (registro["by"], registro["decision"]) == (f"gestor-{kind}@exemplo.com", "approved")
+
+
+def _espera_na_fila(cenario: Cenario, config: str) -> dict[str, Any]:
+    """Pendência de um run em background, depois que a fila estaciona o job."""
+    from app.job_queue import jobs_db
+
+    for _ in range(80):
+        pendentes = cenario.pending(config)
+        if pendentes:
+            job = jobs_db().get_job(pendentes[0]["run_id"])
+            if job is not None and job["status"] == "paused":
+                return dict(pendentes[0])
+        time.sleep(0.25)
+    raise AssertionError("o run em background não pausou")
+
+
+@pytest.mark.parametrize("designado", [False, True])
+@pytest.mark.parametrize("kind", ["agent", "team"])
+def test_run_em_background_e_decidido_em_aprovacoes(
+    cenario: Cenario, kind: str, designado: bool
+) -> None:
+    """A fila do Agno só aceitava o continue em background, que o painel não manda."""
+    from app.job_queue import jobs_db
+
+    nome = f"fila-{kind}-{designado}"
+    email = f"{nome}@exemplo.com"
+    decisor = _usuario(email)
+    politica = {"approvers": {"user_ids": [decisor], "block_requester": True}}
+    extra = {"run": politica} if designado else {}
+    membro = cenario.agent(nome, **(extra if kind == "agent" else {}))
+    config = membro if kind == "agent" else cenario.team(f"time-{nome}", membro, **extra)
+    quem_pediu = "ana" if designado else decisor
+    cenario.run(f"{kind}s", config, f"s-{nome}", user=quem_pediu, background="true")
+    item = _espera_na_fila(cenario, config)
+    pausada = _versao_do_run(item["run_id"])
+    # a versão nova perde a ferramenta: a fila retomaria nela
+    cenario.draft(membro, {"model_id": "claude-haiku-4-5"})
+    cenario.republish(membro)
+
+    # quem não decide também não tira o run da fila
+    assert cenario.decide(item, cenario.headers("bruno")).status_code != 200
+    assert jobs_db().get_job(item["run_id"])["status"] == "paused"
+
+    aprovada = cenario.decide(item, cenario.headers(decisor))
+    assert aprovada.status_code == 200, aprovada.text
+    assert calls == [CANCELOU]
+    assert _versao_do_run(item["run_id"]) == pausada
+    [registro] = cenario.client.get(
+        f"/api/v1/runs/{item['run_id']}/reviews", headers=cenario.owner
+    ).json()
+    assert (registro["by"], registro["decision"]) == (email, "approved")
+    # a segunda decisão não roda a ferramenta de novo
+    assert cenario.decide(item, cenario.headers(decisor)).status_code == 409
+    assert calls == [CANCELOU]
 
 
 def test_designado_por_papel_e_quem_pediu_fica_de_fora(cenario: Cenario) -> None:
