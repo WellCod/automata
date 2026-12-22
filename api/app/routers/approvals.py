@@ -2,7 +2,8 @@
 
 A decisão em si é feita na rota do AgentOS. No agente,
 `POST /agents/{id}/runs/{run_id}/continue`, reenviando cada item de
-`tool_execution` com `confirmed` true ou false. No workflow (ADR-0023),
+`tool_execution` com `confirmed` true ou false. No time, a rota é a de `/teams` e o campo
+é `requirements`: cada `requirement` com a `tool_execution` decidida. No workflow (ADR-0023),
 `POST /workflows/{id}/runs/{run_id}/continue` com os `step_requirements` lidos do
 run e o ativo marcado. Aqui só se lista o pendente.
 """
@@ -32,8 +33,12 @@ class PendingTool(BaseModel):
     tool_call_id: str | None
     tool_name: str | None
     tool_args: dict[str, Any] | None
+    # em time, o membro que pediu; vazio quando a ferramenta é do líder ou do agente
+    member_name: str | None = None
     # ToolExecution serializado: o painel devolve com `confirmed` no continue
     tool_execution: dict[str, Any]
+    # RunRequirement sem a tool: a rota de times do AgentOS recebe a decisão nesse formato
+    requirement: dict[str, Any] = {}
 
 
 class PendingStep(BaseModel):
@@ -62,6 +67,19 @@ class ApprovalItem(BaseModel):
     created_at: datetime
     tools: list[PendingTool]
     steps: list[PendingStep]
+
+
+def _pending_tool(pending: dict[str, Any]) -> PendingTool:
+    """Separa a chamada da origem dela, que o tracking grava junto na pendência."""
+    origin = pending.get("requirement") or {}
+    return PendingTool(
+        tool_call_id=pending.get("tool_call_id"),
+        tool_name=pending.get("tool_name"),
+        tool_args=pending.get("tool_args"),
+        member_name=origin.get("member_agent_name"),
+        tool_execution={key: value for key, value in pending.items() if key != "requirement"},
+        requirement=origin,
+    )
 
 
 # teto da saída gravada antes de existir `output_truncated`
@@ -109,15 +127,7 @@ def list_pending(
             user_id=paused_run.user_id,
             requested_by=emails.get(paused_run.user_id, paused_run.user_id),
             created_at=paused_run.created_at,
-            tools=[
-                PendingTool(
-                    tool_call_id=pending_tool.get("tool_call_id"),
-                    tool_name=pending_tool.get("tool_name"),
-                    tool_args=pending_tool.get("tool_args"),
-                    tool_execution=pending_tool,
-                )
-                for pending_tool in paused_run.pending_tools or []
-            ],
+            tools=[_pending_tool(tool) for tool in paused_run.pending_tools or []],
             steps=[_pending_step(step) for step in paused_run.pending_steps or []],
         )
         for paused_run in runs

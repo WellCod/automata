@@ -145,7 +145,7 @@ O teto bloqueante valida os modelos do líder e dos membros antes do run. A chec
 - **Rollback e canário do time** revalidam as ferramentas MCP do líder, não as dos membros.
 - **Máximo de iterações** só tem efeito no modo tarefas, mas o painel mostra o campo em todos os modos.
 - **Editor do time** não tem linter, estimativa de custo nem editor de schema de saída (só pela API).
-- **Confirmação humana em ferramenta de membro** nunca foi testada dentro do time.
+- **Confirmação humana em ferramenta de membro:** o time inteiro pausa, e a decisão sai em Aprovações ou no modo teste, com o nome do membro. Ver [Ferramentas MCP e aprovações](../06-ferramentas-mcp-e-aprovacoes/README.md#confirmação-e-continue).
 - **Não há time de exemplo** no seed nem nos modelos prontos.
 
 ## 9. Como testar

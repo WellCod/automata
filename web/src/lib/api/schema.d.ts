@@ -5554,8 +5554,17 @@ export interface components {
       tool_args: {
         [key: string]: unknown;
       } | null;
+      /** Member Name */
+      member_name?: string | null;
       /** Tool Execution */
       tool_execution: {
+        [key: string]: unknown;
+      };
+      /**
+       * Requirement
+       * @default {}
+       */
+      requirement: {
         [key: string]: unknown;
       };
     };

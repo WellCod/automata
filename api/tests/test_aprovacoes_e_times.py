@@ -1,0 +1,231 @@
+"""Aprovação de ferramenta com time, MCP e login de verdade; só o modelo é falso."""
+
+import json
+import os
+from collections.abc import Generator
+from typing import Any
+
+import pytest
+from alembic.config import Config
+from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
+from testcontainers.postgres import PostgresContainer
+
+from alembic import command
+from app.settings import get_settings
+from tests.fake_models import DelegatingModel, tool_args
+from tests.mcp_fake_server import TOKEN, calls, discover_and_approve, running_server
+
+CANCELOU = ("cancelar_assinatura", {"cliente_id": "7"})
+
+
+class Cenario:
+    """App com login e um servidor MCP; `model` é o modelo falso de todo agente."""
+
+    def __init__(self, client: TestClient, model: DelegatingModel, server_id: str) -> None:
+        self.client = client
+        self.model = model
+        self.server_id = server_id
+
+    def headers(self, user_id: str, role: str = "editor") -> dict[str, str]:
+        from app.auth import issue_token
+        from app.schemas.user import ROLE_SCOPES, UserRole
+
+        return {"Authorization": f"Bearer {issue_token(user_id, ROLE_SCOPES[UserRole(role)])}"}
+
+    @property
+    def owner(self) -> dict[str, str]:
+        return self.headers("dona", "owner")
+
+    def draft(self, config_id: str, payload: dict[str, Any], name: str = "ficticio") -> str:
+        response = self.client.put(
+            f"/api/v1/configs/{config_id}/draft",
+            json={"name": name, "description": "Use para testes", "payload": payload},
+            headers=self.owner,
+        )
+        assert response.is_success, response.text
+        return str(response.json()["id"])
+
+    def publish(self, kind: str, name: str, payload: dict[str, Any]) -> str:
+        created = self.client.post(
+            "/api/v1/configs",
+            json={"name": name, "description": "Use para testes", "kind": kind},
+            headers=self.owner,
+        )
+        config_id = str(created.raise_for_status().json()["id"])
+        self.draft(config_id, payload, name)
+        self.republish(config_id)
+        return config_id
+
+    def republish(self, config_id: str) -> Any:
+        response = self.client.post(f"/api/v1/configs/{config_id}/publish", headers=self.owner)
+        assert response.is_success, response.text
+        return response.json()
+
+    def agent_payload(self, *, confirm: bool = True, **extra: Any) -> dict[str, Any]:
+        tools = ["cancelar_assinatura"]
+        return {
+            "model_id": "claude-haiku-4-5",
+            "mcp_servers": [
+                {
+                    "server_id": self.server_id,
+                    "tools": tools,
+                    "require_confirmation": tools if confirm else [],
+                }
+            ],
+            **extra,
+        }
+
+    def agent(self, name: str, **extra: Any) -> str:
+        return self.publish("agent", name, self.agent_payload(**extra))
+
+    def team(self, name: str, member_id: str, **extra: Any) -> str:
+        self.model.member_id = member_id
+        payload = {
+            "model_id": "claude-haiku-4-5",
+            "team": {"mode": "coordinate", "members": [{"agent_id": member_id}]},
+            **extra,
+        }
+        return self.publish("team", name, payload)
+
+    def run(
+        self, kind: str, config_id: str, session_id: str, user: str = "ana", **form: str
+    ) -> Any:
+        response = self.client.post(
+            f"/{kind}/{config_id}/runs",
+            data={"message": "cancela o 7", "stream": "false", "session_id": session_id, **form},
+            headers=self.headers(user),
+        )
+        assert response.is_success, response.text
+        return response
+
+    def pending(self, config_id: str, headers: dict[str, str] | None = None) -> list[Any]:
+        response = self.client.get(
+            "/api/v1/approvals",
+            params={"agent_id": config_id},
+            headers=headers or self.owner,
+        )
+        return list(response.raise_for_status().json())
+
+    def decide(
+        self,
+        item: dict[str, Any],
+        headers: dict[str, str],
+        *,
+        approve: bool = True,
+        stream: bool = False,
+    ) -> Any:
+        """O mesmo continue que o painel manda: `requirements` no time, `tools` no agente."""
+        team = item["kind"] == "team"
+        if team:
+            decided = [
+                {
+                    **tool["requirement"],
+                    "confirmation": approve,
+                    "tool_execution": {**tool["tool_execution"], "confirmed": approve},
+                }
+                for tool in item["tools"]
+            ]
+        else:
+            decided = [{**tool["tool_execution"], "confirmed": approve} for tool in item["tools"]]
+        return self.client.post(
+            f"/{'teams' if team else 'agents'}/{item['agent_id']}/runs/{item['run_id']}/continue",
+            data={
+                "requirements" if team else "tools": json.dumps(decided),
+                "session_id": item["session_id"],
+                "stream": "true" if stream else "false",
+            },
+            headers=headers,
+        )
+
+    def runs(self, config_id: str) -> list[Any]:
+        response = self.client.get(f"/api/v1/configs/{config_id}/runs", headers=self.owner)
+        return list(response.raise_for_status().json()["items"])
+
+
+@pytest.fixture(scope="module")
+def ambiente() -> Generator[Cenario]:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.TraditionalOpenSSL,
+        serialization.NoEncryption(),
+    ).decode()
+    public = (
+        key.public_key()
+        .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        .decode()
+    )
+    patch = pytest.MonkeyPatch()
+    with PostgresContainer("pgvector/pgvector:pg17") as pg, running_server() as mcp_url:
+        for name, value in {
+            "DATABASE_URL": pg.get_connection_url().replace("psycopg2", "psycopg"),
+            "JWT_PRIVATE_KEY": private,
+            "JWT_PUBLIC_KEY": public,
+            "MCP_SECRETS_KEY": Fernet.generate_key().decode(),
+            "MCP_ALLOWED_HOSTS": "127.0.0.1",
+        }.items():
+            patch.setitem(os.environ, name, value)
+        get_settings.cache_clear()
+        command.upgrade(Config("alembic.ini"), "head")
+        import app.agents.factory as factory
+
+        model = DelegatingModel(id="claude-haiku-4-5")
+        model.member_tool = "crm_cancelar_assinatura"
+        model.member_tool_args = tool_args(cliente_id="7")
+        patch.setattr(factory, "resolve_model", lambda *a, **k: model)
+        from app.main import create_app
+
+        app = create_app(auto_provision_dbs=True, enable_auth=True, enable_mcp_server=False)
+        with TestClient(app) as client:
+            cenario = Cenario(client, model, "")
+            client.headers.update(cenario.owner)
+            server = client.post(
+                "/api/v1/mcp-servers",
+                json={
+                    "name": "crm",
+                    "slug": "crm",
+                    "url": mcp_url,
+                    "headers": {"Authorization": f"Bearer {TOKEN}"},
+                },
+            )
+            cenario.server_id = str(server.raise_for_status().json()["id"])
+            discover_and_approve(client, f"/api/v1/mcp-servers/{cenario.server_id}")
+            client.headers.pop("authorization")
+            yield cenario
+        patch.undo()
+        get_settings.cache_clear()
+
+
+@pytest.fixture
+def cenario(ambiente: Cenario) -> Cenario:
+    calls.clear()
+    return ambiente
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("aprovar", [True, False])
+def test_ferramenta_de_membro_aparece_em_aprovacoes_e_a_decisao_vale(
+    cenario: Cenario, aprovar: bool, stream: bool
+) -> None:
+    sufixo = f"{aprovar}-{stream}"
+    membro = cenario.agent(f"cancelamentos-{sufixo}")
+    time = cenario.team(f"atendimento-{sufixo}", membro)
+    primeira = cenario.run("teams", time, f"s-{sufixo}", stream="true" if stream else "false")
+    if not stream:
+        assert primeira.json()["status"] == "PAUSED"
+    assert calls == []
+
+    [item] = cenario.pending(time, cenario.headers("ana"))
+    [tool] = item["tools"]
+    assert tool["tool_name"] == "crm_cancelar_assinatura"
+    assert tool["member_name"] == f"cancelamentos-{sufixo}"
+
+    resposta = cenario.decide(item, cenario.headers("ana"), approve=aprovar, stream=stream)
+    assert resposta.status_code == 200, resposta.text
+    assert (CANCELOU in calls) is aprovar
+    assert cenario.pending(time) == []
+    [run] = cenario.runs(time)
+    assert (run["run_id"], run["status"]) == (item["run_id"], "success")

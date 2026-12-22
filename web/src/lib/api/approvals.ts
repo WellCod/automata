@@ -13,6 +13,51 @@ export function usePendingApprovals() {
   });
 }
 
+// ToolExecution do Agno, como chega no evento RunPaused e em Aprovações, e volta no continue
+export interface PendingToolExecution {
+  tool_call_id?: string | null;
+  tool_name?: string | null;
+  tool_args?: Record<string, unknown> | null;
+  requires_confirmation?: boolean | null;
+  confirmed?: boolean | null;
+  [key: string]: unknown;
+}
+
+/** Chamada à espera de decisão; em time, com o requisito que diz qual membro parou. */
+export interface PendingToolCall {
+  execution: PendingToolExecution;
+  requirement?: Record<string, unknown>;
+}
+
+/**
+ * Põe a decisão no form do continue do AgentOS, uma para todas as ferramentas.
+ *
+ * A rota de agentes lê `tools`; a de times lê `requirements` e ignora `tools`: a decisão
+ * mandada no campo errado não vale, e o time pausa de novo sem avisar.
+ */
+export function appendToolDecisions(
+  form: FormData,
+  kind: string,
+  calls: PendingToolCall[],
+  approve: boolean,
+): void {
+  const decided = calls.map(({ execution }) => ({ ...execution, confirmed: approve }));
+  if (kind !== "team") {
+    form.append("tools", JSON.stringify(decided));
+    return;
+  }
+  form.append(
+    "requirements",
+    JSON.stringify(
+      calls.map(({ requirement }, i) => ({
+        ...requirement,
+        confirmation: approve,
+        tool_execution: decided[i],
+      })),
+    ),
+  );
+}
+
 export interface StepDecision {
   approve: boolean;
   // na recusa com "refaz com o motivo", vai para a etapa na nova tentativa

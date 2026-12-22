@@ -40,7 +40,7 @@ from app.agents.member_usage import MemberTotals, MemberUsage, add_costs
 from app.agents.run_cost import COST_LIMIT_MESSAGE, STOP_RUN_COST
 from app.agents.run_usage import InterruptedUsage, metrics_dict, metrics_since
 from app.billing_source import BillingCosts, merge_billing_costs
-from app.continue_guard import MISMATCH, claim_approvals
+from app.continue_guard import MISMATCH, claim_approvals, requirement_origin
 from app.db import get_engine
 from app.guardrails.input import BlockLog
 from app.logging_config import request_id_var
@@ -182,13 +182,29 @@ def persist(record: RunRecord) -> None:
 
 
 def _pending_tools(output: AnyOutput | None) -> list[dict[str, Any]] | None:
-    """Tools que pausaram o run aguardando confirmação humana."""
+    """Tools que pausaram o run aguardando confirmação humana, inclusive as de membro.
+
+    A tool do membro não está em `output.tools`: o time só traz o requisito dela, com o
+    membro e o run em que parou. Esses dados vão junto em `requirement`, porque o Agno
+    precisa deles para devolver a decisão ao membro certo.
+    """
     if output is None or output.status != RunStatus.paused:
         return None
-    pending = [
+    pending: list[dict[str, Any]] = []
+    own_calls: set[str | None] = set()
+    for requirement in output.requirements or []:
+        tool = requirement.tool_execution
+        if requirement.member_run_id is None and tool is not None:
+            own_calls.add(tool.tool_call_id)
+        if tool is None or not tool.requires_confirmation or tool.confirmed is not None:
+            continue
+        pending.append({**tool.to_dict(), "requirement": requirement_origin(requirement)})
+    pending += [
         tool.to_dict()
         for tool in output.tools or []
-        if tool.requires_confirmation and tool.confirmed is None
+        if tool.requires_confirmation
+        and tool.confirmed is None
+        and tool.tool_call_id not in own_calls
     ]
     return pending or None
 
@@ -273,7 +289,7 @@ class RunTracking:
                 kwargs["requirements"],
                 paused.requirements or [],
             )
-            self.automata_resumed_from = metrics_dict(paused.metrics)
+            self.automata_resumed_from = metrics_dict(getattr(paused, "metrics", None))
             return resume(*args, **kwargs)
 
         async def finish() -> Any:

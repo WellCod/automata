@@ -96,6 +96,8 @@ Ter MCP liga no agente as defesas de conteúdo de terceiros do [módulo de Guard
 
 O Agno pausa antes de executar. O tracking grava em `pending_tools` as ferramentas com confirmação pendente e o run fica `paused`.
 
+Em time, a ferramenta pode ser de um **membro**. O Agno não a lista em `tools`: ela vem no requisito (`requirements`), com o membro e o run dele. A pendência guarda essa origem em `requirement`, o cartão diz qual membro pediu, e a rota de times recebe a decisão no campo `requirements` (a de agentes recebe em `tools`).
+
 A decisão vai para a rota nativa do AgentOS `POST /agents|teams/{id}/runs/{run_id}/continue`. O `ContinueGuardMiddleware` recusa com 409 uma decisão REST que não corresponda a `pending_tools`. No runtime compartilhado com o MCP, a decisão precisa corresponder à pendência do run, e o Automata reconstrói a chamada com os dados gravados. A retomada reserva e consome a pendência em uma única transação, inclusive entre réplicas. Outra decisão para a mesma pendência é recusada. Antes de executar, os argumentos ainda passam pelos termos bloqueados e pela máscara de dado pessoal.
 
 ### Revalidação ao ativar uma versão
@@ -202,6 +204,13 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 - **Solução:** o cartão escolhe `/teams` ou `/agents` pelo tipo da pendência, e o link vai para a página certa.
 - **Onde:** achado ao escrever este manual (2026-12-06).
 
+### Ferramenta de membro pausava o time sem ninguém poder decidir
+
+- **Sintoma:** o time ficava `paused` e nada aparecia em Aprovações nem no modo teste. Aprovar a ferramenta do próprio líder respondia 200 e pausava de novo.
+- **Causa:** a pendência era lida só de `output.tools`, que não traz a chamada do membro. E o painel mandava a decisão em `tools`, campo que a rota de times do AgentOS ignora.
+- **Solução:** a pendência sai de `output.requirements`, com o membro e o run de origem; o painel manda `requirements` no time; decisão de time em `tools` é recusada com 422 em vez de sumir.
+- **Onde:** 2026-12-22.
+
 ### Ferramenta com o mesmo nome e outro comportamento
 
 - **Sintoma:** o servidor mudava o schema de uma ferramenta e o agente seguia chamando sem revisão.
@@ -224,6 +233,7 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 | `api/tests/test_mcp_servers.py` | SSRF na escrita, cifra dos headers, CRUD sem segredo, só owner cadastra, descoberta, histórico de revisões |
 | `api/tests/test_egress.py` | Só endereço global; rebinding barrado; conexão no IP conferido |
 | `api/tests/test_factory_runtime.py` | Ferramenta chamada e ferramenta fora da lista; servidor fora do ar vira erro; pausa e retomada; continue com argumento trocado recusado; contrato alterado bloqueia até a revisão; rollback e canário barram ferramenta removida |
+| `api/tests/test_aprovacoes_e_times.py` | Com login, time e servidor MCP de verdade: ferramenta de membro aparece, é decidida e só roda se aprovada |
 | `api/tests/test_padroes_seguros.py` | Vínculo legado não conecta; aviso nas instruções só com MCP |
 | `api/tests/test_argumentos_de_tool.py`, `test_approvals_owner.py` | Argumentos conferidos; viewer vê só as suas pendências |
 | `api/tests/test_contrato_agno.py` | Os métodos internos do Agno que usamos continuam existindo |

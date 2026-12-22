@@ -3,7 +3,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ShieldCheck } from "lucide-react";
 import Link from "next/link";
-import { decideWorkflowStep, type StepDecision, usePendingApprovals } from "@/lib/api/approvals";
+import {
+  appendToolDecisions,
+  decideWorkflowStep,
+  type StepDecision,
+  usePendingApprovals,
+} from "@/lib/api/approvals";
 import { resourceLink, setWorkspaceParam, useWorkspaceParam } from "@/lib/workspace-url";
 import type { components } from "@/lib/api/schema.d.ts";
 import { ReviewHistory } from "@/components/review-history";
@@ -111,9 +116,14 @@ function ApprovalCard({ item }: { item: ApprovalItem }) {
     mutationFn: async (approve: boolean) => {
       // a decisão é o continue do próprio AgentOS, com `confirmed` em cada tool
       const form = new FormData();
-      form.append(
-        "tools",
-        JSON.stringify(item.tools.map((tool) => ({ ...tool.tool_execution, confirmed: approve }))),
+      appendToolDecisions(
+        form,
+        item.kind,
+        item.tools.map((tool) => ({
+          execution: tool.tool_execution,
+          requirement: tool.requirement,
+        })),
+        approve,
       );
       form.append("session_id", item.session_id ?? "");
       form.append("stream", "false");
@@ -154,8 +164,14 @@ function ApprovalCard({ item }: { item: ApprovalItem }) {
 
       <ul className="flex flex-col gap-2">
         {item.tools.map((tool) => (
-          <li key={tool.tool_call_id ?? tool.tool_name ?? ""}>
+          <li key={`${tool.requirement?.id ?? ""}|${tool.tool_call_id ?? tool.tool_name ?? ""}`}>
             <code className="text-foreground text-[13px]">{tool.tool_name}</code>
+            {tool.member_name && (
+              <span className="text-muted-foreground text-[13px]">
+                {" "}
+                · pedida pelo membro {tool.member_name}
+              </span>
+            )}
             <pre className="border-border bg-muted text-muted-foreground mt-1 overflow-x-auto rounded border p-2 text-[12px]">
               {JSON.stringify(tool.tool_args ?? {}, null, 2)}
             </pre>
