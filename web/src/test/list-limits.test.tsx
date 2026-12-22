@@ -66,7 +66,7 @@ describe("listas que a API corta", () => {
       })),
     } as never);
     wrap(<ConversationsPage />);
-    expect(await screen.findByText(/200 conversas mais recentes/)).toBeInTheDocument();
+    expect(await screen.findByText(/200 que esperam há mais tempo/)).toBeInTheDocument();
     expect(client.GET).toHaveBeenCalledWith("/api/v1/conversations", {
       params: { query: { status: "human", limit: 200 } },
     });
