@@ -22,7 +22,7 @@ from starlette.responses import JSONResponse
 from app.db import get_engine
 from app.logging_config import request_id_var
 from app.models.audit import AuditEvent
-from app.proxy import get_client_ip
+from app.proxy import known_client_ip
 
 logger = logging.getLogger(__name__)
 
@@ -229,6 +229,8 @@ class AuditMiddleware(BaseHTTPMiddleware):
             if template
             else {}
         )
+        # a rota que tira o id de alguém da trilha não pode voltar a gravá-lo nesta linha
+        params.update(getattr(request.state, "audit_params", {}))
         actor = getattr(request.state, "user_id", None)
         try:
             await run_in_threadpool(
@@ -237,7 +239,7 @@ class AuditMiddleware(BaseHTTPMiddleware):
                 action=f"{request.method} {template or masked_path(request.app, path)}",
                 params=params,
                 status_code=status_code,
-                ip=get_client_ip(request),
+                ip=known_client_ip(request),
                 request_id=request_id_var.get(None),
                 detail=getattr(request.state, "audit_detail", None),
             )
@@ -247,11 +249,13 @@ class AuditMiddleware(BaseHTTPMiddleware):
 
 
 def purge(session: Session, now: datetime, days: int | None = None) -> int:
-    """Apaga o que passou da retenção. Roda na rodada do poller."""
+    """Apaga o que passou da retenção; zero guarda sem limite, como nas outras retenções."""
     if days is None:
         from app.settings import get_settings
 
         days = get_settings().audit_retention_days
+    if days <= 0:
+        return 0
     result = session.execute(
         delete(AuditEvent).where(AuditEvent.created_at < now - timedelta(days=days))
     )

@@ -13,12 +13,12 @@ from functools import lru_cache
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Table, and_, func, inspect, or_, select, update
+from sqlalchemy import ColumnElement, Table, and_, exists, func, inspect, or_, select, update
 from sqlalchemy.engine import Connection
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql.schema import MetaData
 
-from app.db import get_engine
+from app.db import get_engine, one_of
 from app.models.data_subject import DataSubjectRequest
 from app.models.run import AgentRun
 from app.models.usage import UsageEvent
@@ -161,7 +161,7 @@ def _run_subject_filter(user_id: str, session_ids: list[Any]) -> ColumnElement[b
     integration_subject = split_integration_subject(user_id)
     if integration_subject is not None:
         actor, _ = integration_subject
-        return and_(AgentRun.user_id == actor, AgentRun.session_id.in_(session_ids))
+        return and_(AgentRun.user_id == actor, one_of(AgentRun.session_id, session_ids))
     return AgentRun.user_id == user_id
 
 
@@ -169,7 +169,7 @@ def _count_in(conn: Connection, table: Table | None, column: str, values: list[A
     """Linhas com `column` em `values`; tabela ou coluna ausente, ou lista vazia, conta zero."""
     if table is None or column not in table.c or not values:
         return 0
-    return int(conn.scalar(select(func.count()).where(table.c[column].in_(values))) or 0)
+    return int(conn.scalar(select(func.count()).where(one_of(table.c[column], values))) or 0)
 
 
 def _usage_subject_filter(
@@ -210,7 +210,8 @@ def _rows(
     if table is None or column not in table.c or not values:
         return []
     return [
-        dict(row._mapping) for row in conn.execute(select(table).where(table.c[column].in_(values)))
+        dict(row._mapping)
+        for row in conn.execute(select(table).where(one_of(table.c[column], values)))
     ]
 
 
@@ -388,7 +389,47 @@ def _delete(conn: Connection, table: Table | None, column: str, values: list[Any
     """Apaga as linhas com `column` em `values`; tabela ou coluna ausente conta zero."""
     if table is None or column not in table.c or not values:
         return 0
-    return int(conn.execute(table.delete().where(table.c[column].in_(values))).rowcount or 0)
+    return int(conn.execute(table.delete().where(one_of(table.c[column], values))).rowcount or 0)
+
+
+def has_account(session: Session, user_id: str) -> bool:
+    """Se o titular é um usuário do painel cuja conta ainda existe."""
+    from app.models.user import User
+
+    try:
+        account_id = UUID(user_id)
+    except ValueError:
+        return False
+    return session.get(User, account_id) is not None
+
+
+def forget_removed_account(session: Session, user_id: str) -> str | None:
+    """Ao remover a conta de quem já pediu a exclusão, tira o id dela da trilha (ADR-0056).
+
+    A exclusão com a conta ativa mantém o autor; a pessoa não precisa pedir de novo ao sair.
+    Devolve o pseudônimo, ou None quando não houve pedido.
+    """
+    from app.audit import forget_subject
+
+    asked = session.scalar(
+        select(DataSubjectRequest.id)
+        .where(
+            DataSubjectRequest.kind == "erase",
+            DataSubjectRequest.subject_hash == subject_hash(user_id),
+        )
+        .limit(1)
+    )
+    if asked is None:
+        return None
+    alias = pseudonym(user_id)
+    forget_subject(session, user_id, alias)
+    # o pedido feito pela própria pessoa guarda o id dela como autor
+    session.execute(
+        update(DataSubjectRequest)
+        .where(DataSubjectRequest.requested_by == user_id)
+        .values(requested_by=alias)
+    )
+    return alias
 
 
 def erase(user_id: str) -> dict[str, int]:
@@ -424,7 +465,7 @@ def erase(user_id: str) -> dict[str, int]:
         if traces is not None and trace_column in traces.c:
             trace_ids = list(
                 conn.scalars(
-                    select(traces.c.trace_id).where(traces.c[trace_column].in_(trace_values))
+                    select(traces.c.trace_id).where(one_of(traces.c[trace_column], trace_values))
                 )
             )
         counts["otlp_batches"] = erase_queued_traces(conn, trace_ids)
@@ -466,7 +507,7 @@ def erase(user_id: str) -> dict[str, int]:
             _affected(
                 session.execute(
                     update(EvalCase)
-                    .where(EvalCase.source_run_id.in_(run_ids))
+                    .where(one_of(EvalCase.source_run_id, run_ids))
                     .values(source_run_id=None)
                 )
             )
@@ -475,7 +516,10 @@ def erase(user_id: str) -> dict[str, int]:
         )
         from app.audit import forget_subject
 
-        counts["audit_events"] = forget_subject(session, user_id, alias)
+        # quem ainda tem conta no painel continua respondendo pelo que fez (ADR-0056)
+        counts["audit_events"] = (
+            0 if has_account(session, user_id) else forget_subject(session, user_id, alias)
+        )
         from app.channels import subject as channel_subject
 
         counts["channel_conversations"] = channel_subject.erase(session, user_id)
@@ -605,6 +649,8 @@ def check_requests(session: Session, now: datetime) -> list[tuple[UUID, str]]:
     from app.alerts import broadcast, destinations_for
 
     sent: list[tuple[UUID, str]] = []
+    # sem isto, o arquivo só saía quando alguém abria a página depois dos 7 dias
+    purge_expired(session, now)
     # pedido que roda em background e parou no meio de um deploy (OPS-07): vira falha, e
     # o aviso de falha abaixo pede para refazer
     session.execute(
@@ -613,7 +659,13 @@ def check_requests(session: Session, now: datetime) -> list[tuple[UUID, str]]:
             DataSubjectRequest.status.in_(["pending", "running"]),
             DataSubjectRequest.created_at < now - STALE_REQUEST,
         )
-        .values(status="failed", error="interrompido antes de terminar", finished_at=now)
+        .values(
+            status="failed",
+            error="interrompido antes de terminar",
+            finished_at=now,
+            # a exportação guarda o id em claro só enquanto trabalha
+            subject=None,
+        )
     )
     session.commit()
     if destinations_for(session, DATA_SUBJECT_FAILED):
@@ -637,9 +689,19 @@ def check_requests(session: Session, now: datetime) -> list[tuple[UUID, str]]:
             )
             sent.append((row.id, DATA_SUBJECT_FAILED))
     if destinations_for(session, DATA_SUBJECT_DUE):
+        # pedido que falhou também está sem resposta, a não ser que alguém o tenha refeito
+        newer = aliased(DataSubjectRequest)
+        remade = exists().where(
+            newer.kind == DataSubjectRequest.kind,
+            newer.subject_hash == DataSubjectRequest.subject_hash,
+            newer.created_at > DataSubjectRequest.created_at,
+        )
         late = session.scalars(
             select(DataSubjectRequest).where(
-                DataSubjectRequest.status.in_(["pending", "running"]),
+                or_(
+                    DataSubjectRequest.status.in_(["pending", "running"]),
+                    and_(DataSubjectRequest.status == "failed", ~remade),
+                ),
                 DataSubjectRequest.due_at.is_not(None),
                 DataSubjectRequest.due_at <= now + DUE_NOTICE,
                 DataSubjectRequest.due_alerted_at.is_(None),

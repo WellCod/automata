@@ -3,18 +3,20 @@ import logging
 from datetime import UTC, datetime
 
 import jwt
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import delete
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
 
 from app import mailer, oidc
 from app.auth import decode_token, issue_token
-from app.db import SessionDep
+from app.db import SessionDep, get_engine
 from app.integrations import bearer_token
 from app.models.revoked_token import RevokedToken
 from app.models.user import UserRole
 from app.proxy import known_client_ip
+from app.rate_limit import MemoryRateLimiter, RedisRateLimiter
 from app.repositories.user import UserRepository
 from app.schemas.user import (
     ROLE_SCOPES,
@@ -123,8 +125,10 @@ _BAD_LINK = "Link inválido ou vencido. Peça outro."
 
 
 @router.post("/password/forgot", status_code=202)
-def forgot_password(request: Request, body: ForgotPasswordInput, session: SessionDep) -> Response:
-    """Manda o link de redefinição. Responde igual exista ou não a conta."""
+def forgot_password(
+    request: Request, body: ForgotPasswordInput, background: BackgroundTasks
+) -> Response:
+    """Manda o link de redefinição. Responde igual, e no mesmo tempo, exista ou não a conta."""
     ip = known_client_ip(request)
     limiter = request.app.state.rate_limiter
     email = body.email.lower()
@@ -135,24 +139,34 @@ def forgot_password(request: Request, body: ForgotPasswordInput, session: Sessio
     if not settings.password_login or not mailer.configured() or not settings.public_url:
         logger.warning("recuperação de senha sem SMTP, PUBLIC_URL ou login por senha")
         return Response(status_code=202)
-    service = UserService(UserRepository(session))
-    now = datetime.now(UTC)
-    try:
-        found = service.request_reset(
-            email,
-            now,
-            check_account=lambda user_id: limiter.check(
-                f"password-forgot:account:{user_id}", limit=3, window=3600
-            ),
-        )
-    except HTTPException as exc:
-        if exc.status_code != 429:
-            raise
-        return Response(status_code=202)
-    session.commit()
-    if found is not None:
+    # a consulta e o envio ficam para depois da resposta: a demora do SMTP dizia que a
+    # conta existe
+    background.add_task(_send_reset_link, email, limiter)
+    return Response(status_code=202)
+
+
+def _send_reset_link(email: str, limiter: MemoryRateLimiter | RedisRateLimiter) -> None:
+    """Background: cria o link e envia o e-mail, se a conta existir e puder trocar a senha."""
+    with Session(get_engine()) as session:
+        service = UserService(UserRepository(session))
+        now = datetime.now(UTC)
+        try:
+            found = service.request_reset(
+                email,
+                now,
+                check_account=lambda user_id: limiter.check(
+                    f"password-forgot:account:{user_id}", limit=3, window=3600
+                ),
+            )
+        except HTTPException as exc:
+            if exc.status_code != 429:
+                raise
+            return
+        session.commit()
+        if found is None:
+            return
         user, token = found
-        link = f"{settings.public_url.rstrip('/')}/redefinir-senha?token={token}"
+        link = f"{get_settings().public_url.rstrip('/')}/redefinir-senha?token={token}"
         status = mailer.send(
             [user.email],
             _RESET_SUBJECT,
@@ -163,7 +177,6 @@ def forgot_password(request: Request, body: ForgotPasswordInput, session: Sessio
         service.finish_reset_delivery(user.id, token, now, sent=status == mailer.SENT)
         session.commit()
         logger.info("link de senha", extra={"user_id": str(user.id), "status": status})
-    return Response(status_code=202)
 
 
 @router.post("/password/reset", response_model=TokenResponse)
@@ -294,6 +307,16 @@ def oidc_start(request: Request, body: OidcStartInput, session: SessionDep) -> O
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+def _audit_refused_sso(
+    request: Request, status: int, reason: str, email: str | None = None
+) -> None:
+    """Login por SSO recusado entra na trilha com o motivo em código, sem o e-mail em claro."""
+    detail = {"via": "sso", "reason": reason}
+    if email:
+        detail["email_ref"] = _email_ref(email)
+    _audit_login(request, None, status, detail)
+
+
 @router.post("/oidc/callback", response_model=TokenResponse)
 def oidc_callback(request: Request, body: OidcCallback, session: SessionDep) -> TokenResponse:
     """Fecha o login por SSO: troca o código, confere papel e domínio e emite o token."""
@@ -306,16 +329,19 @@ def oidc_callback(request: Request, body: OidcCallback, session: SessionDep) -> 
         identity = oidc.finish(session, body.code, body.state, body.browser_key)
     except oidc.OidcError as exc:
         logger.warning("sso failed", extra={"ip": ip, "reason": str(exc)})
+        _audit_refused_sso(request, 401, "provider")
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     role = oidc.role_for(identity)
     if role is None:
         logger.warning("sso sem papel", extra={"ip": ip})
+        _audit_refused_sso(request, 403, "role", identity.email)
         raise HTTPException(status_code=403, detail="Seu grupo no provedor não dá acesso ao painel")
     # domínio só vale com e-mail confirmado pelo provedor: num provedor com cadastro
     # aberto, qualquer um digita ceo@empresa.com (Fase 49)
     if oidc.domains_configured() and not (
         identity.email and identity.email_verified and oidc.domain_allowed(identity.email)
     ):
+        _audit_refused_sso(request, 403, "domain", identity.email)
         raise HTTPException(status_code=403, detail="Domínio de e-mail não autorizado")
     user_service = UserService(UserRepository(session))
     try:
@@ -330,6 +356,7 @@ def oidc_callback(request: Request, body: OidcCallback, session: SessionDep) -> 
     except PermissionError as exc:
         session.rollback()
         logger.warning("sso recusado", extra={"ip": ip, "reason": str(exc)})
+        _audit_refused_sso(request, 403, "account", identity.email)
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     user_id, user_role = str(user.id), user.role
     token = issue_token(user_id, ROLE_SCOPES[user_role], issued_after=user.tokens_valid_after)

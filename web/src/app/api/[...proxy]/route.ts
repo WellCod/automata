@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { bodyLimit, boundedBody, proxyPath } from "@/lib/bff/body";
-import { FORWARDING_HEADERS } from "@/lib/bff/client-ip";
+import { clientIp, FORWARDING_HEADERS } from "@/lib/bff/client-ip";
 import { csrfCheck, verifyToken } from "@/lib/bff/request-auth";
 
 const API_URL = process.env.AUTOMATA_API_URL ?? "http://localhost:8000";
@@ -44,6 +44,9 @@ async function forward(req: NextRequest, segments: string[]): Promise<NextRespon
   headers.delete("cookie");
   // o IP de rate limit não pode vir do navegador (ver lib/bff/client-ip.ts)
   for (const name of FORWARDING_HEADERS) headers.delete(name);
+  // o que a borda apurou vai no lugar: sem ele, a trilha grava o IP do próprio painel
+  const ip = clientIp(req);
+  if (ip) headers.set("X-Forwarded-For", ip);
 
   const upstream = await fetch(target, {
     method: req.method,
