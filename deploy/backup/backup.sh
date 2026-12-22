@@ -8,6 +8,8 @@
 # AWS_DEFAULT_REGION, BACKUP_PASSPHRASE (cifra o arquivo), BACKUP_KEEP_DAILY (7),
 # BACKUP_KEEP_WEEKLY (4), BACKUP_HOUR (3).
 # O ash da imagem Alpine propaga falhas de qualquer etapa do dump cifrado.
+# o ash do Alpine tem pipefail; a regra só vale para o sh mínimo do POSIX
+# shellcheck disable=SC3040
 set -eu -o pipefail
 . "$(dirname "$0")/dump.sh"
 

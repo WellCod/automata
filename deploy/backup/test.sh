@@ -1,5 +1,7 @@
 #!/bin/sh
 # Rode na imagem de backup, como postgres, com --network none.
+# o ash do Alpine tem pipefail; a regra só vale para o sh mínimo do POSIX
+# shellcheck disable=SC3040
 set -eu -o pipefail
 
 scripts="$(cd "$(dirname "$0")" && pwd)"
