@@ -8,8 +8,8 @@ from sqlalchemy.orm import Session
 from app.models.channel import Channel
 from app.models.config import AgentConfig, AgentConfigVersion
 from app.models.integration import Integration
-from app.models.run import AgentRun
 from app.repositories.config import ConfigRepository
+from app.repositories.run import RunRepository
 from app.schemas.config import ConfigKind, ConfigPayload, ConfigPayloadStatus
 from app.schemas.dependencies import DependencyLink
 from app.services.config import ConfigService, stop_canary
@@ -84,12 +84,8 @@ def archive_blockers(session: Session, config: AgentConfig) -> list[str]:
         .order_by(Integration.name)
     )
     blockers += [f"integração '{name}'" for name in integrations]
-    waiting = session.scalar(
-        select(AgentRun.id)
-        .where(AgentRun.agent_config_id == config.id, AgentRun.status == "paused")
-        .limit(1)
-    )
-    if waiting is not None:
+    # a mesma lista da página Aprovações: run pausado da suíte não aparece lá para ser decidido
+    if RunRepository(session).list_paused([config.id]):
         blockers.append("aprovação pendente")
     return blockers
 

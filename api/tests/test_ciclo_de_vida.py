@@ -187,6 +187,7 @@ def test_arquivar_e_recusado_com_time_e_workflow_dependentes(client: TestClient)
 
 def test_arquivar_e_recusado_com_canal_token_ou_aprovacao(client: TestClient) -> None:
     from app.models.channel import Channel
+    from app.models.eval import EvalRun
     from app.models.integration import Integration
     from app.models.run import AgentRun
 
@@ -195,6 +196,18 @@ def test_arquivar_e_recusado_com_canal_token_ou_aprovacao(client: TestClient) ->
     )
 
     now = datetime.now(UTC)
+    version_id = _detail(client, with_old_token)["current_version"]["id"]
+    eval_run_id = uuid.uuid4()
+    eval_run = EvalRun(
+        id=eval_run_id,
+        agent_config_id=uuid.UUID(with_old_token),
+        version_id=uuid.UUID(version_id),
+        status="completed",
+        total=1,
+        cases=[],
+        started_by="teste",
+    )
+    _add(eval_run)
     _add(
         Channel(
             kind="slack",
@@ -212,6 +225,16 @@ def test_arquivar_e_recusado_com_canal_token_ou_aprovacao(client: TestClient) ->
             user_id="teste",
             agent_config_id=uuid.UUID(with_approval),
             status="paused",
+            pending_tools=[{"tool_call_id": "c1", "tool_name": "cancelar"}],
+        ),
+        # run da suíte parado numa tool: não aparece em Aprovações, então não prende o config
+        AgentRun(
+            run_id=uuid.uuid4().hex,
+            user_id="teste",
+            agent_config_id=uuid.UUID(with_old_token),
+            status="paused",
+            eval_run_id=eval_run_id,
+            pending_tools=[{"tool_call_id": "c2", "tool_name": "cancelar"}],
         ),
     )
     assert "canal 'Suporte'" in _archive(client, with_channel).json()["detail"]
@@ -425,3 +448,55 @@ def test_vinculo_e_arquivamento_nao_passam_juntos(client: TestClient) -> None:
             archiving.scalar(
                 select(AgentConfig).where(AgentConfig.id == agent).with_for_update(nowait=True)
             )
+
+
+@pytest.mark.parametrize("kind", ["team", "workflow"])
+def test_salvar_quem_cita_prende_o_citado(client: TestClient, kind: str) -> None:
+    """O salvamento de verdade trava a linha, e não só a função que faz isso."""
+    from sqlalchemy.exc import OperationalError
+
+    from app.db import get_engine
+    from app.models.config import AgentConfig
+    from app.repositories.config import ConfigRepository
+    from app.schemas.config import ConfigKind, ConfigPayload
+    from app.services.config import ConfigService
+
+    agent = _create(client, _name())
+    body = _team_payload(agent) if kind == "team" else _workflow_payload(agent_id=agent)
+    with Session(get_engine()) as linking, Session(get_engine()) as archiving:
+        service = ConfigService(ConfigRepository(linking))
+        config = service.create_config(_name(), "x", ConfigKind(kind))
+        service.save_draft(config.id, ConfigPayload.model_validate(body), "teste")
+        with pytest.raises(OperationalError):
+            archiving.scalar(
+                select(AgentConfig)
+                .where(AgentConfig.id == uuid.UUID(agent))
+                .with_for_update(nowait=True)
+            )
+
+
+def test_time_nao_desarquiva_com_membro_arquivado(client: TestClient) -> None:
+    agent = _create(client, _name())
+    team = _create(client, _name(), _team_payload(agent), kind="team")
+    for config_id in (team, agent):
+        _archive(client, config_id).raise_for_status()
+    refused = client.delete(f"/api/v1/configs/{team}/archive")
+    assert refused.status_code == 409, refused.text
+    assert "está arquivado" in refused.json()["detail"]
+    for config_id in (agent, team):
+        assert client.delete(f"/api/v1/configs/{config_id}/archive").status_code == 200
+
+
+def test_arquivado_nao_liga_canario(client: TestClient) -> None:
+    agent = _create(client, _name())
+    first = _detail(client, agent)["current_version"]["id"]
+    client.put(
+        f"/api/v1/configs/{agent}/draft",
+        json={"name": "x", "description": "x", "payload": {"model_id": "claude-haiku-4-5"}},
+    ).raise_for_status()
+    client.post(f"/api/v1/configs/{agent}/publish").raise_for_status()
+    _archive(client, agent).raise_for_status()
+    started = client.post(
+        f"/api/v1/configs/{agent}/canary", json={"percent": 10, "version_id": first}
+    )
+    assert started.status_code == 409, started.text

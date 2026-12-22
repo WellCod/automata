@@ -161,6 +161,8 @@ O AgentOS lê a lista de agentes a cada request, e o Automata mantém essa lista
 - Membro ou etapa: um publicado de mesmo nome e tipo é aproveitado; sem nenhum, ou com mais de um, entra um rascunho novo. Publicar o time continua exigindo os membros publicados.
 - A prévia faz a importação inteira e desfaz a transação, então mostra o mesmo que a importação faria.
 - Versão fixada de membro e aprovadores designados não vão no arquivo: só existem na instância de origem.
+- Desarquivar confere a versão vigente como na publicação: com um membro ou etapa ainda arquivado, responde 409 e diz qual.
+- Arquivado não liga canário. A aprovação que impede arquivar é a que aparece em **Aprovações**; run de suíte parado numa ferramenta não conta.
 
 ### Modelos
 
@@ -334,6 +336,13 @@ A matriz fica no código:
 - **Solução:** `base_version_id` no salvamento e 409 quando o conteúdo mudou. A comparação é pelo conteúdo, e não só pelo id: publicar copia o rascunho para uma versão nova, e isso não apaga a edição de ninguém.
 - **No painel:** o editor manda a versão que está na tela, e não a última que a consulta trouxe, que se atualiza por baixo do formulário em edição. No conflito o texto continua na tela, e **Descartar e recarregar** traz o que a outra pessoa salvou.
 - **Onde:** `ConfigService.check_draft_base`, `web/src/lib/use-config-editor.ts`.
+
+### Agente em uso podia ser arquivado
+
+- **Sintoma:** salvar um time e arquivar um membro ao mesmo tempo dava certo nos dois, e o time parava de responder.
+- **Causa:** a trava da linha estava na leitura dos membros para o MCP, e não na validação do vínculo. O teste conferia só a função que trava, não o salvamento.
+- **Solução:** a validação do time prende os membros, e o teste passa pelo salvamento de verdade.
+- **Onde:** `ConfigService._team_errors`.
 
 ### Nome longo demais dava erro interno
 
