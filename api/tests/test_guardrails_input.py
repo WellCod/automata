@@ -284,6 +284,33 @@ def test_run_bloqueado_nao_chama_o_modelo_e_grava_mascarado(
         assert len(model.calls) == 1
 
 
+def test_mensagem_acima_do_teto_nao_e_gravada_com_o_dado(
+    db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = CountingModel(id="claude-haiku-4-5")
+    with TestClient(_app(monkeypatch, model)) as client:
+        agent_id = _publica(client, "mensagem-gigante", {"pii": {"mode": "mask"}})
+        resp = client.post(
+            f"/agents/{agent_id}/runs",
+            data={
+                "message": f"meu cpf é {CPF} " + "x" * 100_000,
+                "stream": "false",
+                "session_id": "s-gigante",
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        assert model.calls == []
+        with _engine() as conn:
+            stored = conn.execute(
+                text(
+                    "SELECT string_agg(run_data::text, ' ') FROM ai.agno_runs "
+                    "WHERE session_id = 's-gigante'"
+                )
+            ).scalar_one()
+    assert CPF not in stored
+    assert "caracteres descartada" in stored
+
+
 def _engine() -> Any:
     from app.db import get_engine
 

@@ -237,6 +237,13 @@ A triagem por termos retira resultados JSON acima do teto de leitura, pois um re
 - **Solução:** o espaço vale como separador, e o CNPJ segue a [regra da Receita Federal](https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/documentos-tecnicos/cnpj/manual-dv-cnpj.pdf): doze posições com letra ou número, dois verificadores numéricos, cada caractere valendo o código ASCII menos 48. O dígito verificador continua sendo conferido, para número qualquer não virar documento.
 - **Onde:** `pii.py`.
 
+### Mensagem acima do teto era gravada com o dado
+
+- **Sintoma:** mensagem com mais de 100 mil caracteres era barrada, mas o CPF dela ficava na sessão.
+- **Causa:** acima do teto o bloqueio acontece sem varredura, e o Agno grava o run bloqueado com a entrada original.
+- **Solução:** o texto é trocado por um aviso com o tamanho antes de levantar. O bloqueio em si é intencional.
+- **Onde:** `input.py` (`PiiGuardrail`).
+
 ## 8. Limitações conhecidas
 
 - **Imagem não passa pelo classificador**, que é textual. Quem precisa barrar desliga visão no agente (risco aceito no ADR-0030).

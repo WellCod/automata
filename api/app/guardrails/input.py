@@ -179,6 +179,11 @@ class PiiGuardrail(_Guardrail):
         size = len(run_input.input_content)
         # o scan é linear mas segura o GIL: texto acima do teto é barrado sem ser lido
         if size > PII_SCAN_MAX_CHARS:
+            # o run bloqueado é gravado com o input: sem varredura não há como mascarar,
+            # então o texto não vai para a sessão
+            run_input.input_content = (
+                f"[mensagem de {size} caracteres descartada: acima de {PII_SCAN_MAX_CHARS}]"
+            )
             raise _block(
                 self.blocked_message,
                 CheckTrigger.INPUT_NOT_ALLOWED,
