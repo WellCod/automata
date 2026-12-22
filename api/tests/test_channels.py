@@ -975,16 +975,20 @@ async def test_cancelamento_aguarda_fim_do_modelo_antes_da_exclusao(
 
     entered = asyncio.Event()
     cancelled = asyncio.Event()
+    finishing = asyncio.Event()
 
     async def respond(*args: Any, **kwargs: Any) -> None:
         entered.set()
-        try:
-            await asyncio.Event().wait()
-        finally:
-            cancelled.set()
+        await finishing.wait()
+        cancelled.set()
+
+    async def cancel(_run_id: str) -> bool:
+        finishing.set()
+        return True
 
     status = service.PROCESSING
     monkeypatch.setattr(service, "_message_status", lambda _message_id: status)
+    monkeypatch.setattr(service, "acancel_run", cancel)
     saved = service.Saved(uuid4(), "slack:U_DEMO", "bot", uuid4())
     task = asyncio.create_task(
         service._run_message(
@@ -1143,3 +1147,183 @@ async def test_exclusao_iniciada_durante_montagem_impede_chamada_ao_modelo(
             await asyncio.to_thread(data_subjects.run_erase, request_id, subject)
 
     assert service._message_status(saved.message_id) is None
+
+
+@pytest.mark.asyncio
+async def test_retomada_nao_assume_mensagem_com_worker_montando_agente(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    from threading import Event
+    from types import SimpleNamespace
+
+    from app.channels import providers, service
+    from app.db import get_engine
+    from app.models.channel import ChannelMessage
+
+    channel_id = UUID(_channel(client, "slack", _agent(client, "retomada concorrente"), SLACK))
+    inbound = providers.Inbound(
+        external_id="retomada-em-montagem",
+        conversation_key="thread-retomada-em-montagem",
+        sender="U_RETOMADA",
+        text="mensagem fictícia",
+        reply_to={},
+    )
+    saved = service._save_inbound(channel_id, "slack", inbound)
+    context = service._load(channel_id)
+    assert saved is not None and context is not None
+    channel, config = context
+    building = Event()
+    release = Event()
+    builds = 0
+    runs = 0
+
+    async def reply(*_args: Any, **_kwargs: Any) -> Any:
+        nonlocal runs
+        runs += 1
+        return SimpleNamespace(content="")
+
+    def build(*_args: Any) -> Any:
+        nonlocal builds
+        builds += 1
+        building.set()
+        assert release.wait(10)
+        return SimpleNamespace(arun=reply, tools=[])
+
+    monkeypatch.setattr(service, "_responder", build)
+    answering = asyncio.create_task(service.answer(channel, config, saved, inbound.text, {}))
+    try:
+        assert await asyncio.to_thread(building.wait, 5)
+        expired_at = datetime.now(UTC) + service.PROCESSING_EXPIRES + timedelta(seconds=1)
+        claimed = await asyncio.to_thread(service._claim_stuck, expired_at)
+        assert saved.message_id not in claimed
+        assert service._message_status(saved.message_id) == service.PROCESSING
+    finally:
+        release.set()
+        await asyncio.wait_for(answering, 10)
+    assert (builds, runs) == (1, 1)
+    with Session(get_engine()) as session:
+        row = session.get(ChannelMessage, saved.message_id)
+        assert row is not None and row.status == service.ANSWERED
+        assert row.meta and row.meta["model_started"] is True
+        # Representa um worker encerrado após a admissão, sem concluir a mensagem.
+        row.status = service.PROCESSING
+        session.commit()
+    assert saved.message_id not in await asyncio.to_thread(service._claim_stuck, expired_at)
+    assert service._message_status(saved.message_id) == "failed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("expires", [False, True], ids=["aguarda", "prazo-vencido"])
+async def test_exclusao_aguarda_gravacao_tardia_do_worker(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, expires: bool
+) -> None:
+    import asyncio
+    from threading import Event
+
+    from agno.models.response import ModelResponse
+    from sqlalchemy import Connection
+
+    from app import data_subjects
+    from app.agents import factory
+    from app.channels import locks, providers, service
+    from app.db import get_engine
+    from app.models.channel import ChannelMessage
+    from app.models.data_subject import DataSubjectRequest
+
+    channel_id = UUID(_channel(client, "slack", _agent(client, "gravação tardia"), SLACK))
+    inbound = providers.Inbound(
+        external_id="gravacao-ficticia-tardia",
+        conversation_key="thread-gravacao-tardia",
+        sender="U_ERASE_LATE",
+        text="mensagem fictícia",
+        reply_to={},
+    )
+    saved = service._save_inbound(channel_id, "slack", inbound)
+    context = service._load(channel_id)
+    assert saved is not None and context is not None
+    channel, config = context
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    cancellation_requested = asyncio.Event()
+    erase_waiting = Event()
+    stored: list[UUID] = []
+    wait_for_work = locks.wait_for_channel_work
+    cancel_run = service.acancel_run
+
+    def wait_for_worker(conn: Connection, user_id: str) -> None:
+        erase_waiting.set()
+        wait_for_work(conn, user_id)
+
+    class SlowReply(FixedReplyModel):
+        async def ainvoke(self, *args: Any, **kwargs: Any) -> ModelResponse:
+            entered.set()
+            # A gravação tardia ocorre antes de devolver a resposta ao Agno.
+            await release.wait()
+            stored.append(
+                await asyncio.to_thread(
+                    service.record_outbound,
+                    channel_id,
+                    saved.conversation_id,
+                    "agent",
+                    "resposta fictícia tardia",
+                    status="ignored",
+                    sender_id=saved.user_id,
+                )
+            )
+            return await super().ainvoke(*args, **kwargs)
+
+    async def cancel(run_id: str) -> bool:
+        assert run_id == str(saved.message_id)
+        assert await cancel_run(run_id)
+        cancellation_requested.set()
+        return True
+
+    monkeypatch.setattr(locks, "wait_for_channel_work", wait_for_worker)
+    if expires:
+        monkeypatch.setattr(locks, "ERASE_LOCK_TIMEOUT", "100ms")
+    monkeypatch.setattr(service, "acancel_run", cancel)
+    monkeypatch.setattr(
+        factory, "resolve_model", lambda *_args, **_kwargs: SlowReply(id="claude-haiku-4-5")
+    )
+    answering = asyncio.create_task(service.answer(channel, config, saved, inbound.text, {}))
+    erasing: asyncio.Task[None] | None = None
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        with Session(get_engine()) as session:
+            request_id = data_subjects.new_erase_request(
+                session, saved.user_id, "titular-ficticio", "panel"
+            )
+        erasing = asyncio.create_task(
+            asyncio.to_thread(data_subjects.run_erase, request_id, saved.user_id)
+        )
+        assert await asyncio.to_thread(erase_waiting.wait, 5)
+        await asyncio.wait_for(cancellation_requested.wait(), 5)
+        if expires:
+            await asyncio.wait_for(asyncio.shield(erasing), 5)
+            with Session(get_engine()) as session:
+                request = session.get(DataSubjectRequest, request_id)
+                assert request is not None and request.status == "failed"
+                assert session.get(ChannelMessage, saved.message_id) is not None
+        else:
+            done, _ = await asyncio.wait({erasing}, timeout=0.3)
+            assert not done
+        assert service._message_status(saved.message_id) == service.CANCEL_REQUESTED
+    finally:
+        release.set()
+        await asyncio.wait_for(answering, 10)
+        if erasing is not None:
+            await asyncio.wait_for(erasing, 10)
+    assert len(stored) == 1
+    if expires:
+        with Session(get_engine()) as session:
+            request_id = data_subjects.new_erase_request(
+                session, saved.user_id, "titular-ficticio", "panel"
+            )
+        await asyncio.to_thread(data_subjects.run_erase, request_id, saved.user_id)
+    with Session(get_engine()) as session:
+        request = session.get(DataSubjectRequest, request_id)
+        assert request is not None and request.status == "done"
+        assert session.get(ChannelMessage, saved.message_id) is None
+        assert session.get(ChannelMessage, stored[0]) is None
+    assert data_subjects.inventory(saved.user_id)["sessions"] == 0

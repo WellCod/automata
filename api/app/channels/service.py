@@ -12,12 +12,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from agno.run.cancel import acancel_run
 from fastapi import HTTPException
 from sqlalchemy import Float, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.channels import providers
+from app.channels import locks, providers
 from app.data_subjects import erase_in_progress
 from app.db import get_db, get_engine
 from app.models.channel import Channel, ChannelConversation, ChannelMessage
@@ -344,13 +345,17 @@ def _begin_message(message_id: UUID, user_id: str) -> bool:
         return True
 
 
-def _can_start_model(message_id: UUID, user_id: str) -> bool:
-    """Verifica a autorização para iniciar o modelo depois de montar o agente."""
+def _admit_model(message_id: UUID, subjects: tuple[str, ...]) -> bool:
+    """Registra a admissão antes de chamar o modelo, mesmo se o worker cair depois."""
     with Session(get_engine()) as session:
-        if erase_in_progress(session, user_id):
+        if any(erase_in_progress(session, subject) for subject in subjects):
             return False
-        message = session.get(ChannelMessage, message_id)
-        return message is not None and message.status == PROCESSING
+        message = session.get(ChannelMessage, message_id, with_for_update=True)
+        if message is None or message.status != PROCESSING:
+            return False
+        message.meta = {**(message.meta or {}), "model_started": True}
+        session.commit()
+        return True
 
 
 def _message_status(message_id: UUID) -> str | None:
@@ -365,52 +370,47 @@ async def _cancel_if_erasing(message_id: UUID) -> None:
 
 
 async def _run_message(target: Any, saved: Saved, text: str, session_id: str, user_id: str) -> Any:
+    run_id = str(saved.message_id)
     running = asyncio.create_task(
-        target.arun(text, session_id=session_id, user_id=user_id, stream=False)
+        target.arun(text, session_id=session_id, user_id=user_id, run_id=run_id, stream=False)
     )
     watching = asyncio.create_task(_cancel_if_erasing(saved.message_id))
     try:
-        async with asyncio.timeout(RUN_TIMEOUT_S):
-            await asyncio.wait({running, watching}, return_when=asyncio.FIRST_COMPLETED)
-            if watching.done():
-                watching.result()
-                return None
+        done, _ = await asyncio.wait(
+            {running, watching}, timeout=RUN_TIMEOUT_S, return_when=asyncio.FIRST_COMPLETED
+        )
+        if running in done and watching not in done:
             return running.result()
+        # Cancelar a tarefa Python faz o Agno gravar em uma tarefa destacada.
+        # O cancelamento cooperativo mantém a gravação dentro da execução aguardada.
+        await acancel_run(run_id)
+        if watching in done:
+            watching.result()
+            return None
+        raise TimeoutError("prazo de execução do canal excedido")
     finally:
-        running.cancel()
         watching.cancel()
         await asyncio.gather(running, watching, return_exceptions=True)
 
 
-def _request_sender_cancellation(user_id: str) -> list[UUID]:
+def request_cancellation(user_id: str) -> None:
+    """Sinaliza runs do titular e de conversas que ele abriu antes da exclusão."""
     with Session(get_engine()) as session:
         rows = session.scalars(
             select(ChannelMessage)
+            .join(ChannelConversation, ChannelConversation.id == ChannelMessage.conversation_id)
             .where(
-                ChannelMessage.meta["sender"].astext == user_id,
-                ChannelMessage.status.in_([PROCESSING, CANCEL_REQUESTED]),
+                or_(
+                    ChannelMessage.meta["sender"].astext == user_id,
+                    ChannelConversation.user_id == user_id,
+                ),
+                ChannelMessage.status == PROCESSING,
             )
-            .with_for_update()
+            .with_for_update(of=ChannelMessage)
         ).all()
-        ids = [row.id for row in rows]
         for row in rows:
             row.status = CANCEL_REQUESTED
         session.commit()
-        return ids
-
-
-async def _cancel_sender(user_id: str) -> None:
-    pending = await asyncio.to_thread(_request_sender_cancellation, user_id)
-    deadline = asyncio.get_running_loop().time() + RUN_TIMEOUT_S + 5
-    while pending:
-        pending = [
-            message_id
-            for message_id in pending
-            if await asyncio.to_thread(_message_status, message_id) == CANCEL_REQUESTED
-        ]
-        if not pending or asyncio.get_running_loop().time() >= deadline:
-            break
-        await asyncio.sleep(0.25)
 
 
 async def answer(
@@ -422,9 +422,35 @@ async def answer(
     sender: str | None = None,
 ) -> None:
     """Roda o agente na sessão da conversa e manda a resposta, ou passa para atendente."""
-    session_id = str(saved.conversation_id)
-    # quem mandou esta mensagem: na thread do Slack não é sempre quem abriu (LLM-04)
     user_id = sender or saved.user_id
+    # A exclusão de quem abriu a thread também alcança a conversa compartilhada.
+    subjects = tuple(sorted({user_id, saved.user_id}))
+
+    async def process() -> None:
+        async with locks.claim(saved.message_id, subjects) as owned:
+            if owned:
+                await _answer(channel, config, saved, text, reply, user_id, subjects)
+
+    # Uma tarefa de gravação em outra thread pode continuar após cancelar quem aguarda.
+    worker = asyncio.create_task(process())
+    try:
+        await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        await asyncio.shield(worker)
+        raise
+
+
+async def _answer(
+    channel: Channel,
+    config: AgentConfig,
+    saved: Saved,
+    text: str,
+    reply: dict[str, str],
+    user_id: str,
+    subjects: tuple[str, ...],
+) -> None:
+    """Processa a mensagem enquanto o worker mantém a reserva no PostgreSQL."""
+    session_id = str(saved.conversation_id)
     if not await asyncio.to_thread(_begin_message, saved.message_id, user_id):
         return
     asked: list[str] = []
@@ -433,7 +459,7 @@ async def answer(
         if channel.handoff_enabled:
             # a tool só existe no run do canal, onde há para quem passar (ADR-0044)
             target.tools = [*(target.tools or []), _handoff_tool(asked)]
-        if not await asyncio.to_thread(_can_start_model, saved.message_id, user_id):
+        if not await asyncio.to_thread(_admit_model, saved.message_id, subjects):
             await asyncio.to_thread(_mark, saved.message_id, "cancelled")
             return
         run = await _run_message(target, saved, text, session_id, user_id)
@@ -557,7 +583,6 @@ async def handle(channel_id: UUID, messages: list[providers.Inbound], limiter: A
                     "system",
                 )
             finally:
-                await _cancel_sender(sender)
                 await asyncio.to_thread(_close_and_erase, request_id, saved.conversation_id, sender)
             continue
         if saved.status != "bot":
@@ -630,10 +655,16 @@ def _claim_stuck(now: datetime) -> list[UUID]:
         ).all()
         retry_ids: list[UUID] = []
         for message_id, created_at in rows:
+            if not session.scalar(
+                select(func.pg_try_advisory_xact_lock(locks.message_lock_id(message_id)))
+            ):
+                continue
             message = session.get(ChannelMessage, message_id)
             if message is None:
                 continue
-            if created_at < now - STUCK_GIVE_UP:
+            # Depois da admissão, uma queda deixa o resultado desconhecido. A retomada
+            # automática poderia cobrar o modelo ou enviar a resposta duas vezes.
+            if (message.meta or {}).get("model_started") or created_at < now - STUCK_GIVE_UP:
                 message.status = "failed"
                 message.error = "interrompida antes da resposta"
             else:

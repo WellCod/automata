@@ -148,6 +148,8 @@ Uma vez por dia, com prazo maior que zero:
 
 A exportação e a exclusão consultam o remetente das mensagens. O pedido de exclusão impede o início de mensagens desse titular enquanto está pendente ou em execução. A verificação é repetida antes da chamada ao modelo para cobrir pedidos que chegam enquanto o agente está sendo montado. Se o titular já foi pseudonimizado e recebeu um orçamento mais recente, a exclusão mantém os limites mais recentes no pseudônimo.
 
+A exclusão sinaliza as execuções dos canais e espera que elas terminem de gravar antes de apagar mensagens e sessões. Se a espera vencer, o pedido registra falha e pode ser repetido. Veja [o processamento dos canais](../08-conversas/README.md).
+
 ### Retenção e consumo
 
 Na retenção automática, o consumo de competências encerradas passa a usar o pseudônimo do titular. O lançamento do mês corrente mantém a atribuição para preservar o teto por pessoa.
