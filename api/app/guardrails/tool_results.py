@@ -104,6 +104,43 @@ def term_hit(text: str, terms: list[str]) -> str | None:
     return injection_hit(normalize(text[:PII_SCAN_MAX_CHARS]), terms)
 
 
+REMOVED_RECORD = {"aviso": "[trecho retirado: possível instrução embutida]"}
+
+
+def _suspect(value: Any, terms: list[str]) -> bool:
+    """Se há instrução embutida no valor: no JSON como texto ou em algum campo decodificado."""
+    text = result_text(value)
+    if text is None or term_hit(text, terms) is not None:
+        return True
+    return any(term_hit(field_text, terms) for field_text in json_texts(value))
+
+
+def without_suspect_records(value: Any, terms: list[str]) -> tuple[Any, int]:
+    """Troca por um aviso os registros suspeitos das listas; devolve também quantos ficaram.
+
+    Só registro (objeto dentro de lista) sai sozinho: é a unidade que veio de uma fonte só,
+    como um trecho da base ou uma linha de consulta. Texto corrido e lista de linhas não se
+    separam, porque a ordem pode começar numa linha e terminar na seguinte.
+    """
+    kept = 0
+    if isinstance(value, dict):
+        cleaned: dict[Any, Any] = {}
+        for key, item in value.items():
+            cleaned[key], kept_inside = without_suspect_records(item, terms)
+            kept += kept_inside
+        return cleaned, kept
+    if isinstance(value, list):
+        records: list[Any] = []
+        for item in value:
+            if isinstance(item, dict) and _suspect(item, terms):
+                records.append(dict(REMOVED_RECORD))
+                continue
+            records.append(item)
+            kept += isinstance(item, dict)
+        return records, kept
+    return value, kept
+
+
 @dataclass
 class ToolScreen:
     """Gancho do agente ou do líder; as retiradas vão para o BlockLog do run."""
@@ -182,42 +219,53 @@ class ToolScreen:
 
     def _screen_sync_result(self, tool: str, result: Any) -> Any:
         prepared = self._prepare(tool, result)
-        screened = self.by_terms(tool, prepared)
-        if screened is not prepared or self.rule is None or _ASYNC_SCREEN.get():
+        screened, rejected = self.by_terms(tool, prepared)
+        if rejected or self.rule is None or _ASYNC_SCREEN.get():
             return screened
         try:
             asyncio.get_running_loop()
         except RuntimeError:
-            return asyncio.run(self.by_classifier(tool, prepared, None))
+            return asyncio.run(self.by_classifier(tool, screened, None))
         self._note(tool, RULE_TOOL_UNCHECKED)
         return warning_for(tool)
 
     async def _screen_result(self, tool: str, result: Any, run_context: RunContext | None) -> Any:
         result = self._prepare(tool, result)
-        screened = self.by_terms(tool, result)
-        if screened is not result:
+        screened, rejected = self.by_terms(tool, result)
+        if rejected:
             return screened
-        return await self.by_classifier(tool, result, run_context)
+        return await self.by_classifier(tool, screened, run_context)
 
-    def by_terms(self, tool: str, result: Any) -> Any:
-        """Resultado ou, com termo de instrução embutida, o aviso no lugar dele."""
+    def by_terms(self, tool: str, result: Any) -> tuple[Any, bool]:
+        """O que segue para o modelo e se o resultado inteiro foi retirado.
+
+        Numa lista de registros sai só o registro com instrução embutida; sem registro
+        limpo para manter, ou com a instrução fora deles, sai tudo.
+        """
         text = result_text(result)
         if text is None or not self.terms:
-            return result
-        if term_hit(text, self.terms) is None:
-            if len(text) > MAX_TOOL_RESULT_CHARS or not text.lstrip().startswith(("{", "[")):
-                return result
+            return result, False
+        values: Any = None
+        if len(text) <= MAX_TOOL_RESULT_CHARS and text.lstrip().startswith(("{", "[")):
             try:
                 values = json.loads(text)
             except ValueError, RecursionError:
-                return result
-            try:
-                if not any(term_hit(value, self.terms) for value in json_texts(values)):
-                    return result
-            except RecursionError:
-                return self._unverifiable(tool)
-        self._note(tool, RULE_TOOL_TERMS)
-        return warning_for(tool)
+                values = None
+        try:
+            if term_hit(text, self.terms) is None and (
+                values is None or not _suspect(values, self.terms)
+            ):
+                return result, False
+            self._note(tool, RULE_TOOL_TERMS)
+            if values is not None:
+                cleaned, kept = without_suspect_records(values, self.terms)
+                if kept and not _suspect(cleaned, self.terms):
+                    if isinstance(result, str):
+                        return json.dumps(cleaned, ensure_ascii=False), False
+                    return cleaned, False
+        except RecursionError:
+            return self._unverifiable(tool), True
+        return warning_for(tool), True
 
     async def by_classifier(self, tool: str, result: Any, run_context: RunContext | None) -> Any:
         """Resultado julgado pelo classificador de injeção, com o teto de chamadas por run."""

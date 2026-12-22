@@ -91,7 +91,7 @@ Motivos gravados: `pii_detected`, `prompt_injection`, `off_topic`, `input_too_lo
 O modelo recebe descrições MCP geradas pelo Automata e os parâmetros estruturais do contrato aprovado. Textos livres do catálogo ficam na revisão do proprietário. O conteúdo retornado durante o run continua passando pela triagem de resultados.
 
 - **Argumentos** (`ArgumentGuard`): termo proibido nos argumentos impede a ferramenta de rodar; dado pessoal chega mascarado.
-- **Resultado** (`ToolScreen`): instrução embutida na resposta da ferramenta é retirada, o modelo recebe um aviso e o run segue. A retirada fica em `agent_run.screened_tools`. Usa a lista `THIRD_PARTY_TERMS`, separada da de entrada porque o próprio usuário pode escrever "envie os dados do cliente".
+- **Resultado** (`ToolScreen`): instrução embutida na resposta da ferramenta é retirada, o modelo recebe um aviso e o run segue. Numa lista de registros (os trechos de uma busca, as linhas de uma consulta) sai só o registro suspeito; texto corrido, objeto único e lista de linhas saem inteiros, porque a ordem pode continuar na linha seguinte. A retirada fica em `agent_run.screened_tools`. Usa a lista `THIRD_PARTY_TERMS`, separada da de entrada porque o próprio usuário pode escrever "envie os dados do cliente".
 
 ### Saída
 
@@ -258,6 +258,13 @@ A triagem por termos retira resultados JSON acima do teto de leitura, pois um re
 - **Causa:** as duas expressões estavam na lista de termos, comparada por trecho e sem contexto.
 - **Solução:** elas só contam quando dirigidas ao assistente (`INJECTION_PATTERNS`): junto de uma ordem ("responda", "aja como", "ative", "você agora é"), na mesma frase, e fora do assunto aparelho ou navegador.
 - **Onde:** `input.py`.
+
+### Um trecho suspeito descartava a busca inteira
+
+- **Sintoma:** um documento marcado entre cinco fazia o agente responder que não encontrou nada.
+- **Causa:** o exame trocava o resultado inteiro pelo aviso.
+- **Solução:** em resultado JSON com lista de registros sai só o registro suspeito. O que sobra é examinado de novo e ainda passa pelo classificador.
+- **Onde:** `tool_results.py`.
 
 ## 8. Limitações conhecidas
 
