@@ -37,6 +37,7 @@ import { useId, useState, type ReactNode } from "react";
 import { usePendingApprovals } from "@/lib/api/approvals";
 import { useMe, type UserRole } from "@/lib/api/users";
 import { useInstance } from "@/lib/instance";
+import { reportSigningOut } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { ThemeToggle } from "./theme";
 
@@ -65,7 +66,7 @@ const creation: NavItem[] = [
 ];
 
 const connections: NavItem[] = [
-  { href: "/integracoes", label: "Integrações", icon: Plug },
+  { href: "/integracoes", label: "Integrações", icon: Plug, roles: OWNER },
   { href: "/mcp", label: "Servidores MCP", icon: KeyRound },
   { href: "/canais", label: "Canais", icon: Smartphone, roles: OWNER },
 ];
@@ -275,6 +276,7 @@ export function Sidebar({
   const activeAccount = account.find((item) => matches(item, pathname));
 
   async function handleLogout() {
+    reportSigningOut();
     await fetch("/api/auth/logout", { method: "POST" });
     queryClient.clear();
     router.push("/login");

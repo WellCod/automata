@@ -16,6 +16,7 @@ import { decideWorkflowStep, type StepDecision } from "@/lib/api/approvals";
 import { StepReviewActions } from "@/components/step-review-actions";
 import { CompareRuns, type ComparisonVersions } from "@/components/compare-runs";
 import { blockLabel } from "@/lib/guardrail-labels";
+import { fetchWithSession } from "@/lib/session";
 import { readSse } from "@/lib/sse";
 import {
   applyContinue,
@@ -117,7 +118,7 @@ export function WorkflowTestPanel({
       form.append("factory_input", JSON.stringify({ version_id: draftVersionId }));
     }
     try {
-      const response = await fetch(`/api/workflows/${workflowId}/runs`, {
+      const response = await fetchWithSession(`/api/workflows/${workflowId}/runs`, {
         method: "POST",
         body: form,
       });

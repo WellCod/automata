@@ -10,6 +10,8 @@ export const EVENT_LABELS: Record<AlertEvent, string> = {
   "caller_budget.warning": "Orçamento de quem chama perto do limite",
   "caller_budget.exceeded": "Orçamento de quem chama estourado",
   "errors.spike": "Pico de erro",
+  // canal que parou de conseguir enviar (ADR-0051)
+  "channel.failing": "Canal não consegue enviar",
   "suite.regressed": "Suíte regrediu",
   "suite.failing": "Suíte falhando",
   "suite.recovered": "Suíte voltou a passar",

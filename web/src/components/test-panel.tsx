@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { fetchWithSession } from "@/lib/session";
 import { type KnowledgeSource, mergeSources, sourcesFromTool } from "@/lib/knowledge-sources";
 import { blockLabel, CHECK_ERROR_TYPES } from "@/lib/guardrail-labels";
 import { readSse } from "@/lib/sse";
@@ -238,7 +239,7 @@ export function TestPanel({
       form.append("factory_input", JSON.stringify({ version_id: draftVersionId }));
     }
     await run((signal) =>
-      fetch(`/api/${base}/${agentId}/runs`, { method: "POST", body: form, signal }),
+      fetchWithSession(`/api/${base}/${agentId}/runs`, { method: "POST", body: form, signal }),
     );
   }
 
@@ -252,7 +253,7 @@ export function TestPanel({
     form.append("session_id", sessionIdRef.current);
     form.append("stream", "true");
     await run((signal) =>
-      fetch(`/api/${base}/${agentId}/runs/${runId}/continue`, {
+      fetchWithSession(`/api/${base}/${agentId}/runs/${runId}/continue`, {
         method: "POST",
         body: form,
         signal,

@@ -66,6 +66,8 @@ class Settings(BaseSettings):
     default_integration_budget_usd: float = Field(default=50.0, ge=0)
     # mensagens por dia por pessoa num canal, além das 20 por minuto
     channel_daily_limit_per_sender: int = Field(default=200, ge=0)
+    # respostas de canal ao mesmo tempo em cada processo; o resto espera na fila (ADR-0051)
+    channel_max_concurrent: int = Field(default=8, ge=1, le=64)
     # endereço do painel, o mesmo PUBLIC_URL do web: link de recuperação de senha
     public_url: str = ""
     # conversas, runs, traces e mensagens de canal (ADR-0045); 0 desliga

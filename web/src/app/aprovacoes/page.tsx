@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { decideWorkflowStep, type StepDecision, usePendingApprovals } from "@/lib/api/approvals";
+import { fetchWithSession } from "@/lib/session";
 import { resourceLink, setWorkspaceParam, useWorkspaceParam } from "@/lib/workspace-url";
 import type { components } from "@/lib/api/schema.d.ts";
 import { ReviewHistory } from "@/components/review-history";
@@ -119,7 +120,7 @@ function ApprovalCard({ item }: { item: ApprovalItem }) {
       form.append("stream", "false");
       // time pausa pela rota de times do AgentOS; mandar para /agents dava 404
       const component = item.kind === "team" ? "teams" : "agents";
-      const response = await fetch(
+      const response = await fetchWithSession(
         `/api/${component}/${item.agent_id}/runs/${item.run_id}/continue`,
         {
           method: "POST",

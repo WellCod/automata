@@ -32,11 +32,14 @@ BUDGET_WARNING = "budget.warning"
 BUDGET_EXCEEDED = "budget.exceeded"
 ERRORS_SPIKE = "errors.spike"
 SUITE_EVENTS = ("suite.regressed", "suite.failing", "suite.recovered")
-EVENTS = (BUDGET_WARNING, BUDGET_EXCEEDED, ERRORS_SPIKE, *SUITE_EVENTS)
+CHANNEL_FAILING = "channel.failing"
+EVENTS = (BUDGET_WARNING, BUDGET_EXCEEDED, ERRORS_SPIKE, CHANNEL_FAILING, *SUITE_EVENTS)
 
 SPIKE_WINDOW = timedelta(minutes=15)
 SPIKE_MIN_RUNS = 5
 SPIKE_ERROR_RATE = 0.5
+# envios recusados seguidos, sem nenhum aceito depois, que indicam canal parado
+CHANNEL_MIN_FAILURES = 3
 
 
 def _usd(value: float) -> str:
@@ -86,6 +89,34 @@ def claim(session: Session, config_id: UUID, event: str, window: str) -> bool:
     return inserted is not None
 
 
+def _already_sent(session: Session, config_id: UUID, event: str, window: str) -> bool:
+    return session.get(AlertSent, (config_id, event, window)) is not None
+
+
+def deliver_once(
+    session: Session,
+    config_id: UUID,
+    event: str,
+    window: str,
+    now: datetime,
+    data: dict[str, Any],
+    text: str,
+) -> bool:
+    """Manda o aviso da janela uma vez, com nova tentativa de hora em hora se ninguém recebeu.
+
+    A tentativa é reservada antes do envio, para duas réplicas não mandarem juntas. A janela
+    só conta como avisada quando algum destino recebe: marcada antes, uma falha de rede
+    calava o aviso até o mês virar.
+    """
+    if _already_sent(session, config_id, event, window):
+        return False
+    if not claim(session, config_id, f"try:{event}", now.strftime("%Y%m%d%H")):
+        return False
+    if broadcast(session, event, data, text) == 0:
+        return False
+    return claim(session, config_id, event, window)
+
+
 def _budget_text(event: str, config: AgentConfig, state: budget.BudgetState) -> str:
     """Texto do aviso de orçamento: chegada ao percentual ou estouro, com o efeito do bloqueio."""
     assert state.limit_usd is not None and state.percent is not None
@@ -125,11 +156,12 @@ def check_budgets(session: Session, now: datetime) -> list[tuple[UUID, str]]:
         event = {"warning": BUDGET_WARNING, "exceeded": BUDGET_EXCEEDED}.get(state.level or "")
         if event is None or not destinations_for(session, event):
             continue
-        if not claim(session, config.id, event, period):
-            continue
-        broadcast(
+        if deliver_once(
             session,
+            config.id,
             event,
+            period,
+            now,
             {
                 "config_id": str(config.id),
                 "config_name": config.name,
@@ -140,8 +172,8 @@ def check_budgets(session: Session, now: datetime) -> list[tuple[UUID, str]]:
                 "hard_stop": state.hard_stop,
             },
             _budget_text(event, config, state),
-        )
-        sent.append((config.id, event))
+        ):
+            sent.append((config.id, event))
     return sent
 
 
@@ -204,6 +236,34 @@ def check_errors(session: Session, now: datetime) -> list[UUID]:
             f"({rate.errors} de {rate.runs} runs).",
         )
         sent.append(rate.config_id)
+    return sent
+
+
+def check_channels(session: Session, now: datetime) -> list[UUID]:
+    """Avisa quando um canal para de conseguir enviar: em geral, credencial vencida."""
+    from app.channels.health import failing_channels
+
+    if not destinations_for(session, CHANNEL_FAILING):
+        return []
+    sent: list[UUID] = []
+    for failing in failing_channels(session, now - timedelta(days=1), CHANNEL_MIN_FAILURES):
+        # um aviso por canal e por dia; a chave do aviso é do agente, então o canal entra na janela
+        window = f"{now:%y%m%d}{failing.channel_id.hex[:10]}"
+        if deliver_once(
+            session,
+            failing.config_id,
+            CHANNEL_FAILING,
+            window,
+            now,
+            {
+                "channel_id": str(failing.channel_id),
+                "channel_name": failing.name,
+                "failures": failing.failures,
+            },
+            f"O canal {failing.name} não consegue enviar: {failing.failures} mensagens recusadas "
+            "e nenhuma aceita depois. Confira a credencial em Canais.",
+        ):
+            sent.append(failing.channel_id)
     return sent
 
 
@@ -289,6 +349,7 @@ def poll_once(now: datetime | None = None) -> None:
         check_budgets,
         check_caller_budgets,
         check_errors,
+        check_channels,
         check_requests,
         check_jobs,
         check_divergence,

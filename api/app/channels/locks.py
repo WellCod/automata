@@ -31,10 +31,19 @@ def _lock_engine(url: URL) -> Engine:
     return create_engine(url, poolclass=NullPool)
 
 
-def _acquire(message_id: UUID, subjects: tuple[str, ...]) -> Connection | None:
+def _acquire(
+    conversation_id: UUID, message_ids: tuple[UUID, ...], subjects: tuple[str, ...]
+) -> Connection | None:
     conn = _lock_engine(get_engine().url).connect()
+    # a conversa primeiro: duas mensagens da mesma pessoa nunca rodam ao mesmo tempo
+    exclusive = [
+        _lock_id("conversation", str(conversation_id)),
+        *(message_lock_id(message_id) for message_id in message_ids),
+    ]
     try:
-        if conn.scalar(select(func.pg_try_advisory_lock(message_lock_id(message_id)))) and all(
+        if all(
+            conn.scalar(select(func.pg_try_advisory_lock(lock_id))) for lock_id in exclusive
+        ) and all(
             conn.scalar(select(func.pg_try_advisory_lock_shared(_lock_id("subject", subject))))
             for subject in subjects
         ):
@@ -48,9 +57,15 @@ def _acquire(message_id: UUID, subjects: tuple[str, ...]) -> Connection | None:
 
 
 @asynccontextmanager
-async def claim(message_id: UUID, subjects: tuple[str, ...]) -> AsyncIterator[bool]:
-    """Reserva a mensagem e protege seus titulares até o worker sair."""
-    conn = await asyncio.to_thread(_acquire, message_id, subjects)
+async def claim(
+    conversation_id: UUID, message_ids: tuple[UUID, ...], subjects: tuple[str, ...]
+) -> AsyncIterator[bool]:
+    """Reserva a conversa e as mensagens e protege os titulares até o worker sair.
+
+    A trava é da conexão: se o processo cair, o Postgres a solta na hora. O número de
+    conexões é limitado por `CHANNEL_MAX_CONCURRENT`.
+    """
+    conn = await asyncio.to_thread(_acquire, conversation_id, message_ids, subjects)
     try:
         yield conn is not None
     finally:

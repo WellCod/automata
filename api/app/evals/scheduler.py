@@ -138,6 +138,13 @@ async def _in_thread(job: Callable[[UUID], object], item: UUID) -> None:
         logger.warning("reindexação agendada falhou", extra={"id": str(item), "error": str(exc)})
 
 
+async def _resume_channels() -> None:
+    try:
+        await channel_service.retry_stuck()
+    except Exception as exc:
+        logger.warning("falha ao retomar mensagens de canal", extra={"error": str(exc)})
+
+
 async def run_forever(poll_seconds: int = POLL_SECONDS) -> None:
     """Laço do poller no lifespan: suíte agendada, avisos, canais, memórias e reindexação.
 
@@ -145,6 +152,7 @@ async def run_forever(poll_seconds: int = POLL_SECONDS) -> None:
     """
     # referência forte às tasks em andamento: o asyncio só guarda referência fraca
     tasks: set[asyncio.Task[None]] = set()
+    resuming: asyncio.Task[None] | None = None
     while True:
         try:
             for run_id in await asyncio.to_thread(poll_once):
@@ -157,10 +165,9 @@ async def run_forever(poll_seconds: int = POLL_SECONDS) -> None:
         # orçamento e pico de erro dos destinos de aviso (ADR-0021), no mesmo minuto
         await asyncio.to_thread(alerts.poll_once)
         # mensagem de canal que ficou sem resposta num deploy (OPS-07)
-        try:
-            await channel_service.retry_stuck()
-        except Exception as exc:
-            logger.warning("falha ao retomar mensagens de canal", extra={"error": str(exc)})
+        # em tarefa própria: esperar os agentes responderem atrasaria os avisos e a suíte
+        if resuming is None or resuming.done():
+            resuming = asyncio.create_task(_resume_channels())
         # memórias que passaram da retenção, de hora em hora (ADR-0025)
         await asyncio.to_thread(memory_admin.purge_if_due)
         # conectores e URLs com reindexação vencida (ADR-0024)

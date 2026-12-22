@@ -234,3 +234,45 @@ def test_evento_da_suite_chega_ao_destino_sem_webhook_no_agendamento(
     assert _events(receiver, start) == ["suite.failing"]
     assert json.loads(receiver.requests[-1]["body"])["config_name"] == "suíte da instância"
     client.delete(f"/api/v1/alert-destinations/{dest['id']}").raise_for_status()
+
+
+def test_aviso_de_orcamento_que_ninguem_recebeu_volta_a_sair(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import timedelta
+
+    from sqlalchemy.orm import Session
+
+    from app import alerts
+    from app.db import get_engine
+
+    agent = _agent(client, "aviso perdido")
+    client.put(
+        f"/api/v1/configs/{agent}/budget",
+        json={"monthly_usd": 0.001, "alert_percent": 50, "hard_stop": False},
+    ).raise_for_status()
+    client.post(f"/agents/{agent}/runs", data={"message": "oi", "stream": "false"})
+    attempts: list[str] = []
+    delivered = 0
+
+    def broadcast(_session: Session, event: str, data: dict[str, object], _text: str) -> int:
+        if data["config_id"] == agent:
+            attempts.append(event)
+        return delivered
+
+    monkeypatch.setattr(alerts, "destinations_for", lambda *_args: ["destino"])
+    monkeypatch.setattr(alerts, "broadcast", broadcast)
+    # início do mês: as rodadas do teste, de hora em hora, ficam no mesmo mês
+    now = datetime.now(UTC).replace(day=2, hour=1)
+
+    def check(moment: datetime) -> int:
+        before = len(attempts)
+        with Session(get_engine()) as session:
+            alerts.check_budgets(session, moment)
+        return len(attempts) - before
+
+    # destino fora do ar: uma tentativa por hora, não uma por minuto
+    assert [check(now), check(now + timedelta(minutes=1))] == [1, 0]
+    delivered = 1
+    assert check(now + timedelta(hours=1)) == 1
+    assert check(now + timedelta(hours=2)) == 0

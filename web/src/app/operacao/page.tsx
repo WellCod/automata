@@ -1,13 +1,17 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Activity, ArrowRight, FolderSync, ShieldCheck } from "lucide-react";
+import { Activity, ArrowRight, FolderSync, MessageSquareX, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { CatalogHeader } from "@/components/layout/catalog-header";
+import { LimitNotice } from "@/components/ui/limit-notice";
 import { usePendingApprovals } from "@/lib/api/approvals";
 import client from "@/lib/api/client";
 import { resourceLink } from "@/lib/workspace-url";
+
+// teto da API nas listas de falha, repetido nas aprovações
+const SECTION_LIMIT = 12;
 
 const dateFormat = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
 
@@ -35,6 +39,7 @@ function Section({
   pending,
   failed,
   count,
+  limitNotice,
   action,
   children,
 }: {
@@ -44,6 +49,7 @@ function Section({
   pending: boolean;
   failed: boolean;
   count: number;
+  limitNotice?: string;
   action?: ReactNode;
   children: ReactNode;
 }) {
@@ -70,6 +76,13 @@ function Section({
         <p className="text-muted-foreground px-4 pb-3 text-sm">{empty}</p>
       )}
       {count > 0 && <ul>{children}</ul>}
+      {limitNotice && (
+        <div className="border-border border-t px-2">
+          <LimitNotice count={count} limit={SECTION_LIMIT}>
+            {limitNotice}
+          </LimitNotice>
+        </div>
+      )}
     </section>
   );
 }
@@ -99,6 +112,18 @@ export default function OperationsPage() {
     retry: false,
   });
 
+  const channels = useQuery({
+    queryKey: ["operations", "failed-channels"],
+    queryFn: async ({ signal }) => {
+      const result = await client.GET("/api/v1/operations/failed-channels", { signal });
+      if (result.response.status === 403) return null;
+      if (!result.data) throw new Error("Falha ao carregar canais");
+      return result.data;
+    },
+    refetchInterval: 30_000,
+    retry: false,
+  });
+
   return (
     <main className="mx-auto w-full max-w-4xl px-4 py-6 sm:px-6">
       <CatalogHeader
@@ -115,11 +140,11 @@ export default function OperationsPage() {
           empty="Nenhuma aprovação pendente."
           action={
             <Link href="/aprovacoes" className="text-accent rounded text-sm hover:underline">
-              Ver todas
+              Ver todas{approvals.data?.length ? ` (${approvals.data.length})` : ""}
             </Link>
           }
         >
-          {approvals.data?.slice(0, 12).map((item) => (
+          {approvals.data?.slice(0, SECTION_LIMIT).map((item) => (
             <Item
               key={item.run_id}
               href={"/aprovacoes?pendencia=" + encodeURIComponent(item.run_id)}
@@ -135,6 +160,7 @@ export default function OperationsPage() {
             pending={runs.isPending}
             failed={runs.isError}
             count={runs.data?.length ?? 0}
+            limitNotice={`Só as ${SECTION_LIMIT} falhas mais recentes aparecem aqui.`}
             empty="Nenhuma execução falhou nos últimos 7 dias."
             action={<span className="text-muted-foreground text-xs">Últimos 7 dias</span>}
           >
@@ -148,6 +174,25 @@ export default function OperationsPage() {
             ))}
           </Section>
         )}
+        {channels.data !== null && (
+          <Section
+            title="Canais que não conseguem enviar"
+            icon={<MessageSquareX className="text-muted-foreground size-4" aria-hidden />}
+            pending={channels.isPending}
+            failed={channels.isError}
+            count={channels.data?.length ?? 0}
+            empty="Nenhum canal com envio recusado nas últimas 24 horas."
+          >
+            {channels.data?.map((item) => (
+              <Item
+                key={item.id}
+                href="/canais"
+                name={item.name}
+                detail={`${item.failures === 1 ? "1 mensagem recusada" : `${item.failures} mensagens recusadas`}${item.last_error ? ` · ${item.last_error}` : ""}`}
+              />
+            ))}
+          </Section>
+        )}
         {syncs.data !== null && (
           <Section
             title="Sincronizações com falha"
@@ -155,6 +200,7 @@ export default function OperationsPage() {
             pending={syncs.isPending}
             failed={syncs.isError}
             count={syncs.data?.length ?? 0}
+            limitNotice={`Só os ${SECTION_LIMIT} conectores com falha mais recente aparecem aqui.`}
             empty="Nenhum conector com falha na última sincronização."
           >
             {syncs.data?.map((item) => (

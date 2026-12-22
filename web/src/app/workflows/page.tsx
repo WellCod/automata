@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import client from "@/lib/api/client";
+import { fetchAllConfigs } from "@/lib/api/configs";
 import { apiErrorMessage } from "@/lib/api/errors";
 import { SuiteBadge } from "@/components/suite-badge";
 import { useSuiteStatus } from "@/lib/api/evals";
@@ -98,13 +99,7 @@ export default function WorkflowsPage() {
   const { data: suites } = useSuiteStatus();
   const { data, isPending, isError } = useQuery({
     queryKey: ["configs", "workflows"],
-    queryFn: async () => {
-      const result = await client.GET("/api/v1/configs", {
-        params: { query: { kind: "workflow", page_size: 100 } },
-      });
-      if (result.error) throw new Error("Falha ao carregar workflows");
-      return result.data!;
-    },
+    queryFn: () => fetchAllConfigs({ kind: "workflow" }, "Falha ao carregar workflows"),
   });
 
   return (
@@ -139,7 +134,7 @@ export default function WorkflowsPage() {
           Erro ao carregar workflows.
         </p>
       )}
-      {data && data.items.length === 0 && !showNew && (
+      {data && data.length === 0 && !showNew && (
         <div className="border-border bg-card flex flex-col items-center gap-3 rounded-lg border border-dashed px-6 py-12 text-center">
           <Workflow className="text-accent h-5 w-5" aria-hidden />
           <p className="text-foreground text-sm">Nenhum workflow ainda</p>
@@ -149,9 +144,9 @@ export default function WorkflowsPage() {
           </p>
         </div>
       )}
-      {data && data.items.length > 0 && (
+      {data && data.length > 0 && (
         <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {data.items.map((wf) => (
+          {data.map((wf) => (
             <li key={wf.id}>
               <Link
                 href={`/workflows/${wf.id}`}

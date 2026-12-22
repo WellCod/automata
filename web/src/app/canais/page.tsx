@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { PasswordInput } from "@/components/ui/password-input";
 import { Badge } from "@/components/ui/status-badge";
 import client from "@/lib/api/client";
+import { fetchAllConfigs } from "@/lib/api/configs";
 import {
   type Channel,
   CREDENTIAL_FIELDS,
@@ -42,15 +43,9 @@ function useResponders() {
   return useQuery({
     queryKey: ["configs", "responders"],
     queryFn: async () => {
-      const responders = [];
-      for (const kind of ["agent", "team"] as const) {
-        const result = await client.GET("/api/v1/configs", {
-          params: { query: { kind, status: "published", page_size: 100 } },
-        });
-        if (result.error) throw new Error("Falha ao carregar os agentes");
-        responders.push(...result.data!.items);
-      }
-      return responders;
+      const load = (kind: "agent" | "team") =>
+        fetchAllConfigs({ kind, status: "published" }, "Falha ao carregar os agentes");
+      return [...(await load("agent")), ...(await load("team"))];
     },
   });
 }

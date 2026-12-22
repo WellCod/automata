@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import client from "@/lib/api/client";
+import { fetchAllConfigs } from "@/lib/api/configs";
 
 export type TeamMemberValue = { agent_id: string; version_id: string | null };
 
@@ -19,13 +20,8 @@ const selectCls =
 export function usePublishedAgents() {
   return useQuery({
     queryKey: ["configs", "published-agents"],
-    queryFn: async () => {
-      const result = await client.GET("/api/v1/configs", {
-        params: { query: { kind: "agent", status: "published", page_size: 100 } },
-      });
-      if (result.error) throw new Error("Falha ao carregar agentes");
-      return result.data!.items;
-    },
+    queryFn: () =>
+      fetchAllConfigs({ kind: "agent", status: "published" }, "Falha ao carregar agentes"),
   });
 }
 

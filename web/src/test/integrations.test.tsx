@@ -34,6 +34,19 @@ describe("integrações", () => {
     });
   });
 
+  it("quem não é owner vê por que não pode emitir, sem formulário nem erro", async () => {
+    vi.mocked(client.GET).mockImplementation((async (path: string) =>
+      path === "/api/v1/me"
+        ? {
+            data: { id: "u2", email: "ana@exemplo.com", role: "editor", scopes: ["configs:write"] },
+          }
+        : { error: { detail: "x" } }) as never);
+    render(<IntegrationsPage />, { wrapper });
+    expect(await screen.findByText(/peça a um owner/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Emitir token" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("emite token para os agentes marcados e mostra uma vez", async () => {
     vi.mocked(client.POST).mockResolvedValue({
       data: {

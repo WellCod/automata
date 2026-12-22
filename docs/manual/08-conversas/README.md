@@ -1,6 +1,6 @@
 ---
 tags: [módulo, conversas, memória, canais]
-adrs: [0019, 0025, 0035, 0044, 0045]
+adrs: [0019, 0025, 0035, 0044, 0045, 0051]
 ---
 
 # 08 · Conversas
@@ -89,27 +89,34 @@ flowchart LR
 flowchart TB
     P[WhatsApp ou Slack] --> W["Painel /hooks/channels/{id}<br/>repassa o corpo cru"]
     W --> H["API channel_hooks<br/>assinatura, 256 KB, 300/IP"]
-    H -->|200 na hora| P
-    H --> S["service.handle em background"]
-    S --> D{Estado}
+    H --> G["accept: grava a mensagem"]
+    G -->|200 depois de gravar| P
+    G --> S["process em background"]
+    S --> D{Pedido ou estado}
     D -->|SAIR| E[Fecha e apaga os dados]
-    D -->|com atendente| F[Fica na fila]
     D -->|pede atendente| HO[Passa para atendente]
-    D -->|com o agente| A["answer: agente ou time<br/>session_id = conversa"]
+    D -->|acima do limite| L[ignored]
+    D -->|com atendente| F[Espera a pessoa]
+    D -->|com o agente| Q["drain: um turno por vez<br/>na conversa"]
+    Q --> A["answer: agente ou time<br/>session_id = conversa"]
+    A -->|chegou mais mensagem| Q
 ```
 
 1. A API não tem porta publicada, então o webhook entra pelo painel, que repassa o corpo cru e os cabeçalhos de assinatura.
-2. A API confere a assinatura (WhatsApp por `X-Hub-Signature-256`; Slack `v0`, com no máximo 5 minutos), extrai as mensagens, agenda o processamento e responde 200 na hora.
+2. A API confere a assinatura (WhatsApp por `X-Hub-Signature-256`; Slack `v0`, com no máximo 5 minutos), extrai as mensagens, **grava** e só então responde 200. O agente roda depois, em segundo plano. Evento de outro número do mesmo app da Meta é ignorado.
 3. Cada mensagem usa uma chave de deduplicação. No Slack, eventos `message` e `app_mention` com o mesmo canal e horário da mensagem contam uma vez.
-4. Limites de 20 por minuto e 200 por dia por remetente; mídia recebe um aviso de "só texto".
-5. O agente é montado com canário, a memória do remetente e a sessão da conversa. Com a passagem ligada, ganha a ferramenta `transferir_para_atendente`.
+4. "SAIR" e o pedido de atendente são reconhecidos na entrada, na frente do limite e da fila: valem mesmo com o agente respondendo, e a resposta que estava a caminho é descartada. Depois vêm os limites de 20 por minuto e 200 por dia por remetente; mídia recebe um aviso de "só texto".
+   - **Fila por conversa.** A tabela de mensagens é a fila. Uma conversa tem uma resposta por vez, entre réplicas (trava do Postgres), e as mensagens seguidas da mesma pessoa que chegaram enquanto o agente pensava viram um turno só, na ordem. Cada processo responde até `CHANNEL_MAX_CONCURRENT` (8) conversas ao mesmo tempo; o resto espera.
+   - **Aviso de IA.** Sai antes da primeira resposta, seja ela do agente, do "só texto" ou da passagem para atendente. Se o provedor recusar, sai na próxima.
+5. O agente é montado com canário, a memória do remetente e a sessão da conversa. Com a passagem ligada, ganha a ferramenta `transferir_para_atendente`. Se uma pessoa da equipe já falou nesta conversa, as últimas 20 falas dela entram no contexto do agente, com dado pessoal mascarado.
 6. A resposta passa pela máscara de dados. Se a conversa mudou de estado enquanto o agente pensava, a resposta não sai.
 7. O run pausado por confirmação de ferramenta passa a conversa ao atendente: não há como aprovar pelo canal.
-8. Mensagem presa (API caiu depois do 200): o poller retoma a partir de 2 minutos, com `SKIP LOCKED`; depois de 1 hora vira falha. Por isso toda mensagem tratada sai de `received`: `answered` (o agente respondeu), `attendant` (ficou para uma pessoa), `ignored` com o motivo ou `failed`.
+8. Mensagem presa (API caiu depois do 200): o poller retoma a partir de 2 minutos, com `SKIP LOCKED`; depois de 1 hora vira falha, menos o pedido de saída ou de atendente, que é cumprido. Por isso toda mensagem tratada sai de `received`: `answered` (o agente respondeu), `attendant` (ficou para uma pessoa), `ignored` com o motivo ou `failed`.
+9. O WhatsApp aceita o envio e pode recusar a entrega depois. O webhook de status marca a mensagem como `failed` com o motivo, e o atendente vê na conversa.
 
 ### Atendente
 
-`/api/v1/conversations` exige `conversations:handle` (owner e editor). Assumir põe a conversa em `human`; a resposta vai para o destino da última mensagem do cliente e é gravada como `attendant:<id>`. Cada ação entra na trilha de auditoria.
+`/api/v1/conversations` exige `conversations:handle` (owner e editor). A fila "Com atendente" começa por quem espera há mais tempo. A conversa tem um dono: quem responde primeiro fica com ela, e outra pessoa recebe 409 até usar **Assumir no lugar**. Assumir põe a conversa em `human`; a resposta vai para o destino da última mensagem do cliente e é gravada como `attendant:<id>`. Cada ação entra na trilha de auditoria.
 
 ## 5. Onde está o código
 
@@ -133,9 +140,41 @@ flowchart TB
 | [0025](../../adr/0025-memoria-do-usuario.md) | Memória opcional, lida pelo par usuário + agente, mascarada antes de gravar, com prazo | Memória compartilhada; memória pela ferramenta do modelo; mascarar só na exibição |
 | [0035](../../adr/0035-memoria-e-conversa-em-time.md) | Memória no time por `team_id`; modelo próprio do resumo | Memória por membro; dividir entre agente e time |
 | [0044](../../adr/0044-canais-de-conversa-e-atendente.md) | Canal próprio por cadastro, webhook assinado, sessão = conversa, passagem para atendente | Interfaces do Agno (agente fixo no boot, credencial no ambiente); helpdesk externo |
+| 0051 (Fase 60) | A tabela de mensagens é a fila, com uma resposta por vez em cada conversa e teto por processo | Fila do Agno no Redis (opcional na instância); uma conexão do pool por resposta |
 | [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | `end_user` no token de integração; aviso de IA e palavra de saída | — |
 
 ## 7. Problemas e bugs que resolvemos
+
+### Rajada de mensagens respondida fora de ordem
+
+- **Sintoma:** quem escrevia "oi", "meu pedido" e "é o 4421" recebia três respostas, às vezes trocadas, e cada uma sem ver as outras.
+- **Causa:** cada mensagem rodava o agente por conta própria, ao mesmo tempo, na mesma sessão. O número de conexões com o banco também crescia com a rajada.
+- **Solução:** uma resposta por vez na conversa, com o que chegou no meio junto num turno só, e teto de respostas por processo.
+- **Onde:** Fase 60.
+
+### Canal parado sem ninguém saber
+
+- **Sintoma:** com o token do provedor vencido, os clientes ficavam sem resposta e nada aparecia fora da conversa.
+- **Solução:** a **Caixa de entrada** lista os canais com envio recusado nas últimas 24 horas e nenhum aceito depois. A partir de 3 recusas sai o aviso `channel.failing`, um por dia. A janela de 24 horas do WhatsApp não conta: é regra da conversa.
+- **Onde:** `api/app/channels/health.py`, Fase 60.
+
+### "Sair" que não era obedecido
+
+- **Causa:** o limite por minuto vinha antes da palavra de saída; no Slack, "@app sair" chegava com a menção no texto; e a retomada mandava ao agente um "sair" que tinha ficado preso.
+- **Solução:** o pedido é reconhecido ao gravar, fica na mensagem (`meta.command`) e é cumprido antes do limite e também na retomada. A menção no começo do texto é retirada.
+- **Onde:** Fase 60.
+
+### Aviso de IA que nunca saía
+
+- **Causa:** a conversa era marcada como avisada ao gravar a mensagem. Se a primeira fosse um áudio ou o envio falhasse, o aviso se perdia.
+- **Solução:** o aviso é reservado na hora de enviar e liberado de novo quando o envio falha.
+- **Onde:** Fase 60.
+
+### Agente que esquecia o que o atendente combinou
+
+- **Causa:** as falas da pessoa ficam na tabela do canal, e o histórico do agente só tem os turnos dele.
+- **Solução:** as falas entram no contexto do agente quando a conversa volta para ele. As do cliente durante o atendimento ficam de fora: texto de terceiro não ganha peso de instrução.
+- **Onde:** Fase 60.
 
 ### Saída em threads compartilhadas
 
@@ -198,11 +237,19 @@ O prazo também podia vencer durante a montagem do agente. A reserva da mensagem
 ### Mensagem aceita e perdida num deploy
 
 - **Causa:** o processamento roda depois do 200 ao provedor.
-- **Solução:** o poller retoma mensagens presas com `SKIP LOCKED`.
+- **Solução:** o poller retoma mensagens presas com `SKIP LOCKED`. Desde a Fase 60 a mensagem também é gravada antes do 200: antes, uma queda entre os dois a perdia de vez.
 - **Onde:** #345, Fase 53.
+
+### Rascunho do atendente ia para outra conversa
+
+- **Sintoma:** o texto escrito para um cliente continuava na caixa depois de escolher outra conversa na fila, pronto para ser enviado à pessoa errada.
+- **Causa:** a caixa era um estado único da tela, sem ligação com a conversa aberta.
+- **Solução:** um rascunho por conversa, com a marca "Rascunho" na fila. O envio que termina depois da troca limpa só a conversa enviada, e ela fica com o botão travado até lá.
+- **Onde:** `web/src/app/conversas/page.tsx`.
 
 ## 8. Limitações conhecidas
 
+- **Rascunho só na tela:** sair de "Conversas" ou recarregar a página apaga os rascunhos do atendente.
 - **Time sem compactação**; membros de time sem memória própria.
 - **Workflow sem memória**, nem nas etapas: a factory do workflow não passa o dono da memória aos agentes delas.
 - **Prazo da memória** pela versão vigente: config só com rascunho nunca expira; o prazo conta da última atualização, e ler não renova.
@@ -220,5 +267,6 @@ O prazo também podia vencer durante a montagem do agente. A reserva da mensagem
 | `api/tests/test_memory.py`, `test_evals_memoria.py`, `test_evals_memoria_time.py` | Memória só do dono e do usuário, dado pessoal mascarado, time separado, retenção |
 | `api/tests/test_memory_admin.py` | Owner vê e apaga, usuário vê só as suas |
 | `api/tests/test_padroes_seguros.py` | Memória por usuário final do integrador |
+| `api/tests/test_canais_fila.py` | Gravação antes do 200, turno único em ordem, teto, "sair" e atendente acima do limite, aviso de IA, entrega recusada, contexto do atendente |
 | `api/tests/test_channels.py`, `test_evals_canais.py` | Cadastro, assinatura, reenvio, passagem pelos três caminhos, atendente, "SAIR", remetente da thread, mensagem presa, canário por pessoa, time no Slack |
 | `web/src/test/channel-hooks-route.test.ts`, `conversations.test.tsx`, `memory.test.tsx`, `conversation.test.tsx` | Repasse do webhook, fila do atendente, memória e compactação no editor |

@@ -3,21 +3,19 @@
 import { useWorkspaceTab } from "@/lib/workspace-url";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, ArrowLeft, FlaskConical, History, ListChecks } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useId } from "react";
+import { useId } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
+import { ConfigLoadError, ConfigLoading } from "@/components/config-load-state";
 import { EvalSuitePanel } from "@/components/eval-suite-panel";
 import { RunsPanel } from "@/components/runs-panel";
 import { VersionsPanel } from "@/components/versions-panel";
 import { WorkflowEditor } from "@/components/workflow-editor";
 import { WorkflowTestPanel } from "@/components/workflow-test-panel";
-import client from "@/lib/api/client";
-import { apiErrorMessage } from "@/lib/api/errors";
-import { useUnsavedChangesWarning } from "@/lib/use-unsaved-changes";
+import { type ConfigDetail, type ConfigPayload, useConfigEditor } from "@/lib/use-config-editor";
 import { cn } from "@/lib/utils";
 import { structureErrors, type WorkflowNode } from "@/lib/workflow-tree";
 import { Button } from "@/components/ui/button";
@@ -44,6 +42,27 @@ const PANEL_TABS = [
 const inputCls =
   "w-full rounded border border-border bg-[var(--input)] px-3 py-1.5 text-[13px] text-foreground placeholder:text-muted-foreground transition-colors focus:border-accent focus:outline-none";
 
+function toFormValues(detail: ConfigDetail): FormValues {
+  return {
+    name: detail.name,
+    description: detail.description,
+    steps: detail.payload?.workflow?.steps ?? [],
+    history_runs: detail.payload?.workflow?.history_runs ?? 0,
+  };
+}
+
+function toPayload(values: FormValues, savedPayload: ConfigDetail["payload"]): ConfigPayload {
+  // pendência de estrutura é recusada aqui, antes da chamada à API
+  const pendingIssues = structureErrors(values.steps);
+  if (pendingIssues.length > 0) throw new Error(pendingIssues[0]);
+  return {
+    schema_version: 2,
+    model_id: null,
+    metadata: savedPayload?.metadata ?? {},
+    workflow: { steps: values.steps, history_runs: values.history_runs },
+  };
+}
+
 export default function WorkflowEditPage() {
   const canWrite = useCan("configs:write");
   const canPublish = useCan("configs:publish");
@@ -51,72 +70,27 @@ export default function WorkflowEditPage() {
   const canRun = useCan("workflows:run");
   const { id } = useParams<{ id: string }>();
   const fieldId = useId();
-  const queryClient = useQueryClient();
   const [activePanel, setActivePanel] = useWorkspaceTab(PANEL_TABS, "teste");
-
-  const { data, isPending } = useQuery({
-    queryKey: ["config", id],
-    queryFn: async () => {
-      const result = await client.GET("/api/v1/configs/{config_id}", {
-        params: { path: { config_id: id } },
-      });
-      if (result.error) throw new Error("Falha ao carregar workflow");
-      return result.data!;
-    },
-  });
 
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: { name: "", description: "", steps: [], history_runs: 0 },
   });
-  const { reset } = form;
-  const isDirty = form.formState.isDirty;
-  useUnsavedChangesWarning(isDirty);
-
-  useEffect(() => {
-    if (!data) return;
-    reset({
-      name: data.name,
-      description: data.description,
-      steps: data.payload?.workflow?.steps ?? [],
-      history_runs: data.payload?.workflow?.history_runs ?? 0,
-    });
-  }, [data, reset]);
-
-  const save = useMutation({
-    mutationFn: async (values: FormValues) => {
-      const pendencias = structureErrors(values.steps);
-      if (pendencias.length > 0) throw new Error(pendencias[0]);
-      const result = await client.PUT("/api/v1/configs/{config_id}/draft", {
-        params: { path: { config_id: id } },
-        body: {
-          name: values.name,
-          description: values.description,
-          payload: {
-            schema_version: 2,
-            model_id: null,
-            metadata: data?.payload?.metadata ?? {},
-            workflow: { steps: values.steps, history_runs: values.history_runs },
-          },
-        },
-      });
-      if (result.error) throw new Error(apiErrorMessage(result.error, "Falha ao salvar rascunho"));
-      return result.data!;
-    },
-    onSuccess: (_, values) => {
-      reset(values);
-      void queryClient.invalidateQueries({ queryKey: ["configs"] });
-      void queryClient.invalidateQueries({ queryKey: ["config", id] });
-      void queryClient.invalidateQueries({ queryKey: ["versions", id] });
-    },
+  const { data, isPending, loadFailed, refetch, isDirty, save } = useConfigEditor({
+    configId: id,
+    form,
+    toFormValues,
+    toPayload,
   });
 
-  if (isPending) {
+  if (isPending) return <ConfigLoading />;
+  if (loadFailed) {
     return (
-      <div className="border-border bg-background flex h-11 items-center border-b px-6">
-        <span className="sr-only">Carregando…</span>
-        <div className="bg-muted h-3.5 w-48 animate-pulse rounded" />
-      </div>
+      <ConfigLoadError
+        message="Erro ao carregar o workflow."
+        backHref="/workflows"
+        onRetry={() => void refetch()}
+      />
     );
   }
 
@@ -140,6 +114,11 @@ export default function WorkflowEditPage() {
           {save.isError && (
             <span className="text-destructive text-[11px]" role="alert">
               {save.error.message}
+            </span>
+          )}
+          {isDirty && !save.isPending && (
+            <span className="hidden text-[11px] text-amber-600 sm:inline dark:text-amber-400">
+              Alterações não salvas
             </span>
           )}
           {save.isSuccess && !isDirty && <span className="text-accent text-[11px]">Salvo</span>}

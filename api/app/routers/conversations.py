@@ -178,7 +178,10 @@ def list_conversations(
     channel_id: UUID | None = None,
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[ConversationSummary]:
-    """Conversas mais recentes primeiro, com filtro por status e canal."""
+    """Conversas por status e canal: as com atendente, da que espera há mais tempo à mais nova.
+
+    As outras vêm da mais recente à mais antiga.
+    """
     query = select(ChannelConversation, Channel).join(
         Channel, Channel.id == ChannelConversation.channel_id
     )
@@ -186,9 +189,13 @@ def list_conversations(
         query = query.where(ChannelConversation.status == status)
     if channel_id:
         query = query.where(ChannelConversation.channel_id == channel_id)
-    rows = session.execute(
-        query.order_by(desc(ChannelConversation.last_message_at)).limit(limit)
-    ).all()
+    # com o corte do `limit`, a ordem inversa escondia justamente quem mais esperava
+    order = (
+        ChannelConversation.last_message_at.asc()
+        if status == "human"
+        else ChannelConversation.last_message_at.desc()
+    )
+    rows = session.execute(query.order_by(order).limit(limit)).all()
     return _summaries(session, [(conversation, channel) for conversation, channel in rows])
 
 
@@ -232,6 +239,18 @@ def close(conversation_id: UUID, request: Request, session: SessionDep) -> Conve
     return _detail(session, conversation, channel)
 
 
+def _assign_if_free(session: SessionDep, conversation: ChannelConversation, actor: str) -> None:
+    """Fica com a conversa sem dono; 409 se outra pessoa chegou primeiro."""
+    session.refresh(conversation, with_for_update=True)
+    if conversation.assigned_to not in (None, actor):
+        session.rollback()
+        raise HTTPException(
+            status_code=409, detail="Outra pessoa está atendendo. Assuma a conversa para responder"
+        )
+    conversation.assigned_to = actor
+    session.commit()
+
+
 @router.post("/{conversation_id}/reply", response_model=ConversationDetail)
 async def reply(
     conversation_id: UUID, body: ReplyInput, request: Request, session: SessionDep
@@ -241,6 +260,15 @@ async def reply(
     conversation, channel = await run_in_threadpool(_load, session, conversation_id)
     if conversation.status != "human":
         raise HTTPException(status_code=409, detail="Assuma a conversa antes de responder")
+    actor = _actor(request)
+    if conversation.assigned_to not in (None, actor):
+        # dois atendentes no mesmo cliente se atropelam; assumir troca de mãos às claras
+        raise HTTPException(
+            status_code=409, detail="Outra pessoa está atendendo. Assuma a conversa para responder"
+        )
+    if conversation.assigned_to is None:
+        # antes do envio, para o segundo atendente já ser recusado
+        await run_in_threadpool(_assign_if_free, session, conversation, actor)
     last_in = await run_in_threadpool(
         lambda: session.scalars(
             select(ChannelMessage)
@@ -255,13 +283,9 @@ async def reply(
     reply_to = (last_in.meta or {}).get("reply_to") if last_in is not None else None
     if not reply_to:
         raise HTTPException(status_code=409, detail="A conversa não tem mensagem do cliente")
-    actor = _actor(request)
     delivered, error = await run_in_threadpool(
         service.deliver, channel, conversation.id, reply_to, body.text.strip(), f"attendant:{actor}"
     )
-    if conversation.assigned_to is None:
-        conversation.assigned_to = actor
-        await run_in_threadpool(session.commit)
     if not delivered:
         raise HTTPException(status_code=502, detail=f"O canal recusou a resposta: {error}")
     # a mensagem enviada foi gravada em outra sessão; recarrega para o detalhe trazê-la

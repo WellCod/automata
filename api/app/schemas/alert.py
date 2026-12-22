@@ -10,6 +10,8 @@ AlertEvent = Literal[
     "caller_budget.warning",
     "caller_budget.exceeded",
     "errors.spike",
+    # canal que parou de conseguir enviar (ADR-0051)
+    "channel.failing",
     "suite.regressed",
     "suite.failing",
     "suite.recovered",
