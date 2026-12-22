@@ -128,6 +128,13 @@ O teto bloqueante valida os modelos do líder e dos membros antes do run. A chec
 - **Solução:** cada membro anota o próprio consumo num coletor do run, por um gancho de saída que roda com stream e sem, e o tracking do time soma tokens e custo, este pelo preço do modelo de cada membro. O gancho é o primeiro da lista, antes do guardrail de saída que pode barrar.
 - **Onde:** #437, achado ao escrever este manual.
 
+### Run interrompido gravado com o id do membro
+
+- **Sintoma:** quem fechava a conversa durante a vez de um membro deixava o run do time com um id que não existe na sessão dele.
+- **Causa:** o tracking guardava o `run_id` do último evento do stream, e os eventos dos membros chegam no mesmo stream.
+- **Solução:** só evento do próprio time define o id e a sessão do run.
+- **Onde:** 2026-12-22.
+
 ### Sessão e desfecho trocados pelos eventos dos membros
 
 - **Sintoma:** no modo teste, a conversa seguinte ia para a sessão de um membro; o run do time podia terminar com o status de um membro.

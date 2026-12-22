@@ -1,9 +1,12 @@
 """Aprovação de ferramenta com time, MCP e login de verdade; só o modelo é falso."""
 
+import asyncio
 import json
 import os
+import time
 from collections.abc import Callable, Generator
 from typing import Any
+from uuid import UUID
 
 import pytest
 from alembic.config import Config
@@ -362,3 +365,34 @@ def test_aprovar_retoma_o_time_e_o_membro_nas_versoes_que_pausaram(cenario: Cena
     assert cenario.decide(item, cenario.headers("ana")).status_code == 200
     assert calls == [CANCELOU]
     assert _versao_do_run(item["run_id"]) == pausada
+
+
+def test_stream_de_time_interrompido_no_membro_grava_o_run_do_time(cenario: Cenario) -> None:
+    """Quem fecha a conversa durante a vez do membro não troca o id do run do time."""
+    membro = cenario.publish("agent", "membro lento", {"model_id": "claude-haiku-4-5"})
+    time_id = cenario.team("time-interrompido", membro)
+
+    from app.agents.factory import load_team, team_from
+
+    async def interrompe() -> str:
+        time = team_from(UUID(time_id), load_team(UUID(time_id), None))
+        stream = time.arun(
+            "oi", stream=True, stream_events=True, session_id="s-interrompido", user_id="ana"
+        )
+        run_do_time = ""
+        async for event in stream:
+            if getattr(event, "team_id", None):
+                run_do_time = event.run_id
+            elif getattr(event, "agent_id", None):
+                assert event.run_id != run_do_time
+                break
+        await stream.aclose()
+        return run_do_time
+
+    run_do_time = asyncio.run(interrompe())
+    for _ in range(40):
+        if runs := cenario.runs(time_id):
+            break
+        time.sleep(0.1)
+    [run] = runs
+    assert (run["run_id"], run["status"]) == (run_do_time, "cancelled")

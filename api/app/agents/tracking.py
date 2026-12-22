@@ -509,10 +509,10 @@ class RunTracking:
             return
         try:
             async for event in stream:
-                run_id = getattr(event, "run_id", None) or run_id
-                session_id = getattr(event, "session_id", None) or session_id
-                # eventos de membro chegam no mesmo stream; o desfecho é o do componente
+                # eventos de membro chegam no mesmo stream; o id e o desfecho são os do componente
                 if self._is_own_event(event):
+                    run_id = getattr(event, "run_id", None) or run_id
+                    session_id = getattr(event, "session_id", None) or session_id
                     last_event = getattr(event, "event", None) or last_event
                     if last_event in _ERROR_EVENTS:
                         error_type = getattr(event, "error_type", None)
