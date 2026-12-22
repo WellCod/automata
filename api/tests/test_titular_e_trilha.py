@@ -19,6 +19,8 @@ from app.settings import get_settings
 
 # o protocolo do Postgres aceita no máximo 65535 parâmetros num comando
 ABOVE_PARAMETER_LIMIT = 70_000
+# conta que só existe no container do teste
+PASSWORD = "Senha-Forte-2026"
 
 
 def _key_pair() -> tuple[str, str]:
@@ -119,7 +121,7 @@ def test_conta_ativa_mantem_o_autor_na_trilha_e_a_removida_vira_pseudonimo(
 
     created = client.post(
         "/api/v1/users",
-        json={"email": "ana@exemplo.com", "password": "Senha-Forte-2026", "role": "editor"},
+        json={"email": "ana@exemplo.com", "password": PASSWORD, "role": "editor"},
         headers=_owner(),
     )
     assert created.status_code == 201, created.text
@@ -146,7 +148,7 @@ def test_conta_removida_depois_da_exclusao_perde_o_autor(client: TestClient) -> 
 
     user_id = client.post(
         "/api/v1/users",
-        json={"email": "bia@exemplo.com", "password": "Senha-Forte-2026", "role": "editor"},
+        json={"email": "bia@exemplo.com", "password": PASSWORD, "role": "editor"},
         headers=_owner(),
     ).json()["id"]
     request_id = _record(user_id)
@@ -267,7 +269,7 @@ def test_link_de_senha_sai_depois_da_resposta(
     get_settings.cache_clear()
     client.post(
         "/api/v1/users",
-        json={"email": "caio@exemplo.com", "password": "Senha-Forte-2026", "role": "viewer"},
+        json={"email": "caio@exemplo.com", "password": PASSWORD, "role": "viewer"},
         headers=_owner(),
     ).raise_for_status()
     sent: list[str] = []

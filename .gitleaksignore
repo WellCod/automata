@@ -1,0 +1,5 @@
+# Senha inventada das contas de teste, no commit que criou o arquivo. Cada linha libera só aquele
+# achado naquele commit: a mesma senha em outro lugar continua barrada.
+d1bfec30824eb61e34e0aea5107a097fe8e0a03f:api/tests/test_titular_e_trilha.py:generic-api-key:122
+d1bfec30824eb61e34e0aea5107a097fe8e0a03f:api/tests/test_titular_e_trilha.py:generic-api-key:149
+d1bfec30824eb61e34e0aea5107a097fe8e0a03f:api/tests/test_titular_e_trilha.py:generic-api-key:270

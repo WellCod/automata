@@ -2441,7 +2441,7 @@ export interface paths {
     post?: never;
     /**
      * Delete User
-     * @description Remove uma conta desativada, respeitando as restrições de owner.
+     * @description Remove uma conta desativada; de quem já pediu a exclusão, o id sai da trilha.
      */
     delete: operations["delete_user_api_v1_users__user_id__delete"];
     options?: never;
@@ -2544,7 +2544,7 @@ export interface paths {
     put?: never;
     /**
      * Forgot Password
-     * @description Manda o link de redefinição. Responde igual exista ou não a conta.
+     * @description Manda o link de redefinição. Responde igual, e no mesmo tempo, exista ou não a conta.
      */
     post: operations["forgot_password_api_v1_auth_password_forgot_post"];
     delete?: never;
