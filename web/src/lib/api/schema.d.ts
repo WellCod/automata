@@ -5531,6 +5531,11 @@ export interface components {
       message: string | null;
       /** Output */
       output: string | null;
+      /**
+       * Output Truncated
+       * @default false
+       */
+      output_truncated: boolean;
       /** Timeout At */
       timeout_at: string | null;
       /**

@@ -193,6 +193,32 @@ def _loop_review_problems(nodes: list[WorkflowNode]) -> list[str]:
     return problems
 
 
+def early_refs(
+    nodes: list[WorkflowNode], available: frozenset[str] = frozenset()
+) -> list[tuple[str, str]]:
+    """Etapas cujo texto cita outra que ainda não rodou naquele ponto: (etapa, citada).
+
+    Conferido só na escrita: versão já publicada com esse defeito continua carregando.
+    """
+    problems: list[tuple[str, str]] = []
+    for node in nodes:
+        if isinstance(node, StepNode):
+            problems += [
+                (node.name, ref) for ref in template_refs(node.template) if ref not in available
+            ]
+        elif isinstance(node, LoopNode):
+            problems += early_refs(node.steps, available)
+        elif isinstance(node, ConditionNode):
+            problems += early_refs(node.steps, available)
+            problems += early_refs(node.else_steps, available)
+        else:
+            # ramos do paralelo e caminhos do roteador não veem uns aos outros
+            for child in _children(node):
+                problems += early_refs([child], available)
+        available |= {visited.name for visited, _ in walk([node])}
+    return problems
+
+
 class WorkflowSettings(BaseModel):
     """Seção de workflow do payload. Só existe em config de kind=workflow."""
 

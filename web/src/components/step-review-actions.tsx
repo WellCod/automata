@@ -46,12 +46,15 @@ export function TextDiff({ before, after }: { before: string; after: string }) {
 export function StepReviewActions({
   when,
   output,
+  truncated = false,
   busy,
   onDecide,
   size = "default",
 }: {
   when: "before" | "after" | "loop";
   output?: string | null;
+  // a tela recebeu só o começo da saída
+  truncated?: boolean;
   busy: boolean;
   onDecide: (decision: StepDecision) => void;
   size?: "default" | "xs";
@@ -61,6 +64,8 @@ export function StepReviewActions({
   const [confirming, setConfirming] = useState(false);
   const [editing, setEditing] = useState(false);
   const [edited, setEdited] = useState(output ?? "");
+  // a edição substitui a saída inteira: com só um pedaço em mãos, o resto se perderia
+  const tooLongToEdit = truncated || (output?.length ?? 0) > MAX_EDITED_CHARS;
   const changed = editing && edited.trim() !== "" && edited !== (output ?? "");
 
   function decide(decision: StepDecision) {
@@ -130,6 +135,12 @@ export function StepReviewActions({
           className={inputCls}
         />
       )}
+      {when === "after" && tooLongToEdit && (
+        <p className="text-muted-foreground text-[12px]">
+          {truncated ? "Aqui aparece só o começo da saída, que é" : "A saída é"} longa demais para
+          editar. Aprove como está ou recuse com o motivo.
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         {editing ? (
           <>
@@ -155,7 +166,7 @@ export function StepReviewActions({
             >
               Aprovar
             </Button>
-            {when === "after" && output != null && (
+            {when === "after" && output != null && !tooLongToEdit && (
               <Button
                 size={size}
                 variant="muted"

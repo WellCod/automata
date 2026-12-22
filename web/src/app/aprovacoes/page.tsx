@@ -94,6 +94,7 @@ function WorkflowApprovalCard({ item }: { item: ApprovalItem }) {
           key={`${active.step_id}-${active.retry_count}`}
           when={active.when}
           output={active.output}
+          truncated={active.output_truncated}
           busy={decide.isPending}
           onDecide={(decision) => decide.mutate(decision)}
         />

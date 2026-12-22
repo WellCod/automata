@@ -44,6 +44,8 @@ class PendingStep(BaseModel):
     when: Literal["before", "after", "loop"]
     message: str | None
     output: str | None
+    # a saída passou do teto da tela: dá para aprovar ou recusar, não para editar
+    output_truncated: bool = False
     timeout_at: datetime | None
     retry_count: int = 0
 
@@ -60,6 +62,16 @@ class ApprovalItem(BaseModel):
     created_at: datetime
     tools: list[PendingTool]
     steps: list[PendingStep]
+
+
+# teto da saída gravada antes de existir `output_truncated`
+_OLD_OUTPUT_CHARS = 4000
+
+
+def _pending_step(step: dict[str, Any]) -> PendingStep:
+    """Pendência gravada por versão anterior, cortada no teto antigo, também conta como cortada."""
+    old_cut = len(step.get("output") or "") == _OLD_OUTPUT_CHARS
+    return PendingStep.model_validate({"output_truncated": old_cut, **step})
 
 
 @router.get("", response_model=list[ApprovalItem])
@@ -106,7 +118,7 @@ def list_pending(
                 )
                 for pending_tool in paused_run.pending_tools or []
             ],
-            steps=[PendingStep.model_validate(step) for step in paused_run.pending_steps or []],
+            steps=[_pending_step(step) for step in paused_run.pending_steps or []],
         )
         for paused_run in runs
         if paused_run.run_id

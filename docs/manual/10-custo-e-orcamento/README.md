@@ -59,6 +59,9 @@ flowchart LR
 - **Custos laterais:** chamadas fora do run do Agno (HyDE, cross-encoder, classificadores, exame de ferramenta, juiz da suíte) gravam um `usage_event` do agente com o mesmo `run_id` (`api/app/side_usage.py`). O cross-encoder custa por busca, não por token.
 - **Embedding** vai para uma tabela própria e fica fora do orçamento ([módulo 04](../04-conhecimento/README.md)).
 
+- **Run interrompido** (cancelado ou com a conexão fechada): o consumo sai das mensagens do run. A chamada que estava em andamento entra por estimativa, de 4 caracteres por token, porque o provedor só informa o uso no fim.
+- **Run retomado** depois de uma aprovação: grava só o que gastou depois da pausa, e a espera fica fora da duração.
+
 ### Orçamento
 
 - O agente e o líder do time recebem, antes dos guardrails de entrada, o `BudgetGuardrail` (orçamento do config) e o `CallerBudgetGuardrail` (orçamento de quem chama).
@@ -68,7 +71,7 @@ flowchart LR
 
 ### Teto por run
 
-O `CostCap` é o primeiro gancho de ferramenta. Antes de cada ferramenta, soma os tokens das respostas do modelo até ali e precifica pelo modelo principal. Passou do teto: a ferramenta não roda, o run para com `stop_reason = run_cost_limit` e a resposta vazia ganha uma mensagem fixa.
+O `CostCap` é o primeiro gancho de ferramenta. Antes de cada ferramenta, soma os tokens das respostas do modelo até ali (o histórico da conversa não conta: já foi cobrado nos runs dele) e precifica pelo modelo principal. Passou do teto: a ferramenta não roda, o run para com `stop_reason = run_cost_limit` e a resposta vazia ganha uma mensagem fixa.
 
 ### Avisos
 
@@ -139,6 +142,20 @@ Ver [módulo 02](../02-times/README.md#o-run-do-time-contava-só-o-líder) (#437
 - **Solução:** o tracking põe a mensagem do teto.
 - **Onde:** #234, Fase 34.
 
+### Consumo em dobro na retomada e perdido no cancelamento
+
+- **Sintoma:** aprovar uma ferramenta gravava de novo os tokens gastos antes da pausa. Fechar a conexão antes do fim não gravava nada, então o orçamento podia ser contornado.
+- **Causa:** o Agno segue somando as métricas na retomada, e no cancelamento a saída com as métricas nunca chega ao tracking.
+- **Solução:** a retomada grava a diferença; o run interrompido é contado pelas mensagens guardadas no `RunContext` (`app/agents/run_usage.py`).
+- **Onde:** Fase 60.
+
+### O teto por run somava a conversa inteira
+
+- **Sintoma:** em conversa longa, o agente parava cedo com a mensagem do teto.
+- **Causa:** as mensagens do histórico trazem as métricas dos runs antigos.
+- **Solução:** mensagem com `from_history` fica fora da conta.
+- **Onde:** Fase 60.
+
 ### Relatórios em unidades diferentes
 
 - **Pegadinha:** a Anthropic devolve centavos como texto; a OpenAI, dólares. Os dois só têm dia como menor intervalo.
@@ -172,6 +189,7 @@ Ver [módulo 02](../02-times/README.md#o-run-do-time-contava-só-o-líder) (#437
 ## 8. Limitações conhecidas
 
 - **Estimativa do teto por run:** usa o preço do modelo principal. A estimativa é checada antes de chamadas de ferramentas e fica sem preço para modelos fora da tabela. Reserva, compressão, classificador, HyDE e membros ficam fora dessa estimativa. A checagem de preço do orçamento mensal vale também quando o run não chama ferramentas.
+- **Run interrompido depois de uma retomada:** a chamada em andamento não entra na estimativa.
 - **Orçamento checado antes do run:** um run longo passa do limite. O cache de 30 segundos é por réplica.
 - **Cobertura de preço.** O valor parcial do detalhamento representa a soma disponível. Confira os eventos sem preço antes de usar o valor como total do recorte.
 - **Workflow sem orçamento próprio:** a API recusa com 422 e o consumo cai no orçamento do agente de cada etapa.

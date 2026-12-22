@@ -110,6 +110,12 @@ class BlockLog:
     # run encerrado antes do fim por uma regra que não é erro (ADR-0031)
     stop_reason: str | None = None
 
+    def clear(self) -> None:
+        """Começa um run novo com a mesma instância: volta de laço ou nova tentativa da etapa."""
+        self.blocks.clear()
+        self.screened.clear()
+        self.stop_reason = None
+
     @property
     def last(self) -> Block | None:
         return self.blocks[-1] if self.blocks else None

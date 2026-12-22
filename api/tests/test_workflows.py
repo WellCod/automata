@@ -791,3 +791,41 @@ def test_nenhuma_etapa_rodou_responde_em_portugues(client: TestClient) -> None:
     wf = _tree(client, "sozinho", [_condition("desvio", [_step("extra", extra)])])
     assert _run(client, wf, "bom dia")["content"] == NO_STEP_RAN
     assert _stream_reply(client, wf, "bom dia") == NO_STEP_RAN
+
+
+def test_citar_etapa_que_ainda_nao_rodou_e_recusado(client: TestClient) -> None:
+    """O marcador viraria vazio em silêncio: a escrita recusa e diz qual etapa."""
+    agent = _agent(client, "cita", "claude-haiku-4-5")
+    first = _step("primeira", agent, input="template", template="use {etapa:segunda}")
+    body = {"name": "futura", "description": "Use para futura"}
+    config_id = client.post("/api/v1/configs", json={**body, "kind": "workflow"}).json()["id"]
+
+    def save(steps: list[dict[str, Any]]) -> Any:
+        return client.put(
+            f"/api/v1/configs/{config_id}/draft",
+            json={**body, "payload": {"workflow": {"steps": steps}}},
+        )
+
+    refused = save([first, _step("segunda", agent)])
+    assert refused.status_code == 400
+    assert "segunda" in refused.text and "ainda não rodou" in refused.text
+    # ramos do paralelo rodam juntos: um não vê o outro, mas a etapa de depois vê os dois
+    branches = {"type": "parallel", "name": "juntos", "branches": [first, _step("segunda", agent)]}
+    after = _step("fim", agent, input="template", template="{etapa:primeira} {etapa:segunda}")
+    assert save([branches, after]).status_code == 400
+    plain = {**branches, "branches": [_step("primeira", agent), _step("segunda", agent)]}
+    assert save([plain, after]).status_code == 201
+
+
+def test_estado_da_volta_anterior_nao_vaza_no_laco(client: TestClient) -> None:
+    """A mesma instância roda todas as voltas: um bloqueio antigo não marca a volta nova."""
+    from app.agents.tracking import TrackedAgent
+    from app.guardrails.input import Block, BlockLog
+
+    log = BlockLog(blocks=[Block("terms", "barrado", {})], stop_reason="run_cost_limit")
+    agent = TrackedAgent(model=FixedReplyModel(id="claude-haiku-4-5", reply="ok"))
+    agent.automata_config_id = UUID(_agent(client, "limpo", "claude-haiku-4-5"))
+    agent.automata_blocks = log
+    coroutine = agent.arun("oi")
+    coroutine.close()
+    assert log.last is None and log.stop_reason is None and log.screened == []

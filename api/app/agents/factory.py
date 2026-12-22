@@ -26,6 +26,7 @@ from app.agents.memory import memory_kwargs
 from app.agents.models_map import demo_replay, resolve_model
 from app.agents.replay import ReplayModel
 from app.agents.run_cost import CostCap
+from app.agents.run_usage import InterruptedUsage
 from app.agents.tracking import TrackedAgent, TrackedTeam
 from app.budget import BudgetGuardrail, budget_model_ids, hard_limit
 from app.caller_budget import CallerBudgetGuardrail
@@ -344,17 +345,21 @@ def agent_from(
     memory_user: str | None = None,
     blocks: BlockLog | None = None,
     member_usage: MemberUsage | None = None,
+    interrupted: InterruptedUsage | None = None,
 ) -> Agent:
     """`memory_user` liga a memória do usuário (ADR-0025); sem ele, o agente não lembra.
 
     `blocks` é o registro do run: o membro de time grava os bloqueios no do líder (LLM-09).
     `member_usage` é o coletor do time: o membro anota nele o próprio consumo.
+    `interrupted` também é o do time: guarda o contexto de cada run para contar o que foi
+    gasto quando ele não chega ao fim.
     """
     payload = resolved.payload
     # membro de time não grava run próprio: o consumo dele entra no run do time pelo
     # `member_usage`, porque o Agno não o soma nas métricas do run do time
     agent_class = TrackedAgent if tracked else Agent
     blocks = blocks if blocks is not None else BlockLog()
+    interrupted = interrupted if interrupted is not None else InterruptedUsage()
     post_hooks = _post_hooks(output_guardrail(payload.guardrails, blocks, config_id))
     if member_usage is not None:
         # primeiro da lista: o guardrail de saída pode barrar e interromper os ganchos
@@ -372,7 +377,10 @@ def agent_from(
         instructions=build_instructions(payload, resolved.bases),
         tools=[*resolved.mcp_tools, *resolved.knowledge_tools],
         # membro de time não tem orçamento próprio: o consumo dele conta no time
-        pre_hooks=pre_hooks_for(config_id, resolved, blocks, budget=tracked),
+        pre_hooks=[
+            interrupted.hook(),
+            *(pre_hooks_for(config_id, resolved, blocks, budget=tracked) or []),
+        ],
         post_hooks=post_hooks,
         # o histórico sai do banco da sessão, que o AgentFactory injeta no agente
         add_history_to_context=True,
@@ -395,6 +403,7 @@ def agent_from(
         agent.automata_config_id = config_id
         agent.automata_version_id = resolved.version_id
         agent.automata_blocks = blocks
+        agent.automata_interrupted = interrupted
         agent.automata_model_id = required_model(payload)
     return agent
 
@@ -523,6 +532,7 @@ def team_from(
     blocks = BlockLog()
     # e um coletor só: cada membro anota o consumo, que o run do time soma ao do líder
     member_usage = MemberUsage()
+    interrupted = InterruptedUsage()
 
     model = model_for(required_model(leader.payload), leader.payload)
     team = TrackedTeam(
@@ -533,13 +543,19 @@ def team_from(
         fallback_config=fallback_for(leader.payload),
         instructions=build_instructions(leader.payload, leader.bases),
         tools=[*leader.mcp_tools, *leader.knowledge_tools],
-        pre_hooks=pre_hooks_for(
-            config_id,
-            leader,
-            blocks,
-            budget=True,
-            member_payloads=tuple(version.payload for _, version in resolved.members),
-        ),
+        pre_hooks=[
+            interrupted.hook(),
+            *(
+                pre_hooks_for(
+                    config_id,
+                    leader,
+                    blocks,
+                    budget=True,
+                    member_payloads=tuple(version.payload for _, version in resolved.members),
+                )
+                or []
+            ),
+        ],
         post_hooks=_post_hooks(output_guardrail(leader.payload.guardrails, blocks, config_id)),
         members=[
             agent_from(
@@ -548,6 +564,7 @@ def team_from(
                 tracked=False,
                 blocks=blocks,
                 member_usage=member_usage,
+                interrupted=interrupted,
             )
             for member_id, member_version in resolved.members
         ],
@@ -572,5 +589,6 @@ def team_from(
     team.automata_version_id = leader.version_id
     team.automata_blocks = blocks
     team.automata_member_usage = member_usage
+    team.automata_interrupted = interrupted
     team.automata_model_id = required_model(leader.payload)
     return team

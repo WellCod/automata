@@ -20,7 +20,7 @@ from app.schemas.config import (
     GuardrailSettings,
     RunControls,
 )
-from app.schemas.workflow import step_nodes
+from app.schemas.workflow import early_refs, step_nodes
 from app.secrets import SecretsKeyMissing
 
 
@@ -404,7 +404,10 @@ class ConfigService:
             return ["só workflow tem seção 'workflow'"] if payload.workflow is not None else []
         if payload.workflow is None:
             return ["workflow precisa da seção 'workflow' com ao menos uma etapa"]
-        errors: list[str] = []
+        errors = [
+            f"etapa '{name}' cita '{ref}', que ainda não rodou nesse ponto do fluxo"
+            for name, ref in early_refs(payload.workflow.steps)
+        ]
         for step in step_nodes(payload.workflow.steps):
             target_id = step.agent_id or step.team_id
             assert target_id is not None

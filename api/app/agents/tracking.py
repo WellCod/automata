@@ -38,6 +38,7 @@ from sqlalchemy.orm import Session
 
 from app.agents.member_usage import MemberTotals, MemberUsage, add_costs
 from app.agents.run_cost import COST_LIMIT_MESSAGE, STOP_RUN_COST
+from app.agents.run_usage import InterruptedUsage, metrics_dict, metrics_since
 from app.billing_source import BillingCosts, merge_billing_costs
 from app.continue_guard import MISMATCH, claim_approvals
 from app.db import get_engine
@@ -223,6 +224,10 @@ class RunTracking:
     automata_blocks: BlockLog | None = None
     # só no time: consumo anotado pelos membros, somado ao do líder ao gravar o run
     automata_member_usage: MemberUsage | None = None
+    # consumo do run que não chega ao fim; a factory liga o gancho que o alimenta
+    automata_interrupted: InterruptedUsage | None = None
+    # métricas do run retomado no momento da pausa: já foram gravadas
+    automata_resumed_from: dict[str, Any] | None = None
     # em etapa de workflow: erro ou bloqueio vira exceção, para o on_error do Agno valer
     automata_raise_on_error: bool = False
     tools: Any
@@ -231,6 +236,12 @@ class RunTracking:
     _mcp_tools_initialized_on_run: Any
 
     def arun(self, *args: Any, **kwargs: Any) -> Any:
+        if self.automata_config_id is not None:
+            # id definido aqui: cancelado sem stream, o run não devolve o que o Agno geraria
+            kwargs["run_id"] = kwargs.get("run_id") or str(uuid4())
+        if self.automata_blocks is not None:
+            # a etapa de workflow roda com a mesma instância em cada volta e tentativa
+            self.automata_blocks.clear()
         result = super().arun(*args, **kwargs)  # type: ignore[misc]
         return self._track(result, kwargs)
 
@@ -238,6 +249,8 @@ class RunTracking:
         resume = super().acontinue_run  # type: ignore[misc]
         config_id = self.automata_config_id
         if config_id is None or not kwargs.get("requirements"):
+            given = kwargs.get("run_response") or (args[0] if args else None)
+            self.automata_resumed_from = metrics_dict(getattr(given, "metrics", None))
             return self._track(resume(*args, **kwargs), kwargs)
 
         async def validated() -> Any:
@@ -260,6 +273,7 @@ class RunTracking:
                 kwargs["requirements"],
                 paused.requirements or [],
             )
+            self.automata_resumed_from = metrics_dict(paused.metrics)
             return resume(*args, **kwargs)
 
         async def finish() -> Any:
@@ -354,7 +368,9 @@ class RunTracking:
         try:
             output = await coro
         except asyncio.CancelledError:
-            self._schedule(self._record(kwargs, start, None, None, "cancelled", None))
+            self._schedule(
+                self._record(kwargs, start, None, kwargs.get("run_id"), "cancelled", None)
+            )
             raise
         except Exception as exc:
             await self._save(
@@ -362,7 +378,7 @@ class RunTracking:
                     kwargs,
                     start,
                     None,
-                    None,
+                    kwargs.get("run_id"),
                     "error",
                     EXECUTION_ERROR,
                     error_type=type(exc).__name__,
@@ -425,6 +441,8 @@ class RunTracking:
                         error_type = getattr(event, "error_type", None)
                 if isinstance(event, _OUTPUT_TYPES):
                     output = event
+                elif self.automata_interrupted is not None:
+                    self.automata_interrupted.saw(event)
                 yield event
         except asyncio.CancelledError, GeneratorExit:
             self._schedule(self._record(kwargs, start, output, run_id, "cancelled", None))
@@ -494,14 +512,27 @@ class RunTracking:
             final_status, error = "blocked", block.message
         if final_status == "error":
             error = EXECUTION_ERROR
-        metrics = output.metrics if output is not None else None
-        duration = getattr(metrics, "duration", None)
+        metrics = metrics_dict(output.metrics) if output is not None else {}
+        if self.automata_resumed_from:
+            metrics = metrics_since(metrics, self.automata_resumed_from)
+            self.automata_resumed_from = None
+        duration = metrics.get("duration")
         evaluation = current_eval_run.get()
         # no time, as métricas do run são só do líder: os membros entram pelo que anotaram
         members = MemberTotals()
         if self.automata_member_usage is not None:
             members = self.automata_member_usage.totals()
             self.automata_member_usage.clear()
+        if self.automata_interrupted is not None:
+            if final_status == "cancelled" or output is None:
+                counted = self.automata_interrupted.metrics(
+                    estimate_pending=final_status == "cancelled"
+                )
+                known = int(metrics.get("total_tokens") or 0) + members.total_tokens
+                if int(counted.get("total_tokens") or 0) > known:
+                    # já soma líder e membros
+                    metrics, members = counted, MemberTotals()
+            self.automata_interrupted.clear()
         leader_cost = run_cost(metrics, self.automata_model_id)
         by_source = billing_costs(metrics, self.automata_model_id, leader_cost)
         merge_billing_costs(by_source, members.billing_costs)
@@ -518,9 +549,9 @@ class RunTracking:
             duration_ms=int((duration if duration is not None else monotonic() - start) * 1000),
             error=error,
             error_type=error_type,
-            input_tokens=int(getattr(metrics, "input_tokens", 0) or 0) + members.input_tokens,
-            output_tokens=int(getattr(metrics, "output_tokens", 0) or 0) + members.output_tokens,
-            total_tokens=int(getattr(metrics, "total_tokens", 0) or 0) + members.total_tokens,
+            input_tokens=int(metrics.get("input_tokens") or 0) + members.input_tokens,
+            output_tokens=int(metrics.get("output_tokens") or 0) + members.output_tokens,
+            total_tokens=int(metrics.get("total_tokens") or 0) + members.total_tokens,
             # Anthropic e OpenAI não informam custo: tabela por modelo (ADR-0021, ADR-0027);
             # cada membro é precificado pelo próprio modelo
             cost=add_costs(leader_cost, members.cost),
@@ -633,8 +664,9 @@ class TrackedTeam(RunTracking, Team):
         )
 
 
-# saída da etapa mostrada na página Aprovações; o resto fica no run do Agno
-PENDING_OUTPUT_CHARS = 4000
+# saída da etapa mostrada na página Aprovações; o resto fica no run do Agno. Mesmo teto da
+# edição no painel: com o texto cortado, editar trocaria a saída inteira pelo pedaço
+PENDING_OUTPUT_CHARS = 20_000
 
 
 def pending_steps(requirements: list[Any] | None) -> list[dict[str, Any]] | None:
@@ -668,6 +700,9 @@ def pending_steps(requirements: list[Any] | None) -> list[dict[str, Any]] | None
                 "output": str(content)[:PENDING_OUTPUT_CHARS]
                 if reviews_output and content
                 else None,
+                "output_truncated": bool(
+                    reviews_output and content and len(str(content)) > PENDING_OUTPUT_CHARS
+                ),
                 "timeout_at": timeout_at.isoformat() if timeout_at else None,
                 "retry_count": getattr(requirement, "retry_count", 0),
             }
