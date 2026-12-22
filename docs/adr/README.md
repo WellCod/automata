@@ -74,3 +74,20 @@ A última seção é a que importa mais. Decisão sem critério de reversão é 
 | [0046](0046-correcoes-do-levantamento-do-manual.md) | Correções do levantamento do manual: API num subdomínio, nome e descrição na versão, fila do OTLP e tipo do erro | Aceito |
 | [0047](0047-alinhamento-ao-guia-de-seguranca-mcp.md) | Alinhamento ao guia de segurança MCP da NSA: schema dos argumentos, descrição examinada, hash do resultado e zonas de confiança | Proposto |
 | [0048](0048-texto-incremental-sem-guardrail-de-saida.md) | Texto incremental no stream para agente sem guardrail de saída, com retenção no fim para a remoção de credencial | Proposto |
+| [0049](0049-prazo-e-aviso-de-pendencia.md) | Prazo da aprovação de ferramenta e aviso de pendência | Proposto |
+| [0050](0050-aprovador-designado.md) | Aprovador designado e quem pediu não aprova | Proposto |
+| [0051](0051-fila-por-conversa-nos-canais.md) | Canais: mensagem gravada antes do 200, fila por conversa e teto de respostas simultâneas | Proposto |
+| [0052](0052-integracao-com-credencial-renovavel.md) | Integração estável com credencial renovável | Proposto |
+| [0053](0053-saude-e-teto-da-instancia.md) | Saúde, teto de custo e implantação da instância | Proposto |
+| [0054](0054-avaliacao-e-resultados.md) | Avaliação das respostas e página de resultados | Proposto |
+| [0055](0055-ciclo-de-vida-da-configuracao.md) | Duplicar, arquivar e levar configuração entre instâncias | Proposto |
+| [0056](0056-trilha-do-proprio-titular.md) | Trilha de auditoria mantém o autor enquanto a conta existe | Proposto |
+| [0057](0057-workflow-para-fora-e-webhook-de-saida.md) | Workflow em integração e canal, e webhook de saída | Proposto |
+| [0058](0058-convite-e-sessoes.md) | Convite por e-mail e sessões do usuário | Proposto |
+| [0059](0059-link-de-teste.md) | Link de teste compartilhável | Proposto |
+| [0060](0060-widget-de-chat.md) | Widget de chat para o site do cliente | Proposto |
+| [0061](0061-audio-e-modelos-no-whatsapp.md) | Áudio e modelos de mensagem no WhatsApp | Proposto |
+| [0062](0062-envio-da-trilha.md) | Envio contínuo da trilha de auditoria | Proposto |
+| [0063](0063-guardrails-em-observacao.md) | Simulador e modo observação dos guardrails | Proposto |
+| [0064](0064-suite-sem-efeito-e-varios-modelos.md) | Suíte com ferramenta simulada, vários modelos e repetição do juiz | Proposto |
+| [0065](0065-orcamento-por-usuario-final-e-alertas.md) | Orçamento por usuário final e por workflow, e alertas com limite próprio | Proposto |

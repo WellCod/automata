@@ -1,4 +1,4 @@
-# Roadmap — Fases 4 a 59
+# Roadmap — Fases 4 a 66
 
 As Fases 4 a 7 vêm da auditoria técnica e de segurança de 2026-08-12: vulnerabilidades críticas primeiro, depois estabilidade, observabilidade e qualidade. Da Fase 8 em diante, cada fase tem ADR próprio.
 
@@ -2202,3 +2202,55 @@ PRs independentes, com base `main`. Antes de cada um, ler a página do manual do
 O vínculo do histórico de sessão foi concluído na correção complementar da Fase 59 e está descrito no [manual de integrações](manual/13-integracoes/README.md).
 
 **Critério de aceite da fase:** os oito PRs na `main`, cada achado com teste, e uma auditoria incremental da skill (`--baseline` com `--stale-only`) sem os achados acima.
+
+## Plano das Fases 60 a 66
+
+Vem da análise módulo por módulo de 2026-12-22: correções primeiro, porque várias features dependem delas. Cada correção entra com teste que falha antes, e cada decisão nova tem ADR. A ordem dentro da fase é a de merge.
+
+## Fase 60 — Correções por módulo
+
+- [ ] Respostas e custo: workflow com a mesma resposta com e sem stream, erro dentro de contêiner, consumo de run retomado ou interrompido, teto por run sem o histórico.
+- [ ] Aprovações e times: ferramenta de membro aprovável, aprovação só consumida quando a ferramenta pode rodar, retomada na versão que pausou, prazo e aviso ([ADR-0049](adr/0049-prazo-e-aviso-de-pendencia.md)), aprovador designado ([ADR-0050](adr/0050-aprovador-designado.md)).
+- [ ] Canais: mensagem gravada antes do 200, fila por conversa e teto global ([ADR-0051](adr/0051-fila-por-conversa-nos-canais.md)).
+- [ ] Painel: rascunho preservado nos editores e nas conversas, login por cima da tela, título por página.
+- [ ] Conhecimento e guardrails: reprocessamento e nova tentativa sem duplicar nem perder documento, falso positivo dos termos, moderação com falha visível.
+- [ ] Dados do titular e trilha: retenção em lotes, IP real e autor da trilha ([ADR-0056](adr/0056-trilha-do-proprio-titular.md)), prazos e arquivos exportados.
+- [ ] Evals e operação: trava que considera a mudança nos casos, backup em instância nova, `instance.sh` repetível, CI para mudança de infraestrutura.
+
+**Aceite:** a suíte inteira verde e os manuais dos módulos atualizados.
+
+## Fase 61 — Instância operável
+
+- [ ] Integração com credencial renovável e aviso de vencimento ([ADR-0052](adr/0052-integracao-com-credencial-renovavel.md)).
+- [ ] Saúde, teto de custo e previsão do mês, checklist do owner e `instance.sh doctor` ([ADR-0053](adr/0053-saude-e-teto-da-instancia.md)).
+- [ ] Duplicar, arquivar, exportar, importar e nota da versão ([ADR-0055](adr/0055-ciclo-de-vida-da-configuracao.md)).
+- [ ] Demo com roteiro: pergunta casada, fonte, bloqueio e aprovação sem chave de modelo.
+- [ ] Primeira release ensaiada numa máquina limpa. A tag depende de autorização do dono do projeto.
+
+## Fase 62 — Qualidade medida
+
+- [ ] Avaliação das respostas, conversa inteira, lacunas da base, versão do conteúdo e página de resultados ([ADR-0054](adr/0054-avaliacao-e-resultados.md)).
+- [ ] Simulador e modo observação dos guardrails, com revisão de bloqueios ([ADR-0063](adr/0063-guardrails-em-observacao.md)).
+- [ ] Ferramenta simulada, suíte em vários modelos e repetição do juiz ([ADR-0064](adr/0064-suite-sem-efeito-e-varios-modelos.md)).
+- [ ] Alerta de base desatualizada e de servidor MCP com mudança.
+
+## Fase 63 — Integração e controle de gasto
+
+- [ ] Workflow em integração e canal, webhook de saída e kit do integrador ([ADR-0057](adr/0057-workflow-para-fora-e-webhook-de-saida.md)).
+- [ ] Orçamento por usuário final e por workflow, consumo por membro, tabela de preços e alertas com limite próprio ([ADR-0065](adr/0065-orcamento-por-usuario-final-e-alertas.md)).
+- [ ] Linter de delegação do time.
+
+## Fase 64 — Pessoas e homologação
+
+- [ ] Convite, renovação e sessões ativas ([ADR-0058](adr/0058-convite-e-sessoes.md)).
+- [ ] Link de teste com comentários ([ADR-0059](adr/0059-link-de-teste.md)).
+- [ ] Titular: refazer pedido, vários ids num pedido e comprovante de exclusão.
+
+## Fase 65 — Canais para o cliente final
+
+- [ ] Áudio e modelos de mensagem no WhatsApp ([ADR-0061](adr/0061-audio-e-modelos-no-whatsapp.md)). Falta conferir com uma conta real da Meta.
+- [ ] Widget de chat ([ADR-0060](adr/0060-widget-de-chat.md)).
+
+## Fase 66 — Trilha para fora
+
+- [ ] Envio contínuo da trilha ([ADR-0062](adr/0062-envio-da-trilha.md)).
