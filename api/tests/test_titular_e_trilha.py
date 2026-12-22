@@ -164,6 +164,20 @@ def test_conta_removida_depois_da_exclusao_perde_o_autor(client: TestClient) -> 
     assert _event(request_id).actor == pseudonym(user_id)
 
 
+def test_exclusao_depois_da_conta_removida_tira_o_id_de_quem_pediu(client: TestClient) -> None:
+    """O pedido que a própria pessoa fez guarda o id dela como autor, na lista do owner."""
+    from app.data_subjects import erase, pseudonym
+
+    user_id = str(uuid4())
+    own_request = _subject_request(requested_by=user_id, source="self", status="expired")
+    of_integration = _subject_request(requested_by="integration:loja", source="integration")
+    erase(user_id)
+    assert _load(own_request).requested_by == pseudonym(user_id)
+    # o token segue existindo e lista os próprios pedidos por este campo
+    erase("integration:loja")
+    assert _load(of_integration).requested_by == "integration:loja"
+
+
 def test_retencao_zero_guarda_a_trilha_sem_limite(client: TestClient) -> None:
     from app.audit import purge
     from app.db import get_engine

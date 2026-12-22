@@ -90,7 +90,7 @@ O pedido é gravado **sem** o id em claro; ele só existe no argumento da tarefa
 Enquanto uma exclusão está pendente ou em execução, novos pedidos de exportação da integração inteira retornam HTTP 409. As exportações individuais dos outros titulares continuam disponíveis. Se uma exclusão já estava pendente ou em execução na migração 0076, a exportação agregada fica suspensa em todas as integrações até esse pedido sair do estado ativo, porque a versão anterior não guardava o vínculo.
 
 1. Numa transação, por SQL no schema `ai`: transcrições, compactações e runs pelas sessões, na ordem do `delete_session` do Agno; traces marcados para a fila OTLP não reenviar; spans e todas as tabelas com `user_id`.
-2. Na mesma transação, em `agent_run`, o id vira pseudônimo e o conteúdo (erro, pendências, revisões, bloqueio) é limpo; em `usage_event`, o id vira pseudônimo; casos de teste perdem o vínculo com a conversa; a trilha troca o id pelo pseudônimo, menos para quem ainda tem conta no painel ([ADR-0056](../../adr/0056-trilha-mantem-o-autor-da-conta-ativa.md)); as conversas de canal são apagadas; o orçamento de quem chama passa para o pseudônimo.
+2. Na mesma transação, em `agent_run`, o id vira pseudônimo e o conteúdo (erro, pendências, revisões, bloqueio) é limpo; em `usage_event`, o id vira pseudônimo; casos de teste perdem o vínculo com a conversa; a trilha troca o id pelo pseudônimo, menos para quem ainda tem conta no painel ([ADR-0056](../../adr/0056-trilha-do-proprio-titular.md)); as conversas de canal são apagadas; o orçamento de quem chama passa para o pseudônimo.
 
 Ao pedir os dados de um usuário final de integração, a exportação e a exclusão usam apenas as sessões vinculadas a ele. A exclusão remove o vínculo junto com o histórico, e os traces dessas sessões saem também da fila OTLP. O consumo faturado no token continua associado ao orçamento da integração.
 
@@ -217,7 +217,7 @@ Ver [módulo 10](../10-custo-e-orcamento/README.md#exclusão-do-titular-liberava
 ### Quem apagava os próprios dados sumia da trilha
 
 - **Causa:** a exclusão trocava o autor pelo pseudônimo mesmo com a conta ativa e em uso.
-- **Solução:** o autor fica enquanto a conta existe. Quem já pediu a exclusão não repete o pedido: a remoção da conta tira o id da trilha.
+- **Solução:** o autor fica enquanto a conta existe. Quem já pediu a exclusão não repete o pedido: a remoção da conta tira o id da trilha e dos pedidos que a pessoa fez.
 
 ### Datas em dois formatos no Agno
 
