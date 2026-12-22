@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { clientIp } from "@/lib/bff/client-ip";
 import { setSessionCookie } from "@/lib/bff/session-cookie";
 
 const API_URL = process.env.AUTOMATA_API_URL ?? "http://localhost:8000";
@@ -9,9 +10,15 @@ export async function POST(req: NextRequest) {
   const token = req.cookies.get("automata_token")?.value;
   if (!token) return new NextResponse("Não autorizado", { status: 401 });
 
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${token}`,
+  };
+  const ip = clientIp(req);
+  if (ip) headers["X-Forwarded-For"] = ip;
   const upstream = await fetch(`${API_URL}/api/v1/me/password`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    headers,
     body: JSON.stringify(await req.json()),
   });
   const passwordBody = (await upstream.json().catch(() => ({}))) as {

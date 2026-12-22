@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from app.audit import note
 from app.auth import issue_token
 from app.authz import Scope, require_scopes
+from app.data_subjects import forget_removed_account
 from app.db import SessionDep
 from app.models.user import User
 from app.repositories.user import UserRepository
@@ -178,13 +179,16 @@ def reset_password(
 
 @router.delete("/{user_id}", status_code=204)
 def delete_user(user_id: UUID, session: SessionDep, request: Request) -> Response:
-    """Remove uma conta desativada, respeitando as restrições de owner."""
+    """Remove uma conta desativada; de quem já pediu a exclusão, o id sai da trilha."""
     try:
         UserService(UserRepository(session)).delete(user_id, actor_id=_actor(request))
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    alias = forget_removed_account(session, str(user_id))
     session.commit()
-    logger.info("usuário removido", extra={"user_id": str(user_id), "by": _actor(request)})
+    if alias is not None:
+        request.state.audit_params = {"user_id": alias}
+    logger.info("usuário removido", extra={"user_id": alias or str(user_id), "by": _actor(request)})
     return Response(status_code=204)

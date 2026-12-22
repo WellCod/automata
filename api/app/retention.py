@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.budget import current_period
 from app.data_subjects import _affected, agno_table, pseudonym
-from app.db import get_engine
+from app.db import get_engine, one_of
 from app.integration_sessions import forget_integration_sessions
 from app.models.channel import ChannelConversation, ChannelMessage
 from app.models.run import AgentRun
@@ -35,7 +35,7 @@ def _delete_in(conn: Connection, table: Table | None, column: str, values: list[
     """Apaga as linhas com `column` em `values`; tabela do Agno ainda não criada conta zero."""
     if table is None or column not in table.c or not values:
         return 0
-    return int(conn.execute(table.delete().where(table.c[column].in_(values))).rowcount or 0)
+    return int(conn.execute(table.delete().where(one_of(table.c[column], values))).rowcount or 0)
 
 
 def _older(table: Table, column: str, cutoff: datetime) -> Any:

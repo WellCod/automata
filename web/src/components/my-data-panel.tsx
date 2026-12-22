@@ -94,7 +94,8 @@ export function MyDataPanel() {
           <div className="border-destructive/40 flex flex-col gap-2 rounded border px-4 py-3">
             <p className="text-foreground text-[13px]">
               Apaga o histórico das suas conversas, as memórias e as aprovações. No consumo, o seu
-              id vira um pseudônimo. Não tem volta.
+              id vira um pseudônimo. A trilha de auditoria guarda o que você fez no painel enquanto
+              a sua conta existir. Não tem volta.
             </p>
             <label htmlFor={`${id}-confirm`} className="text-muted-foreground text-[12px]">
               Digite o seu e-mail ({email}) para confirmar

@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.data_subjects import agno_table, erase_in_progress, subject_hash
-from app.db import get_engine
+from app.db import get_engine, one_of
 from app.integrations import current_actor
 from app.models.integration import IntegrationSession
 
@@ -106,6 +106,9 @@ def forget_integration_sessions(conn: Connection, session_ids: list[str]) -> Non
     if session_ids:
         conn.execute(
             delete(IntegrationSession).where(
-                IntegrationSession.session_hash.in_([subject_hash(value) for value in session_ids])
+                one_of(
+                    IntegrationSession.session_hash,
+                    [subject_hash(value) for value in session_ids],
+                )
             )
         )
