@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import client from "@/lib/api/client";
 import type { components } from "@/lib/api/schema.d.ts";
+import { ApproverEditor } from "@/components/approver-editor";
 import type { CapabilityFlags } from "@/components/model-selector";
 
 export type RunControls = components["schemas"]["RunControls"];
@@ -22,6 +23,7 @@ export const DEFAULT_RUN: RunControls = {
   max_cost_usd: null,
   background_retries: 0,
   approval_timeout_hours: 72,
+  approvers: null,
 };
 
 // ADR-0045: limite de chamadas de tool no agente novo
@@ -210,6 +212,11 @@ export function RunControlsEditor({
           as ferramentas dos membros. Desligado, a aprovação espera para sempre.
         </p>
       </div>
+
+      <ApproverEditor
+        value={value.approvers ?? null}
+        onChange={(approvers) => onChange({ ...value, approvers })}
+      />
 
       <div className="flex flex-col gap-1">
         <label className="text-foreground flex flex-wrap items-center gap-2 text-[13px]">

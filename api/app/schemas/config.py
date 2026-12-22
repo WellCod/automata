@@ -262,6 +262,22 @@ class ToolCompression(BaseModel):
     model_id: str | None = Field(default=None, max_length=64)
 
 
+class ApproverPolicy(BaseModel):
+    """Quem decide a aprovação de ferramenta (ADR-0050). O owner decide sempre."""
+
+    # `owner` sozinho tira de quem pediu a decisão; viewer não roda agente nem decide
+    roles: list[Literal["owner", "editor"]] = Field(default_factory=list, max_length=2)
+    user_ids: list[UUID] = Field(default_factory=list, max_length=20)
+    # quem pediu não decide, mesmo designado ou owner
+    block_requester: bool = False
+
+    @model_validator(mode="after")
+    def politica_com_efeito(self) -> ApproverPolicy:
+        if not (self.roles or self.user_ids or self.block_requester):
+            raise ValueError("a política de aprovação precisa dizer quem decide")
+        return self
+
+
 class RunControls(BaseModel):
     """Controle do run (ADR-0027). Só o prazo da aprovação vem ligado por padrão."""
 
@@ -281,6 +297,8 @@ class RunControls(BaseModel):
     # horas até a aprovação de tool vencer e o run ser cancelado (ADR-0049); vazio = sem
     # prazo. Ao contrário dos outros, já vem ligado: pendência eterna é defeito, não escolha
     approval_timeout_hours: int | None = Field(default=72, ge=1, le=720)
+    # vazio = quem pediu decide as suas, e o owner todas (ADR-0050)
+    approvers: ApproverPolicy | None = None
 
     @model_validator(mode="after")
     def reservas_unicas(self) -> RunControls:

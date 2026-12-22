@@ -328,6 +328,7 @@ O `continue` só aprova o que estava pendente (LLM-03, `app/continue_guard.py`):
   - A entrada é acrescentada com `review_log || :entries` num UPDATE só.
   - O continue em background também registra, ainda no contexto da request. `GET /api/v1/runs/{run_id}/reviews` devolve o registro só para o dono do run ou o owner, como o trace, com o e-mail de agora no lugar do id de quem decidiu. No stream em primeiro plano o `WorkflowPaused` é montado pela rota do AgentOS, fora do gerador: o tracking marca a pausa pelo `StepOutputReview`/`StepPaused` e lê os requisitos do run salvo.
 - A decisão é o continue do próprio AgentOS: `POST /agents/{id}/runs/{run_id}/continue`, com `session_id` e `tools` = os `tool_execution` recebidos, cada um com `confirmed: true` ou `false`. Exige `agents:run`. Com `user_isolation`, só o dono da sessão ou um owner retoma.
+- Quem decide (ADR-0050, `app/approvers.py`): sem `run.approvers`, quem pediu ou o owner; com ele, os designados (`roles`, `user_ids`) e o owner, e `block_requester` impede quem pediu. Fora disso, 403. Decidindo por outra pessoa, o designado manda só a decisão, com `stream=false` (422 no resto), e recebe `{run_id, status}`.
 - Aprovado, a tool executa e o run segue. Rejeitado, o modelo recebe a recusa e responde sem a ação. Nos dois casos o mesmo `agent_run` passa a `success`, e a pendência some.
 
 ## Times multi-agente

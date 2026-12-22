@@ -61,6 +61,43 @@ describe("controle do run", () => {
     expect(onChange).toHaveBeenCalledWith({ ...DEFAULT_RUN, approval_timeout_hours: null });
   });
 
+  it("designa quem aprova entre os editores ativos", async () => {
+    const people = [
+      { id: "u1", email: "gestora@exemplo.com", role: "editor", is_active: true },
+      { id: "u2", email: "leitora@exemplo.com", role: "viewer", is_active: true },
+    ];
+    vi.mocked(client.GET).mockImplementation(
+      async (path: string) =>
+        ({ data: path === "/api/v1/users" ? people : MODELS, error: undefined }) as never,
+    );
+    const seen: RunControls[] = [];
+    function Harness() {
+      const [value, setValue] = useState<RunControls>(DEFAULT_RUN);
+      return (
+        <RunControlsEditor
+          value={value}
+          onChange={(next) => {
+            seen.push(next);
+            setValue(next);
+          }}
+          modelId="claude-sonnet-4-6"
+          capabilities={VISION}
+        />
+      );
+    }
+    const user = userEvent.setup();
+    render(<Harness />, { wrapper });
+    await user.selectOptions(screen.getByLabelText("Quem aprova as ferramentas"), "designated");
+    await user.click(await screen.findByRole("checkbox", { name: "gestora@exemplo.com" }));
+    expect(screen.queryByRole("checkbox", { name: "leitora@exemplo.com" })).toBeNull();
+    await user.click(screen.getByRole("checkbox", { name: "Quem pediu não pode aprovar" }));
+    expect(seen.at(-1)?.approvers).toEqual({
+      roles: ["owner"],
+      user_ids: ["u1"],
+      block_requester: true,
+    });
+  });
+
   it("liga o limite, o retry e as reservas sem oferecer modelo incompatível", async () => {
     const seen: RunControls[] = [];
     function Harness() {
@@ -101,6 +138,7 @@ describe("controle do run", () => {
       max_cost_usd: null,
       background_retries: 0,
       approval_timeout_hours: 72,
+      approvers: null,
     });
     // a segunda reserva só aparece depois da primeira, sem repetir a escolhida
     const second = screen.getByLabelText("Modelo reserva 2");

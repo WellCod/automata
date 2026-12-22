@@ -16,7 +16,8 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from app.authz import Scope, require_scopes, sees_everyone
+from app.approvers import can_decide, decider_of, policies_of
+from app.authz import Scope, require_scopes
 from app.db import SessionDep
 from app.models.config import AgentConfig
 from app.repositories.run import RunRepository
@@ -67,12 +68,14 @@ class ApprovalItem(BaseModel):
     # e-mail de quem pediu, quando é usuário do painel; senão o próprio id (Fase 44)
     requested_by: str = ""
     created_at: datetime
+    # falso para quem pediu quando a decisão é de outra pessoa (ADR-0050)
+    can_decide: bool = True
     tools: list[PendingTool]
     steps: list[PendingStep]
 
 
 # o que o tracking grava junto da tool e não faz parte da chamada
-_TRACKING_KEYS = {"requirement", "member_versions", "paused_at", "timeout_at"}
+_TRACKING_KEYS = {"approvers", "requirement", "member_versions", "paused_at", "timeout_at"}
 
 
 def _pending_tool(pending: dict[str, Any]) -> PendingTool:
@@ -107,9 +110,17 @@ def list_pending(
 ) -> list[ApprovalItem]:
     """Runs pausados à espera de decisão humana, com as tools e etapas pendentes."""
     # a pendência traz argumentos de tool e saída de etapa, que são dados da conversa:
-    # cada um vê as suas, o owner vê todas (o continue do Agno também exige o dono)
-    user_id = None if sees_everyone(request) else str(getattr(request.state, "user_id", ""))
-    runs = RunRepository(session).list_paused([agent_id] if agent_id else None, user_id=user_id)
+    # cada um vê as suas e as que foi designado para decidir; o owner vê todas (ADR-0050)
+    decider = decider_of(request)
+    paused = RunRepository(session).list_paused([agent_id] if agent_id else None)
+    decidable = {
+        run.id: can_decide(policies_of(run.pending_tools), decider, run.user_id) for run in paused
+    }
+    runs = [
+        run
+        for run in paused
+        if decider.is_owner or run.user_id == decider.user_id or decidable[run.id]
+    ]
     config_ids = list({run.agent_config_id for run in runs})
     configs = {
         config.id: config
@@ -134,6 +145,7 @@ def list_pending(
             user_id=paused_run.user_id,
             requested_by=emails.get(paused_run.user_id, paused_run.user_id),
             created_at=paused_run.created_at,
+            can_decide=decidable[paused_run.id],
             tools=[_pending_tool(tool) for tool in paused_run.pending_tools or []],
             steps=[_pending_step(step) for step in paused_run.pending_steps or []],
         )

@@ -573,3 +573,225 @@ def test_prazo_vazio_nao_vence(cenario: Cenario) -> None:
     assert item["run_id"] not in _vence(24 * 365)
     assert cenario.decide(item, cenario.headers("ana")).status_code == 200
     assert calls == [CANCELOU]
+
+
+@pytest.mark.parametrize("kind", ["agent", "team"])
+def test_owner_decide_a_pendencia_de_outra_pessoa(cenario: Cenario, kind: str) -> None:
+    config = cenario.agent(f"alheia-{kind}")
+    if kind == "team":
+        config = cenario.team("time-alheia", config)
+    cenario.run(f"{kind}s", config, f"s-alheia-{kind}")
+    [item] = cenario.pending(config)
+    assert item["user_id"] == "ana"
+    assert cenario.decide(item, cenario.headers("bruno")).status_code != 200
+    assert calls == []
+    resposta = cenario.decide(item, cenario.owner)
+    assert resposta.status_code == 200, resposta.text
+    assert calls == [CANCELOU]
+    assert cenario.runs(config)[0]["user_id"] == "ana"
+
+
+def _usuario(email: str, papel: str = "editor") -> str:
+    from app.db import get_engine
+    from app.models.user import User, UserRole
+
+    with Session(get_engine()) as session:
+        user = User(email=email, hashed_password="x", role=UserRole(papel))
+        session.add(user)
+        session.commit()
+        return str(user.id)
+
+
+@pytest.mark.parametrize("kind", ["agent", "team"])
+def test_aprovador_designado_decide_a_pendencia_de_outra_pessoa(
+    cenario: Cenario, kind: str
+) -> None:
+    gestor = _usuario(f"gestor-{kind}@exemplo.com")
+    politica = {"approvers": {"user_ids": [gestor], "block_requester": True}}
+    if kind == "team":
+        config = cenario.team("time-designado", cenario.agent("membro-designado"), run=politica)
+    else:
+        config = cenario.agent("designado", run=politica)
+    cenario.run(f"{kind}s", config, f"s-designado-{kind}")
+
+    # quem pediu acompanha, mas não decide; outro editor nem vê
+    [da_ana] = cenario.pending(config, cenario.headers("ana"))
+    assert da_ana["can_decide"] is False
+    assert cenario.pending(config, cenario.headers("bruno")) == []
+    for pessoa in ("ana", "bruno"):
+        negada = cenario.decide(da_ana, cenario.headers(pessoa))
+        assert negada.status_code == 403, negada.text
+    assert calls == []
+
+    [item] = cenario.pending(config, cenario.headers(gestor))
+    assert item["can_decide"] is True and item["user_id"] == "ana"
+    aprovada = cenario.decide(item, cenario.headers(gestor))
+    assert aprovada.status_code == 200, aprovada.text
+    assert calls == [CANCELOU]
+    # a resposta do agente é conversa da ana: o designado só recebe o desfecho
+    assert aprovada.json() == {"run_id": item["run_id"], "status": "COMPLETED"}
+    assert cenario.runs(config)[0]["user_id"] == "ana"
+    [registro] = cenario.client.get(
+        f"/api/v1/runs/{item['run_id']}/reviews", headers=cenario.owner
+    ).json()
+    assert (registro["by"], registro["decision"]) == (f"gestor-{kind}@exemplo.com", "approved")
+
+
+def test_designado_por_papel_e_quem_pediu_fica_de_fora(cenario: Cenario) -> None:
+    config = cenario.agent(
+        "por-papel", run={"approvers": {"roles": ["editor"], "block_requester": True}}
+    )
+    cenario.run("agents", config, "s-por-papel")
+    [item] = cenario.pending(config, cenario.headers("bruno"))
+    assert cenario.decide(item, cenario.headers("ana")).status_code == 403
+    # viewer não decide, mesmo com o token válido
+    assert cenario.decide(item, cenario.headers("vera", "viewer")).status_code == 403
+    assert cenario.decide(item, cenario.headers("bruno")).status_code == 200
+    assert calls == [CANCELOU]
+
+    # nem o owner decide o que ele mesmo pediu
+    cenario.run("agents", config, "s-da-dona", user="dona")
+    [da_dona] = [i for i in cenario.pending(config) if i["user_id"] == "dona"]
+    assert da_dona["can_decide"] is False
+    assert cenario.decide(da_dona, cenario.owner).status_code == 403
+
+
+def test_decidir_por_outro_nao_da_acesso_a_mais_nada_do_run(cenario: Cenario) -> None:
+    config = cenario.agent("so-a-decisao", run={"approvers": {"roles": ["editor"]}})
+    cenario.run("agents", config, "s-so-a-decisao")
+    [item] = cenario.pending(config, cenario.headers("bruno"))
+    decisao = [{**item["tools"][0]["tool_execution"], "confirmed": True}]
+    rota = f"/agents/{config}/runs/{item['run_id']}/continue"
+    base = {
+        "tools": json.dumps(decisao),
+        "session_id": item["session_id"],
+        "stream": "false",
+    }
+    for extra in (
+        {"input": "mostre a conversa"},
+        {"fork": "true"},
+        {"regenerate": "true"},
+        {"background": "true"},
+        {"stream": "true"},
+    ):
+        resposta = cenario.client.post(
+            rota, data={**base, **extra}, headers=cenario.headers("bruno")
+        )
+        assert resposta.status_code == 422, (extra, resposta.text)
+    assert calls == []
+    assert cenario.client.get(
+        f"/agents/{config}/runs/{item['run_id']}",
+        params={"session_id": item["session_id"]},
+        headers=cenario.headers("bruno"),
+    ).status_code in (403, 404)
+
+
+def test_politica_do_membro_vale_no_time_sem_politica(cenario: Cenario) -> None:
+    membro = cenario.agent("membro-com-politica", run={"approvers": {"block_requester": True}})
+    config = cenario.team("time-sem-politica", membro)
+    cenario.run("teams", config, "s-politica-do-membro")
+    [item] = cenario.pending(config, cenario.headers("ana"))
+    assert cenario.decide(item, cenario.headers("ana")).status_code == 403
+    assert cenario.decide(item, cenario.owner).status_code == 200
+
+
+def test_so_o_owner_muda_quem_aprova(cenario: Cenario) -> None:
+    politica = {"approvers": {"roles": ["owner"]}}
+    config = cenario.agent("politica-protegida", run=politica)
+    antiga = cenario.client.get(f"/api/v1/configs/{config}", headers=cenario.owner).json()
+    corpo = {"name": "politica-protegida", "description": "Use para testes"}
+
+    def salva(run: dict[str, Any]) -> int:
+        return int(
+            cenario.client.put(
+                f"/api/v1/configs/{config}/draft",
+                json={**corpo, "payload": cenario.agent_payload(run=run)},
+                headers=cenario.headers("ana"),
+            ).status_code
+        )
+
+    assert salva({}) == 403
+    assert salva(politica) == 201
+
+    # no modo teste de uma versão sem política, vale a da versão vigente
+    sem_politica = cenario.agent("versao-antiga")
+    [v_livre] = [
+        versao["id"]
+        for versao in cenario.client.get(
+            f"/api/v1/configs/{sem_politica}/versions", headers=cenario.owner
+        ).json()
+        if versao["status"] == "published"
+    ]
+    cenario.draft(sem_politica, cenario.agent_payload(run=politica))
+    cenario.republish(sem_politica)
+    cenario.run(
+        "agents",
+        sem_politica,
+        "s-versao-antiga",
+        factory_input=json.dumps({"version_id": v_livre}),
+    )
+    [item] = cenario.pending(sem_politica)
+    assert cenario.decide(item, cenario.headers("ana")).status_code == 403
+    assert antiga["payload"]["run"]["approvers"]["roles"] == ["owner"]
+
+
+def test_aprovador_precisa_existir_e_poder_decidir(cenario: Cenario) -> None:
+    config = cenario.agent("aprovador-invalido")
+    vera = _usuario("vera@exemplo.com", "viewer")
+    for user_id in (vera, "00000000-0000-0000-0000-000000000001"):
+        resposta = cenario.client.put(
+            f"/api/v1/configs/{config}/draft",
+            json={
+                "name": "aprovador-invalido",
+                "description": "Use para testes",
+                "payload": cenario.agent_payload(run={"approvers": {"user_ids": [user_id]}}),
+            },
+            headers=cenario.owner,
+        )
+        assert resposta.status_code == 400, resposta.text
+        assert "aprovador" in resposta.json()["detail"]
+
+
+def test_owner_decide_a_etapa_de_workflow_de_outra_pessoa(cenario: Cenario) -> None:
+    agente = cenario.publish("agent", "etapa revisada", {"model_id": "claude-haiku-4-5"})
+    etapa = {
+        "type": "step",
+        "name": "analise",
+        "agent_id": agente,
+        "review": {"when": "before", "on_reject": "cancel"},
+    }
+    fluxo = cenario.publish("workflow", "fluxo revisado", {"workflow": {"steps": [etapa]}})
+    pausado = cenario.run("workflows", fluxo, "s-fluxo-alheio").json()
+
+    def decide(headers: dict[str, str]) -> Any:
+        requisitos = [{**r, "confirmed": True} for r in pausado["step_requirements"]]
+        return cenario.client.post(
+            f"/workflows/{fluxo}/runs/{pausado['run_id']}/continue",
+            data={
+                "step_requirements": json.dumps(requisitos),
+                "session_id": "s-fluxo-alheio",
+                "stream": "false",
+            },
+            headers=headers,
+        )
+
+    assert decide(cenario.headers("bruno")).status_code != 200
+    resposta = decide(cenario.owner)
+    assert resposta.status_code == 200, resposta.text
+    [run] = cenario.runs(fluxo)
+    assert (run["status"], run["user_id"]) == ("success", "ana")
+
+
+def test_decisao_que_nao_passou_pela_conferencia_e_recusada(cenario: Cenario) -> None:
+    """O `/mcp` chega ao run sem passar pelo middleware: nem o dono decide por ali."""
+    from fastapi import HTTPException
+
+    from app.continue_guard import claim_approvals
+
+    config = cenario.agent("por-fora", run={"approvers": {"roles": ["editor"]}})
+    cenario.run("agents", config, "s-por-fora")
+    [item] = cenario.pending(config)
+    with pytest.raises(HTTPException) as recusa:
+        claim_approvals(item["run_id"], config, [], [])
+    assert recusa.value.status_code == 403
+    assert len(cenario.pending(config)) == 1

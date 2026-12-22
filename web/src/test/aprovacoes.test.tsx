@@ -29,6 +29,7 @@ const teamItem = {
   user_id: "ana",
   requested_by: "ana@exemplo.com",
   created_at: "2026-12-22T12:00:00Z",
+  can_decide: true,
   tools: [
     { ...execution, member_name: "Cancelamentos", tool_execution: execution, requirement: origin },
   ],
@@ -91,6 +92,12 @@ describe("aprovação de ferramenta", () => {
     expect(await screen.findByText(/Sem decisão até .*a execução é cancelada/)).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("Prazo vencido");
     expect(screen.getAllByRole("button", { name: "Aprovar" })).toHaveLength(1);
+  });
+
+  it("quem pediu vê a pendência designada a outra pessoa, sem poder decidir", async () => {
+    renderPage([{ ...teamItem, can_decide: false }]);
+    expect(await screen.findByText(/A decisão é da pessoa designada/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Aprovar" })).not.toBeInTheDocument();
   });
 
   it("run que quebra depois da decisão avisa em vez de sumir", async () => {

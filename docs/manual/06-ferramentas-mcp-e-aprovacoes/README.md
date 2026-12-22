@@ -1,6 +1,6 @@
 ---
 tags: [módulo, mcp, aprovações]
-adrs: [0010, 0011, 0014, 0026, 0027, 0030, 0044, 0045, 0049]
+adrs: [0010, 0011, 0014, 0026, 0027, 0030, 0044, 0045, 0049, 0050]
 ---
 
 # 06 · Ferramentas MCP e aprovações
@@ -44,7 +44,9 @@ Se o servidor cair, ou se uma ferramenta mudar de formato sem o owner revisar, o
 2. No modo teste, o cartão de aprovação aparece na própria conversa. Fora dele, em **Aprovações** no menu.
 3. Aprovada, a ferramenta roda; recusada, o modelo recebe a recusa e responde de acordo. Nos dois casos o mesmo run termina como `success`.
 
-O owner vê todas as pendências; os demais, só as dos próprios runs.
+O owner vê e decide todas as pendências; os demais, as dos próprios runs e as que foram designados para decidir.
+
+Para exigir outra pessoa, o owner escolhe **Pessoas designadas** em **Controle do run**: qualquer editor ou nomes específicos, e se quem pediu fica impedido de aprovar. Quem pediu continua vendo o cartão, sem os botões.
 
 ### Revisar ferramentas novas ou alteradas
 
@@ -102,6 +104,8 @@ A decisão vai para a rota nativa do AgentOS `POST /agents|teams/{id}/runs/{run_
 
 ### Prazo e aviso
 
+**Quem decide** ([ADR-0050](../../adr/0050-aprovador-designado.md)). Sem `run.approvers`, decide quem pediu ou o owner. Com ele, os designados e o owner; `block_requester` tira quem pediu. A política é gravada na pendência, e só o owner a muda. O `ApproverMiddleware` confere, responde 403 a quem não pode e apresenta o dono do run ao AgentOS quando a decisão é de outra pessoa. O designado recebe só o desfecho, nunca a conversa. Em time, vale a política do líder e, sem ela, a do membro dono da ferramenta. A revisão de etapa de workflow não tem designado.
+
 A aprovação vence em 72 horas por padrão (`run.approval_timeout_hours`, em **Controle do run**; de 1 a 720 horas, ou desligada). O prazo é gravado na pendência no momento da pausa e aparece no cartão. Vencida, o poller cancela o run com `stop_reason=approval_timeout`, a ferramenta não roda e o registro de decisões guarda o vencimento. Em time, vale o prazo do líder.
 
 Quem quer ser avisado assina `approval.waiting` em **Alertas**: sai um aviso por pendência que passa de `PENDING_ALERT_MINUTES` (15 por padrão), com o nome do agente e o tempo de espera, sem dado da conversa.
@@ -129,7 +133,7 @@ Rollback e canário de versão já publicada fazem uma descoberta ao vivo (`vers
 | Cadastro, revisão, impacto e histórico | `api/app/routers/mcp_servers.py`, `models/mcp_server.py`, `schemas/mcp_server.py` |
 | Vínculo e validação | `api/app/schemas/config.py` (`McpServerBinding`), `services/config.py` (`_mcp_errors`, `version_mcp_issues`) |
 | Montagem e run | `api/app/agents/factory.py` (`_mcp_tools_for`), `agents/tracking.py` (`_connect_mcp`, `_pending_tools`) |
-| Aprovações e continue | `api/app/routers/approvals.py`, `api/app/continue_guard.py`, `api/app/agents/paused_version.py` |
+| Aprovações e continue | `api/app/routers/approvals.py`, `api/app/continue_guard.py`, `api/app/approvers.py`, `api/app/agents/paused_version.py` |
 | Prazo e aviso de pendência | `api/app/agents/review_timeout.py`, `api/app/waiting_alerts.py` |
 | Migrations | `0008` (servidor), `0009` (`pending_tools`), `0066` (catálogo observado), `0067` (histórico de revisões) |
 | Painel | `web/src/app/mcp/`, `mcp-server-form.tsx`, `mcp-tools-selector.tsx`, `mcp-tool-review.tsx`, `mcp-contract-diff.tsx`, `web/src/app/aprovacoes/`, `test-panel.tsx` |
@@ -148,6 +152,7 @@ O `/mcp` do próprio Automata, que expõe os agentes a outros sistemas, é do m�
 | [0044](../../adr/0044-canais-de-conversa-e-atendente.md) | Run pausado num canal passa a conversa ao atendente | — |
 | [0026](../../adr/0026-rotacao-de-chaves.md) | Chave anterior e comando que recifra os headers | Recadastrar os servidores |
 | [0049](../../adr/0049-prazo-e-aviso-de-pendencia.md) | Aprovação vence em 72 h, também em versão já publicada; aviso único por pendência | Prazo só em agente novo; vencer como recusa; repetir o aviso |
+| [0050](../../adr/0050-aprovador-designado.md) | Aprovador designado por agente, gravado na pendência; o owner decide sempre | Rota própria de decisão; acesso de administrador ao designado |
 
 A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm ADR próprio.
 
@@ -226,6 +231,13 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 - **Solução:** prazo na seção `run`, 72 horas por padrão, vencido pelo mesmo poller das etapas. Entre o vencimento e a rodada, o guard recusa a decisão.
 - **Onde:** [ADR-0049](../../adr/0049-prazo-e-aviso-de-pendencia.md).
 
+### Owner via a pendência e não conseguia decidir
+
+- **Sintoma:** o owner aprovava em Aprovações a ferramenta pedida por outra pessoa e recebia 409; em etapa de workflow, 404.
+- **Causa:** o AgentOS lê a sessão com o usuário do token, e a sessão é de quem pediu.
+- **Solução:** o `ApproverMiddleware` confere o direito e apresenta o dono do run à rota, só para a decisão. A trilha fica com quem decidiu.
+- **Onde:** [ADR-0050](../../adr/0050-aprovador-designado.md).
+
 ### Aprovar retomava o agente em outra versão
 
 - **Sintoma:** publicar uma versão nova enquanto uma aprovação esperava fazia o agente retomar com outro prompt e outras ferramentas. Se a ferramenta tinha saído, a aprovação não tinha efeito.
@@ -251,6 +263,7 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 - **Uma conexão por run**, sem pool; cada chamada de ferramenta faz uma listagem a mais para conferir o contrato (latência não medida).
 - **Ferramenta nova** entra aprovada no retrato sem revisão, mas só chega a um agente se alguém liberar.
 - **Publicar** e canário a partir do rascunho validam pelo catálogo gravado, sem descoberta ao vivo; o runtime barra depois.
+- **Designado por agente, não por ferramenta:** outro agente com a mesma ferramenta e sem a política segue o padrão, e um time que fixa uma versão antiga do membro usa a política dela.
 - **Aprovação em bloco:** na página Aprovações, a decisão vale para todas as ferramentas pendentes do run.
 - **Viewer** vê as próprias pendências, mas não pode decidir.
 - **Excluir um servidor** é bloqueado quando há recursos vinculados e a interface mostra quais são.
@@ -262,7 +275,7 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 | `api/tests/test_mcp_servers.py` | SSRF na escrita, cifra dos headers, CRUD sem segredo, só owner cadastra, descoberta, histórico de revisões |
 | `api/tests/test_egress.py` | Só endereço global; rebinding barrado; conexão no IP conferido |
 | `api/tests/test_factory_runtime.py` | Ferramenta chamada e ferramenta fora da lista; servidor fora do ar vira erro; pausa e retomada; continue com argumento trocado recusado; contrato alterado bloqueia até a revisão; rollback e canário barram ferramenta removida |
-| `api/tests/test_aprovacoes_e_times.py` | Com login, time e servidor MCP de verdade: ferramenta de membro aparece, é decidida e só roda se aprovada; servidor fora do ar não gasta a aprovação; retomada na versão que pausou; prazo |
+| `api/tests/test_aprovacoes_e_times.py` | Com login, time e servidor MCP de verdade: ferramenta de membro aparece, é decidida e só roda se aprovada; servidor fora do ar não gasta a aprovação; retomada na versão que pausou; prazo; quem pode decidir |
 | `api/tests/test_padroes_seguros.py` | Vínculo legado não conecta; aviso nas instruções só com MCP |
 | `api/tests/test_argumentos_de_tool.py`, `test_approvals_owner.py` | Argumentos conferidos; viewer vê só as suas pendências |
 | `api/tests/test_contrato_agno.py` | Os métodos internos do Agno que usamos continuam existindo |

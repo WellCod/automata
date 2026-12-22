@@ -28,7 +28,7 @@ from app.agents.paused_version import paused_versions
 from app.agents.replay import ReplayModel
 from app.agents.run_cost import CostCap
 from app.agents.run_usage import InterruptedUsage
-from app.agents.tracking import TrackedAgent, TrackedTeam
+from app.agents.tracking import ApprovalPolicies, TrackedAgent, TrackedTeam
 from app.budget import BudgetGuardrail, budget_model_ids, hard_limit
 from app.caller_budget import CallerBudgetGuardrail
 from app.db import get_engine
@@ -132,6 +132,14 @@ def load_version(
         payload = ConfigPayload.model_validate(version.payload)
         # piso da instância (ADR-0034): vale no próximo run, sem publicar de novo
         payload.guardrails = for_payload(instance_floor(), payload)
+        if version_id is not None and version_id != config.current_version_id:
+            # rodar uma versão antiga no modo teste não contorna quem aprova hoje (ADR-0050)
+            current = (
+                repo.get_version(config.current_version_id) if config.current_version_id else None
+            )
+            in_force = ConfigPayload.model_validate(current.payload) if current else None
+            if in_force is not None and in_force.run.approvers is not None:
+                payload.run.approvers = in_force.run.approvers
         bases_with_limits = _bases_for(session, payload)
         return ResolvedVersion(
             name=version.name,
@@ -403,11 +411,18 @@ def agent_from(
     if isinstance(agent, TrackedAgent):
         agent.automata_config_id = config_id
         agent.automata_version_id = resolved.version_id
+        agent.automata_approvers = ApprovalPolicies(_approver_policy(payload))
         agent.automata_approval_timeout_hours = payload.run.approval_timeout_hours
         agent.automata_blocks = blocks
         agent.automata_interrupted = interrupted
         agent.automata_model_id = required_model(payload)
     return agent
+
+
+def _approver_policy(payload: ConfigPayload) -> dict[str, Any] | None:
+    """Política de aprovação do payload no formato que a pendência guarda."""
+    policy = payload.run.approvers
+    return policy.model_dump(mode="json") if policy is not None else None
 
 
 def memory_owner(ctx: RequestContext) -> str | None:
@@ -612,6 +627,14 @@ def team_from(
         str(member_id): str(member_version.version_id)
         for member_id, member_version in resolved.members
     }
+    team.automata_approvers = ApprovalPolicies(
+        _approver_policy(leader.payload),
+        {
+            str(member_id): policy
+            for member_id, member_version in resolved.members
+            if (policy := _approver_policy(member_version.payload)) is not None
+        },
+    )
     team.automata_approval_timeout_hours = leader.payload.run.approval_timeout_hours
     team.automata_blocks = blocks
     team.automata_member_usage = member_usage

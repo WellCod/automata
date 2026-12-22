@@ -17,7 +17,7 @@ import logging
 import re
 from collections.abc import AsyncIterator
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import Any
@@ -187,10 +187,23 @@ def persist(record: RunRecord) -> None:
         session.commit()
 
 
+@dataclass(frozen=True)
+class ApprovalPolicies:
+    """Políticas de aprovação do run, já em JSON: a do componente e, em time, as dos membros."""
+
+    own: dict[str, Any] | None
+    members: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def for_member(self, member_id: str | None) -> dict[str, Any] | None:
+        """A do líder vale para o time todo; sem ela, a do membro não se perde no time."""
+        return self.own or self.members.get(member_id or "")
+
+
 def _pending_tools(
     output: AnyOutput | None,
     member_versions: dict[str, str] | None = None,
     timeout_hours: int | None = None,
+    approvers: ApprovalPolicies | None = None,
 ) -> list[dict[str, Any]] | None:
     """Tools que pausaram o run aguardando confirmação humana, inclusive as de membro.
 
@@ -198,7 +211,8 @@ def _pending_tools(
     membro e o run em que parou. Esses dados vão junto em `requirement`, porque o Agno
     precisa deles para devolver a decisão ao membro certo. `member_versions` acompanha a
     pendência de um time para a retomada montar os membros como estavam, e `timeout_hours`
-    vira o prazo da decisão (ADR-0049).
+    vira o prazo da decisão (ADR-0049). `approvers` diz quem decide (ADR-0050): fica gravado
+    aqui para a pendência seguir a política de quando pausou.
     """
     if output is None or output.status != RunStatus.paused:
         return None
@@ -224,7 +238,12 @@ def _pending_tools(
         stamps["timeout_at"] = (now + timedelta(hours=timeout_hours)).isoformat()
     if member_versions:
         stamps["member_versions"] = member_versions
-    return [{**tool, **stamps} for tool in pending] or None
+    stamped: list[dict[str, Any]] = []
+    for call in pending:
+        member_id = (call.get("requirement") or {}).get("member_agent_id")
+        policy = approvers.for_member(member_id) if approvers is not None else None
+        stamped.append({**call, **stamps, **({"approvers": policy} if policy else {})})
+    return stamped or None
 
 
 def _status_of(output: AnyOutput | None, last_event: str | None) -> str:
@@ -257,6 +276,7 @@ class RunTracking:
     automata_member_versions: dict[str, str] | None = None
     # prazo da aprovação de tool; em time, o do líder vale também para as dos membros
     automata_approval_timeout_hours: int | None = None
+    automata_approvers: ApprovalPolicies | None = None
     automata_model_id: str = ""
     # preenchido pelos guardrails de entrada da factory
     automata_blocks: BlockLog | None = None
@@ -644,7 +664,10 @@ class RunTracking:
             billing_costs=by_source,
             session_id=kwargs.get("session_id") or (output.session_id if output else None),
             pending_tools=_pending_tools(
-                output, self.automata_member_versions, self.automata_approval_timeout_hours
+                output,
+                self.automata_member_versions,
+                self.automata_approval_timeout_hours,
+                self.automata_approvers,
             ),
             parent_run_id=current_workflow_run.get(),
             eval_run_id=evaluation.eval_run_id if evaluation else None,

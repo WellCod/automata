@@ -201,7 +201,12 @@ function ApprovalCard({ item }: { item: ApprovalItem }) {
       )}
 
       {/* vencida, a API recusa a decisão e o poller cancela o run (ADR-0049) */}
-      {!(deadline && expired(deadline)) && (
+      {!item.can_decide && (
+        <p className="text-muted-foreground text-[13px]">
+          A decisão é da pessoa designada para aprovar as ferramentas deste agente.
+        </p>
+      )}
+      {item.can_decide && !(deadline && expired(deadline)) && (
         <div className="flex gap-2">
           <Button disabled={decide.isPending} onClick={() => decide.mutate(true)} variant="strong">
             Aprovar
@@ -233,7 +238,8 @@ export default function ApprovalsPage() {
         <p className="text-muted-foreground text-[13px]">
           Execuções pausadas esperando alguém. Agente com ferramenta marcada para confirmação:
           aprovar executa a ação, rejeitar segue sem ela. Etapa de workflow com revisão humana:
-          aprovar segue o fluxo, recusar faz o que a etapa define (encerra, pula ou refaz).
+          aprovar segue o fluxo, recusar faz o que a etapa define (encerra, pula ou refaz). Aqui
+          aparecem as suas e as que você foi designado para decidir.
         </p>
         {isPending && <p className="text-muted-foreground text-[13px]">Carregando…</p>}
         {isError && (

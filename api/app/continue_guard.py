@@ -24,7 +24,9 @@ from starlette.requests import Request as StarletteRequest
 from starlette.types import Message
 
 from app.agents.review_timeout import is_expired
+from app.approvers import NOT_APPROVER, decision_checked, policies_of
 from app.db import get_engine
+from app.integrations import current_actor
 from app.models.run import AgentRun
 
 _CONTINUE = re.compile(r"^/(?P<component>agents|teams)/[^/]+/runs/(?P<run_id>[^/]+)/continue/?$")
@@ -162,6 +164,21 @@ def restore_approvals(
     return result
 
 
+def _decision_entries(decided: list[RunRequirement]) -> list[dict[str, Any]]:
+    """Linhas do registro de decisões: quem decidiu cada tool, sem os argumentos dela."""
+    return [
+        {
+            "step_id": str(tool.tool_call_id),
+            "step_name": tool.tool_name,
+            "decision": "approved" if tool.confirmed else "rejected",
+            "by": current_actor.get() or "desconhecido",
+            "at": datetime.now(UTC).isoformat(),
+        }
+        for requirement in decided
+        if (tool := requirement.tool_execution) is not None and tool.confirmed is not None
+    ]
+
+
 def claim_approvals(
     run_id: str,
     config_id: UUID,
@@ -184,7 +201,11 @@ def claim_approvals(
             raise HTTPException(status_code=409, detail=MISMATCH)
         if _any_expired(run.pending_tools):
             raise HTTPException(status_code=409, detail=EXPIRED)
+        if policies_of(run.pending_tools) and decision_checked.get() != run_id:
+            # chegou por um caminho em que ninguém conferiu quem decide, como o /mcp
+            raise HTTPException(status_code=403, detail=NOT_APPROVER)
         approved = restore_approvals(run.pending_tools, decisions, stored)
+        run.review_log = [*(run.review_log or []), *_decision_entries(approved)]
         # A próxima pausa válida grava uma nova geração. Em falha ou queda, a decisão
         # anterior continua consumida porque o efeito externo pode ter sido executado.
         run.pending_tools = None

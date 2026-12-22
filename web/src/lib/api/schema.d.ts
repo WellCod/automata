@@ -3187,10 +3187,30 @@ export interface components {
        * Format: date-time
        */
       created_at: string;
+      /**
+       * Can Decide
+       * @default true
+       */
+      can_decide: boolean;
       /** Tools */
       tools: components["schemas"]["PendingTool"][];
       /** Steps */
       steps: components["schemas"]["PendingStep"][];
+    };
+    /**
+     * ApproverPolicy
+     * @description Quem decide a aprovação de ferramenta (ADR-0050). O owner decide sempre.
+     */
+    ApproverPolicy: {
+      /** Roles */
+      roles?: ("owner" | "editor")[];
+      /** User Ids */
+      user_ids?: string[];
+      /**
+       * Block Requester
+       * @default false
+       */
+      block_requester: boolean;
     };
     /** AuditConfig */
     AuditConfig: {
@@ -5870,6 +5890,7 @@ export interface components {
        * @default 72
        */
       approval_timeout_hours: number | null;
+      approvers?: components["schemas"]["ApproverPolicy"] | null;
     };
     /** RunTrace */
     RunTrace: {

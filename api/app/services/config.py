@@ -335,6 +335,7 @@ class ConfigService:
             # o Team do Agno 3.1.8 não aceita compaction (ADR-0019)
             errors.append("só agente compacta a conversa")
         errors += self._fallback_errors(payload)
+        errors += self._approver_errors(payload)
         errors += self._compression_errors(payload)
         errors += self._schema_errors(config, payload)
         if config.kind == ConfigKind.workflow and payload.run != RunControls():
@@ -360,6 +361,18 @@ class ConfigService:
             # a capability é o que valida o modelo e as reservas contra a matriz
             errors.append("schema de saída exige a capability structured_output ligada")
         return errors
+
+    def _approver_errors(self, payload: ConfigPayload) -> list[str]:
+        """Aprovador designado que não existe, está inativo ou não pode decidir (ADR-0050)."""
+        policy = payload.run.approvers
+        if policy is None or not policy.user_ids:
+            return []
+        able = self._repo.users_able_to_decide(policy.user_ids)
+        return [
+            f"aprovador {user_id} não existe, está inativo ou só visualiza"
+            for user_id in policy.user_ids
+            if user_id not in able
+        ]
 
     @staticmethod
     def _fallback_errors(payload: ConfigPayload) -> list[str]:

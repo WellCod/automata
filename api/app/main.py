@@ -24,6 +24,7 @@ from app.agents.factory import make_agent_factory, make_team_factory
 from app.agents.models_map import demo_replay
 from app.agents.registry import PublishedAgents
 from app.agents.workflow_factory import make_workflow_factory
+from app.approvers import ApproverMiddleware
 from app.audit import AuditMiddleware
 from app.auth import verification_keys
 from app.authz import AGENT_OS_ROUTE_SCOPES
@@ -195,6 +196,8 @@ def create_app(
     base.state.enforce_scopes = enable_auth
     # O JWT do AgentOS inicializa o estado da sessão antes deste middleware.
     base.add_middleware(SessionIdMiddleware)
+    # também depende do JWT: confere quem decide antes de a rota do AgentOS exigir o dono
+    base.add_middleware(ApproverMiddleware)
 
     # Mantém a política no JWT do Automata (ADR-0005). O Agno 3.3 habilita o
     # cadastro de papéis no banco e monta /authz quando não há provedor explícito.

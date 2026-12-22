@@ -96,6 +96,8 @@ function diffPayload(current: ConfigPayload, draft: ConfigPayload): string[] {
     const label = (hours: number | null) => (hours === null ? "sem" : `${hours} h`);
     diffs.push(`prazo da aprovação: ${label(deadline(runA))} → ${label(deadline(runB))}`);
   }
+  if (JSON.stringify(runA.approvers ?? null) !== JSON.stringify(runB.approvers ?? null))
+    diffs.push("quem aprova as ferramentas");
   if ((runA.tool_call_limit ?? null) !== (runB.tool_call_limit ?? null))
     diffs.push(
       `limite de tools: ${runA.tool_call_limit ?? "sem"} → ${runB.tool_call_limit ?? "sem"}`,
