@@ -100,7 +100,7 @@ flowchart LR
 1. Com HyDE ligado, um modelo da matriz escreve a resposta hipotética; os tokens entram no consumo do agente que buscou.
 2. A **pergunta é embedada antes** da busca, porque o Agno engole a falha do embedder e devolveria "nada encontrado".
 3. O tamanho do lote cresce quando há reordenação: o cross-encoder recebe até 3 vezes o número pedido.
-4. Busca híbrida no `PgVector` (vetor e texto), com os filtros pedidos. A nota é a do Agno, dada só aos candidatos: os mais próximos no vetor e os que têm os termos da pergunta, achados por um índice GIN (`hybrid.py`); Filtro sem resultado é refeito sem filtro, e o aviso volta para o agente.
+4. Busca híbrida no `PgVector` (vetor e texto), com os filtros pedidos. A nota é a do Agno, dada só aos candidatos: os mais próximos no vetor e os que têm os termos da pergunta, achados por um índice GIN (`hybrid.py`). Filtro sem resultado é refeito sem filtro, e o aviso volta para o agente.
 5. Cross-encoder, se ligado; em falha, a busca segue sem ele. Depois MMR ou recência.
 6. A ferramenta devolve um JSON com a base, os trechos, o documento e a fonte de cada um. URL assinada sai só como a origem. O resultado ainda passa pelo exame de resultado de ferramenta (módulo Guardrails).
 
@@ -198,7 +198,7 @@ flowchart LR
 
 - **Sintoma:** a busca ficava mais lenta a cada documento. Com 30 mil trechos sintéticos de 1.200 caracteres e vetor de 1.536 posições, levava de 4 a 10 segundos.
 - **Causa:** o `hybrid_search` do Agno 3.3.0 ordena por uma nota que mistura texto e vetor, sem condição nenhuma. O Postgres lê todas as linhas e refaz o `to_tsvector` de cada trecho. Criar índice GIN e HNSW não muda esse plano: foi medido.
-- **Solução:** `IndexedPgVector` escolhe os candidatos antes e deixa a nota com o Agno. O resultado é o mesmo da leitura inteira.
+- **Solução:** `IndexedPgVector` escolhe os candidatos antes e deixa a nota com o Agno. O resultado é o mesmo da leitura inteira. A migration 0080 cria o índice nas bases existentes com `CONCURRENTLY`, sem travar a ingestão.
 - **HNSW ficou de fora:** a comparação de vetores sem índice custa cerca de 0,4 s nesse volume. O índice levou 2 minutos para montar, é aproximado e perde resultado com filtro.
 
 | Trechos com os termos (de 30 mil) | Leitura inteira | Por candidatos |
