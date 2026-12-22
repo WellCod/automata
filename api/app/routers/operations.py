@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 from sqlalchemy import func, select
+from sqlalchemy.orm import aliased
 
 from app.authz import Scope, require_scopes, sees_everyone
 from app.db import SessionDep
@@ -44,7 +45,14 @@ class FailedSync(BaseModel):
     dependencies=[Depends(require_scopes(Scope.METRICS_READ, Scope.CONFIGS_READ))],
 )
 def failed_runs(request: Request, session: SessionDep) -> list[FailedRun]:
-    """Erros recentes de execuções reais. Quem não é owner vê somente as próprias."""
+    """Erros recentes de execuções reais. Quem não é owner vê somente as próprias.
+
+    A etapa que derrubou o workflow fica de fora: a falha do workflow já está na lista.
+    """
+    parent = aliased(AgentRun)
+    failed_parent = (
+        select(1).where(parent.run_id == AgentRun.parent_run_id, parent.status == "error").exists()
+    )
     query = (
         select(
             AgentRun.id,
@@ -57,6 +65,7 @@ def failed_runs(request: Request, session: SessionDep) -> list[FailedRun]:
         .where(
             AgentRun.status == "error",
             AgentRun.eval_run_id.is_(None),
+            ~failed_parent,
             AgentRun.created_at >= datetime.now(UTC) - timedelta(days=7),
         )
     )
