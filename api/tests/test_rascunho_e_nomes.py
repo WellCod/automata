@@ -1,6 +1,7 @@
 """Salvar rascunho sem apagar o de outra pessoa e limite de nome nos cadastros."""
 
 from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
@@ -140,3 +141,19 @@ def test_nome_longo_demais_no_rascunho(client: TestClient, config_path: str) -> 
     assert "no máximo 255 caracteres" in response.text
     accepted = client.post("/api/v1/configs", json={"name": "n" * 255, "description": "Teste"})
     assert accepted.status_code == 201
+
+
+def test_salvamentos_simultaneos_deixam_passar_so_um(client: TestClient, config_path: str) -> None:
+    opened = _save(client, config_path, "inicial").raise_for_status().json()["id"]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        statuses = list(
+            pool.map(
+                lambda number: (
+                    _save(
+                        client, config_path, f"pessoa {number}", base_version_id=opened
+                    ).status_code
+                ),
+                range(4),
+            )
+        )
+    assert sorted(statuses) == [201, 409, 409, 409]

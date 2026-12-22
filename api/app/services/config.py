@@ -277,6 +277,8 @@ class ConfigService:
         Só conteúdo diferente conta. Publicar e ligar o canário copiam o rascunho para uma
         versão nova, e voltar versão só move o ponteiro: nada disso apagaria uma edição.
         """
+        # dois salvamentos ao mesmo tempo: o segundo espera e compara com o que o primeiro gravou
+        self._repo.lock_config(config_id)
         config = self._get_or_raise(config_id)
         versions = self._repo.list_versions(config_id)
         if not versions:

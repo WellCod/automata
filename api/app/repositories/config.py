@@ -20,6 +20,10 @@ class ConfigRepository:
     def count_configs(self) -> int:
         return int(self._session.scalar(select(func.count()).select_from(AgentConfig)) or 0)
 
+    def lock_config(self, config_id: UUID) -> None:
+        """Prende a linha do config até o fim da transação e relê o que outra gravou."""
+        self._session.get(AgentConfig, config_id, with_for_update=True, populate_existing=True)
+
     def get_config(self, config_id: UUID) -> AgentConfig | None:
         return self._session.get(AgentConfig, config_id)
 

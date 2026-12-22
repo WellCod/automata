@@ -12,6 +12,7 @@ leitura inteira continua: cortar os candidatos ali trocaria o resultado.
 """
 
 import logging
+from contextvars import ContextVar
 from typing import Any
 
 from agno.exceptions import EmbeddingError
@@ -22,6 +23,10 @@ logger = logging.getLogger(__name__)
 
 SEARCH_LANGUAGE = "portuguese"
 MAX_TEXT_CANDIDATES = 2000
+
+# por contexto, e não no objeto: o modelo pode pedir duas buscas da mesma base ao mesmo tempo, e
+# uma não pode usar os candidatos da outra
+_candidate_ids: ContextVar[list[str] | None] = ContextVar("candidate_ids", default=None)
 
 
 def text_index_sql(schema: str, table: str) -> str:
@@ -35,8 +40,6 @@ def text_index_sql(schema: str, table: str) -> str:
 class IndexedPgVector(PgVector):
     """PgVector com o índice de texto criado junto com a tabela e a busca restrita a candidatos."""
 
-    _candidate_ids: list[str] | None = None
-
     def create(self) -> None:
         # só na criação: com a tabela pronta, o CREATE INDEX esperaria as ingestões em curso
         if self.table_exists():
@@ -48,8 +51,9 @@ class IndexedPgVector(PgVector):
     def hybrid_search(
         self, query: str, limit: int = 5, filters: Any = None, user_id: str | None = None
     ) -> Any:
+        candidates = None
         try:
-            self._candidate_ids = self._find_candidates(query, limit, filters, user_id)
+            candidates = self._find_candidates(query, limit, filters, user_id)
         except EmbeddingError:
             raise
         except Exception as exc:
@@ -58,17 +62,19 @@ class IndexedPgVector(PgVector):
                 "candidatos da busca falharam; lendo a base inteira",
                 extra={"table": self.table_name, "error_type": type(exc).__name__},
             )
+        token = _candidate_ids.set(candidates)
         try:
             return super().hybrid_search(query, limit=limit, filters=filters, user_id=user_id)
         finally:
-            self._candidate_ids = None
+            _candidate_ids.reset(token)
 
     def _apply_user_scope(self, stmt: Any, user_id: str | None) -> Any:
         """Ponto em que o Agno restringe as linhas antes de dar nota: entram os candidatos."""
         scoped = super()._apply_user_scope(stmt, user_id)
-        if self._candidate_ids is None:
+        candidates = _candidate_ids.get()
+        if candidates is None:
             return scoped
-        return scoped.where(self.table.c.id.in_(self._candidate_ids))
+        return scoped.where(self.table.c.id.in_(candidates))
 
     def _find_candidates(
         self, query: str, limit: int, filters: Any, user_id: str | None
