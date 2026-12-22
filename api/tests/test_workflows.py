@@ -786,6 +786,13 @@ def test_ultima_etapa_que_falha_e_segue_nao_vaza_texto_interno(client: TestClien
     assert _stream_reply(client, wf, "oi") == "triagem concluída"
 
 
+def test_unica_etapa_que_falha_e_segue_responde_igual_com_e_sem_stream(client: TestClient) -> None:
+    quebrado = _agent(client, "unica quebrado", "gpt-4o")
+    wf = _tree(client, "unica que segue", [_step("quebrado", quebrado, on_error="continue")])
+    assert _run(client, wf, "oi")["content"] == NO_STEP_RAN
+    assert _stream_reply(client, wf, "oi") == NO_STEP_RAN
+
+
 def test_nenhuma_etapa_rodou_responde_em_portugues(client: TestClient) -> None:
     extra = _agent(client, "sozinho extra", "o3-mini")
     wf = _tree(client, "sozinho", [_condition("desvio", [_step("extra", extra)])])

@@ -166,6 +166,13 @@ Ver [módulo 02](../02-times/README.md#o-run-do-time-contava-só-o-líder) (#437
 - **Solução:** a retomada grava a diferença; o run interrompido é contado pelas mensagens guardadas no `RunContext` (`app/agents/run_usage.py`).
 - **Onde:** Fase 60.
 
+### Retomada interrompida saía de graça e sem teto
+
+- **Sintoma:** aprovar uma ferramenta e fechar a conexão gravava consumo zero, o teto por run não parava mais o agente, e retomar pelo id um agente que terminou em erro gravava de novo o que já tinha sido gravado.
+- **Causa:** na retomada o Agno não chama o pre hook nem põe as mensagens no `RunContext` do agente, de onde saíam o consumo do run interrompido e o gasto do teto.
+- **Solução:** `TrackedAgent.aget_tools` guarda a saída retomada, em que o Agno segue somando as métricas; no time, `TrackedTeam.acontinue_run` guarda o contexto do líder.
+- **Onde:** Fase 60.
+
 ### O teto por run somava a conversa inteira
 
 - **Sintoma:** em conversa longa, o agente parava cedo com a mensagem do teto.
@@ -212,7 +219,8 @@ Ver [módulo 02](../02-times/README.md#o-run-do-time-contava-só-o-líder) (#437
 ## 8. Limitações conhecidas
 
 - **Estimativa do teto por run:** usa o preço do modelo principal. A estimativa é checada antes de chamadas de ferramentas e fica sem preço para modelos fora da tabela. Reserva, compressão, classificador, HyDE e membros ficam fora dessa estimativa. A checagem de preço do orçamento mensal vale também quando o run não chama ferramentas.
-- **Run interrompido depois de uma retomada:** a chamada em andamento não entra na estimativa.
+- **Run interrompido depois de uma retomada:** no agente, a chamada em andamento só entra na estimativa depois de entregar mais texto do que as chamadas terminadas informaram. No time, o membro que retomava e foi interrompido fica de fora.
+- **Time que terminou em erro e é retomado só pelo id:** o que o líder gastou antes do erro é gravado de novo.
 - **Orçamento checado antes do run:** um run longo passa do limite. O cache de 30 segundos é por réplica.
 - **Previsão é média, não tendência:** um pico de um dia pesa por uma semana, e fim de semana parado derruba a média.
 - **Teto da instância não corta run em andamento**, e o bloqueio com modelo sem preço para os agentes que usam esse modelo.

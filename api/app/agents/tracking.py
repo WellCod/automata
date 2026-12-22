@@ -24,6 +24,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from agno.agent import Agent
+from agno.run import RunContext
 from agno.run.agent import RunContentEvent, RunErrorEvent, RunOutput
 from agno.run.base import RunStatus
 from agno.run.team import RunContentEvent as TeamRunContentEvent
@@ -286,6 +287,8 @@ class RunTracking:
     automata_interrupted: InterruptedUsage | None = None
     # métricas do run retomado no momento da pausa: já foram gravadas
     automata_resumed_from: dict[str, Any] | None = None
+    # só no agente: saída do run retomado, com as métricas que o Agno segue somando
+    automata_resumed_run: RunOutput | None = None
     # em etapa de workflow: erro ou bloqueio vira exceção, para o on_error do Agno valer
     automata_raise_on_error: bool = False
     tools: Any
@@ -619,9 +622,10 @@ class RunTracking:
         if final_status == "error":
             error = EXECUTION_ERROR
         metrics = metrics_dict(output.metrics) if output is not None else {}
-        if self.automata_resumed_from:
-            metrics = metrics_since(metrics, self.automata_resumed_from)
-            self.automata_resumed_from = None
+        before = self.automata_resumed_from
+        self.automata_resumed_from = None
+        if before:
+            metrics = metrics_since(metrics, before)
         duration = metrics.get("duration")
         evaluation = current_eval_run.get()
         # no time, as métricas do run são só do líder: os membros entram pelo que anotaram
@@ -632,7 +636,9 @@ class RunTracking:
         if self.automata_interrupted is not None:
             if final_status == "cancelled" or output is None:
                 counted = self.automata_interrupted.metrics(
-                    estimate_pending=final_status == "cancelled"
+                    estimate_pending=final_status == "cancelled",
+                    resumed_run=self.automata_resumed_run,
+                    before=before,
                 )
                 known = int(metrics.get("total_tokens") or 0) + members.total_tokens
                 if int(counted.get("total_tokens") or 0) > known:
@@ -708,6 +714,21 @@ async def _close_all(tools: list[MCPTools]) -> None:
 class TrackedAgent(RunTracking, Agent):
     """Agent que registra o desfecho de cada run em agent_run e usage_event."""
 
+    async def aget_tools(
+        self, run_response: RunOutput, run_context: RunContext, *args: Any, **kwargs: Any
+    ) -> Any:
+        """Guarda a saída do run retomado antes de o Agno voltar a somar as métricas nela.
+
+        Na retomada não há pre hook nem mensagens no `RunContext`: sem isto, o teto de
+        custo e o consumo do run interrompido partiam de zero. E o run com erro retomado
+        só pelo id gravava de novo o que já tinha sido gravado.
+        """
+        # run novo chega aqui sem mensagens; a etapa de workflow reusa a instância
+        self.automata_resumed_run = run_response if run_response.messages else None
+        if self.automata_resumed_run is not None:
+            self.automata_resumed_from = metrics_dict(run_response.metrics)
+        return await super().aget_tools(run_response, run_context, *args, **kwargs)
+
     def _error_output(self, kwargs: dict[str, Any], message: str) -> AnyOutput:
         return RunOutput(
             run_id=kwargs.get("run_id") or str(uuid4()),
@@ -736,6 +757,22 @@ class TrackedAgent(RunTracking, Agent):
 
 class TrackedTeam(RunTracking, Team):
     """Team que registra o run do time; conecta também o MCP dos membros."""
+
+    def acontinue_run(self, *args: Any, **kwargs: Any) -> Any:
+        """Guarda o contexto do líder na retomada, em que o Agno não chama o pre hook."""
+        paused = kwargs.get("run_response") or (args[0] if args else None)
+        run_id = kwargs.get("run_id") or getattr(paused, "run_id", None)
+        if self.automata_interrupted is not None and kwargs.get("requirements") and run_id:
+            context = kwargs.get("run_context") or RunContext(
+                run_id=run_id,
+                session_id=kwargs.get("session_id") or getattr(paused, "session_id", ""),
+                user_id=kwargs.get("user_id"),
+                session_state={},
+            )
+            kwargs["run_context"] = context
+            self.automata_interrupted.resumed_context = context
+            self.automata_interrupted.runs.append((context, self.model))
+        return super().acontinue_run(*args, **kwargs)
 
     def _member_mcp_tools(self) -> list[MCPTools]:
         members = self.members if isinstance(self.members, list) else []
@@ -975,9 +1012,10 @@ class TrackedWorkflow(Workflow):
                 event_name = getattr(event, "event", None)
                 if event_name in _WORKFLOW_END_EVENTS:
                     last_event = event_name
-                    if (
-                        event_name == "WorkflowCompleted"
-                        and getattr(event, "content", None) == _AGNO_NO_STEP
+                    if event_name == "WorkflowCompleted" and getattr(event, "content", None) in (
+                        None,
+                        "",
+                        _AGNO_NO_STEP,
                     ):
                         event.content = NO_STEP_RAN
                     error = getattr(event, "error", None) or error
