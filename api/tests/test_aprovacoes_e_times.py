@@ -521,6 +521,30 @@ def _vence(horas: float) -> list[str]:
         return expire_reviews(session, datetime.now(UTC) + timedelta(hours=horas))
 
 
+@pytest.mark.parametrize("stream", ["false", "true"])
+@pytest.mark.parametrize("kind", ["agent", "team"])
+def test_aprovacao_vencida_nao_volta_com_continue_sem_decisao(
+    cenario: Cenario, kind: str, stream: str
+) -> None:
+    """No time, o Agno pausava de novo e a aprovação vencida ganhava outras 72 horas."""
+    config = cenario.agent(f"vencida-{kind}-{stream}")
+    if kind == "team":
+        config = cenario.team(f"time-vencida-{stream}", config)
+    cenario.run(f"{kind}s", config, f"s-vencida-{kind}-{stream}")
+    [item] = cenario.pending(config)
+    assert item["run_id"] in _vence(73)
+    resposta = cenario.client.post(
+        f"/{kind}s/{config}/runs/{item['run_id']}/continue",
+        data={"session_id": item["session_id"], "stream": stream},
+        headers=cenario.headers("ana"),
+    )
+    assert resposta.status_code == 409, resposta.text
+    assert "venceu" in resposta.json()["detail"]
+    assert cenario.pending(config) == []
+    assert [run["status"] for run in cenario.runs(config)] == ["cancelled"]
+    assert calls == []
+
+
 @pytest.mark.parametrize("kind", ["agent", "team"])
 def test_aprovacao_sem_decisao_vence_em_72_horas(cenario: Cenario, kind: str) -> None:
     config = cenario.agent(f"prazo-{kind}")

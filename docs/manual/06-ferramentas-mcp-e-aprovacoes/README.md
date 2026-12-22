@@ -231,6 +231,13 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 - **Solução:** prazo na seção `run`, 72 horas por padrão, vencido pelo mesmo poller das etapas. Entre o vencimento e a rodada, o guard recusa a decisão.
 - **Onde:** [ADR-0049](../../adr/0049-prazo-e-aviso-de-pendencia.md).
 
+### Aprovação vencida voltava com prazo novo
+
+- **Sintoma:** chamar o continue sem decisão num run já vencido devolvia a pendência do time a Aprovações, com outro prazo inteiro, e ela podia ser aprovada. No agente, o run cancelado virava sucesso.
+- **Causa:** o vencimento muda só o `agent_run`; na sessão do Agno o run segue pausado, e o guard só barrava o continue sem decisão de run `paused`.
+- **Solução:** `refuse_undecided` recusa também o run cancelado por `approval_timeout`.
+- **Onde:** [ADR-0049](../../adr/0049-prazo-e-aviso-de-pendencia.md).
+
 ### Owner via a pendência e não conseguia decidir
 
 - **Sintoma:** o owner aprovava em Aprovações a ferramenta pedida por outra pessoa e recebia 409; em etapa de workflow, 404.
