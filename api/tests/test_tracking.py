@@ -43,7 +43,7 @@ async def test_run_com_sucesso_registra_status_e_duracao(
     monkeypatch.setattr(
         model,
         "invoke",
-        lambda: ModelResponse(
+        lambda *_args, **_kwargs: ModelResponse(
             content="Resposta fictícia",
             response_usage=MessageMetrics(input_tokens=2, total_tokens=2),
         ),
