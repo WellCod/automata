@@ -85,12 +85,18 @@ def archive_config(config_id: UUID, session: SessionDep, request: Request) -> Ag
     dependencies=[Depends(require_scopes(Scope.CONFIGS_PUBLISH))],
 )
 def unarchive_config(config_id: UUID, session: SessionDep, request: Request) -> AgentConfigResponse:
-    """Volta a circular, se o plano ainda tem lugar."""
+    """Volta a circular, se o plano tem lugar e o que a versão vigente cita ainda serve."""
     config = _config_or_404(session, config_id, lock=True)
     if config.archived_at is not None:
+        repo = ConfigRepository(session)
+        service = ConfigService(repo, McpServerRepository(session))
+        current = repo.get_version(config.current_version_id) if config.current_version_id else None
         try:
-            ConfigService(ConfigRepository(session)).check_plan_limit()
-        except PlanLimitError as exc:
+            service.check_plan_limit()
+            if current is not None:
+                # enquanto esteve fora, quem ele cita pôde ser arquivado ou mudar
+                service.check_activation(config, ConfigPayload.model_validate(current.payload))
+        except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         config.archived_at = None
         session.flush()
@@ -126,7 +132,8 @@ def export(config_id: UUID, session: SessionDep, response: Response) -> ConfigPa
 
 def _import(package: ConfigPackage, session: Session, request: Request) -> ImportResult:
     def check_write(config: AgentConfig, payload: ConfigPayload) -> None:
-        require_mcp_confirmation_policy(request, config, payload, session)
+        # como no salvamento: vínculo sem a lista de confirmação ganha todas
+        require_mcp_confirmation_policy(request, config, payload, session, draft_input=True)
 
     return Importer(session, author="panel", check_write=check_write).run(package)
 

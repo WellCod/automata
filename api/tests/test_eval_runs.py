@@ -1,5 +1,6 @@
 """Execução da suíte com o runner do Agno, resultado por caso e runs fora das conversas."""
 
+import asyncio
 import os
 import uuid
 from collections.abc import Generator
@@ -480,6 +481,12 @@ def test_suite_dada_como_interrompida_nao_volta_a_concluida(client: TestClient) 
     with Session(get_engine()) as session:
         run = session.get(EvalRun, run_id)
         assert run is not None and run.status == "failed"
+    # nem quando ela ainda ia começar: outra execução já pode estar na vez dela
+    asyncio.run(runner.execute(run_id))
+    with Session(get_engine()) as session:
+        run = session.get(EvalRun, run_id)
+        assert run is not None and run.status == "failed"
+        assert run.error == runner.SUITE_INTERRUPTED_MESSAGE
 
 
 def test_comparacao_aponta_regressao(client: TestClient) -> None:

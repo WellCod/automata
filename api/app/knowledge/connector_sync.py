@@ -17,7 +17,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.db import get_engine
-from app.knowledge.ingest import ingest, remove_chunks
+from app.knowledge.ingest import ingest, remove_content
 from app.knowledge.path_filter import allowed
 from app.knowledge.schedule import next_at
 from app.knowledge.sources import (
@@ -270,13 +270,7 @@ def _sync_once(connector_id: UUID) -> tuple[SyncSummary, bool]:
         gone = sync_plan.gone
         if gone:
             for gone_id in gone:
-                remove_chunks(base, gone_id)
-            with Session(get_engine()) as session:
-                for gone_id in gone:
-                    gone_content = session.get(KnowledgeContent, gone_id)
-                    if gone_content is not None:
-                        session.delete(gone_content)
-                session.commit()
+                remove_content(base, gone_id)
             summary.removed = len(gone)
     except (SourceError, EgressDenied, SecretsKeyMissing) as exc:
         logger.warning(

@@ -34,6 +34,8 @@ SECRET = "segredo-do-prompt-7781"
         ("POST", "/api/v1/knowledge-bases/x/search", False),
         ("POST", "/api/v1/knowledge-bases/x/search/compare", False),
         ("POST", "/api/v1/knowledge-bases/x/chunk-preview", False),
+        ("POST", "/api/v1/configs/import/preview", False),
+        ("POST", "/api/v1/configs/import", True),
         ("POST", "/api/v1/knowledge-connectors/x/webhook", False),
         # a rota do painel que gera o segredo do webhook é escrita
         ("PUT", "/api/v1/knowledge-connectors/x/webhook", True),

@@ -24,6 +24,16 @@ case "$*" in
 esac
 DOCKER
 chmod +x "$test_dir/bin/docker"
+openssl_real="$(command -v openssl)"
+export openssl_real
+cat >"$test_dir/bin/openssl" <<'OPENSSL'
+#!/usr/bin/env bash
+case "$*" in
+  "rand -base64"*) [ -z "${FAIL_RAND:-}" ] || exit 1 ;;
+esac
+exec "$openssl_real" "$@"
+OPENSSL
+chmod +x "$test_dir/bin/openssl"
 export PATH="$test_dir/bin:$PATH"
 
 fail() { echo "FALHOU: $*" >&2; cat "$test_dir/output" >&2; exit 1; }
@@ -45,13 +55,21 @@ git clone -q "$test_dir/origin" "$test_dir/instance" 2>/dev/null
 cd "$test_dir/instance"
 git checkout -q v1.0.0
 
-# provision que falha no meio pode ser repetido e mantém as chaves já geradas
 export DOMAIN=agentes.exemplo.com OWNER_EMAIL=ti@exemplo.com AUTOMATA_VERSION=v1.0.0
-if FAIL_PULL=1 run provision; then fail "provision seguiu depois do pull com erro"; fi
+
+# chave que não foi gerada não pode sobrar vazia num .env que a retomada aceitaria
+if FAIL_RAND=1 run provision; then fail "provision seguiu sem gerar as chaves"; fi
+[ ! -f .env ] || fail "ficou um .env incompleto"
+
+# provision que falha no meio pode ser repetido: mantém as chaves e aceita a correção
+if DOMAIN=errado.exemplo.com AUTOMATA_VERSION=v0.0.1 FAIL_PULL=1 run provision; then fail "provision seguiu depois do pull com erro"; fi
 passphrase="$(grep '^BACKUP_PASSPHRASE=' .env)"
 if FAIL_SEED=1 run provision; then fail "provision seguiu sem criar o owner"; fi
 run provision || fail "provision não foi retomado"
 [ "$(grep '^BACKUP_PASSPHRASE=' .env)" = "$passphrase" ] || fail "a retomada trocou as chaves"
+grep -q '^DOMAIN=agentes.exemplo.com$' .env || fail "a retomada manteve o domínio errado"
+grep -q '^PUBLIC_URL=https://agentes.exemplo.com$' .env || fail "a retomada manteve a URL errada"
+grep -q '^AUTOMATA_VERSION=v1.0.0$' .env || fail "a retomada manteve a versão errada"
 grep -q 'Senha provisória' "$test_dir/output" || fail "a senha provisória não apareceu"
 if run provision; then fail "provision rodou numa instância pronta"; fi
 
@@ -61,6 +79,7 @@ echo 'BACKUP_BUCKET=s3://teste/x' >>.env
 run upgrade v1.1.0 || fail "upgrade"
 grep -q 'versao: 2' docker-compose.yml || fail "o upgrade não atualizou o compose"
 grep -q '^AUTOMATA_VERSION=v1.1.0$' .env || fail "o upgrade não trocou a versão"
+grep -q 'pull api web$' "$DOCKER_CALLS" || fail "as imagens da API e do painel não foram baixadas"
 grep -q 'build.* backup' "$DOCKER_CALLS" || fail "a imagem do backup não foi reconstruída"
 [ "$(grep -c 'run --rm backup once' "$DOCKER_CALLS")" = 1 ] || fail "esperado um backup só"
 

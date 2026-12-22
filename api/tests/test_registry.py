@@ -57,13 +57,13 @@ def test_times_vao_para_a_lista_de_times() -> None:
     teams: list[object] = []
     published = PublishedAgents(
         entries,
-        lambda i: FakeFactory(f"a-{i}"),
+        lambda i: FakeFactory(str(i)),
         teams=teams,
         make_team_factory=lambda i: FakeFactory(str(i)),
         load=lambda: [(agente, "agent", None, None), (time, "team", None, None)],
     )
     published.sync()
-    assert [e.id for e in entries] == [f"a-{agente}"]  # type: ignore[attr-defined]
+    assert [e.id for e in entries] == [str(agente)]  # type: ignore[attr-defined]
     assert [t.id for t in teams] == [str(time)]  # type: ignore[attr-defined]
 
 
@@ -92,3 +92,22 @@ def test_sync_atualiza_metadados_de_factory_existente() -> None:
     assert published.sync() == 0
     assert entries[0] is entry
     assert (entry.name, entry.description) == ("Publicado", "Papel publicado")
+
+
+def test_leitura_atrasada_nao_tira_o_que_acabou_de_ser_publicado() -> None:
+    old, new = uuid.uuid4(), uuid.uuid4()
+    entries: list[FakeFactory] = []
+    loads = 0
+
+    def load() -> list[CatalogEntry]:
+        nonlocal loads
+        loads += 1
+        if loads == 1:
+            # a publicação acontece e sincroniza enquanto esta leitura ainda não voltou
+            published.sync()
+            return [(old, "agent", None, None)]
+        return [(old, "agent", None, None), (new, "agent", None, None)]
+
+    published = PublishedAgents(entries, lambda i: FakeFactory(str(i)), load=load)
+    published.sync()
+    assert {entry.id for entry in entries} == {str(old), str(new)}

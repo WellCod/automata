@@ -191,7 +191,7 @@ Antes de chamar o modelo do juiz, a suíte verifica o limite bloqueante da confi
 
 - **Sintoma:** depois de uma suíte interrompida, a regressão seguinte não mandava aviso. Uma execução já dada como interrompida também podia voltar a "concluída".
 - **Causa:** o aviso comparava com a interrompida, que não é verde, e concluía que o estado não tinha mudado.
-- **Solução:** a interrompida fica fora da comparação, e só execução ativa pode ser encerrada.
+- **Solução:** a interrompida fica fora da comparação e não manda aviso; só execução na fila começa, e só execução ativa pode ser encerrada.
 - **Onde:** Fase 60.
 
 ### Suíte do time instável

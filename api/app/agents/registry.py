@@ -81,6 +81,9 @@ class PublishedAgents:
         self._load = load
         self._lock = threading.Lock()
         self._synced_at: float | None = None
+        # ordem das leituras do banco: uma lenta não desfaz o que outra mais nova aplicou
+        self._last_started = 0
+        self._last_applied = 0
 
     @property
     def entries(self) -> list[Any]:
@@ -96,6 +99,9 @@ class PublishedAgents:
 
     def sync(self) -> int:
         """Registra factories e atualiza os metadados da versão vigente no catálogo."""
+        with self._lock:
+            self._last_started += 1
+            started = self._last_started
         try:
             published = self._load()
         except Exception as exc:
@@ -106,6 +112,10 @@ class PublishedAgents:
             return 0
         added = 0
         with self._lock:
+            if started < self._last_applied:
+                # lista lida antes de outra já aplicada: tiraria o que acabou de ser publicado
+                return 0
+            self._last_applied = started
             registered = [*self._entries, *self._teams, *self._workflows]
             known = {str(component.id): component for component in registered}
             for config_id, kind, name, description in published:

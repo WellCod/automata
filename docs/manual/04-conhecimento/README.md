@@ -160,6 +160,13 @@ flowchart LR
 - **Solução:** embedar tudo antes e prender o `PgVector` à conexão da transação da API, com savepoint: a confirmação de cada lote só vale no commit de fora.
 - **Onde:** `ingest.py` (`_replace_chunks`).
 
+### Duas ingestões do mesmo documento ao mesmo tempo
+
+- **Sintoma:** documento *concluído* que não aparecia em busca nenhuma, ou trecho de arquivo já removido que seguia respondendo.
+- **Causa:** a limpeza dos trechos rodava sem travar o registro. A ingestão que falhou apagava os trechos da que terminou logo antes, e uma ingestão que terminava durante a remoção gravava trechos órfãos.
+- **Solução:** apagar trechos exige o registro travado (`FOR UPDATE`) até o fim, como na troca e na remoção pelo painel.
+- **Onde:** `ingest.py` (`remove_content`, `_remove_leftovers`), `reprocess.py`.
+
 ### Origem fora do ar prendia documentos e dava 500
 
 - **Sintoma:** timeout da origem no meio do reprocessamento deixava os documentos em *processando*; no teste do conector, virava 500.
@@ -233,7 +240,7 @@ flowchart LR
 
 - **Sintoma:** a busca ficava mais lenta a cada documento. Com 30 mil trechos sintéticos de 1.200 caracteres e vetor de 1.536 posições, levava de 4 a 10 segundos.
 - **Causa:** o `hybrid_search` do Agno 3.3.0 ordena por uma nota que mistura texto e vetor, sem condição nenhuma. O Postgres lê todas as linhas e refaz o `to_tsvector` de cada trecho. Criar índice GIN e HNSW não muda esse plano: foi medido.
-- **Solução:** `IndexedPgVector` escolhe os candidatos antes e deixa a nota com o Agno. O resultado é o mesmo da leitura inteira.
+- **Solução:** `IndexedPgVector` escolhe os candidatos antes e deixa a nota com o Agno. O resultado é o mesmo da leitura inteira. A migration 0080 cria o índice nas bases existentes com `CONCURRENTLY`, sem travar a ingestão.
 - **HNSW ficou de fora:** a comparação de vetores sem índice custa cerca de 0,4 s nesse volume. O índice levou 2 minutos para montar, é aproximado e perde resultado com filtro.
 
 | Trechos com os termos (de 30 mil) | Leitura inteira | Por candidatos |

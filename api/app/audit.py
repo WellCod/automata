@@ -42,7 +42,7 @@ _SKIP_PREFIXES = (
 # conversa não é ação de administração: já está em agent_run, com quem chamou
 _RUN = re.compile(r"^/(agents|teams|workflows)/[^/]+/runs/?$")
 # POST que só lê
-_READ_SUFFIXES = ("/search", "/search/compare", "/chunk-preview")
+_READ_SUFFIXES = ("/search", "/search/compare", "/chunk-preview", "/configs/import/preview")
 _CONTINUE = re.compile(r"^/(agents|teams|workflows)/[^/]+/runs/[^/]+/continue$")
 _WEBHOOK = re.compile(r"^/api/v1/knowledge-connectors/[^/]+/webhook$")
 # id de titular no path: entra já como pseudônimo, para a exclusão não correr atrás dele

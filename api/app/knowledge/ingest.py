@@ -150,6 +150,33 @@ def remove_chunks(base: KnowledgeBase, content_id: UUID) -> None:
         vector_db.delete_by_content_id(str(content_id))
 
 
+def remove_content(base: KnowledgeBase, content_id: UUID) -> None:
+    """Tira o documento da base, com os trechos.
+
+    O registro fica travado do começo ao fim: outra ingestão do mesmo documento espera, e
+    depois não acha mais o registro. Sem a trava ela gravava trechos que ninguém apagaria.
+    """
+    with Session(get_engine()) as session:
+        content = session.get(KnowledgeContent, content_id, with_for_update=True)
+        if content is None:
+            return
+        remove_chunks(base, content_id)
+        session.delete(content)
+        session.commit()
+
+
+def _remove_leftovers(base: KnowledgeBase, content_id: UUID) -> None:
+    """Tira os trechos de documento que falhou sem ter nada indexado.
+
+    São sobras de uma versão anterior da ingestão, que gravava por lote. A contagem é
+    conferida com o registro travado: outra ingestão pode ter terminado nesse meio tempo.
+    """
+    with Session(get_engine()) as session:
+        content = session.get(KnowledgeContent, content_id, with_for_update=True)
+        if content is None or content.chunk_count == 0:
+            remove_chunks(base, content_id)
+
+
 def _replace_chunks(
     session: Session, vector_db: PgVector, content_id: UUID, docs: list[Document], digest: str
 ) -> int:
@@ -256,8 +283,7 @@ def ingest(
     except Exception as exc:
         logger.warning("ingestão falhou", extra={"content_id": str(content_id), "error": str(exc)})
         if not record_failure(content_id, str(exc)) and base is not None:
-            # sobra de uma versão anterior da ingestão, que gravava por lote
-            remove_chunks(base, content_id)
+            _remove_leftovers(base, content_id)
         return False
     finally:
         # cobra também o que foi gasto antes de uma falha no meio

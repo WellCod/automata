@@ -47,9 +47,26 @@ def _without_local_links(payload: ConfigPayload) -> ConfigPayload:
         member.version_id = None
     for step in step_nodes(portable.workflow.steps) if portable.workflow else []:
         step.version_id = None
-    if portable.run.approvers is not None:
-        portable.run.approvers.user_ids = []
+    approvers = portable.run.approvers
+    if approvers is not None and approvers.user_ids:
+        approvers.user_ids = []
+        if not approvers.roles:
+            # só o owner até escolherem de novo: sem política, quem pediu aprovaria o próprio pedido
+            approvers.roles = ["owner"]
     return portable
+
+
+def _validated(owner: str, payload: dict[str, Any]) -> ConfigPayload:
+    try:
+        return ConfigPayload.model_validate(payload)
+    except ValidationError as exc:
+        # regra que olha mais de um campo não tem `loc`: vai a mensagem dela
+        problems = ", ".join(
+            ".".join(map(str, error["loc"])) or error["msg"] for error in exc.errors()[:5]
+        )
+        raise PortabilityError(
+            f"'{owner}' tem campos que esta versão não aceita: {problems}"
+        ) from exc
 
 
 def _nested_ids(payload: ConfigPayload) -> list[UUID]:
@@ -153,6 +170,8 @@ class Importer:
                 AgentConfig.name == nested.name,
                 AgentConfig.current_version_id.is_not(None),
                 AgentConfig.archived_at.is_(None),
+                # dois citados de mesmo nome são configs diferentes, e não o mesmo duas vezes
+                AgentConfig.id.not_in(list(self._local_ids.values())),
             )
             .limit(2)
         ).all()
@@ -169,14 +188,7 @@ class Importer:
         return local_id
 
     def _create(self, exported: ExportedConfig, open_ids: frozenset[UUID]) -> UUID:
-        try:
-            payload = ConfigPayload.model_validate(exported.payload)
-        except ValidationError as exc:
-            fields = ", ".join(".".join(map(str, error["loc"])) for error in exc.errors()[:5])
-            raise PortabilityError(
-                f"'{exported.name}' tem campos que esta versão não aceita: {fields}"
-            ) from exc
-        payload = _without_local_links(payload)
+        payload = _without_local_links(_validated(exported.name, exported.payload))
         self._link_servers(exported.name, payload)
         self._link_bases(exported.name, payload)
         if payload.run.approvers is not None:
@@ -188,6 +200,9 @@ class Importer:
                 step.agent_id = self._nested(step.agent_id, open_ids)
             elif step.team_id is not None:
                 step.team_id = self._nested(step.team_id, open_ids)
+        # a troca de ids não passa pelas regras do schema: dois slugs iguais no arquivo gravariam
+        # um rascunho que não abre mais
+        payload = _validated(exported.name, payload.model_dump(mode="json", exclude_unset=True))
 
         config = self._service.create_config(exported.name, exported.description, exported.kind)
         self._check_write(config, payload)
@@ -220,9 +235,10 @@ class Importer:
                 )
             binding.server_id = server.id
             binding.tools = tools
-            binding.require_confirmation = [
-                tool for tool in binding.require_confirmation if tool in tools
-            ]
+            if "require_confirmation" in binding.model_fields_set:
+                binding.require_confirmation = [
+                    tool for tool in binding.require_confirmation if tool in tools
+                ]
             linked.append(binding)
         payload.mcp_servers = linked
 

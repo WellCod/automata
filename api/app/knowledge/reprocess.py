@@ -87,13 +87,15 @@ def plan_reprocess(session: Session, base_id: UUID) -> ReprocessPlan:
 
 def _remove_indexed(base: KnowledgeBase, content_id: UUID, message: str) -> None:
     """Tira os trechos do que saiu da origem e deixa o motivo no documento."""
-    remove_chunks(base, content_id)
     with Session(get_engine()) as session:
-        session.execute(
-            update(KnowledgeContent)
-            .where(KnowledgeContent.id == content_id)
-            .values(status="failed", status_message=message[:500], chunk_count=0)
-        )
+        # travado até o fim: uma ingestão simultânea não grava trechos entre a limpeza e o zero
+        content = session.get(KnowledgeContent, content_id, with_for_update=True)
+        if content is None:
+            return
+        remove_chunks(base, content_id)
+        content.status = "failed"
+        content.status_message = message[:500]
+        content.chunk_count = 0
         session.commit()
 
 

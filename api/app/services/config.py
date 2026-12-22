@@ -573,7 +573,7 @@ class ConfigService:
         """Nome e payload de cada membro, na versão que o time roda."""
         members: list[tuple[str, ConfigPayload]] = []
         for member in payload.team.members if payload.team else []:
-            agent = self._repo.get_config_to_link(member.agent_id)
+            agent = self._repo.get_config(member.agent_id)
             member_payload = self._payload_of(member.agent_id, member.version_id)
             if agent is not None and member_payload is not None:
                 members.append((agent.name, member_payload))
@@ -595,7 +595,7 @@ class ConfigService:
             return ["time precisa da seção 'team' com ao menos um membro"]
         errors: list[str] = []
         for member in payload.team.members:
-            agent = self._repo.get_config(member.agent_id)
+            agent = self._repo.get_config_to_link(member.agent_id)
             if agent is None:
                 errors.append(f"membro {member.agent_id} não existe")
                 continue
