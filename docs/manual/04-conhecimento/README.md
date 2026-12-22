@@ -100,7 +100,7 @@ flowchart LR
 1. Com HyDE ligado, um modelo da matriz escreve a resposta hipotética; os tokens entram no consumo do agente que buscou.
 2. A **pergunta é embedada antes** da busca, porque o Agno engole a falha do embedder e devolveria "nada encontrado".
 3. O tamanho do lote cresce quando há reordenação: o cross-encoder recebe até 3 vezes o número pedido.
-4. Busca no `PgVector`, com os filtros pedidos; filtro sem resultado é refeito sem filtro, e o aviso volta para o agente.
+4. Busca híbrida no `PgVector` (vetor e texto), com os filtros pedidos. A nota é a do Agno, dada só aos candidatos: os mais próximos no vetor e os que têm os termos da pergunta, achados por um índice GIN (`hybrid.py`); Filtro sem resultado é refeito sem filtro, e o aviso volta para o agente.
 5. Cross-encoder, se ligado; em falha, a busca segue sem ele. Depois MMR ou recência.
 6. A ferramenta devolve um JSON com a base, os trechos, o documento e a fonte de cada um. URL assinada sai só como a origem. O resultado ainda passa pelo exame de resultado de ferramenta (módulo Guardrails).
 
@@ -119,6 +119,7 @@ flowchart LR
 | O quê | Arquivo (em `api/app/knowledge/` salvo indicação) |
 |---|---|
 | Tabela vetorial por base | `runtime.py` |
+| Candidatos da busca híbrida e índice de texto | `hybrid.py` |
 | Embedders, preço e medição | `embedders.py` |
 | Leitura, ingestão e remoção de trechos | `ingest.py` |
 | Estratégias de corte | `chunking.py` |
@@ -193,6 +194,21 @@ flowchart LR
 - **Solução:** usar o engine da API.
 - **Onde:** #298, Fase 44.
 
+### Toda busca lia a base inteira
+
+- **Sintoma:** a busca ficava mais lenta a cada documento. Com 30 mil trechos sintéticos de 1.200 caracteres e vetor de 1.536 posições, levava de 4 a 10 segundos.
+- **Causa:** o `hybrid_search` do Agno 3.3.0 ordena por uma nota que mistura texto e vetor, sem condição nenhuma. O Postgres lê todas as linhas e refaz o `to_tsvector` de cada trecho. Criar índice GIN e HNSW não muda esse plano: foi medido.
+- **Solução:** `IndexedPgVector` escolhe os candidatos antes e deixa a nota com o Agno. O resultado é o mesmo da leitura inteira.
+- **HNSW ficou de fora:** a comparação de vetores sem índice custa cerca de 0,4 s nesse volume. O índice levou 2 minutos para montar, é aproximado e perde resultado com filtro.
+
+| Trechos com os termos (de 30 mil) | Leitura inteira | Por candidatos |
+|---|---|---|
+| 0 a 3 | 4,5 a 9 s | 0,25 a 0,7 s |
+| 750 a 1.500 | 3,8 a 4,5 s | 0,6 a 0,7 s |
+| mais de 2.000 | 4,5 a 10 s | volta à leitura inteira |
+
+Medido em 2026-12-22 num Postgres 17 de teste, em máquina dividida com outros processos: vale a proporção, não o valor absoluto.
+
 ### Google Docs nunca entrava na base
 
 - **Sintoma:** documentos nativos do Drive ficavam de fora da sincronização.
@@ -224,6 +240,7 @@ flowchart LR
 - **Trocar o embedder exige recriar a base** e reenviar tudo.
 - **Documentos de antes da Fase 31** (arquivo ou texto sem o original guardado) não reprocessam: aparecem como "reenviar".
 - **Sincronização de conector e reindexação de URL apagam os trechos antes de reingerir.** Se o embedder falhar no meio, o documento fica sem trechos e falha. Só o reprocessamento troca depois.
+- **Pergunta só com termo muito comum:** com os termos em mais de 2.000 trechos, a busca volta à leitura inteira, para não trocar o resultado.
 - **A busca não filtra por status:** durante o reprocessamento, os trechos antigos continuam respondendo.
 - **Custo de embedding fora do orçamento.** Fica em `embedding_usage`, separado do consumo dos agentes, e não entra no orçamento mensal. Na busca de teste, HyDE e cross-encoder são mostrados mas não gravados.
 - **A varredura de injeção só marca.** Usa termos fixos e deixa imagens de fora (risco aceito no ADR-0030).
@@ -242,6 +259,7 @@ flowchart LR
 | `api/tests/test_knowledge_bases.py` | Cadastro, embedder sem chave recusado, remover base apaga a tabela vetorial, permissões. |
 | `api/tests/test_knowledge_contents.py` | Upload indexa e fica buscável; erro do embedder vira mensagem; URL interna barrada; corte, prévia, reprocessamento; PDF com instrução embutida marcado. |
 | `api/tests/test_agent_knowledge.py` | Agente busca na base num run real e vê a fonte; base em uso não pode ser removida. |
+| `api/tests/test_pgvector.py` | Busca por candidatos igual à leitura inteira; plano usa o índice; migração cria o índice nas bases antigas. |
 | `api/tests/test_retrieval_strategy.py` | MMR, recência, HyDE, cross-encoder e filtros. |
 | `api/tests/test_evals_retrieval.py` | O documento certo volta entre os 3 primeiros: versão literal em todo PR, versão semântica com a Voyage na avaliação noturna. |
 | `api/tests/test_knowledge_connectors.py`, `test_evals_conectores*.py`, `test_google_sources.py` | Sincronização pela versão remota, filtro, webhook com assinatura, worker e job travado. |
