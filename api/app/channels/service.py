@@ -431,15 +431,22 @@ def _begin_message(message_id: UUID, user_id: str) -> bool:
         return True
 
 
-def _admit_model(message_id: UUID, subjects: tuple[str, ...]) -> bool:
-    """Registra a admissão antes de chamar o modelo, mesmo se o worker cair depois."""
+def _admit_model(message_ids: tuple[UUID, ...], subjects: tuple[str, ...]) -> bool:
+    """Registra a admissão antes de chamar o modelo, mesmo se o worker cair depois.
+
+    Vale para o turno inteiro: sem a marca nas mensagens juntadas, a retomada responderia
+    de novo o que a resposta interrompida já podia ter coberto.
+    """
     with Session(get_engine()) as session:
         if any(erase_in_progress(session, subject) for subject in subjects):
             return False
-        message = session.get(ChannelMessage, message_id, with_for_update=True)
-        if message is None or message.status != PROCESSING:
+        first = session.get(ChannelMessage, message_ids[0], with_for_update=True)
+        if first is None or first.status != PROCESSING:
             return False
-        message.meta = {**(message.meta or {}), "model_started": True}
+        for message_id in message_ids:
+            message = session.get(ChannelMessage, message_id, with_for_update=True)
+            if message is not None:
+                message.meta = {**(message.meta or {}), "model_started": True}
         session.commit()
         return True
 
@@ -604,6 +611,9 @@ async def _answer(
     """
     session_id = str(saved.conversation_id)
     message_ids = (saved.message_id, *others)
+    # a espera por vaga pode ter sido longa: uma pessoa pode ter assumido nesse meio tempo
+    if await asyncio.to_thread(_status, saved.conversation_id) != "bot":
+        return False
     if not await asyncio.to_thread(_begin_turn, message_ids, user_id):
         return False
     asked: list[str] = []
@@ -617,7 +627,7 @@ async def _answer(
         if channel.handoff_enabled:
             # a tool só existe no run do canal, onde há para quem passar (ADR-0044)
             target.tools = [*(target.tools or []), _handoff_tool(asked)]
-        if not await asyncio.to_thread(_admit_model, saved.message_id, subjects):
+        if not await asyncio.to_thread(_admit_model, message_ids, subjects):
             await asyncio.to_thread(_mark_turn, message_ids, "cancelled")
             return True
         run = await _run_message(target, saved, text, session_id, user_id)
@@ -633,7 +643,11 @@ async def _answer(
             extra={"channel_id": str(channel.id), "error_type": type(exc).__name__},
         )
         await asyncio.to_thread(_mark_turn, message_ids, "failed", EXECUTION_ERROR)
-        await asyncio.to_thread(deliver, channel, saved.conversation_id, reply, FAILED, "system")
+        # quem já fala com uma pessoa não recebe um pedido para tentar de novo
+        if await asyncio.to_thread(_status, saved.conversation_id) == "bot":
+            await asyncio.to_thread(
+                deliver, channel, saved.conversation_id, reply, FAILED, "system"
+            )
         return True
     content = redact_text(_text(run)).strip()
     paused = bool(getattr(run, "is_paused", False))
@@ -757,7 +771,8 @@ async def process(channel_id: UUID, accepted: Sequence[Accepted], limiter: Any =
     if loaded is None:
         return
     channel, config = loaded
-    for item in accepted:
+    # um webhook pode trazer várias mensagens: o pedido não espera as respostas às outras
+    for item in sorted(accepted, key=lambda entry: entry.command is None):
         saved, inbound = item.saved, item.inbound
         sender = providers.user_id(channel.kind, inbound.sender)
         # saída e pedido de atendente valem mesmo acima do limite e com o agente ocupado
@@ -766,6 +781,9 @@ async def process(channel_id: UUID, accepted: Sequence[Accepted], limiter: Any =
             continue
         if item.command == HUMAN:
             await _to_human(channel, saved, inbound.reply_to)
+            continue
+        if await asyncio.to_thread(_message_status, saved.message_id) is None:
+            # apagada pela saída da mesma pessoa, tratada antes
             continue
         if limiter is not None:
             # o limitador fala com o Redis de forma síncrona: fora do event loop
@@ -864,14 +882,18 @@ async def drain(channel: Channel, config: AgentConfig, conversation_id: UUID) ->
     """Responde a fila da conversa até esvaziar.
 
     Se outro worker já está na conversa, sai: ele confere a fila de novo depois de soltar
-    a reserva, e a mensagem já estava gravada antes desta tentativa.
+    a reserva, e a mensagem já estava gravada antes desta tentativa. Só sai quando a fila
+    continua no mesmo ponto: o turno pode ter sido respondido por outro durante a espera por
+    vaga, e a mensagem seguinte ficaria sem ninguém até a retomada.
     """
+    refused: UUID | None = None
     while (turn := await asyncio.to_thread(_next_turn, conversation_id)) is not None:
+        if turn.saved.message_id == refused:
+            return
         progressed = await answer(
             channel, config, turn.saved, turn.text, turn.reply_to, turn.sender, turn.others
         )
-        if not progressed:
-            return
+        refused = None if progressed else turn.saved.message_id
 
 
 # mensagem recebida e não respondida: o processo caiu entre o 200 ao provedor e a resposta

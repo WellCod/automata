@@ -105,8 +105,8 @@ flowchart TB
 1. A API não tem porta publicada, então o webhook entra pelo painel, que repassa o corpo cru e os cabeçalhos de assinatura.
 2. A API confere a assinatura (WhatsApp por `X-Hub-Signature-256`; Slack `v0`, com no máximo 5 minutos), extrai as mensagens, **grava** e só então responde 200. O agente roda depois, em segundo plano. Evento de outro número do mesmo app da Meta é ignorado.
 3. Cada mensagem usa uma chave de deduplicação. No Slack, eventos `message` e `app_mention` com o mesmo canal e horário da mensagem contam uma vez.
-4. "SAIR" e o pedido de atendente são reconhecidos na entrada, na frente do limite e da fila: valem mesmo com o agente respondendo, e a resposta que estava a caminho é descartada. Depois vêm os limites de 20 por minuto e 200 por dia por remetente; mídia recebe um aviso de "só texto".
-   - **Fila por conversa.** A tabela de mensagens é a fila. Uma conversa tem uma resposta por vez, entre réplicas (trava do Postgres), e as mensagens seguidas da mesma pessoa que chegaram enquanto o agente pensava viram um turno só, na ordem. Cada processo responde até `CHANNEL_MAX_CONCURRENT` (8) conversas ao mesmo tempo; o resto espera.
+4. "SAIR" e o pedido de atendente são reconhecidos na entrada, na frente do limite e da fila: valem mesmo com o agente respondendo, e a resposta que estava a caminho é descartada. Num webhook com várias mensagens, o pedido é tratado primeiro. Depois vêm os limites de 20 por minuto e 200 por dia por remetente; mídia recebe um aviso de "só texto".
+   - **Fila por conversa.** A tabela de mensagens é a fila. Uma conversa tem uma resposta por vez, entre réplicas (trava do Postgres), e as mensagens seguidas da mesma pessoa que chegaram enquanto o agente pensava viram um turno só, na ordem. Cada processo responde até `CHANNEL_MAX_CONCURRENT` (8) conversas ao mesmo tempo; o resto espera. Se uma pessoa assumir durante a espera, o agente não roda.
    - **Aviso de IA.** Sai antes da primeira resposta, seja ela do agente, do "só texto" ou da passagem para atendente. Se o provedor recusar, sai na próxima.
 5. O agente é montado com canário, a memória do remetente e a sessão da conversa. Com a passagem ligada, ganha a ferramenta `transferir_para_atendente`. Se uma pessoa da equipe já falou nesta conversa, as últimas 20 falas dela entram no contexto do agente, com dado pessoal mascarado.
 6. A resposta passa pela máscara de dados. Se a conversa mudou de estado enquanto o agente pensava, a resposta não sai.
@@ -152,6 +152,12 @@ Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso
 - **Sintoma:** quem escrevia "oi", "meu pedido" e "é o 4421" recebia três respostas, às vezes trocadas, e cada uma sem ver as outras.
 - **Causa:** cada mensagem rodava o agente por conta própria, ao mesmo tempo, na mesma sessão. O número de conexões com o banco também crescia com a rajada.
 - **Solução:** uma resposta por vez na conversa, com o que chegou no meio junto num turno só, e teto de respostas por processo.
+- **Onde:** Fase 60.
+
+### Turno com várias mensagens respondido de novo
+
+- **Causa:** só a primeira mensagem do turno guardava que o modelo já tinha sido chamado. Se a API caísse ali, a retomada tratava as outras como não vistas e respondia de novo.
+- **Solução:** a marca (`meta.model_started`) vai em todas as mensagens do turno, e a queda vira falha para o turno inteiro.
 - **Onde:** Fase 60.
 
 ### Canal parado sem ninguém saber
