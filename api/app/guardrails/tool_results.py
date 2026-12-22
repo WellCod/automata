@@ -24,7 +24,13 @@ from agno.run import RunContext
 from agno.run.base import BaseRunOutputEvent
 from agno.tools.function import ToolResult
 
-from app.guardrails.input import INJECTION_TERMS, BlockLog, json_texts, normalize
+from app.guardrails.input import (
+    INJECTION_TERMS,
+    BlockLog,
+    injection_hit,
+    json_texts,
+    normalize,
+)
 from app.guardrails.pii import PII_SCAN_MAX_CHARS
 from app.privacy import redact_text
 from app.schemas.config import ClassifierRule, GuardrailSettings
@@ -95,8 +101,7 @@ def result_text(result: Any) -> str | None:
 
 def term_hit(text: str, terms: list[str]) -> str | None:
     """Primeiro termo (já normalizado) encontrado no texto, olhando só até o teto do scan."""
-    folded = normalize(text[:PII_SCAN_MAX_CHARS])
-    return next((term for term in terms if term in folded), None)
+    return injection_hit(normalize(text[:PII_SCAN_MAX_CHARS]), terms)
 
 
 @dataclass

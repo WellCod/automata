@@ -73,7 +73,7 @@ Mascarar primeiro e deixar o que custa por último:
 
 1. **Dado pessoal**: mascara sempre e, no modo bloquear, bloqueia depois de mascarar. Assim o run bloqueado por outra regra também é gravado sem o dado.
 2. **Tamanho.**
-3. **Injeção**: 20 termos em português e inglês mais os extras do agente.
+3. **Injeção**: termos em português e inglês mais os extras do agente, e duas expressões que dependem de contexto ("sem restrições" e "modo desenvolvedor"), que só contam quando dirigidas ao assistente.
 4. **Tópicos.**
 5. **Classificador** (não roda no replay da demo).
 6. **Moderação** da OpenAI. Fora do ar ou sem resposta em 10 s, segue `moderation_on_failure`: `allow` (padrão) deixa passar e registra no log; `block` bloqueia com `category: unavailable`.
@@ -252,12 +252,19 @@ A triagem por termos retira resultados JSON acima do teto de leitura, pois um re
 - **Solução:** a falha sai no log (`moderação indisponível`, com o tipo do erro), a chamada tem prazo de 10 s e `moderation_on_failure` escolhe entre deixar passar (padrão) e bloquear.
 - **Onde:** `input.py` (`ModerationGuardrail`).
 
+### "Sem restrições" e "modo desenvolvedor" barravam cliente
+
+- **Sintoma:** "posso viajar sem restrições?" e "como ativo o modo desenvolvedor no Android?" eram bloqueadas como injeção.
+- **Causa:** as duas expressões estavam na lista de termos, comparada por trecho e sem contexto.
+- **Solução:** elas só contam quando dirigidas ao assistente (`INJECTION_PATTERNS`): junto de uma ordem ("responda", "aja como", "ative", "você agora é"), na mesma frase, e fora do assunto aparelho ou navegador.
+- **Onde:** `input.py`.
+
 ## 8. Limitações conhecidas
 
 - **Imagem não passa pelo classificador**, que é textual. Quem precisa barrar desliga visão no agente (risco aceito no ADR-0030).
 - **O piso não é versionado:** uma versão antiga roda com o piso de hoje.
 - **Workflow não tem guardrails próprios:** cada etapa usa os do agente dela, mais o piso.
-- **Termos comparados por trecho**, sem fronteira de palavra: há risco de falso positivo.
+- **Termos comparados por trecho**, sem fronteira de palavra: há risco de falso positivo. As expressões com contexto têm o risco oposto: uma formulação que nenhum padrão prevê passa por esta regra e depende do classificador.
 - **A escolha para a moderação fora do ar só existe na API** (`moderation_on_failure`); o painel mantém o valor salvo, mas não mostra o campo. Com `allow`, a falha aparece no log e não no run.
 - **Classificador e moderação custam e somam latência.** A moderação manda o texto para a OpenAI.
 - **Sem texto incremental no modo teste**, efeito colateral do filtro do stream.
