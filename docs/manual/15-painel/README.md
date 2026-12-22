@@ -205,6 +205,12 @@ O `web/Dockerfile` instala o pnpm pelo npm (o Node 26 não traz corepack), monta
 - **Sintoma:** time ou workflow que não carregava abria em branco, e salvar gravaria o vazio por cima.
 - **Solução:** sem dados não há formulário: erro, "Tentar de novo" e "Voltar".
 
+### Listas cortadas em 100 sem aviso
+
+- **Sintoma:** com mais de 100 times, workflows ou agentes publicados, os que passavam disso não apareciam na lista nem nos seletores (membros do time, etapas, canais, integrações).
+- **Causa:** as telas pediam uma página de 100 à API e ignoravam o `total`.
+- **Solução:** `fetchAllConfigs` busca todas as páginas. Onde a API só devolve os mais recentes, sem total, o `LimitNotice` avisa quando o teto é atingido: 200 conversas (antes a fila pedia 50), 200 mensagens, 100 pedidos de titular e 12 falhas na caixa de entrada.
+
 ### Sessão vencida escondia o texto em edição
 
 - **Sintoma:** depois de 1 hora, o editor de agente dava lugar a "Erro ao carregar o agente", e o que não estava salvo ia junto. Nos outros editores, salvar só dizia que falhou.
@@ -231,7 +237,8 @@ Healthcheck em `127.0.0.1` e `web/server.js` do standalone estão no [módulo 14
 - **Sessão vencida no meio de uma comparação de versões ou da revisão de uma etapa:** o login aparece, mas a ação falha e precisa ser repetida.
 - **Aviso de alteração não salva** vale para links, fechar e recarregar; o botão Voltar do navegador e o "Sair" não avisam.
 - **Polling em vez de push** em execuções, fila, aprovações e canais.
-- **Busca global** só por nome, em configs e bases.
+- **Busca global** só por nome, em configs e bases, com até 12 configs e 6 bases por busca, sem aviso de corte.
+- **Listas só com os mais recentes** (conversas, mensagens, pedidos de titular, falhas): o painel avisa do corte, mas não há como abrir os mais antigos sem paginação na API.
 - **e2e cobre pouco:** 13 testes com a API simulada; a API real fica com o `compose-smoke` do CI.
 - **O build baixa a fonte Geist** da internet.
 

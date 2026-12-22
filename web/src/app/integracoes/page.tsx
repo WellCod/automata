@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound } from "lucide-react";
 import { useId, useState } from "react";
 import client from "@/lib/api/client";
+import { fetchAllConfigs } from "@/lib/api/configs";
 import { apiErrorMessage } from "@/lib/api/errors";
 import { mcpSnippet } from "@/lib/mcp-snippet";
 import type { components } from "@/lib/api/schema.d.ts";
@@ -21,13 +22,7 @@ const inputCls =
 function usePublished(kind: "agent" | "team") {
   return useQuery({
     queryKey: ["configs", "published", kind],
-    queryFn: async () => {
-      const result = await client.GET("/api/v1/configs", {
-        params: { query: { kind, status: "published", page_size: 100 } },
-      });
-      if (result.error) throw new Error("Falha ao carregar");
-      return result.data!.items;
-    },
+    queryFn: () => fetchAllConfigs({ kind, status: "published" }, "Falha ao carregar"),
   });
 }
 
@@ -35,13 +30,7 @@ function usePublished(kind: "agent" | "team") {
 function useTestable(kind: "agent" | "team") {
   return useQuery({
     queryKey: ["configs", "testable", kind],
-    queryFn: async () => {
-      const result = await client.GET("/api/v1/configs", {
-        params: { query: { kind, page_size: 100 } },
-      });
-      if (result.error) throw new Error("Falha ao carregar");
-      return result.data!.items;
-    },
+    queryFn: () => fetchAllConfigs({ kind }, "Falha ao carregar"),
   });
 }
 

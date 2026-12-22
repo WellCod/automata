@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
+import { LimitNotice } from "@/components/ui/limit-notice";
 import { Button } from "@/components/ui/button";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
@@ -202,6 +203,9 @@ export function SubjectActions({
   );
 }
 
+// teto da API para a lista de pedidos
+const MAX_REQUESTS = 100;
+
 function requestTotal(r: DataSubjectRequest): number {
   return Object.values(r.counts ?? {}).reduce<number>(
     (sum, n) => sum + (typeof n === "number" ? n : 0),
@@ -297,6 +301,9 @@ export function RequestsTable({
           ))}
         </tbody>
       </table>
+      <LimitNotice count={requests.length} limit={MAX_REQUESTS}>
+        Só os {MAX_REQUESTS} pedidos mais recentes aparecem aqui.
+      </LimitNotice>
     </div>
   );
 }

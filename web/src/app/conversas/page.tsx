@@ -3,11 +3,14 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { LimitNotice } from "@/components/ui/limit-notice";
 import { Badge } from "@/components/ui/status-badge";
 import {
   type ConversationDetail,
   type ConversationStatus,
   KIND_LABEL,
+  MAX_CONVERSATIONS,
+  MAX_MESSAGES,
   useConversation,
   useConversationAction,
   useConversationActionPending,
@@ -82,6 +85,9 @@ function Conversation({
           {conversation.assigned_label ? ` · com ${conversation.assigned_label}` : ""}
         </p>
       )}
+      <LimitNotice count={conversation.messages.length} limit={MAX_MESSAGES}>
+        Só as {MAX_MESSAGES} mensagens mais recentes aparecem aqui.
+      </LimitNotice>
       <ol className="border-border flex max-h-[60vh] flex-col gap-2 overflow-y-auto rounded border p-3">
         {conversation.messages.map((message) => (
           <li
@@ -198,38 +204,44 @@ export default function ConversationsPage() {
           ))}
         </div>
         <div className="flex flex-col gap-4 md:flex-row">
-          <ul aria-label="Fila" className="flex w-full flex-col md:w-80 md:flex-none">
-            {isLoading && <li className="text-muted-foreground text-[13px]">Carregando…</li>}
-            {error && <li className="text-destructive text-[13px]">{error.message}</li>}
-            {!isLoading && !error && list.length === 0 && (
-              <li className="text-muted-foreground text-[13px]">Nenhuma conversa aqui.</li>
-            )}
-            {list.map((conversation) => (
-              <li key={conversation.id}>
-                <button
-                  type="button"
-                  onClick={() => setSelected(conversation.id)}
-                  className={cn(
-                    "border-border flex w-full flex-col gap-0.5 border-t px-2 py-2 text-left text-[13px]",
-                    selected === conversation.id ? "bg-muted" : "hover:bg-muted/50",
-                  )}
-                >
-                  <span className="text-foreground font-medium">
-                    {conversation.user_id}
-                    {drafts[conversation.id]?.trim() && (
-                      <span className="text-accent ml-2 text-[11px]">Rascunho</span>
+          <div className="w-full md:w-80 md:flex-none">
+            <ul aria-label="Fila" className="flex flex-col">
+              {isLoading && <li className="text-muted-foreground text-[13px]">Carregando…</li>}
+              {error && <li className="text-destructive text-[13px]">{error.message}</li>}
+              {!isLoading && !error && list.length === 0 && (
+                <li className="text-muted-foreground text-[13px]">Nenhuma conversa aqui.</li>
+              )}
+              {list.map((conversation) => (
+                <li key={conversation.id}>
+                  <button
+                    type="button"
+                    onClick={() => setSelected(conversation.id)}
+                    className={cn(
+                      "border-border flex w-full flex-col gap-0.5 border-t px-2 py-2 text-left text-[13px]",
+                      selected === conversation.id ? "bg-muted" : "hover:bg-muted/50",
                     )}
-                  </span>
-                  <span className="text-muted-foreground truncate text-[12px]">
-                    {conversation.last_message ?? "—"}
-                  </span>
-                  <span className="text-muted-foreground text-[11px]">
-                    {conversation.channel_name} · {when(conversation.last_message_at)}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
+                  >
+                    <span className="text-foreground font-medium">
+                      {conversation.user_id}
+                      {drafts[conversation.id]?.trim() && (
+                        <span className="text-accent ml-2 text-[11px]">Rascunho</span>
+                      )}
+                    </span>
+                    <span className="text-muted-foreground truncate text-[12px]">
+                      {conversation.last_message ?? "—"}
+                    </span>
+                    <span className="text-muted-foreground text-[11px]">
+                      {conversation.channel_name} · {when(conversation.last_message_at)}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <LimitNotice count={list.length} limit={MAX_CONVERSATIONS}>
+              Só as {MAX_CONVERSATIONS} conversas mais recentes aparecem aqui.
+              {tab !== "closed" && " Encerre as resolvidas para ver as mais antigas."}
+            </LimitNotice>
+          </div>
           {detail && selected ? (
             <Conversation
               key={detail.id}

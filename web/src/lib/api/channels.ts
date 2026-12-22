@@ -59,11 +59,17 @@ export function useSaveChannel() {
   });
 }
 
+// tetos da API: a fila devolve as mais recentes e a conversa, as últimas mensagens
+export const MAX_CONVERSATIONS = 200;
+export const MAX_MESSAGES = 200;
+
 export function useConversations(status: ConversationStatus) {
   return useQuery({
     queryKey: ["conversations", status],
     queryFn: async () => {
-      const result = await client.GET("/api/v1/conversations", { params: { query: { status } } });
+      const result = await client.GET("/api/v1/conversations", {
+        params: { query: { status, limit: MAX_CONVERSATIONS } },
+      });
       if (result.error) throw new Error("Falha ao carregar as conversas");
       return result.data!;
     },

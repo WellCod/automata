@@ -5,9 +5,13 @@ import { Activity, ArrowRight, FolderSync, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { CatalogHeader } from "@/components/layout/catalog-header";
+import { LimitNotice } from "@/components/ui/limit-notice";
 import { usePendingApprovals } from "@/lib/api/approvals";
 import client from "@/lib/api/client";
 import { resourceLink } from "@/lib/workspace-url";
+
+// teto da API nas listas de falha, repetido nas aprovações
+const SECTION_LIMIT = 12;
 
 const dateFormat = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
 
@@ -35,6 +39,7 @@ function Section({
   pending,
   failed,
   count,
+  limitNotice,
   action,
   children,
 }: {
@@ -44,6 +49,7 @@ function Section({
   pending: boolean;
   failed: boolean;
   count: number;
+  limitNotice?: string;
   action?: ReactNode;
   children: ReactNode;
 }) {
@@ -70,6 +76,13 @@ function Section({
         <p className="text-muted-foreground px-4 pb-3 text-sm">{empty}</p>
       )}
       {count > 0 && <ul>{children}</ul>}
+      {limitNotice && (
+        <div className="border-border border-t px-2">
+          <LimitNotice count={count} limit={SECTION_LIMIT}>
+            {limitNotice}
+          </LimitNotice>
+        </div>
+      )}
     </section>
   );
 }
@@ -115,11 +128,11 @@ export default function OperationsPage() {
           empty="Nenhuma aprovação pendente."
           action={
             <Link href="/aprovacoes" className="text-accent rounded text-sm hover:underline">
-              Ver todas
+              Ver todas{approvals.data?.length ? ` (${approvals.data.length})` : ""}
             </Link>
           }
         >
-          {approvals.data?.slice(0, 12).map((item) => (
+          {approvals.data?.slice(0, SECTION_LIMIT).map((item) => (
             <Item
               key={item.run_id}
               href={"/aprovacoes?pendencia=" + encodeURIComponent(item.run_id)}
@@ -135,6 +148,7 @@ export default function OperationsPage() {
             pending={runs.isPending}
             failed={runs.isError}
             count={runs.data?.length ?? 0}
+            limitNotice={`Só as ${SECTION_LIMIT} falhas mais recentes aparecem aqui.`}
             empty="Nenhuma execução falhou nos últimos 7 dias."
             action={<span className="text-muted-foreground text-xs">Últimos 7 dias</span>}
           >
@@ -155,6 +169,7 @@ export default function OperationsPage() {
             pending={syncs.isPending}
             failed={syncs.isError}
             count={syncs.data?.length ?? 0}
+            limitNotice={`Só os ${SECTION_LIMIT} conectores com falha mais recente aparecem aqui.`}
             empty="Nenhum conector com falha na última sincronização."
           >
             {syncs.data?.map((item) => (
