@@ -44,6 +44,7 @@ jobs:
     outputs:
       api: ${{ steps.full.outputs.enabled || steps.filter.outputs.api }}
       web: ${{ steps.full.outputs.enabled || steps.filter.outputs.web }}
+      infra: ${{ steps.full.outputs.enabled || steps.filter.outputs.infra }}
     steps:
       - id: full
         if: github.event_name == 'workflow_dispatch'
@@ -63,6 +64,12 @@ jobs:
             web:
               - 'web/**'
               - 'pnpm-lock.yaml'
+              - '.github/workflows/**'
+            infra:
+              - 'docker-compose*.yml'
+              - 'deploy/**'
+              - 'scripts/**'
+              - '.env.example'
               - '.github/workflows/**'
 
   api:
@@ -214,11 +221,40 @@ jobs:
             exit 1
           fi
 
+  # Scripts, compose e Caddyfile: sem isto, um PR só de infraestrutura passava sem teste
+  infra:
+    needs: changes
+    if: needs.changes.outputs.infra == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: scripts de shell
+        run: shellcheck --severity=warning scripts/*.sh scripts/tests/*.sh deploy/backup/*.sh
+      - name: provision e upgrade da instância
+        run: bash scripts/tests/instance-test.sh
+      - name: arquivos do compose
+        run: |
+          cp .env.example .env
+          docker compose -f docker-compose.yml --profile tls --profile backup config -q
+          docker compose -f docker-compose.yml -f docker-compose.dev.yml config -q
+          docker compose -f docker-compose.demo.yml --profile tls config -q
+      - name: Caddyfile com e sem o subdomínio da API
+        run: |
+          docker pull mirror.gcr.io/library/caddy:2.10-alpine
+          for api_domain in "" api.exemplo.com; do
+            docker run --rm -e DOMAIN=exemplo.com -e API_DOMAIN="$api_domain" \
+              -e API_SITE="${api_domain:+enabled}" -v "$PWD/deploy:/etc/caddy:ro" \
+              mirror.gcr.io/library/caddy:2.10-alpine \
+              caddy validate --config /etc/caddy/Caddyfile
+          done
+
   # Compose de produção de ponta a ponta (ARQ-04): foi por nunca subir que o .env não
   # chegava à API (OPS-02). Replay da demo, sem chave de LLM.
   compose-smoke:
     needs: changes
-    if: needs.changes.outputs.api == 'true' || needs.changes.outputs.web == 'true'
+    if: >-
+      needs.changes.outputs.api == 'true' || needs.changes.outputs.web == 'true' ||
+      needs.changes.outputs.infra == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -292,7 +328,7 @@ jobs:
         run: docker compose logs --tail 200
 
   gate:
-    needs: [secrets, changes, api, web, e2e, api-image, web-image, compose-smoke]
+    needs: [secrets, changes, api, web, e2e, api-image, web-image, infra, compose-smoke]
     if: always()
     runs-on: ubuntu-latest
     steps:

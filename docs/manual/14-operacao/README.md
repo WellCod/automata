@@ -62,11 +62,12 @@ Testes: `cd api && uv run pytest -m "not nightly"`, `pnpm --filter web test` e `
 ```bash
 DOMAIN=... OWNER_EMAIL=... scripts/instance.sh provision
 scripts/instance.sh upgrade vX.Y.Z
+scripts/instance.sh backup
 scripts/instance.sh status
 ```
 
-- `provision` gera o `.env` a partir do `.env.example`, com par RSA novo, senha do banco, chave de cifra e senha do backup; sobe com `tls` (e `backup`, se houver bucket); cria o owner com senha provisória.
-- `upgrade` faz backup, troca `AUTOMATA_VERSION`, baixa e sobe.
+- `provision` gera o `.env` a partir do `.env.example`, com par RSA novo, senha do banco, chave de cifra e senha do backup; sobe com `tls` (e `backup`, se houver bucket); cria o owner com senha provisória. Se falhar no meio (DNS, download), rode o mesmo comando de novo: ele continua com as chaves já geradas.
+- `upgrade` faz backup, leva o clone do git para a tag pedida (compose, Caddyfile e scripts), troca `AUTOMATA_VERSION`, baixa as imagens, reconstrói a do backup e sobe. Arquivo versionado alterado à mão ou versão que não existe: recusa antes de mudar qualquer coisa.
 - Voltar uma versão: [`docs/atualizacao.md`](../../atualizacao.md). Restaurar o backup: [`docs/restauracao.md`](../../restauracao.md).
 
 ## 4. Como funciona por dentro
@@ -77,7 +78,7 @@ scripts/instance.sh status
 |---|---|
 | `docker-compose.yml` | Produção: imagens do GHCR por `AUTOMATA_VERSION`, `.env` inteiro na API, painel em `127.0.0.1`, limites de CPU e memória, log limitado |
 | `docker-compose.dev.yml` | Override de dev: imagem local, código montado, painel em contêiner só com `--profile docker-web`, worker só com `--profile worker` |
-| `docker-compose.demo.yml` | Demo com `DEMO_REPLAY=true` fixo |
+| `docker-compose.demo.yml` | Demo com `DEMO_REPLAY=true` fixo, painel em `127.0.0.1` e HTTPS com `--profile tls` |
 
 O `.env` inteiro chega à API por `env_file`, e um teste garante que toda variável do `Settings` está no `.env.example`.
 
@@ -110,7 +111,8 @@ Uma tag `v*` dispara `publish.yml`: imagens da API e do painel no GHCR com as ta
 | Job | O que faz |
 |---|---|
 | `secrets` | gitleaks nos commits do PR |
-| `changes` | Decide se roda API, painel ou os dois |
+| `changes` | Decide se roda API, painel ou infraestrutura |
+| `infra` | shellcheck, `provision` e `upgrade` com um `docker` falso, validação dos arquivos do compose e do Caddyfile |
 | `api` | `pip-audit`, ruff, mypy, pytest com cobertura mínima de 70% |
 | `web` | `pnpm audit`, tipos gerados, `tsc`, lint, prettier, Vitest |
 | `e2e` | Playwright |
@@ -152,6 +154,19 @@ O dependabot abre PRs semanais (npm e uv) e mensais (actions e Docker). Ficam ig
 | [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | Backup fora da VM, 7 diários e 4 semanais, restauração testada | — |
 
 ## 7. Problemas e bugs que resolvemos
+
+### Backup de instância nova saía com erro
+
+- **Sintoma:** até o primeiro domingo, `backup once` terminava com erro, e o `upgrade` parava ali.
+- **Causa:** `aws s3 ls` sai com 1, sem mensagem, quando o prefixo não tem objeto, e `weekly/` ainda estava vazio.
+- **Solução:** saída 1 sem mensagem é lista vazia; erro com mensagem continua interrompendo.
+- **Onde:** Fase 60.
+
+### Atualização só trocava as imagens
+
+- **Sintoma:** compose, Caddyfile, scripts e a imagem do backup ficavam na versão antiga. Um `provision` com falha no meio também não podia ser repetido.
+- **Solução:** o `upgrade` leva os arquivos junto e o `provision` é retomável. `scripts/tests/instance-test.sh` cobre os dois, e o CI passou a testar PR só de infraestrutura.
+- **Onde:** Fase 60.
 
 ### Downloads de imagens no CI
 
@@ -248,6 +263,8 @@ O [ensaio da Fase 55](../../restauracao.md#ensaio-da-fase-55) registra o build l
 | `api/tests/test_migracoes_ida_e_volta.py` | `downgrade base` e `upgrade head`; imagem velha recusa banco novo; lock com o índice concorrente |
 | `api/tests/test_agno_migrations.py` | Banco novo migra e a segunda rodada não muda nada |
 | `api/tests/test_compose_env.py` | `env_file` no compose, `.env.example` completo, log limitado, painel local |
+| `scripts/tests/instance-test.sh` | `provision` retomável, `upgrade` com arquivos e imagem do backup, recusas |
+| `deploy/backup/test.sh` | Backup, validação e restauração nos cenários de falha e de sucesso |
 | `api/tests/test_health.py` | Banco fora, versão, migration, poller |
 | `api/tests/test_contrato_agno.py` | Internos do Agno e do httpx que o projeto usa |
 | CI `compose-smoke`, `api-image`, `web-image` | O sistema sobe de verdade |

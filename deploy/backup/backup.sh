@@ -8,6 +8,8 @@
 # AWS_DEFAULT_REGION, BACKUP_PASSPHRASE (cifra o arquivo), BACKUP_KEEP_DAILY (7),
 # BACKUP_KEEP_WEEKLY (4), BACKUP_HOUR (3).
 # O ash da imagem Alpine propaga falhas de qualquer etapa do dump cifrado.
+# o ash do Alpine tem pipefail; a regra só vale para o sh mínimo do POSIX
+# shellcheck disable=SC3040
 set -eu -o pipefail
 . "$(dirname "$0")/dump.sh"
 
@@ -28,11 +30,25 @@ aws_s3() {
 
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) backup: $*"; }
 
+# Conteúdo de um prefixo. O `aws s3 ls` sai com 1 e sem mensagem quando não há objeto,
+# o caso do weekly/ até o primeiro domingo; erro de verdade sempre traz mensagem.
+list_prefix() (
+  errors=$(mktemp) || exit 1
+  trap 'rm -f "$errors"' EXIT
+  status=0
+  found=$(aws_s3 ls "$BUCKET/$1/" 2>"$errors") || status=$?
+  if [ "$status" -ne 0 ] && { [ -n "$found" ] || [ -s "$errors" ]; }; then
+    cat "$errors" >&2
+    exit "$status"
+  fi
+  printf '%s\n' "$found"
+)
+
 # apaga os mais antigos de um prefixo, mantendo os N mais recentes (nome com data ordena)
 prune() {
   prefix="$1"
   keep="$2"
-  listing=$(aws_s3 ls "$BUCKET/$prefix/") || return 1
+  listing=$(list_prefix "$prefix") || return 1
   printf '%s\n' "$listing" | awk '$4 ~ /\.dump\.enc$/ {print $4}' | sort -r \
     | tail -n +"$((keep + 1))" | while read -r old; do
       aws_s3 rm "$BUCKET/$prefix/$old" >/dev/null || return 1
@@ -84,7 +100,7 @@ loop() {
 
 case "${1:-loop}" in
   once) once ;;
-  list) aws_s3 ls "$BUCKET/daily/"; aws_s3 ls "$BUCKET/weekly/" || true ;;
+  list) list_prefix daily; list_prefix weekly ;;
   loop) loop ;;
   *) echo "uso: backup.sh [once|loop|list]" >&2; exit 2 ;;
 esac
