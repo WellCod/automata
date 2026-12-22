@@ -4,7 +4,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.main import SyncPublishedAgentsMiddleware
+from app.settings import get_settings
 
 
 class _Published:
@@ -20,7 +20,12 @@ class _Published:
 
 
 @pytest.mark.parametrize("path", ["/agents/x/runs", "/teams/x/runs", "/workflows/x/runs", "/mcp"])
-def test_rota_de_run_sincroniza(path: str) -> None:
+def test_rota_de_run_sincroniza(path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    # app.main monta o app ao ser importado: pede uma URL válida, mas não conecta
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://x:x@127.0.0.1:1/x")
+    get_settings.cache_clear()
+    from app.main import SyncPublishedAgentsMiddleware
+
     published = _Published()
     app = FastAPI()
     app.add_middleware(SyncPublishedAgentsMiddleware, published=published)  # type: ignore[arg-type]
