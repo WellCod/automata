@@ -83,7 +83,7 @@ Uma checagem que não pôde rodar (juiz no modo demo, versão sem schema) fica *
 
 ### Gate
 
-`agent_config.require_passing_evals`, fora da versão. Publicar com o gate ligado e o rascunho sem execução verde responde 409. Vale também para o canário a partir do rascunho. Rollback não passa pelo gate.
+`agent_config.require_passing_evals`, fora da versão. Publicar com o gate ligado e o rascunho sem execução verde responde 409. A execução precisa ser da suíte como ela está agora: caso criado, editado ou apagado depois dela também barra. Vale também para o canário a partir do rascunho. Rollback não passa pelo gate.
 
 ### Agendamento e aviso
 
@@ -179,6 +179,20 @@ Antes de chamar o modelo do juiz, a suíte verifica o limite bloqueante da confi
 - **Causa:** no boot, toda execução em andamento virava falha.
 - **Solução:** batimento; falha só depois de 15 min sem sinal.
 - **Onde:** #299, Fase 44.
+
+### A trava aceitava suíte verde de antes de os casos mudarem
+
+- **Sintoma:** com a suíte verde, dava para criar um caso que reprovaria e publicar sem rodar de novo.
+- **Causa:** a trava olhava só a versão, e os casos ficam fora dela.
+- **Solução:** compara os casos congelados na execução com os atuais.
+- **Onde:** Fase 60.
+
+### Queda da API escondia a regressão
+
+- **Sintoma:** depois de uma suíte interrompida, a regressão seguinte não mandava aviso. Uma execução já dada como interrompida também podia voltar a "concluída".
+- **Causa:** o aviso comparava com a interrompida, que não é verde, e concluía que o estado não tinha mudado.
+- **Solução:** a interrompida fica fora da comparação, e só execução ativa pode ser encerrada.
+- **Onde:** Fase 60.
 
 ### Suíte do time instável
 
