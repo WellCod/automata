@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
 import type { components } from "@/lib/api/schema.d.ts";
@@ -88,9 +88,15 @@ export function useConversation(id: string | null) {
 
 type Action = "take" | "release" | "close";
 
+/** Se há ação desta conversa em andamento, mesmo iniciada antes de trocar de conversa. */
+export function useConversationActionPending(id: string): boolean {
+  return useIsMutating({ mutationKey: ["conversation-action", id] }) > 0;
+}
+
 export function useConversationAction(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: ["conversation-action", id],
     mutationFn: async (args: { action: Action } | { action: "reply"; text: string }) => {
       const params = { params: { path: { conversation_id: id } } };
       const result =

@@ -201,8 +201,16 @@ O prazo também podia vencer durante a montagem do agente. A reserva da mensagem
 - **Solução:** o poller retoma mensagens presas com `SKIP LOCKED`.
 - **Onde:** #345, Fase 53.
 
+### Rascunho do atendente ia para outra conversa
+
+- **Sintoma:** o texto escrito para um cliente continuava na caixa depois de escolher outra conversa na fila, pronto para ser enviado à pessoa errada.
+- **Causa:** a caixa era um estado único da tela, sem ligação com a conversa aberta.
+- **Solução:** um rascunho por conversa, com a marca "Rascunho" na fila. O envio que termina depois da troca limpa só a conversa enviada, e ela fica com o botão travado até lá.
+- **Onde:** `web/src/app/conversas/page.tsx`.
+
 ## 8. Limitações conhecidas
 
+- **Rascunho só na tela:** sair de "Conversas" ou recarregar a página apaga os rascunhos do atendente.
 - **Time sem compactação**; membros de time sem memória própria.
 - **Workflow sem memória**, nem nas etapas: a factory do workflow não passa o dono da memória aos agentes delas.
 - **Prazo da memória** pela versão vigente: config só com rascunho nunca expira; o prazo conta da última atualização, e ler não renova.

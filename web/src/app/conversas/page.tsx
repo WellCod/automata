@@ -10,6 +10,7 @@ import {
   KIND_LABEL,
   useConversation,
   useConversationAction,
+  useConversationActionPending,
   useConversations,
 } from "@/lib/api/channels";
 import { cn } from "@/lib/utils";
@@ -38,19 +39,31 @@ function who(author: string, label: string | null | undefined): string {
   return label ?? "Atendente";
 }
 
-function Conversation({ conversation }: { conversation: ConversationDetail }) {
-  const act = useConversationAction(conversation.id);
-  const [text, setText] = useState("");
+function Conversation({
+  conversation,
+  draft,
+  onDraftChange,
+  onReplySent,
+}: {
+  conversation: ConversationDetail;
+  draft: string;
+  onDraftChange: (text: string) => void;
+  onReplySent: (sentText: string) => void;
+}) {
+  const conversationAction = useConversationAction(conversation.id);
+  const actionPending = useConversationActionPending(conversation.id);
   const human = conversation.status === "human";
 
-  function run(args: Parameters<typeof act.mutate>[0], done?: string) {
-    act.mutate(args, {
-      onSuccess: () => {
-        if (done) toast.success(done);
-        if (args.action === "reply") setText("");
-      },
-      onError: (e) => toast.error(e.message),
-    });
+  // mutateAsync em vez dos callbacks do mutate: eles não rodam se o atendente trocar de
+  // conversa antes da resposta, e o texto já enviado continuaria na caixa
+  async function run(args: Parameters<typeof conversationAction.mutate>[0], done?: string) {
+    try {
+      await conversationAction.mutateAsync(args);
+      if (done) toast.success(done);
+      if (args.action === "reply") onReplySent(args.text);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Falha na conversa");
+    }
   }
 
   return (
@@ -95,18 +108,22 @@ function Conversation({ conversation }: { conversation: ConversationDetail }) {
           <Button
             size="sm"
             variant="accent"
-            onClick={() => run({ action: "take" }, "Conversa assumida")}
+            onClick={() => void run({ action: "take" }, "Conversa assumida")}
           >
             Assumir
           </Button>
         )}
         {human && (
-          <Button size="sm" onClick={() => run({ action: "release" }, "Devolvida ao agente")}>
+          <Button size="sm" onClick={() => void run({ action: "release" }, "Devolvida ao agente")}>
             Devolver ao agente
           </Button>
         )}
         {conversation.status !== "closed" && (
-          <Button size="sm" variant="muted" onClick={() => run({ action: "close" }, "Encerrada")}>
+          <Button
+            size="sm"
+            variant="muted"
+            onClick={() => void run({ action: "close" }, "Encerrada")}
+          >
             Encerrar
           </Button>
         )}
@@ -116,7 +133,7 @@ function Conversation({ conversation }: { conversation: ConversationDetail }) {
           className="flex flex-col gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            if (text.trim()) run({ action: "reply", text });
+            if (draft.trim() && !actionPending) void run({ action: "reply", text: draft });
           }}
         >
           <label className="text-foreground text-[12px] font-medium" htmlFor="resposta">
@@ -126,8 +143,8 @@ function Conversation({ conversation }: { conversation: ConversationDetail }) {
             id="resposta"
             rows={3}
             maxLength={4000}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
+            value={draft}
+            onChange={(e) => onDraftChange(e.target.value)}
             className="border-border text-foreground focus:border-accent w-full rounded border bg-[var(--input)] px-3 py-2 text-[13px] focus:outline-none"
           />
           <Button
@@ -135,9 +152,9 @@ function Conversation({ conversation }: { conversation: ConversationDetail }) {
             variant="accent"
             type="submit"
             className="self-end"
-            disabled={act.isPending || !text.trim()}
+            disabled={actionPending || !draft.trim()}
           >
-            {act.isPending ? "Enviando…" : "Enviar"}
+            {actionPending ? "Enviando…" : "Enviar"}
           </Button>
         </form>
       )}
@@ -148,6 +165,8 @@ function Conversation({ conversation }: { conversation: ConversationDetail }) {
 export default function ConversationsPage() {
   const [tab, setTab] = useState<ConversationStatus>("human");
   const [selected, setSelected] = useState<string | null>(null);
+  // um rascunho por conversa: numa caixa só, o texto escrito para um cliente ia para outro
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const { data: list = [], isLoading, error } = useConversations(tab);
   const { data: detail } = useConversation(selected);
 
@@ -195,7 +214,12 @@ export default function ConversationsPage() {
                     selected === conversation.id ? "bg-muted" : "hover:bg-muted/50",
                   )}
                 >
-                  <span className="text-foreground font-medium">{conversation.user_id}</span>
+                  <span className="text-foreground font-medium">
+                    {conversation.user_id}
+                    {drafts[conversation.id]?.trim() && (
+                      <span className="text-accent ml-2 text-[11px]">Rascunho</span>
+                    )}
+                  </span>
                   <span className="text-muted-foreground truncate text-[12px]">
                     {conversation.last_message ?? "—"}
                   </span>
@@ -207,7 +231,18 @@ export default function ConversationsPage() {
             ))}
           </ul>
           {detail && selected ? (
-            <Conversation conversation={detail} />
+            <Conversation
+              key={detail.id}
+              conversation={detail}
+              draft={drafts[detail.id] ?? ""}
+              onDraftChange={(text) => setDrafts((current) => ({ ...current, [detail.id]: text }))}
+              // o que foi escrito durante o envio fica: só sai o texto que foi enviado
+              onReplySent={(sentText) =>
+                setDrafts((current) =>
+                  current[detail.id] === sentText ? { ...current, [detail.id]: "" } : current,
+                )
+              }
+            />
           ) : (
             <p className="text-muted-foreground text-[13px]">Escolha uma conversa na fila.</p>
           )}

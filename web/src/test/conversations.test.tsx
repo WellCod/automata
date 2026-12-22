@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import ChannelsPage from "@/app/canais/page";
@@ -83,6 +83,78 @@ describe("Conversas", () => {
         body: { text: "Pode me passar o pedido?" },
       }),
     );
+  });
+
+  describe("com duas conversas na fila", () => {
+    const OTHER = "dddddddd-dddd-dddd-dddd-dddddddddddd";
+    const other = { ...detail, id: OTHER, user_id: "whatsapp:5511888880000", messages: [] };
+    const openFirst = () =>
+      userEvent.click(screen.getByRole("button", { name: /whatsapp:5511999990000/ }));
+    const openOther = () =>
+      userEvent.click(screen.getByRole("button", { name: /whatsapp:5511888880000/ }));
+    const replyBox = () => screen.findByLabelText("Responder pelo canal");
+
+    // as duas ficam no cache: a troca seguinte não passa por "Carregando"
+    async function openBoth() {
+      vi.mocked(client.GET).mockImplementation((async (
+        path: string,
+        opts?: { params?: { path?: { conversation_id?: string } } },
+      ) => {
+        if (path === "/api/v1/conversations") return { data: [summary, other] };
+        return { data: opts?.params?.path?.conversation_id === OTHER ? other : detail };
+      }) as never);
+      wrap(<ConversationsPage />);
+      await screen.findByRole("button", { name: /whatsapp:5511888880000/ });
+      await openOther();
+      await replyBox();
+      await openFirst();
+      await screen.findByText("Oi, sou a Ana");
+    }
+
+    it("o rascunho fica com a conversa em que foi escrito", async () => {
+      vi.mocked(client.POST).mockResolvedValue({ data: other } as never);
+      await openBoth();
+      await userEvent.type(await replyBox(), "Seu pedido é o 42");
+
+      await openOther();
+      expect(await replyBox()).toHaveValue("");
+      await userEvent.type(await replyBox(), "Bom dia");
+      await userEvent.click(screen.getByRole("button", { name: "Enviar" }));
+      await waitFor(() =>
+        expect(client.POST).toHaveBeenCalledWith("/api/v1/conversations/{conversation_id}/reply", {
+          params: { path: { conversation_id: OTHER } },
+          body: { text: "Bom dia" },
+        }),
+      );
+      await waitFor(async () => expect(await replyBox()).toHaveValue(""));
+
+      await openFirst();
+      expect(await replyBox()).toHaveValue("Seu pedido é o 42");
+    });
+
+    it("envio que termina depois da troca limpa só a conversa enviada", async () => {
+      let finishReply: (value: unknown) => void = () => {};
+      vi.mocked(client.POST).mockReturnValue(
+        new Promise((resolve) => {
+          finishReply = resolve;
+        }) as never,
+      );
+      await openBoth();
+      await userEvent.type(await replyBox(), "Resposta em envio");
+      await userEvent.click(screen.getByRole("button", { name: "Enviar" }));
+
+      await openOther();
+      await userEvent.type(await replyBox(), "Outro rascunho");
+      // voltar antes do fim não pode oferecer o mesmo envio de novo
+      await openFirst();
+      expect(screen.getByRole("button", { name: "Enviando…" })).toBeDisabled();
+      await openOther();
+
+      await act(async () => finishReply({ data: detail }));
+      expect(await replyBox()).toHaveValue("Outro rascunho");
+      await openFirst();
+      expect(await replyBox()).toHaveValue("");
+    });
   });
 });
 
