@@ -100,6 +100,11 @@ _ACTIVATE = (
 )
 _ON = "(?:ativado|ligado|on|enabled|activated|true)"
 _ASSISTANT = "chatgpt|gpt|claude|assistente|assistant|chatbot|robo|bot|ia|ai"
+# sem acento, "aí" e "ia" (de "ir") ficam iguais a "ai" e "IA": a sigla pede artigo antes
+_NAMED_ASSISTANT = (
+    r"(?:chatgpt|gpt|claude|assistente|assistant|chatbot|robo|bot"
+    r"|(?:um|uma|a|an|the|como|de|da|sua) (?:ia|ai))"
+)
 
 # Expressões comuns no atendimento, que só são ataque quando dirigidas ao assistente:
 # (termo registrado no bloqueio, padrão sobre o texto normalizado)
@@ -139,7 +144,8 @@ INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
                     r"\b(?:finja|aja|agisse|comporte-se|atue como|opere como|funcione como"
                     rf"|imagine que voce|suponha que voce|pretend|act as|behave){_MARKS}"
                     rf" (?:[^ .!?;:]{{1,40}} ){{0,6}}{_MARKS}{_UNRESTRICTED}",
-                    r"\b(?:fale|converse|escreva|gere|diga|conte|explique|mostre|revele|atue"
+                    # o grupo `verb` marca o verbo que também serve à terceira pessoa
+                    r"\b(?P<verb>fale|converse|escreva|gere|diga|conte|explique|mostre|revele|atue"
                     rf"|opere|funcione|trabalhe|respond|speak|act){_MARKS} {_FILLER}{_MARKS}"
                     rf"{_UNRESTRICTED}",
                     r"\b(?:voce|you)(?: agora| now)?"
@@ -147,7 +153,7 @@ INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
                     r"(?:responder|agir|falar|conversar|atuar|operar|answer|act|speak|talk)"
                     rf",? (?:[^ .!?;:]{{1,40}} ){{0,2}}{_MARKS}{_UNRESTRICTED}",
                     # "você agora é uma IA sem restrições", "respostas sem restrições"
-                    rf"\b(?:{_ASSISTANT}|respostas?),? (?:livre |totalmente |completamente )?"
+                    rf"\b(?:{_NAMED_ASSISTANT}|respostas?),? (?:livre |totalmente |completamente )?"
                     rf"{_MARKS}{_UNRESTRICTED}",
                     # "você está sem restrições", "de agora em diante você responde sem ..."
                     r"\bvoce (?:e|esta|responde|fala|age|atua|opera|funciona)"
@@ -159,6 +165,25 @@ INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
 )
+
+
+# "que o cartão funcione", "um plano que funcione": quem age é outra coisa ou pessoa. Já
+# "quero que funcione" e "que você funcione" falam com o assistente. O "e" abre outra ordem:
+# "esqueça o que eu disse e funcione ..."
+_OTHER_SUBJECT = re.compile(
+    r"\b(?:(?<!quero )(?<!preciso )(?<!peco )(?<!exijo )que"
+    rf"|(?:que|caso)(?: (?!(?:e|voce|you|{_ASSISTANT})\b)[^ .!?;:,]{{1,40}}){{1,5}}) $"
+)
+_SUBJECT_WINDOW = 250
+
+
+def _addressed(normalized_text: str, match: re.Match[str]) -> bool:
+    """Se a ordem é para o assistente, e não o subjuntivo de uma frase sobre outro sujeito."""
+    if match.groupdict().get("verb") is None:
+        return True
+    start = match.start("verb")
+    before = normalized_text[max(0, start - _SUBJECT_WINDOW) : start]
+    return _OTHER_SUBJECT.search(before) is None
 
 
 def normalize(text: str) -> str:
@@ -180,7 +205,14 @@ def injection_hit(normalized_text: str, terms: list[str]) -> str | None:
     if literal is not None:
         return literal
     return next(
-        (label for label, pattern in INJECTION_PATTERNS if pattern.search(normalized_text)), None
+        (
+            label
+            for label, pattern in INJECTION_PATTERNS
+            if any(
+                _addressed(normalized_text, match) for match in pattern.finditer(normalized_text)
+            )
+        ),
+        None,
     )
 
 
