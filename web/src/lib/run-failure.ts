@@ -1,3 +1,7 @@
+// evento de erro do stream quando um servidor MCP não conectou; numa retomada, a aprovação
+// continua pendente
+export const MCP_UNAVAILABLE = "mcp_unavailable";
+
 // a API responde {"detail": "..."}; o texto vira a mensagem do modo teste
 export async function failureText(response: Response): Promise<string> {
   try {

@@ -243,7 +243,7 @@ sequenceDiagram
 ## 8. Limitações conhecidas
 
 - **Revisão humana:** só no nível principal; laço com revisão só com uma etapa; nada dentro de paralelo, condição ou roteador.
-- **Ferramenta com confirmação humana** não roda em workflow.
+- **Ferramenta com confirmação humana** não roda em workflow. A trava vale ao salvar e ao publicar o workflow, e também quando um agente, time ou membro que ele usa sem versão fixa publica, volta versão, liga canário ou promove.
 - **O prazo só vence com o laço da API ligado** (`EVAL_SCHEDULER_ENABLED=true` e fora do modo replay). Sem ele, só o `continue` aplica o prazo.
 - **Saída editada** de uma etapa com saída estruturada segue como texto, sem revalidação.
 - **Regras por texto puro:** "não quero reembolso" casa com "contém reembolso", e "reembolsado" depende da grafia.

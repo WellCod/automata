@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import client from "@/lib/api/client";
 import type { components } from "@/lib/api/schema.d.ts";
+import { ApproverEditor } from "@/components/approver-editor";
 import type { CapabilityFlags } from "@/components/model-selector";
 
 export type RunControls = components["schemas"]["RunControls"];
@@ -21,6 +22,8 @@ export const DEFAULT_RUN: RunControls = {
   compress_tool_results: null,
   max_cost_usd: null,
   background_retries: 0,
+  approval_timeout_hours: 72,
+  approvers: null,
 };
 
 // ADR-0045: limite de chamadas de tool no agente novo
@@ -72,6 +75,7 @@ export function RunControlsEditor({
   const fallbacks = value.fallback_models ?? [];
   const limited = value.tool_call_limit != null;
   const capped = value.max_cost_usd != null;
+  const approvalExpires = value.approval_timeout_hours != null;
   const compression = value.compress_tool_results ?? null;
 
   function setCompression(patch: Partial<ToolCompression>) {
@@ -174,6 +178,45 @@ export function RunControlsEditor({
           time ficam de fora do teto e entram no orçamento do mês.
         </p>
       </div>
+
+      <div className="flex flex-col gap-1">
+        <label className="text-foreground flex flex-wrap items-center gap-2 text-[13px]">
+          <input
+            type="checkbox"
+            checked={approvalExpires}
+            onChange={(e) =>
+              onChange({ ...value, approval_timeout_hours: e.target.checked ? 72 : null })
+            }
+          />
+          Vencer a aprovação de ferramenta sem decisão
+          {approvalExpires && (
+            <>
+              <span>em</span>
+              <input
+                type="number"
+                aria-label="Horas até a aprovação vencer"
+                min={1}
+                max={720}
+                value={value.approval_timeout_hours ?? 72}
+                onChange={(e) =>
+                  onChange({ ...value, approval_timeout_hours: Number(e.target.value) })
+                }
+                className={`${inputCls} w-16`}
+              />
+              <span>horas</span>
+            </>
+          )}
+        </label>
+        <p className="text-muted-foreground text-[12px]">
+          Vencido o prazo, a execução é cancelada e a ferramenta não roda. Em time, vale também para
+          as ferramentas dos membros. Desligado, a aprovação espera para sempre.
+        </p>
+      </div>
+
+      <ApproverEditor
+        value={value.approvers ?? null}
+        onChange={(approvers) => onChange({ ...value, approvers })}
+      />
 
       <div className="flex flex-col gap-1">
         <label className="text-foreground flex flex-wrap items-center gap-2 text-[13px]">

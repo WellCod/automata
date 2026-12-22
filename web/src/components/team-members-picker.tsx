@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
+import { useState } from "react";
 import client from "@/lib/api/client";
 import { fetchAllConfigs } from "@/lib/api/configs";
 
@@ -14,9 +15,23 @@ interface Props {
 }
 
 const hintCls = "text-muted-foreground text-[11px]";
+// a partir daqui a lista não cabe na tela e a busca ajuda
+const SEARCH_FROM = 8;
+
+/** Texto sem acento e em minúscula, para buscar "cobranca" e achar "Cobrança". */
+function searchable(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase();
+}
+
 const selectCls =
   "rounded border border-border bg-[var(--input)] px-2 py-1 text-[12px] text-foreground focus:border-accent focus:outline-none";
 
+// teto da API por página
+
+/** Todos os agentes publicados: numa instância grande, a primeira página esconderia membros. */
 export function usePublishedAgents() {
   return useQuery({
     queryKey: ["configs", "published-agents"],
@@ -66,7 +81,14 @@ function PinnedVersion({
 
 export function TeamMembersPicker({ value, onChange, error }: Props) {
   const { data: agents, isPending, isError } = usePublishedAgents();
+  const [search, setSearch] = useState("");
   const selected = new Map(value.map((member) => [member.agent_id, member]));
+  const term = searchable(search.trim());
+  // quem já é membro continua visível: a busca não pode esconder o que será salvo
+  const visible = (agents ?? []).filter(
+    (agent) =>
+      selected.has(agent.id) || searchable(`${agent.name} ${agent.description}`).includes(term),
+  );
 
   function toggle(agentId: string, checked: boolean) {
     onChange(
@@ -108,8 +130,21 @@ export function TeamMembersPicker({ value, onChange, error }: Props) {
           antes de montar o time.
         </p>
       )}
+      {agents && agents.length >= SEARCH_FROM && (
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Buscar por nome ou descrição"
+          aria-label="Buscar agente"
+          className={selectCls}
+        />
+      )}
+      {agents && agents.length > 0 && visible.length === 0 && (
+        <p className={hintCls}>Nenhum agente com esse texto.</p>
+      )}
       <ul className="flex flex-col gap-2">
-        {agents?.map((agent) => {
+        {visible.map((agent) => {
           const member = selected.get(agent.id);
           return (
             <li

@@ -22,8 +22,6 @@ from agno.workflow.step import UnresolvableCallableError
 from agno.workflow.types import HumanReview, OnReject, OnTimeout, StepType
 from agno.workflow.workflow import STEP_TYPE_MAPPING
 from fastapi import HTTPException
-from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 from app.agents.factory import (
     FactoryInput,
@@ -35,9 +33,8 @@ from app.agents.factory import (
     requested_version,
     team_from,
 )
+from app.agents.paused_version import is_continue, paused_versions
 from app.agents.tracking import RunTracking, TrackedWorkflow
-from app.db import get_engine
-from app.models.run import AgentRun
 from app.schemas.workflow import (
     STEP_REF,
     ConditionNode,
@@ -454,44 +451,15 @@ def build_nodes(
     return built
 
 
-def _paused_version(
-    config_id: UUID, run_id: str, session_id: str | None, user_id: str
-) -> UUID | None:
-    with Session(get_engine()) as session:
-        run = session.scalars(
-            select(AgentRun)
-            .where(
-                AgentRun.agent_config_id == config_id,
-                AgentRun.run_id == run_id,
-                AgentRun.session_id == session_id,
-                AgentRun.user_id == user_id,
-                AgentRun.status == "paused",
-            )
-            .order_by(AgentRun.created_at.desc())
-            .limit(1)
-        ).first()
-        if run is None:
-            raise HTTPException(status_code=404, detail="Execução pausada não encontrada")
-        return run.version_id
-
-
 def make_workflow_factory(config_id: UUID, db: BaseDb | AsyncBaseDb) -> WorkflowFactory:
     """Workflow por request, montado do zero a partir da versão vigente ou da pedida."""
 
     async def build(ctx: RequestContext) -> TrackedWorkflow:
-        request = ctx.request
-        if (
-            request
-            and request.method == "POST"
-            and request.url.path.rstrip("/").endswith("/continue")
-        ):
-            version_id = await asyncio.to_thread(
-                _paused_version,
-                config_id,
-                request.path_params["run_id"],
-                ctx.session_id,
-                ctx.user_id or "anonymous",
-            )
+        if is_continue(ctx):
+            paused = await paused_versions(ctx, config_id)
+            if paused is None:
+                raise HTTPException(status_code=404, detail="Execução pausada não encontrada")
+            version_id = paused.version_id
         else:
             version_id = requested_version(ctx)
         resolved = await asyncio.to_thread(load_workflow, config_id, version_id)

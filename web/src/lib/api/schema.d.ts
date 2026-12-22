@@ -2999,6 +2999,8 @@ export interface components {
         | "job.failed"
         | "cost.divergence"
         | "otlp.rejected"
+        | "approval.waiting"
+        | "conversation.waiting"
       )[];
     };
     /** AlertDestinationIssued */
@@ -3038,6 +3040,8 @@ export interface components {
         | "job.failed"
         | "cost.divergence"
         | "otlp.rejected"
+        | "approval.waiting"
+        | "conversation.waiting"
       )[];
       /** Created By */
       created_by: string;
@@ -3090,6 +3094,8 @@ export interface components {
         | "job.failed"
         | "cost.divergence"
         | "otlp.rejected"
+        | "approval.waiting"
+        | "conversation.waiting"
       )[];
       /** Created By */
       created_by: string;
@@ -3123,6 +3129,8 @@ export interface components {
         | "job.failed"
         | "cost.divergence"
         | "otlp.rejected"
+        | "approval.waiting"
+        | "conversation.waiting"
       )[];
     };
     /** AlertTestResult */
@@ -3205,10 +3213,30 @@ export interface components {
        * Format: date-time
        */
       created_at: string;
+      /**
+       * Can Decide
+       * @default true
+       */
+      can_decide: boolean;
       /** Tools */
       tools: components["schemas"]["PendingTool"][];
       /** Steps */
       steps: components["schemas"]["PendingStep"][];
+    };
+    /**
+     * ApproverPolicy
+     * @description Quem decide a aprovação de ferramenta (ADR-0050). O owner decide sempre.
+     */
+    ApproverPolicy: {
+      /** Roles */
+      roles?: ("owner" | "editor")[];
+      /** User Ids */
+      user_ids?: string[];
+      /**
+       * Block Requester
+       * @default false
+       */
+      block_requester: boolean;
     };
     /** AuditConfig */
     AuditConfig: {
@@ -5605,10 +5633,21 @@ export interface components {
       tool_args: {
         [key: string]: unknown;
       } | null;
+      /** Member Name */
+      member_name?: string | null;
       /** Tool Execution */
       tool_execution: {
         [key: string]: unknown;
       };
+      /**
+       * Requirement
+       * @default {}
+       */
+      requirement: {
+        [key: string]: unknown;
+      };
+      /** Timeout At */
+      timeout_at?: string | null;
     };
     /** PeriodComparison */
     PeriodComparison: {
@@ -5877,7 +5916,7 @@ export interface components {
     };
     /**
      * RunControls
-     * @description Controle do run (ADR-0027). Padrão vazio: nenhum agente publicado muda sem versão nova.
+     * @description Controle do run (ADR-0027). Só o prazo da aprovação vem ligado por padrão.
      */
     RunControls: {
       /** Tool Call Limit */
@@ -5897,6 +5936,12 @@ export interface components {
        * @default 0
        */
       background_retries: number;
+      /**
+       * Approval Timeout Hours
+       * @default 72
+       */
+      approval_timeout_hours: number | null;
+      approvers?: components["schemas"]["ApproverPolicy"] | null;
     };
     /** RunTrace */
     RunTrace: {

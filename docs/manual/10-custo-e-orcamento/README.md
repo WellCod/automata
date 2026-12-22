@@ -75,7 +75,7 @@ O `CostCap` é o primeiro gancho de ferramenta. Antes de cada ferramenta, soma o
 
 ### Avisos
 
-O poller roda a cada minuto e checa orçamentos, orçamentos de quem chama, pico de erro (15 minutos com pelo menos 5 runs e metade com erro), jobs falhos e divergência de custo. Cada aviso sai **uma vez por janela** (mês no orçamento, hora no pico), travado em `alert_sent`. Sem destino que assine o evento, nada é calculado.
+O poller roda a cada minuto e checa orçamentos, orçamentos de quem chama, pico de erro (15 minutos com pelo menos 5 runs e metade com erro), jobs falhos, divergência de custo e pendência esperando uma pessoa ([aprovações](../06-ferramentas-mcp-e-aprovacoes/README.md#prazo-e-aviso) e [conversas](../08-conversas/README.md)). Cada aviso sai **uma vez por janela** (mês no orçamento, hora no pico), travado em `alert_sent`. Sem destino que assine o evento, nada é calculado.
 
 ### Origem e cobertura do custo
 

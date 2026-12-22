@@ -249,20 +249,32 @@ def require_mcp_confirmation_policy(
     *,
     draft_input: bool = False,
 ) -> None:
+    """Dispensar a confirmação de uma tool, ou mudar quem a aprova, é decisão do owner."""
     if not scopes_enforced(request):
         return
     exemptions = ConfigService.mcp_confirmation_exemptions(payload, draft_input=draft_input)
-    if not exemptions:
+    if not exemptions and payload.run.approvers is None and config.current_version_id is None:
         return
-    current = (
+    current_version = (
         session.get(AgentConfigVersion, config.current_version_id)
         if config.current_version_id is not None
         else None
     )
+    current = (
+        ConfigPayload.model_validate(current_version.payload)
+        if current_version is not None
+        else None
+    )
+    if payload.run.approvers != (current.run.approvers if current is not None else None):
+        # quem é barrado pela política não pode ser quem a tira (ADR-0050)
+        try:
+            require_scopes(Scope.MCP_SERVERS_WRITE)(request)
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=403, detail="Só o proprietário pode mudar quem aprova ferramentas."
+            ) from exc
     if current is not None:
-        exemptions -= ConfigService.mcp_confirmation_exemptions(
-            ConfigPayload.model_validate(current.payload)
-        )
+        exemptions -= ConfigService.mcp_confirmation_exemptions(current)
     if exemptions:
         try:
             require_scopes(Scope.MCP_SERVERS_WRITE)(request)

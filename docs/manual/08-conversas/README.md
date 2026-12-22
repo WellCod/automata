@@ -118,6 +118,8 @@ flowchart TB
 
 `/api/v1/conversations` exige `conversations:handle` (owner e editor). A fila "Com atendente" começa por quem espera há mais tempo. A conversa tem um dono: quem responde primeiro fica com ela, e outra pessoa recebe 409 até usar **Assumir no lugar**. Assumir põe a conversa em `human`; a resposta vai para o destino da última mensagem do cliente e é gravada como `attendant:<id>`. Cada ação entra na trilha de auditoria.
 
+Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso `conversation.waiting` para os destinos que o assinam em **Alertas**, uma vez por espera ([ADR-0049](../../adr/0049-prazo-e-aviso-de-pendencia.md)). A espera começa na primeira mensagem depois da última resposta que saiu.
+
 ## 5. Onde está o código
 
 | O quê | Arquivo |

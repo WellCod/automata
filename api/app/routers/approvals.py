@@ -2,7 +2,8 @@
 
 A decisão em si é feita na rota do AgentOS. No agente,
 `POST /agents/{id}/runs/{run_id}/continue`, reenviando cada item de
-`tool_execution` com `confirmed` true ou false. No workflow (ADR-0023),
+`tool_execution` com `confirmed` true ou false. No time, a rota é a de `/teams` e o campo
+é `requirements`: cada `requirement` com a `tool_execution` decidida. No workflow (ADR-0023),
 `POST /workflows/{id}/runs/{run_id}/continue` com os `step_requirements` lidos do
 run e o ativo marcado. Aqui só se lista o pendente.
 """
@@ -15,7 +16,8 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from app.authz import Scope, require_scopes, sees_everyone
+from app.approvers import can_decide, decider_of, policies_of
+from app.authz import Scope, require_scopes
 from app.db import SessionDep
 from app.models.config import AgentConfig
 from app.repositories.run import RunRepository
@@ -32,8 +34,14 @@ class PendingTool(BaseModel):
     tool_call_id: str | None
     tool_name: str | None
     tool_args: dict[str, Any] | None
+    # em time, o membro que pediu; vazio quando a ferramenta é do líder ou do agente
+    member_name: str | None = None
     # ToolExecution serializado: o painel devolve com `confirmed` no continue
     tool_execution: dict[str, Any]
+    # RunRequirement sem a tool: a rota de times do AgentOS recebe a decisão nesse formato
+    requirement: dict[str, Any] = {}
+    # prazo da decisão (ADR-0049); vazio = sem prazo
+    timeout_at: datetime | None = None
 
 
 class PendingStep(BaseModel):
@@ -60,8 +68,28 @@ class ApprovalItem(BaseModel):
     # e-mail de quem pediu, quando é usuário do painel; senão o próprio id (Fase 44)
     requested_by: str = ""
     created_at: datetime
+    # falso para quem pediu quando a decisão é de outra pessoa (ADR-0050)
+    can_decide: bool = True
     tools: list[PendingTool]
     steps: list[PendingStep]
+
+
+# o que o tracking grava junto da tool e não faz parte da chamada
+_TRACKING_KEYS = {"approvers", "requirement", "member_versions", "paused_at", "timeout_at"}
+
+
+def _pending_tool(pending: dict[str, Any]) -> PendingTool:
+    """Separa a chamada da origem dela, que o tracking grava junto na pendência."""
+    origin = pending.get("requirement") or {}
+    return PendingTool(
+        tool_call_id=pending.get("tool_call_id"),
+        tool_name=pending.get("tool_name"),
+        tool_args=pending.get("tool_args"),
+        member_name=origin.get("member_agent_name"),
+        tool_execution={key: value for key, value in pending.items() if key not in _TRACKING_KEYS},
+        requirement=origin,
+        timeout_at=pending.get("timeout_at"),
+    )
 
 
 # teto da saída gravada antes de existir `output_truncated`
@@ -82,9 +110,17 @@ def list_pending(
 ) -> list[ApprovalItem]:
     """Runs pausados à espera de decisão humana, com as tools e etapas pendentes."""
     # a pendência traz argumentos de tool e saída de etapa, que são dados da conversa:
-    # cada um vê as suas, o owner vê todas (o continue do Agno também exige o dono)
-    user_id = None if sees_everyone(request) else str(getattr(request.state, "user_id", ""))
-    runs = RunRepository(session).list_paused([agent_id] if agent_id else None, user_id=user_id)
+    # cada um vê as suas e as que foi designado para decidir; o owner vê todas (ADR-0050)
+    decider = decider_of(request)
+    paused = RunRepository(session).list_paused([agent_id] if agent_id else None)
+    decidable = {
+        run.id: can_decide(policies_of(run.pending_tools), decider, run.user_id) for run in paused
+    }
+    runs = [
+        run
+        for run in paused
+        if decider.is_owner or run.user_id == decider.user_id or decidable[run.id]
+    ]
     config_ids = list({run.agent_config_id for run in runs})
     configs = {
         config.id: config
@@ -109,15 +145,8 @@ def list_pending(
             user_id=paused_run.user_id,
             requested_by=emails.get(paused_run.user_id, paused_run.user_id),
             created_at=paused_run.created_at,
-            tools=[
-                PendingTool(
-                    tool_call_id=pending_tool.get("tool_call_id"),
-                    tool_name=pending_tool.get("tool_name"),
-                    tool_args=pending_tool.get("tool_args"),
-                    tool_execution=pending_tool,
-                )
-                for pending_tool in paused_run.pending_tools or []
-            ],
+            can_decide=decidable[paused_run.id],
+            tools=[_pending_tool(tool) for tool in paused_run.pending_tools or []],
             steps=[_pending_step(step) for step in paused_run.pending_steps or []],
         )
         for paused_run in runs

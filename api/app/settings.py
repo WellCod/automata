@@ -92,6 +92,8 @@ class Settings(BaseSettings):
     # true manda o texto da conversa e o id do usuário final ao fornecedor
     otel_export_content: bool = False
     otel_service_name: str = "automata-api"
+    # minutos até avisar de aprovação ou conversa esperando uma pessoa (ADR-0049); 0 desliga
+    pending_alert_minutes: int = Field(default=15, ge=0)
     # Laço que roda as suítes agendadas (ADR-0016); no modo demo fica desligado de qualquer jeito
     eval_scheduler_enabled: bool = True
     # runs com background=true na fila durável do Agno, no Postgres (ADR-0020);

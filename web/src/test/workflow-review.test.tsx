@@ -116,6 +116,7 @@ describe("Aprovações com etapa de workflow", () => {
           user_id: "3a6895ec-0000-0000-0000-000000000000",
           requested_by: "ana@cliente.com",
           created_at: "2026-10-21T10:00:00Z",
+          can_decide: true,
           tools: [],
           steps: [
             {
@@ -191,6 +192,7 @@ describe("Aprovações com etapa de workflow", () => {
           user_id: "3a6895ec-0000-0000-0000-000000000000",
           requested_by: "ana@cliente.com",
           created_at: "2026-10-21T10:00:00Z",
+          can_decide: true,
           tools: [],
           steps: [
             {
@@ -233,6 +235,7 @@ describe("Aprovações de tool de time", () => {
           user_id: "u1",
           requested_by: "ana@cliente.com",
           created_at: "2026-12-06T10:00:00Z",
+          can_decide: true,
           tools: [
             {
               tool_call_id: "c1",

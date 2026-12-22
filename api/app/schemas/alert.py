@@ -23,6 +23,9 @@ AlertEvent = Literal[
     # custo estimado longe do informado pelo provedor num dia fechado (ADR-0037)
     "cost.divergence",
     "otlp.rejected",
+    # aprovação ou conversa de canal esperando uma pessoa (ADR-0049)
+    "approval.waiting",
+    "conversation.waiting",
 ]
 
 
