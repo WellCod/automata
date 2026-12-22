@@ -62,6 +62,13 @@ Num banco vazio, na mesma versão da imagem da API que gerou o dump ou mais nova
 
 4. Confira o painel: login, lista de agentes, uma execução no modo teste e uma busca de teste numa base.
 
+### Ensaiar com a instância no ar
+
+Num segundo clone, com outro nome de projeto, outra faixa de rede e o painel em outra porta, o ensaio não toca na instância original:
+
+1. Copie o `.env` e acrescente `COMPOSE_PROJECT_NAME=automata-ensaio`, `COMPOSE_SUBNET=172.30.60.0/24` e `WEB_BIND=127.0.0.2`. Não use o perfil `tls`: as portas 80 e 443 são da instância.
+2. Siga os passos acima e apague o ensaio com `docker compose -p automata-ensaio down -v`. Confira o nome do projeto antes: o `-v` apaga o banco dele.
+
 ## Teste da restauração
 
 Feito em 2026-11-16 com o banco do ambiente de prints (migration 0058): três backups seguidos com `BACKUP_KEEP_DAILY=2` deixaram os dois mais novos no bucket; o último foi restaurado num `pgvector/pgvector:pg17` vazio. A versão do Alembic, as contagens de `agent_config`, `agent_run`, `ai.agno_sessions`, `knowledge_content` e `audit_event` e os vetores da base bateram com a origem, e `python -m app.migrate` da imagem da API rodou sem nada a aplicar.
