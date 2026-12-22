@@ -77,7 +77,11 @@ def _pending_tool(pending: dict[str, Any]) -> PendingTool:
         tool_name=pending.get("tool_name"),
         tool_args=pending.get("tool_args"),
         member_name=origin.get("member_agent_name"),
-        tool_execution={key: value for key, value in pending.items() if key != "requirement"},
+        tool_execution={
+            key: value
+            for key, value in pending.items()
+            if key not in ("requirement", "member_versions")
+        },
         requirement=origin,
     )
 

@@ -187,12 +187,15 @@ def persist(record: RunRecord) -> None:
         session.commit()
 
 
-def _pending_tools(output: AnyOutput | None) -> list[dict[str, Any]] | None:
+def _pending_tools(
+    output: AnyOutput | None, member_versions: dict[str, str] | None = None
+) -> list[dict[str, Any]] | None:
     """Tools que pausaram o run aguardando confirmação humana, inclusive as de membro.
 
     A tool do membro não está em `output.tools`: o time só traz o requisito dela, com o
     membro e o run em que parou. Esses dados vão junto em `requirement`, porque o Agno
-    precisa deles para devolver a decisão ao membro certo.
+    precisa deles para devolver a decisão ao membro certo. `member_versions` acompanha a
+    pendência de um time para a retomada montar os membros como estavam.
     """
     if output is None or output.status != RunStatus.paused:
         return None
@@ -212,6 +215,8 @@ def _pending_tools(output: AnyOutput | None) -> list[dict[str, Any]] | None:
         and tool.confirmed is None
         and tool.tool_call_id not in own_calls
     ]
+    if member_versions:
+        pending = [{**tool, "member_versions": member_versions} for tool in pending]
     return pending or None
 
 
@@ -241,6 +246,8 @@ class RunTracking:
     automata_config_id: UUID | None = None
     # versão que respondeu (ADR-0040)
     automata_version_id: UUID | None = None
+    # versão de cada membro neste run, por id do config; só o time tem
+    automata_member_versions: dict[str, str] | None = None
     automata_model_id: str = ""
     # preenchido pelos guardrails de entrada da factory
     automata_blocks: BlockLog | None = None
@@ -627,7 +634,7 @@ class RunTracking:
             cost=add_costs(leader_cost, members.cost),
             billing_costs=by_source,
             session_id=kwargs.get("session_id") or (output.session_id if output else None),
-            pending_tools=_pending_tools(output),
+            pending_tools=_pending_tools(output, self.automata_member_versions),
             parent_run_id=current_workflow_run.get(),
             eval_run_id=evaluation.eval_run_id if evaluation else None,
             blocked_by=block.rule if final_status == "blocked" and block else None,

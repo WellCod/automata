@@ -11,7 +11,7 @@ from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from testcontainers.postgres import PostgresContainer
 
@@ -313,3 +313,52 @@ def test_decisao_consumida_nao_volta_com_continue_sem_decisao(cenario: Cenario, 
     assert resposta.status_code == 409, resposta.text
     assert cenario.decide(item, cenario.headers("ana")).status_code == 409
     assert cenario.pending(config) == [] and calls == []
+
+
+def _versao_do_run(run_id: str) -> str:
+    from app.db import get_engine
+    from app.models.run import AgentRun
+
+    with Session(get_engine()) as session:
+        return str(session.scalar(select(AgentRun.version_id).where(AgentRun.run_id == run_id)))
+
+
+@pytest.mark.parametrize("rascunho", [False, True])
+def test_aprovar_retoma_o_agente_na_versao_que_pausou(cenario: Cenario, rascunho: bool) -> None:
+    agente = cenario.publish(
+        "agent", f"versoes-{rascunho}", cenario.agent_payload(memory={"enabled": rascunho})
+    )
+    form = {}
+    if rascunho:
+        pausada = cenario.draft(agente, cenario.agent_payload())
+        form = {"factory_input": json.dumps({"version_id": pausada})}
+    cenario.run("agents", agente, f"s-versoes-{rascunho}", **form)
+    [item] = cenario.pending(agente)
+    pausada = _versao_do_run(item["run_id"])
+
+    # a versão nova perde a ferramenta: retomar nela deixaria a aprovação sem efeito
+    cenario.draft(agente, {"model_id": "claude-haiku-4-5"})
+    cenario.republish(agente)
+    assert cenario.decide(item, cenario.headers("ana")).status_code == 200
+    assert calls == [CANCELOU]
+    assert _versao_do_run(item["run_id"]) == pausada
+
+
+def test_aprovar_retoma_o_time_e_o_membro_nas_versoes_que_pausaram(cenario: Cenario) -> None:
+    membro = cenario.agent("membro-versoes")
+    outro = cenario.publish("agent", "outro", {"model_id": "claude-haiku-4-5"})
+    time = cenario.team("time-versoes", membro)
+    cenario.run("teams", time, "s-time-versoes")
+    [item] = cenario.pending(time)
+    pausada = _versao_do_run(item["run_id"])
+
+    cenario.draft(membro, {"model_id": "claude-haiku-4-5"})
+    cenario.republish(membro)
+    cenario.draft(
+        time,
+        {"model_id": "claude-haiku-4-5", "team": {"members": [{"agent_id": outro}]}},
+    )
+    cenario.republish(time)
+    assert cenario.decide(item, cenario.headers("ana")).status_code == 200
+    assert calls == [CANCELOU]
+    assert _versao_do_run(item["run_id"]) == pausada

@@ -24,6 +24,7 @@ from app.agents.canary import in_canary
 from app.agents.member_usage import MemberUsage
 from app.agents.memory import memory_kwargs
 from app.agents.models_map import demo_replay, resolve_model
+from app.agents.paused_version import paused_versions
 from app.agents.replay import ReplayModel
 from app.agents.run_cost import CostCap
 from app.agents.run_usage import InterruptedUsage
@@ -454,7 +455,9 @@ def make_agent_factory(config_id: UUID, db: BaseDb | AsyncBaseDb) -> AgentFactor
 
     async def build(ctx: RequestContext) -> Agent:
         """Monta o agente da request; chamado pelo AgentFactory do Agno a cada run."""
-        version_id = requested_version(ctx)
+        paused = await paused_versions(ctx, config_id)
+        # a aprovação vale para a versão que pausou, rascunho inclusive, e não para a vigente
+        version_id = (paused and paused.version_id) or requested_version(ctx)
         await _bind_session(ctx)
         # leitura síncrona do banco fora do event loop
         resolved = await asyncio.to_thread(
@@ -484,15 +487,25 @@ def load_team(
     session_id: str | None = None,
     *,
     canary: bool = False,
+    member_versions: dict[UUID, UUID] | None = None,
 ) -> ResolvedTeam:
-    """Versões do líder e dos membros do time, como `load_version` faz para o agente."""
+    """Versões do líder e dos membros do time, como `load_version` faz para o agente.
+
+    `member_versions` fixa os membros na versão em que um run pausado estava.
+    """
     # o líder segue o canário do time; os membros, a vigente deles (ADR-0040)
     leader = load_version(config_id, version_id, session_id, canary=canary)
     team = leader.payload.team
     if team is None:
         raise FactoryValidationError(f"Config {config_id} não é um time")
     members = [
-        (member.agent_id, load_version(member.agent_id, member.version_id))
+        (
+            member.agent_id,
+            load_version(
+                member.agent_id,
+                (member_versions or {}).get(member.agent_id) or member.version_id,
+            ),
+        )
         for member in team.members
     ]
     return ResolvedTeam(leader=leader, members=members)
@@ -506,10 +519,17 @@ def make_team_factory(config_id: UUID, db: BaseDb | AsyncBaseDb) -> TeamFactory:
 
     async def build(ctx: RequestContext) -> Team:
         """Monta o time da request; chamado pelo TeamFactory do Agno a cada run."""
-        version_id = requested_version(ctx)
+        paused = await paused_versions(ctx, config_id)
+        # como no agente; os membros também voltam na versão em que estavam
+        version_id = (paused and paused.version_id) or requested_version(ctx)
         await _bind_session(ctx)
         resolved = await asyncio.to_thread(
-            load_team, config_id, version_id, ctx.session_id, canary=True
+            load_team,
+            config_id,
+            version_id,
+            ctx.session_id,
+            canary=True,
+            member_versions=paused.members if paused else None,
         )
         return team_from(config_id, resolved, memory_user=memory_owner(ctx))
 
@@ -587,6 +607,10 @@ def team_from(
     )
     team.automata_config_id = config_id
     team.automata_version_id = leader.version_id
+    team.automata_member_versions = {
+        str(member_id): str(member_version.version_id)
+        for member_id, member_version in resolved.members
+    }
     team.automata_blocks = blocks
     team.automata_member_usage = member_usage
     team.automata_interrupted = interrupted

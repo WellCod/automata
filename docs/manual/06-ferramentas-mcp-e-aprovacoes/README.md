@@ -98,7 +98,7 @@ O Agno pausa antes de executar. O tracking grava em `pending_tools` as ferrament
 
 Em time, a ferramenta pode ser de um **membro**. O Agno não a lista em `tools`: ela vem no requisito (`requirements`), com o membro e o run dele. A pendência guarda essa origem em `requirement`, o cartão diz qual membro pediu, e a rota de times recebe a decisão no campo `requirements` (a de agentes recebe em `tools`).
 
-A decisão vai para a rota nativa do AgentOS `POST /agents|teams/{id}/runs/{run_id}/continue`. O `ContinueGuardMiddleware` recusa com 409 uma decisão REST que não corresponda a `pending_tools`. No runtime compartilhado com o MCP, a decisão precisa corresponder à pendência do run, e o Automata reconstrói a chamada com os dados gravados. A retomada conecta os servidores MCP e só então consome a pendência, em uma única transação, inclusive entre réplicas. Servidor fora do ar responde 424 (no stream, `mcp_unavailable`), nada roda e a pendência continua. Depois de consumida ela não volta, mesmo se o run quebrar: a ferramenta pode ter executado. Continue de run pausado sem nenhuma decisão é recusado com 409. Outra decisão para a mesma pendência é recusada. Antes de executar, os argumentos ainda passam pelos termos bloqueados e pela máscara de dado pessoal.
+A decisão vai para a rota nativa do AgentOS `POST /agents|teams/{id}/runs/{run_id}/continue`. O `ContinueGuardMiddleware` recusa com 409 uma decisão REST que não corresponda a `pending_tools`. No runtime compartilhado com o MCP, a decisão precisa corresponder à pendência do run, e o Automata reconstrói a chamada com os dados gravados. A retomada conecta os servidores MCP e só então consome a pendência, em uma única transação, inclusive entre réplicas. Servidor fora do ar responde 424 (no stream, `mcp_unavailable`), nada roda e a pendência continua. Depois de consumida ela não volta, mesmo se o run quebrar: a ferramenta pode ter executado. Continue de run pausado sem nenhuma decisão é recusado com 409. A retomada usa a versão em que o run pausou, mesmo que outra tenha sido publicada depois. Outra decisão para a mesma pendência é recusada. Antes de executar, os argumentos ainda passam pelos termos bloqueados e pela máscara de dado pessoal.
 
 ### Revalidação ao ativar uma versão
 
@@ -209,6 +209,13 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 - **Sintoma:** o time ficava `paused` e nada aparecia em Aprovações nem no modo teste. Aprovar a ferramenta do próprio líder respondia 200 e pausava de novo.
 - **Causa:** a pendência era lida só de `output.tools`, que não traz a chamada do membro. E o painel mandava a decisão em `tools`, campo que a rota de times do AgentOS ignora.
 - **Solução:** a pendência sai de `output.requirements`, com o membro e o run de origem; o painel manda `requirements` no time; decisão de time em `tools` é recusada com 422 em vez de sumir.
+- **Onde:** 2026-12-22.
+
+### Aprovar retomava o agente em outra versão
+
+- **Sintoma:** publicar uma versão nova enquanto uma aprovação esperava fazia o agente retomar com outro prompt e outras ferramentas. Se a ferramenta tinha saído, a aprovação não tinha efeito.
+- **Causa:** a factory do agente e a do time montavam a versão vigente também no `continue`. Só o workflow voltava na versão que pausou.
+- **Solução:** `app/agents/paused_version.py` lê a versão gravada no run pausado, rascunho do modo teste inclusive. No time, a pendência guarda também a versão de cada membro.
 - **Onde:** 2026-12-22.
 
 ### Servidor fora do ar gastava a aprovação
