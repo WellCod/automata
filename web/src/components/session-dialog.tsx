@@ -43,6 +43,8 @@ function ExpiredSession() {
       setMustChangePassword(true);
       return;
     }
+    // senha já trocada: o formulário volta, para a conta anterior poder entrar
+    setMustChangePassword(false);
     // a tela e as chamadas em espera são de quem estava aqui: não passam para outra conta
     if (previousUser && previousUser.id !== user.id) {
       setOtherAccount(user.email ?? user.id);
@@ -63,11 +65,21 @@ function ExpiredSession() {
     };
   }, [checkSession]);
 
+  // Um diálogo que já estava aberto continua por baixo e também ouve o teclado: sem isto, o
+  // Esc com o foco fora do login o fecharia, com o texto dentro.
+  useEffect(() => {
+    const swallowEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") event.stopPropagation();
+    };
+    window.addEventListener("keydown", swallowEscape, { capture: true });
+    return () => window.removeEventListener("keydown", swallowEscape, { capture: true });
+  }, []);
+
   return (
     // sem onOpenChange: só fecha quando a sessão volta
     <Dialog.Root open>
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-[60] bg-black/55" />
+        <Dialog.Backdrop data-session-backdrop className="fixed inset-0 z-[60] bg-black/55" />
         <Dialog.Viewport className="fixed inset-0 z-[70] grid place-items-center overflow-y-auto p-3">
           <Dialog.Popup className="border-border bg-card text-foreground flex w-full max-w-sm flex-col gap-4 rounded-lg border p-5 shadow-xl outline-none">
             <div>

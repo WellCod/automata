@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import WorkflowEditPage from "@/app/workflows/[id]/page";
@@ -143,6 +143,42 @@ describe("sessão vencida no meio do uso", () => {
     await waitFor(() => expect(saved).toHaveLength(1));
   });
 
+  it("chamada nova também espera enquanto a sessão é de outra conta", async () => {
+    const bia = { ...ana, id: "u2", email: "bia@exemplo.com" };
+    loginResult = { account: bia };
+    const dialog = await saveWithExpiredSession();
+    await login(dialog);
+    await within(dialog).findByRole("alert");
+
+    // uma consulta periódica da tela da Ana: com o cookie da Bia, traria os dados dela
+    const accountsServed: (string | undefined)[] = [];
+    const answered = fetchWithSession("/api/api/v1/me").then(async (response) => {
+      accountsServed.push(((await response.json()) as typeof ana).email);
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(accountsServed).toEqual([]);
+
+    loginResult = { account: ana };
+    await login(dialog);
+    await answered;
+    expect(accountsServed).toEqual(["ana@exemplo.com"]);
+  });
+
+  it("outra conta com senha provisória ainda deixa a anterior entrar de novo", async () => {
+    const bia = { ...ana, id: "u2", email: "bia@exemplo.com" };
+    loginResult = { account: { ...bia, scopes: [] }, must_change_password: true };
+    const dialog = await saveWithExpiredSession();
+    await login(dialog);
+    await within(dialog).findByRole("link", { name: /troque a senha/i });
+
+    session = bia; // trocou a senha na outra aba
+    window.dispatchEvent(new Event("focus"));
+    expect(await within(dialog).findByText(/você entrou como bia@exemplo.com/i)).toBeVisible();
+    loginResult = { account: ana };
+    await login(dialog);
+    await waitFor(() => expect(saved).toHaveLength(1));
+  });
+
   it("o provedor abre em outra aba e a volta fecha o diálogo", async () => {
     ssoEnabled = true;
     const dialog = await saveWithExpiredSession();
@@ -162,9 +198,11 @@ describe("sessão vencida no meio do uso", () => {
     session = null;
     void fetchWithSession("/api/api/v1/approvals");
     const dialog = await screen.findByRole("dialog", { name: "Sua sessão terminou" });
-    // sem o foco aqui, o Escape iria para o diálogo de baixo
-    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
+    // com o foco fora do login (a tela mal abriu), o Esc chegaria ao diálogo de baixo
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
     await userEvent.keyboard("{Escape}");
+    await userEvent.click(document.querySelector("[data-session-backdrop]")!);
+    expect(screen.getByLabelText(/^Nome/)).toHaveValue("Cobrança");
     await login(dialog);
     await waitFor(() => expect(screen.queryByText("Sua sessão terminou")).not.toBeInTheDocument());
     expect(screen.getByLabelText(/^Nome/)).toHaveValue("Cobrança");
