@@ -30,7 +30,7 @@ Esta técnica se chama **RAG** (Retrieval-Augmented Generation): recuperar o tex
 ### Criar a base e enviar documentos
 
 1. Em **Conhecimento**, clique em **Nova base**: nome, descrição e embedder (Voyage ou OpenAI). A **descrição** importa: é ela que o agente lê para saber quando buscar. O identificador vira o nome da ferramenta (`buscar_politicas`) e não muda depois.
-2. Na aba **Documentos**, arraste arquivos, cole uma URL ou um texto. Cada documento aparece como *processando*, depois *concluído* com a contagem de trechos, ou *falhou* com o motivo legível. Se a atualização de um documento que já respondia falhar (página com 404, embedder fora), ele continua *concluído* com o conteúdo anterior, e a API devolve o motivo em `status_message`.
+2. Na aba **Documentos**, arraste arquivos, cole uma URL ou um texto. Cada documento aparece como *processando*, depois *concluído* com a contagem de trechos, ou *falhou* com o motivo legível. Se a atualização de um documento que já respondia falhar (página com 404, embedder fora), ele continua *concluído* com o conteúdo anterior, e o motivo aparece no documento.
 3. Uma URL pode ser baixada de novo todo dia ou toda semana; a base só reindexa se a página mudou.
 4. Cada documento pode ter **campos** (até 10), como `produto: plano-ouro` ou `ano: 2026`, que servem de filtro na busca.
 
@@ -259,7 +259,6 @@ flowchart LR
 - **Trocar o embedder exige recriar a base** e reenviar tudo.
 - **Documentos de antes da Fase 31** (arquivo ou texto sem o original guardado) não reprocessam: aparecem como "reenviar".
 - **A busca não filtra por status:** durante uma atualização, e depois de uma que falhou, os trechos anteriores continuam respondendo.
-- **O painel só mostra o motivo de documento em *falhou*.** O motivo da atualização que falhou com o conteúdo anterior mantido está na API (`status_message`).
 - **Custo de embedding fora do orçamento.** Fica em `embedding_usage`, separado do consumo dos agentes, e não entra no orçamento mensal. Na busca de teste, HyDE e cross-encoder são mostrados mas não gravados.
 - **A varredura de injeção só marca.** Usa termos fixos e deixa imagens de fora (risco aceito no ADR-0030).
 - **Agendamento depende do laço da API** (`EVAL_SCHEDULER_ENABLED=true`, fora do modo replay), com até 10 conectores e 10 URLs por minuto.

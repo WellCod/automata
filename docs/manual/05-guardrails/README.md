@@ -272,7 +272,7 @@ A triagem por termos retira resultados JSON acima do teto de leitura, pois um re
 - **O piso não é versionado:** uma versão antiga roda com o piso de hoje.
 - **Workflow não tem guardrails próprios:** cada etapa usa os do agente dela, mais o piso.
 - **Termos comparados por trecho**, sem fronteira de palavra: há risco de falso positivo. As expressões com contexto têm o risco oposto: uma formulação que nenhum padrão prevê passa por esta regra e depende do classificador.
-- **A escolha para a moderação fora do ar só existe na API** (`moderation_on_failure`); o painel mantém o valor salvo, mas não mostra o campo. Com `allow`, a falha aparece no log e não no run.
+- **Moderação fora do ar em `allow`:** a falha aparece no log, não no run.
 - **Classificador e moderação custam e somam latência.** A moderação manda o texto para a OpenAI.
 - **Sem texto incremental no modo teste**, efeito colateral do filtro do stream.
 - **CNPJ alfanumérico sem pontuação só é reconhecido em maiúsculas.** Com pontuação, em qualquer caixa.
