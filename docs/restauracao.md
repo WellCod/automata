@@ -66,7 +66,7 @@ Num banco vazio, na mesma versão da imagem da API que gerou o dump ou mais nova
 
 Num segundo clone, com outro nome de projeto, outra faixa de rede e o painel em outra porta, o ensaio não toca na instância original:
 
-1. Copie o `.env` e acrescente `COMPOSE_PROJECT_NAME=automata-ensaio`, `COMPOSE_SUBNET=172.30.60.0/24` e `WEB_BIND=127.0.0.2`. Não use o perfil `tls`: as portas 80 e 443 são da instância.
+1. Copie o `.env` e acrescente `COMPOSE_PROJECT_NAME=automata-ensaio`, `COMPOSE_SUBNET=172.30.60.0/24`, `WEB_BIND=127.0.0.2` e `EVAL_SCHEDULER_ENABLED=false`. A última é obrigatória: a cópia tem os mesmos agendamentos e destinos da instância e, com o poller ligado, rodaria suítes pagas, mandaria avisos e responderia mensagens de canal de verdade. Não suba o perfil `tls`, porque as portas 80 e 443 são da instância, nem o `backup`, que gravaria e apagaria arquivos no mesmo bucket.
 2. Siga os passos acima e apague o ensaio com `docker compose -p automata-ensaio down -v`. Confira o nome do projeto antes: o `-v` apaga o banco dele.
 
 ## Teste da restauração
