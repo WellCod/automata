@@ -65,6 +65,28 @@ describe("TeamMembersPicker", () => {
     });
   });
 
+  it("busca em todos os agentes e mantém os membros à vista", async () => {
+    const many = Array.from({ length: 101 }, (_, i) => ({
+      id: `m${i}`,
+      name: `Agente ${i}`,
+      description: i === 100 ? "Use para cobrança" : "Use para outro assunto",
+    }));
+    vi.mocked(client.GET).mockImplementation(async (path: string, options?: unknown) => {
+      if ((path as string).endsWith("/versions")) return { data: [], error: undefined } as never;
+      const { page } = (options as { params: { query: { page: number } } }).params.query;
+      const items = many.slice((page - 1) * 100, page * 100);
+      return { data: { items, total: 101 }, error: undefined } as never;
+    });
+    const user = userEvent.setup();
+    render(<Harness onValue={vi.fn()} />, { wrapper });
+    await user.click(await screen.findByRole("checkbox", { name: /agente 3\s?use/i }));
+
+    await user.type(screen.getByRole("searchbox", { name: "Buscar agente" }), "cobranca");
+    expect(screen.getByRole("checkbox", { name: /agente 100/i })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /agente 3\s?use/i })).toBeChecked();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+  });
+
   it("adiciona membro seguindo a vigente e permite fixar versão publicada", async () => {
     const onValue = vi.fn();
     const user = userEvent.setup();
