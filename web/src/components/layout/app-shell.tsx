@@ -3,6 +3,7 @@
 import { Menu, Search } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { SessionDialog } from "@/components/session-dialog";
 import { useInstance } from "@/lib/instance";
 import { GlobalSearch } from "./global-search";
 import { BrandMark, Sidebar, SIDEBAR_ID } from "./sidebar";
@@ -139,6 +140,7 @@ function WorkspaceShell({ children, pathname }: { children: React.ReactNode; pat
       >
         {children}
       </div>
+      <SessionDialog />
       <GlobalSearch open={searchOpen} onOpenChange={setSearchOpen} trigger={searchTrigger} />
     </div>
   );

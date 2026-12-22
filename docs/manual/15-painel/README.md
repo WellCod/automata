@@ -91,6 +91,15 @@ Os três usam o hook `useConfigEditor`; cada página só diz como ir do config a
 - Salvar volta a acompanhar o servidor. O que foi digitado durante o salvamento fica na tela como não salvo.
 - Config que não carrega mostra o erro com "Tentar de novo", sem formulário. Recarga que falha com a tela já aberta não troca nada.
 
+### Sessão vencida no meio do uso
+
+O cookie dura 1 hora. Quando uma chamada volta 401, `lib/session.ts` a segura e o `SessionDialog` (montado na casca) abre o login por cima da tela, que continua montada. Depois da entrada a chamada é refeita uma vez, e um "Salvar rascunho" interrompido termina sozinho. Refazer escrita é seguro porque o 401 quer dizer que a API não a executou.
+
+- O botão do provedor (SSO) e "Esqueci minha senha" abrem em outra aba. O diálogo consulta `/api/v1/me` a cada 3 segundos e ao voltar para a janela, e fecha quando a sessão existe.
+- Senha provisória: o diálogo aponta para a troca em outra aba e continua depois dela.
+- Entrar com outra conta não libera as chamadas em espera: a tela é de quem estava ali. Ou entra a conta anterior, ou a página recarrega com a nova.
+- Chamada nova que não usa o client gerado passa por `fetchWithSession`, não por `fetch`.
+
 ### Polling
 
 | Intervalo | Onde |
@@ -129,6 +138,7 @@ O `web/Dockerfile` instala o pnpm pelo npm (o Node 26 não traz corepack), monta
 | Layout, providers, casca | `web/src/app/layout.tsx`, `components/providers.tsx`, `components/layout/app-shell.tsx` |
 | Menu e versão | `components/layout/sidebar.tsx` |
 | Tema | `lib/theme-script.ts`, `components/layout/theme.tsx`, `app/globals.css`, `DESIGN.md` |
+| Sessão vencida | `lib/session.ts`, `components/session-dialog.tsx`, `components/login-form.tsx` |
 | Busca global | `components/layout/global-search.tsx` |
 | Client e tipos | `lib/api/client.ts`, `lib/api/schema.d.ts`, `lib/api/errors.ts`, `scripts/gen-api.mjs` |
 | Utilidades | `lib/format.ts`, `lib/analytics-format.ts`, `lib/instance.ts`, `lib/workspace-url.ts`, `lib/use-unsaved-changes.ts`, `lib/use-config-editor.ts`, `lib/sse.ts` |
@@ -190,6 +200,12 @@ O `web/Dockerfile` instala o pnpm pelo npm (o Node 26 não traz corepack), monta
 - **Sintoma:** time ou workflow que não carregava abria em branco, e salvar gravaria o vazio por cima.
 - **Solução:** sem dados não há formulário: erro, "Tentar de novo" e "Voltar".
 
+### Sessão vencida escondia o texto em edição
+
+- **Sintoma:** depois de 1 hora, o editor de agente dava lugar a "Erro ao carregar o agente", e o que não estava salvo ia junto. Nos outros editores, salvar só dizia que falhou.
+- **Causa:** o 401 chegava às telas como erro de carga, e nada levava ao login sem sair da página.
+- **Solução:** a chamada espera o login, feito num diálogo por cima da tela; e uma recarga que falha não troca mais o editor pelo erro.
+
 ### Marca da instância nunca chegava ao painel
 
 - **Sintoma:** com `APP_NAME` e `APP_LOGO_URL` configurados, o painel seguia mostrando "automata".
@@ -207,11 +223,11 @@ Healthcheck em `127.0.0.1` e `web/server.js` do standalone estão no [módulo 14
 ## 8. Limitações conhecidas
 
 - **Sem trava de página por papel:** o menu esconde, mas a página abre pela URL; só a API barra.
-- **Sessão vencida no meio do uso:** não há tratamento global de 401; as telas mostram erro, e a volta ao login só acontece na próxima navegação.
+- **Sessão vencida no meio de uma comparação de versões ou da revisão de uma etapa:** o login aparece, mas a ação falha e precisa ser repetida.
 - **Aviso de alteração não salva** vale para links, fechar e recarregar; o botão Voltar do navegador e o "Sair" não avisam.
 - **Polling em vez de push** em execuções, fila, aprovações e canais.
 - **Busca global** só por nome, em configs e bases.
-- **e2e cobre pouco:** 11 testes com a API simulada; a API real fica com o `compose-smoke` do CI.
+- **e2e cobre pouco:** 12 testes com a API simulada; a API real fica com o `compose-smoke` do CI.
 - **O build baixa a fonte Geist** da internet.
 
 ## 9. Como testar
@@ -224,6 +240,7 @@ Healthcheck em `127.0.0.1` e `web/server.js` do standalone estão no [módulo 14
 | `web/src/test/theme-contrast.test.ts` | Contraste nos dois temas |
 | `web/src/test/format.test.ts`, `instance.test.ts` | Formatação pt-BR e reais |
 | `web/src/test/sse.test.ts` | Parser SSE |
+| `web/src/test/session-dialog.test.tsx` | Login por cima da tela: salvamento concluído, outra conta, senha provisória, SSO em outra aba |
 | `web/src/test/config-editors.test.tsx` | Os três editores: recarga, salvamento, aviso de saída e falha de carga |
 | `web/src/test/bff-proxy-route.test.ts`, `health-route.test.ts` | BFF |
-| `web/e2e/fluxo-critico.spec.ts`, `login.spec.ts` | Fluxo crítico e login antes da hidratação |
+| `web/e2e/fluxo-critico.spec.ts`, `login.spec.ts`, `sessao-vencida.spec.ts` | Fluxo crítico, login antes da hidratação e login por cima de outro diálogo |
