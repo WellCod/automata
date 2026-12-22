@@ -232,5 +232,5 @@ class RevocationMiddleware(BaseHTTPMiddleware):
                 finally:
                     current_actor.reset(actor_token)
                 return response
-        response = await call_next(request)  # type: ignore[operator]
-        return response
+        anonymous_response: Response = await call_next(request)  # type: ignore[operator]
+        return anonymous_response
