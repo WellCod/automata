@@ -397,6 +397,7 @@ def erase(user_id: str) -> dict[str, int]:
     A conversa sai na ordem do `delete_session` do Agno (transcrições, runs e sessão),
     com as compactações junto. No consumo e nos runs registrados, o id vira pseudônimo.
     """
+    from app.channels.locks import wait_for_channel_work
     from app.integration_sessions import forget_integration_sessions, split_integration_subject
     from app.models.caller_budget import CallerBudget
     from app.models.eval import EvalCase
@@ -404,6 +405,7 @@ def erase(user_id: str) -> dict[str, int]:
     counts: dict[str, int] = {}
     alias = user_id if user_id.startswith("apagado:") else pseudonym(user_id)
     with get_engine().begin() as conn, Session(bind=conn) as session:
+        wait_for_channel_work(conn, user_id)
         session_ids = _subject_session_ids(conn, user_id)
         by_binding = split_integration_subject(user_id) is not None
         run_filter = _run_subject_filter(user_id, session_ids)
@@ -553,6 +555,10 @@ def run_erase(request_id: UUID, user_id: str) -> None:
     """Background: o id em claro só existe nesta chamada, nunca no pedido gravado."""
     _finish(request_id, status="running")
     try:
+        if user_id.startswith(("slack:", "whatsapp:")):
+            from app.channels.service import request_cancellation
+
+            request_cancellation(user_id)
         counts = erase(user_id)
         from app import caller_budget
 

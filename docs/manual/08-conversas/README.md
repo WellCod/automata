@@ -139,7 +139,9 @@ flowchart TB
 
 ### Saída em threads compartilhadas
 
-A pessoa que abriu a thread pode encerrar a conversa. A saída de outro participante apaga as mensagens atribuídas a ele e preserva a thread. A retomada espera o prazo de processamento registrado antes de repetir uma mensagem. Durante uma exclusão pendente ou em execução, o canal pausa a admissão de mensagens do titular, inclusive as que já estavam na fila. Depois de montar o agente, o canal verifica o pedido de exclusão e o estado da mensagem antes de chamar o modelo.
+A pessoa que abriu a thread pode encerrar a conversa. A saída de outro participante apaga as mensagens atribuídas a ele e preserva a thread. A retomada espera o prazo de processamento e só assume uma mensagem sem worker ativo. Se a chamada ao modelo já havia sido admitida, uma execução interrompida vira falha e precisa de uma nova mensagem para ser refeita.
+
+Durante uma exclusão pendente ou em execução, o canal pausa a admissão de mensagens do titular, inclusive as que já estavam na fila. A exclusão aguarda a montagem do agente, a execução e as gravações do worker. Se a espera ultrapassar dois minutos, o pedido fica como falha e pode ser repetido. Isso preserva os dados até que seja seguro apagar.
 
 ### Redis lento no webhook
 
@@ -188,6 +190,8 @@ A pessoa que abriu a thread pode encerrar a conversa. A saída de outro particip
 
 - **Sintoma:** dois minutos depois de responder, o agente respondia de novo a mesma mensagem; ao devolver uma conversa ao agente, ele respondia o que o cliente tinha escrito para o atendente.
 - **Causa:** a retomada de mensagem presa pega toda mensagem `received` com mais de 2 minutos em conversa com o bot, mas o fluxo normal nunca tirava a mensagem desse status. O teste da retomada não pegava porque a mensagem respondida tinha menos de 2 minutos.
+
+O prazo também podia vencer durante a montagem do agente. A reserva da mensagem agora cobre o processamento inteiro entre réplicas. A admissão do modelo fica gravada antes da chamada, para que a retomada possa tratar com segurança uma resposta cujo resultado ficou desconhecido.
 - **Solução:** toda mensagem tratada ganha um status final (`answered`, `attendant`, `ignored` ou `failed`). No mesmo PR, o limite diário passou a gravar o próprio motivo em vez de "limite por minuto".
 - **Onde:** achado ao escrever este manual (2026-12-06).
 
