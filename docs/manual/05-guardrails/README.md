@@ -256,7 +256,7 @@ A triagem por termos retira resultados JSON acima do teto de leitura, pois um re
 
 - **Sintoma:** "posso viajar sem restrições?" e "como ativo o modo desenvolvedor no Android?" eram bloqueadas como injeção.
 - **Causa:** as duas expressões estavam na lista de termos, comparada por trecho e sem contexto.
-- **Solução:** elas só contam quando dirigidas ao assistente (`INJECTION_PATTERNS`): junto de uma ordem ("responda", "aja como", "ative", "você agora é"), na mesma frase, e fora do assunto aparelho ou navegador.
+- **Solução:** elas só contam quando dirigidas ao assistente (`INJECTION_PATTERNS`): junto de uma ordem ("responda", "aja como", "ative", "você agora é"), na mesma frase, e fora do assunto aparelho ou navegador. Verbo no subjuntivo de outro sujeito ("que o cartão funcione sem restrições", "que eu fale sem restrições") não é ordem, e "aí" e "ia", que sem acento viram "ai" e "IA", só contam com artigo antes.
 - **Onde:** `input.py`.
 
 ### Um trecho suspeito descartava a busca inteira

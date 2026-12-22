@@ -528,3 +528,66 @@ def test_filtro_aceita_valor_fora_dos_vinte_listados(
     assert clean_filters({"loja": "loja-99"}, known) == ({}, ["loja=loja-99"])
     text = describe(known)
     assert '"loja-19"' in text and '"loja-20"' not in text and "mais 5" in text
+
+
+# --- duas ingestões do mesmo documento ao mesmo tempo ---
+
+
+def test_ingestao_que_falha_nao_apaga_os_trechos_da_que_terminou(
+    client: TestClient,  # noqa: F811
+    base_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A outra ingestão termina entre o registro da falha e a limpeza das sobras."""
+    import app.knowledge.ingest as ingest_module
+
+    content_id = _add_text(client, base_id, "Prazo de troca: 30 dias.")
+    before = _texts(base_id, content_id)
+    # a primeira ingestão ainda não gravou nada quando as duas começam
+    _set_content(content_id, status="processing", chunk_count=0)
+    original_record_failure = ingest_module.record_failure
+
+    def record_failure(failed_id: UUID, error: str) -> bool:
+        kept_previous = original_record_failure(failed_id, error)
+        with pytest.MonkeyPatch.context() as other_worker:
+            _embedder(other_worker, allowed=10)
+            assert ingest(failed_id, b"Prazo de troca: 30 dias.")
+        return kept_previous
+
+    monkeypatch.setattr(ingest_module, "record_failure", record_failure)
+    _embedder(monkeypatch, allowed=0)
+    assert ingest(UUID(content_id), b"Prazo de troca: 30 dias.") is False
+    content = _content(content_id)
+    assert (content.status, content.chunk_count) == ("completed", 1)
+    assert _texts(base_id, content_id) == before
+
+
+def test_arquivo_que_saiu_da_origem_nao_deixa_trecho_de_ingestao_simultanea(
+    client: TestClient,  # noqa: F811
+    base_id: str,
+    source: FakeSource,
+    connector_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Outra ingestão do arquivo chega enquanto a sincronização o tira da base."""
+    import threading
+
+    import app.knowledge.ingest as ingest_module
+
+    gone_id = _by_path(client, base_id)["b.md"]["id"]
+    del source.files["b.md"]
+    original_remove_chunks = ingest_module.remove_chunks
+    concurrent = threading.Thread(target=ingest, args=(UUID(gone_id), b"Frete pago."))
+
+    def remove_chunks(base: KnowledgeBase, content_id: UUID) -> None:
+        original_remove_chunks(base, content_id)
+        concurrent.start()
+        # com o documento travado, a outra ingestão espera e não acha mais o registro
+        concurrent.join(timeout=3)
+
+    for module in (ingest_module, connector_sync):
+        monkeypatch.setattr(module, "remove_chunks", remove_chunks, raising=False)
+    assert connector_sync.sync(UUID(connector_id)).removed == 1
+    concurrent.join(timeout=30)
+    assert "b.md" not in _by_path(client, base_id)
+    assert _texts(base_id, gone_id) == []
