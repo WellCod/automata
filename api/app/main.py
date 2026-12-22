@@ -102,7 +102,7 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
 AgentList = list[Agent | RemoteAgent | AgentProtocol | AgentFactory]
 
 
-_RUNTIME_PREFIXES = ("/agents", "/teams", "/mcp", "/config")
+_RUNTIME_PREFIXES = ("/agents", "/teams", "/workflows", "/mcp", "/config")
 
 
 class SyncPublishedAgentsMiddleware(BaseHTTPMiddleware):

@@ -17,6 +17,7 @@ from app import alerts
 from app.db import get_engine
 from app.evals import webhook
 from app.evals.compare import compare
+from app.evals.runner import SUITE_INTERRUPTED_MESSAGE
 from app.models.config import AgentConfig
 from app.models.eval import EvalRun
 from app.repositories.eval import EvalRunRepository, EvalScheduleRepository
@@ -41,13 +42,18 @@ def transition(previous: EvalRun | None, current: EvalRun, regressions: list[str
 
 
 def _previous(session: Session, run: EvalRun) -> EvalRun | None:
-    """Execução agendada terminada imediatamente antes desta, para comparar o estado."""
+    """Agendada terminada antes desta, para comparar o estado.
+
+    A interrompida por queda da API não diz nada do agente: usá-la como anterior
+    escondia a regressão da execução seguinte.
+    """
     stmt = (
         select(EvalRun)
         .where(
             EvalRun.agent_config_id == run.agent_config_id,
             EvalRun.trigger == "schedule",
             EvalRun.status.in_(("completed", "failed")),
+            EvalRun.error.is_distinct_from(SUITE_INTERRUPTED_MESSAGE),
             EvalRun.created_at < run.created_at,
         )
         .order_by(EvalRun.created_at.desc())

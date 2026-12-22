@@ -426,6 +426,21 @@ def _set(run_id: UUID, **values: Any) -> None:
         session.commit()
 
 
+def _finish(run_id: UUID, **values: Any) -> None:
+    """Encerra a execução que ainda está ativa.
+
+    Uma réplica lenta pode terminar depois que `fail_stale` já deu a execução como
+    interrompida: o resultado tardio não troca um encerramento que o gate já leu.
+    """
+    with Session(get_engine()) as session:
+        session.execute(
+            update(EvalRun)
+            .where(EvalRun.id == run_id, EvalRun.status.in_(("queued", "running")))
+            .values(finished_at=datetime.now(UTC), **values)
+        )
+        session.commit()
+
+
 def _save_result(run_id: UUID, row: EvalResult) -> None:
     """Grava o resultado do caso e renova o batimento que `fail_stale` confere."""
     with Session(get_engine()) as session:
@@ -546,9 +561,7 @@ async def execute(run_id: UUID) -> None:
             "suíte não iniciou",
             extra={"eval_run_id": str(run_id), "error_type": type(exc).__name__},
         )
-        await asyncio.to_thread(
-            _set, run_id, status="failed", error=SUITE_ERROR_MESSAGE, finished_at=datetime.now(UTC)
-        )
+        await asyncio.to_thread(_finish, run_id, status="failed", error=SUITE_ERROR_MESSAGE)
         return
 
     # só o status: a linha gravada expira no commit e não dá para relê-la fora da sessão
@@ -589,9 +602,7 @@ async def execute(run_id: UUID) -> None:
             "suíte falhou",
             extra={"eval_run_id": str(run_id), "error_type": type(exc).__name__},
         )
-        await asyncio.to_thread(
-            _set, run_id, status="failed", error=SUITE_ERROR_MESSAGE, finished_at=datetime.now(UTC)
-        )
+        await asyncio.to_thread(_finish, run_id, status="failed", error=SUITE_ERROR_MESSAGE)
         return
     finally:
         current_eval_run.reset(token)
@@ -601,7 +612,7 @@ async def execute(run_id: UUID) -> None:
 
     total_tokens, cost = await asyncio.to_thread(_consumption, run_id)
     await asyncio.to_thread(
-        _set,
+        _finish,
         run_id,
         status="completed",
         total_tokens=total_tokens,
@@ -610,7 +621,6 @@ async def execute(run_id: UUID) -> None:
         passed=statuses.count("passed"),
         failed=statuses.count("failed") + statuses.count("error"),
         not_evaluated=statuses.count("not_evaluated"),
-        finished_at=datetime.now(UTC),
     )
 
 

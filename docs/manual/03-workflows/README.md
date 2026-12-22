@@ -152,6 +152,11 @@ sequenceDiagram
 
 ## 7. Problemas e bugs que resolvemos
 
+### Workflow publicado em outra réplica dava 404
+
+- **Causa:** a sincronização das factories entre réplicas olhava `/agents` e `/teams`, não `/workflows`.
+- **Onde:** Fase 60.
+
 ### O Agno segue depois de uma etapa com erro
 
 - **Sintoma:** a etapa seguinte recebia o texto do erro como se fosse a resposta, e o fluxo terminava "com sucesso".

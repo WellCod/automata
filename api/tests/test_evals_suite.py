@@ -174,10 +174,19 @@ def test_gate_so_libera_suite_completa_e_verde(monkeypatch: pytest.MonkeyPatch) 
 
     def verdict(run: Any) -> gate.GateVerdict:
         monkeypatch.setattr(gate, "latest_run", lambda session, c: run)
+        monkeypatch.setattr(gate, "cases_changed", lambda session, c, r: False)
         return gate.draft_verdict(None, config)  # type: ignore[arg-type]
 
     def run(**fields: Any) -> SimpleNamespace:
-        return SimpleNamespace(**{"status": "completed", "total": 3, "passed": 3, **fields})
+        return SimpleNamespace(
+            **{
+                "status": "completed",
+                "total": 3,
+                "passed": 3,
+                "content_expired_at": None,
+                **fields,
+            }
+        )
 
     assert verdict(run()).ok is True
     assert verdict(None).ok is False

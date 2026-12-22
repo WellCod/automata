@@ -4,6 +4,7 @@ A rota só traduz o `EvalRunRefused` em HTTP; o agendamento registra o motivo e
 segue para o próximo horário. Quem chama agenda o `execute(run.id)`.
 """
 
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
@@ -74,6 +75,20 @@ def _lock_config(session: Session, config: AgentConfig) -> AgentConfig:
     return locked
 
 
+def snapshot(cases: list[EvalCase]) -> list[dict[str, Any]]:
+    """Casos congelados na execução: editar a suíte depois não muda o que rodou."""
+    return [
+        {
+            "id": str(case.id),
+            "name": case.name,
+            "input": case.input,
+            "context": case.context,
+            "checks": case.checks,
+        }
+        for case in cases
+    ]
+
+
 def create_run(
     session: Session,
     config: AgentConfig,
@@ -106,17 +121,7 @@ def create_run(
             version_id=version_id,
             status="queued",
             total=len(cases),
-            # casos congelados na execução: editar a suíte depois não muda o que rodou
-            cases=[
-                {
-                    "id": str(case.id),
-                    "name": case.name,
-                    "input": case.input,
-                    "context": case.context,
-                    "checks": case.checks,
-                }
-                for case in cases
-            ],
+            cases=snapshot(cases),
             judge_model=body.judge_model,
             started_by=actor,
             trigger=trigger,
@@ -144,8 +149,8 @@ def retry_case(
         raise EvalRunRefused(409, "O rascunho mudou. Rode a suíte no rascunho atual.")
     if source.status != "completed" or not runs.case_failed(source.id, case_id):
         raise EvalRunRefused(422, "O caso precisa ter falhado na execução da suíte")
-    snapshot = next((case for case in source.cases if case["id"] == str(case_id)), None)
-    if snapshot is None:
+    frozen_case = next((case for case in source.cases if case["id"] == str(case_id)), None)
+    if frozen_case is None:
         raise EvalRunRefused(404, "Caso de teste não encontrado nessa execução")
     if runs.active(config.id) is not None:
         raise EvalRunRefused(409, "Já há uma execução em andamento")
@@ -155,7 +160,7 @@ def retry_case(
             version_id=source.version_id,
             status="queued",
             total=1,
-            cases=[snapshot],
+            cases=[frozen_case],
             judge_model=source.judge_model,
             started_by=actor,
             trigger="manual",
