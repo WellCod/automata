@@ -419,6 +419,14 @@ class DraftInput(BaseModel):
     name: ResourceName
     description: str = Field(min_length=1)
     payload: ConfigPayload
+    base_version_id: UUID | None = Field(
+        default=None,
+        description=(
+            "Versão que o editor carregou: `draft_version.id` ou, sem rascunho,"
+            " `current_version.id`; `null` se não havia nenhuma. Se outra pessoa salvou depois"
+            " dela, a API responde 409. Fora do corpo, salva sem conferir."
+        ),
+    )
 
 
 class AgentConfigVersionDetail(AgentConfigVersionSummary):

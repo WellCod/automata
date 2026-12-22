@@ -53,6 +53,10 @@ class PlanLimitError(ValueError):
     """Passou do limite do plano (`PLAN_MAX_*`): o router responde 409."""
 
 
+class DraftConflictError(ValueError):
+    """O rascunho mudou depois que o editor o carregou."""
+
+
 class ConfigService:
     """Ciclo de vida do config: rascunho, publicação, canário e rollback, com validação na escrita.
 
@@ -266,6 +270,35 @@ class ConfigService:
         )
         self._repo.set_draft_version(config, version.id)
         return version
+
+    def check_draft_base(self, config_id: UUID, base_version_id: UUID | None) -> None:
+        """Recusa salvar por cima do que outra pessoa salvou depois de `base_version_id`.
+
+        Só conteúdo diferente conta. Publicar e ligar o canário copiam o rascunho para uma
+        versão nova, e voltar versão só move o ponteiro: nada disso apagaria uma edição.
+        """
+        config = self._get_or_raise(config_id)
+        versions = self._repo.list_versions(config_id)
+        if not versions:
+            if base_version_id is not None:
+                raise ValueError("A versão de base não pertence a este config")
+            return
+        shown_id = config.draft_version_id or config.current_version_id
+        if base_version_id is not None and base_version_id == shown_id:
+            return
+        by_id = {version.id: version for version in versions}
+        if base_version_id is not None:
+            base = by_id.get(base_version_id)
+            if base is None:
+                raise ValueError("A versão de base não pertence a este config")
+            latest = max(versions, key=lambda version: version.version_number)
+            shown = by_id.get(shown_id) if shown_id is not None else None
+            if any(_same_content(base, other) for other in (latest, shown) if other is not None):
+                return
+        raise DraftConflictError(
+            "O rascunho foi salvo por outra pessoa ou em outra aba depois que você o abriu."
+            " Recarregue para ver o que mudou antes de salvar."
+        )
 
     def list_versions(self, config_id: UUID) -> list[AgentConfigVersion]:
         self._get_or_raise(config_id)
@@ -566,6 +599,15 @@ class ConfigService:
             if unknown:
                 errors.append(f"tools inexistentes em '{server.slug}': {sorted(unknown)}")
         return errors
+
+
+def _same_content(first: AgentConfigVersion, second: AgentConfigVersion) -> bool:
+    """Mesmo nome, descrição e payload, com os padrões do schema atual nos dois lados."""
+    if first.id == second.id:
+        return True
+    return (first.name, first.description) == (second.name, second.description) and (
+        ConfigPayload.model_validate(first.payload) == ConfigPayload.model_validate(second.payload)
+    )
 
 
 def stop_canary(config: AgentConfig) -> None:

@@ -514,6 +514,8 @@ export interface paths {
     /**
      * Save Draft
      * @description Grava o rascunho; o payload é validado contra modelo, tools e bases na escrita.
+     *
+     *     Com `base_version_id`, responde 409 se outra pessoa salvou depois da versão carregada.
      */
     put: operations["save_draft_api_v1_configs__config_id__draft_put"];
     post?: never;
@@ -2178,6 +2180,8 @@ export interface paths {
     /**
      * Failed Runs
      * @description Erros recentes de execuções reais. Quem não é owner vê somente as próprias.
+     *
+     *     A etapa que derrubou o workflow fica de fora: a falha do workflow já está na lista.
      */
     get: operations["failed_runs_api_v1_operations_failed_runs_get"];
     put?: never;
@@ -4131,6 +4135,11 @@ export interface components {
       /** Description */
       description: string;
       payload: components["schemas"]["ConfigPayload"];
+      /**
+       * Base Version Id
+       * @description Versão que o editor carregou: `draft_version.id` ou, sem rascunho, `current_version.id`; `null` se não havia nenhuma. Se outra pessoa salvou depois dela, a API responde 409. Fora do corpo, salva sem conferir.
+       */
+      base_version_id?: string | null;
     };
     /**
      * EffectiveGuardrails
