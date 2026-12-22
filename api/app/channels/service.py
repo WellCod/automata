@@ -611,6 +611,9 @@ async def _answer(
     """
     session_id = str(saved.conversation_id)
     message_ids = (saved.message_id, *others)
+    # a espera por vaga pode ter sido longa: uma pessoa pode ter assumido nesse meio tempo
+    if await asyncio.to_thread(_status, saved.conversation_id) != "bot":
+        return False
     if not await asyncio.to_thread(_begin_turn, message_ids, user_id):
         return False
     asked: list[str] = []
@@ -640,7 +643,11 @@ async def _answer(
             extra={"channel_id": str(channel.id), "error_type": type(exc).__name__},
         )
         await asyncio.to_thread(_mark_turn, message_ids, "failed", EXECUTION_ERROR)
-        await asyncio.to_thread(deliver, channel, saved.conversation_id, reply, FAILED, "system")
+        # quem já fala com uma pessoa não recebe um pedido para tentar de novo
+        if await asyncio.to_thread(_status, saved.conversation_id) == "bot":
+            await asyncio.to_thread(
+                deliver, channel, saved.conversation_id, reply, FAILED, "system"
+            )
         return True
     content = redact_text(_text(run)).strip()
     paused = bool(getattr(run, "is_paused", False))

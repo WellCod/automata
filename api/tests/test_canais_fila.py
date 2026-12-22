@@ -474,6 +474,51 @@ async def test_queda_no_meio_do_turno_nao_responde_a_mensagem_juntada(
 
 
 @pytest.mark.asyncio
+async def test_quem_esperava_vaga_e_passou_para_atendente_nao_recebe_o_agente(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.channels import service
+    from app.settings import get_settings
+
+    monkeypatch.setattr(get_settings(), "channel_max_concurrent", 1, raising=False)
+    model = _use_model(monkeypatch)
+    channel = _channel(client, "whatsapp", _agent(client, "espera de vaga"), WA)
+    channel_id = uuid.UUID(channel)
+    first = asyncio.create_task(service.handle(channel_id, [_inbound("5511800000022", "oi")]))
+    await asyncio.wait_for(model.entered.wait(), 20)
+    second = asyncio.create_task(service.handle(channel_id, [_inbound("5511800000023", "ajuda")]))
+    await asyncio.sleep(1)
+    waiting = next(
+        item
+        for item in client.get(f"/api/v1/conversations?channel_id={channel}").json()
+        if item["user_id"] == "whatsapp:5511800000023"
+    )
+    client.post(f"/api/v1/conversations/{waiting['id']}/take").raise_for_status()
+    model.release.set()
+    await asyncio.wait_for(asyncio.gather(first, second), 30)
+    assert model.turns == ["oi"]
+    assert [m.status for m in _messages(channel) if m.text == "ajuda"] == ["attendant"]
+
+
+@pytest.mark.asyncio
+async def test_falha_do_agente_depois_da_passagem_nao_fala_por_cima_do_atendente(
+    client: TestClient, fake: FakeProviders, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.channels import service
+
+    channel = _channel(client, "whatsapp", _agent(client, "falha tardia"), WA)
+
+    async def taken_then_failed(_target: Any, saved: Any, *_args: Any) -> None:
+        client.post(f"/api/v1/conversations/{saved.conversation_id}/take").raise_for_status()
+        raise TimeoutError
+
+    monkeypatch.setattr(service, "_run_message", taken_then_failed)
+    await service.handle(uuid.UUID(channel), [_inbound("5511800000024", "oi")])
+    assert _texts(fake) == []
+    assert [m.status for m in _messages(channel)] == ["failed"]
+
+
+@pytest.mark.asyncio
 async def test_turno_ja_respondido_por_outro_nao_abandona_a_mensagem_seguinte(
     client: TestClient, fake: FakeProviders, monkeypatch: pytest.MonkeyPatch
 ) -> None:
