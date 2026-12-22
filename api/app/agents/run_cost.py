@@ -45,9 +45,19 @@ class CostCap:
     model_id: str
     log: BlockLog
 
-    def check(self, run_context: RunContext | None) -> None:
+    def check(self, run_context: RunContext | None, agent: Any = None) -> None:
         """Para o run com `StopAgentRun` quando o gasto já chegou ao teto."""
-        cost = spent(run_context.messages if run_context else None, self.model_id)
+        messages = run_context.messages if run_context else None
+        resumed_run = getattr(agent, "automata_resumed_run", None)
+        if messages is None and resumed_run is not None:
+            # na retomada do agente o Agno não põe as mensagens no contexto; as métricas
+            # da saída somam o run inteiro, inclusive o que veio antes da pausa
+            metrics = resumed_run.metrics
+            input_tokens = int(getattr(metrics, "input_tokens", 0) or 0)
+            output_tokens = int(getattr(metrics, "output_tokens", 0) or 0)
+            cost = estimate_cost(self.model_id, input_tokens, output_tokens) or 0.0
+        else:
+            cost = spent(messages, self.model_id)
         if cost < self.limit_usd:
             return
         self.log.stop_reason = STOP_RUN_COST
@@ -63,16 +73,18 @@ class CostCap:
             function_call: Callable[..., Any],
             arguments: Any,
             run_context: RunContext | None = None,
+            agent: Any = None,
         ) -> Any:
-            self.check(run_context)
+            self.check(run_context, agent)
             return function_call(**arguments)
 
         async def cap_async(
             function_call: Callable[..., Any],
             arguments: Any,
             run_context: RunContext | None = None,
+            agent: Any = None,
         ) -> Any:
-            self.check(run_context)
+            self.check(run_context, agent)
             result = function_call(**arguments)
             return await result if isawaitable(result) else result
 
