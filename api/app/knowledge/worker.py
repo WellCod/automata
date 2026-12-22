@@ -19,6 +19,7 @@ from sqlalchemy import ColumnElement, delete, select, update
 from sqlalchemy.orm import Session
 
 from app.db import get_engine
+from app.heartbeat import beat
 from app.knowledge.ingest import record_failure
 from app.knowledge.jobs import CONTENT_KINDS, execute
 from app.logging_config import configure_logging
@@ -141,6 +142,8 @@ def _finish(job_id: UUID, status: str, error: str | None = None) -> None:
 def _heartbeat(job_id: UUID, stop: threading.Event) -> None:
     """Renova o `started_at` enquanto o job roda: job longo não volta à fila no meio (Fase 43)."""
     while not stop.wait(HEARTBEAT_SECONDS):
+        # job longo segura o laço principal: sem isto o worker ocupado pareceria parado
+        beat("ingest_worker")
         try:
             with Session(get_engine()) as session:
                 session.execute(
@@ -222,6 +225,7 @@ def main() -> None:
             except Exception as exc:
                 logger.warning("manutenção da fila falhou", extra={"error": str(exc)})
             last_maintenance = time.monotonic()
+            beat("ingest_worker")
         try:
             worked = run_once()
         except Exception as exc:

@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.budget import current_period
 from app.data_subjects import _affected, agno_table, pseudonym
 from app.db import get_engine, one_of
+from app.heartbeat import beat
 from app.integration_sessions import forget_integration_sessions
 from app.models.channel import ChannelConversation, ChannelMessage
 from app.models.run import AgentRun
@@ -181,8 +182,13 @@ def purge_daily(now: datetime | None = None) -> dict[str, int]:
     now = now or datetime.now(UTC)
     if days <= 0 or _last_run == now.date():
         return {}
-    counts = purge(now, days)
+    try:
+        counts = purge(now, days)
+    except Exception:
+        beat("retention", succeeded=False)
+        raise
     _last_run = now.date()
+    beat("retention")
     if any(counts.values()):
         logger.info("retenção de conversas aplicada", extra={"days": days, **counts})
     return counts

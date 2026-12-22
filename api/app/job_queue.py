@@ -35,7 +35,7 @@ def durable() -> bool:
     return get_settings().background_queue_durable
 
 
-def _when(epoch: Any) -> datetime | None:
+def when(epoch: Any) -> datetime | None:
     """Época em segundos, como o Agno grava os jobs, em datetime UTC."""
     return datetime.fromtimestamp(int(epoch), UTC) if epoch else None
 
@@ -67,7 +67,7 @@ def summary(session: Session, limit: int = 50) -> dict[str, Any]:
     names = config_names(session, {str(job.get("component_id")) for job in recent})
     return {
         "counts": counts,
-        "oldest_queued_at": _when(oldest_queued[0]["created_at"]) if oldest_queued else None,
+        "oldest_queued_at": when(oldest_queued[0]["created_at"]) if oldest_queued else None,
         "jobs": [
             {
                 "id": str(job["id"]),
@@ -79,8 +79,8 @@ def summary(session: Session, limit: int = 50) -> dict[str, Any]:
                 "max_attempts": int(job.get("max_attempts") or 0),
                 "error": (job.get("error") or None) and str(job["error"])[:500],
                 "user_id": job.get("user_id"),
-                "created_at": _when(job.get("created_at")),
-                "completed_at": _when(job.get("completed_at")),
+                "created_at": when(job.get("created_at")),
+                "completed_at": when(job.get("completed_at")),
             }
             for job in recent
         ],

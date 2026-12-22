@@ -1,6 +1,6 @@
 ---
 tags: [módulo, custo, orçamento]
-adrs: [0021, 0027, 0031, 0037, 0045]
+adrs: [0021, 0027, 0031, 0037, 0045, 0053]
 ---
 
 # 10 · Custo e orçamento
@@ -11,12 +11,13 @@ adrs: [0021, 0027, 0031, 0037, 0045]
 
 Toda chamada a um modelo de IA custa dinheiro. O Automata anota tokens e custo de cada execução. Quando o provedor informa só tokens, o que acontece com Anthropic e OpenAI, o custo sai da **tabela de preços**.
 
-Sobre essa medição há quatro controles:
+Sobre essa medição há cinco controles:
 
 | Controle | Vale para | O que faz |
 |---|---|---|
 | **Orçamento mensal** | Agente ou time | Avisa num percentual e, com bloqueio ligado, para de atender ao estourar |
 | **Orçamento de quem chama** | Pessoa do painel ou token de integração | O mesmo, somando o gasto em todos os agentes |
+| **Teto da instância** | Todos os agentes juntos | Avisa em 80% e 100% e, com bloqueio ligado, para de atender em todos |
 | **Teto por run** | Uma execução | Corta um laço caro de ferramentas no meio da conversa |
 | **Limites de plano** | A instância | Número máximo de agentes e de usuários |
 
@@ -34,10 +35,11 @@ Os avisos (orçamento, pico de erro, custo divergente) saem por webhook ou e-mai
 1. **Orçamento do agente ou time:** aba **Desempenho** → **Orçamento**. Valor em dólares por mês, percentual do aviso e bloqueio.
 2. **Orçamento de uma pessoa ou de uma integração:** páginas **Usuários** e **Integrações** (owner). Integração nova já nasce com US$ 50 por mês e bloqueio ligado (`DEFAULT_INTEGRATION_BUDGET_USD`).
 3. **Teto por run:** **Controle do run** → custo máximo por execução, de US$ 0,01 a US$ 100.
-4. **Avisos:** página **Alertas**. Cadastre um webhook (o segredo aparece uma vez) ou e-mail (exige `SMTP_*`) e escolha os eventos.
-5. **Consumo.** Na aba **Uso** do agente, veja o consumo do recurso. No **Analytics**, abra **Detalhamento de custos**, selecione **Origem do custo** e clique em **Filtrar custos**. **Exportar recorte (CSV)** baixa todas as linhas filtradas, incluindo as que aparecem nas outras páginas da tabela. O CSV mensal continua disponível pela API em `GET /api/v1/usage/export`.
-6. **Estimativa:** na prévia de publicação (aba **Versões**), o custo por chamada e a cada mil chamadas.
-7. **Reais:** com `BRL_PER_USD`, o painel mostra "US$ x (R$ y)" em parte das telas.
+4. **Teto da instância:** página **Saúde da instância** (owner) → **Teto de custo do mês**. Mostra o gasto, a previsão do mês e o bloqueio opcional.
+5. **Avisos:** página **Alertas**. Cadastre um webhook (o segredo aparece uma vez) ou e-mail (exige `SMTP_*`) e escolha os eventos.
+6. **Consumo.** Na aba **Uso** do agente, veja o consumo do recurso. No **Analytics**, abra **Detalhamento de custos**, selecione **Origem do custo** e clique em **Filtrar custos**. **Exportar recorte (CSV)** baixa todas as linhas filtradas, incluindo as que aparecem nas outras páginas da tabela. O CSV mensal continua disponível pela API em `GET /api/v1/usage/export`.
+7. **Estimativa:** na prévia de publicação (aba **Versões**), o custo por chamada e a cada mil chamadas.
+8. **Reais:** com `BRL_PER_USD`, o painel mostra "US$ x (R$ y)" em parte das telas.
 
 ## 4. Como funciona por dentro
 
@@ -68,6 +70,13 @@ flowchart LR
 - A conta é o gasto do mês (soma de `usage_event`), com cache de 30 segundos por processo. Gasto ≥ limite com bloqueio ligado barra o run com `budget_exceeded`, sem chamar o modelo ([módulo 05](../05-guardrails/README.md)).
 - Mudar o limite vale no próximo run, sem publicar: o orçamento fica fora da versão, para o rollback não levá-lo junto.
 - O orçamento de quem chama usa o id do usuário ou `integration:<id>`. Renovar a credencial não zera o gasto nem cria outro orçamento.
+
+### Teto da instância
+
+- Uma linha em `instance_budget`, com valor mensal e bloqueio. A conta é a mesma do orçamento por agente, somada em todos os configs, incluindo suítes e arquivados. Embeddings ficam fora.
+- Com bloqueio, o `InstanceBudgetGuardrail` entra em todo agente e líder de time, depois dos outros dois orçamentos, com o mesmo cache de 30 segundos e a mesma exigência de preço. O juiz da suíte também para. Quem conversa recebe uma mensagem genérica; o aviso ao owner diz que o bloqueio vale para todos os agentes.
+- **Previsão:** gasto do mês mais a média diária dos últimos 7 dias vezes os dias que faltam, em UTC. Instância com menos de 7 dias de consumo usa os dias que tem, no mínimo 1.
+- Os avisos usam os eventos `budget.warning` e `budget.exceeded`, com `scope: "instance"` e `config_id` nulo: o destino que já recebe orçamento não precisa ser refeito. Mudar o valor do teto libera os avisos do mês de novo.
 
 ### Teto por run
 
@@ -100,13 +109,14 @@ Se o dia tem consumo de origem desconhecida ou a origem comparada tem eventos se
 | Custos laterais | `api/app/side_usage.py` |
 | Orçamento do config | `api/app/budget.py`, `routers/budget.py` |
 | Orçamento de quem chama | `api/app/caller_budget.py`, `routers/caller_budgets.py` |
+| Teto da instância e previsão | `api/app/instance_budget.py`, `routers/instance.py` |
 | Teto por run | `api/app/agents/run_cost.py` |
 | Avisos | `api/app/alerts.py`, `mailer.py`, `routers/alerts.py` |
 | Conciliação | `api/app/reconciliation.py`, `models/provider_cost.py` |
 | Consumo mensal e CSV mensal | `api/app/routers/usage.py` |
 | Detalhamento de custos e CSV do recorte | `api/app/routers/metrics.py`, `api/app/repositories/analytics_costs.py` |
 | Limites de plano | `services/config.py`, `services/user.py` (`PLAN_MAX_*`) |
-| Migrations | `0002` (consumo), `0030` (orçamento), `0031`/`0048` (avisos), `0040` (`stop_reason`), `0041` (quem chama), `0047` (conciliação), `0052` (índices), `0073` (origem registrada) |
+| Migrations | `0002` (consumo), `0030` (orçamento), `0031`/`0048` (avisos), `0040` (`stop_reason`), `0041` (quem chama), `0047` (conciliação), `0052` (índices), `0073` (origem registrada), `0082` (teto da instância) |
 | Painel | `budget-section.tsx`, `caller-budget.tsx`, `cost-panel.tsx`, `reconciliation-panel.tsx`, `publish-preview.tsx`, `web/src/app/alertas/`, `web/src/lib/instance.ts` (reais) |
 
 ## 6. Decisões
@@ -118,6 +128,7 @@ Se o dia tem consumo de origem desconhecida ou a origem comparada tem eventos se
 | [0031](../../adr/0031-controle-de-custo-no-run.md) | Teto por gancho de ferramenta; orçamento de quem chama em tabela própria | Cancelar no meio da chamada ao modelo (descartaria a resposta); orçamento por par usuário × agente |
 | [0037](../../adr/0037-operacao-fila-conciliacao-e-avisos.md) | Conciliação diária para conferir, sem corrigir o estimado; aviso por e-mail | Atribuir o custo informado aos agentes (o relatório é da organização inteira) |
 | [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | Orçamento padrão em integração nova | Só avisar (o aviso chega depois do gasto) |
+| [0053](../../adr/0053-saude-e-teto-da-instancia.md) | Teto da instância com a mesma regra do orçamento por agente | — |
 
 ## 7. Problemas e bugs que resolvemos
 
@@ -203,6 +214,8 @@ Ver [módulo 02](../02-times/README.md#o-run-do-time-contava-só-o-líder) (#437
 - **Estimativa do teto por run:** usa o preço do modelo principal. A estimativa é checada antes de chamadas de ferramentas e fica sem preço para modelos fora da tabela. Reserva, compressão, classificador, HyDE e membros ficam fora dessa estimativa. A checagem de preço do orçamento mensal vale também quando o run não chama ferramentas.
 - **Run interrompido depois de uma retomada:** a chamada em andamento não entra na estimativa.
 - **Orçamento checado antes do run:** um run longo passa do limite. O cache de 30 segundos é por réplica.
+- **Previsão é média, não tendência:** um pico de um dia pesa por uma semana, e fim de semana parado derruba a média.
+- **Teto da instância não corta run em andamento**, e o bloqueio com modelo sem preço para os agentes que usam esse modelo.
 - **Cobertura de preço.** O valor parcial do detalhamento representa a soma disponível. Confira os eventos sem preço antes de usar o valor como total do recorte.
 - **Workflow sem orçamento próprio:** a API recusa com 422 e o consumo cai no orçamento do agente de cada etapa.
 - **Escopo da fatura.** A conciliação compara a conta direta configurada. Para comparar apenas o gasto do Automata, use uma conta de cobrança dedicada à instância.
@@ -218,6 +231,7 @@ Ver [módulo 02](../02-times/README.md#o-run-do-time-contava-só-o-líder) (#437
 |---|---|
 | `api/tests/test_pricing.py`, `test_evals_orcamento.py` | Tabela, informado vence, sem preço não inventa, provedor com custo 0 |
 | `api/tests/test_budget.py`, `test_caller_budget.py` | Estouro com bloqueio barra o run seguinte sem chamar o modelo; só o token estourado; exclusão não libera |
+| `api/tests/test_instance.py` | Teto barra todos os agentes, previsão, avisos uma vez por mês e de novo com teto novo |
 | `api/tests/test_run_cost.py`, `test_evals_controle_de_custo.py` | Teto com o Agent de verdade, corte na chamada certa, `stop_reason` |
 | `api/tests/test_alerts.py`, `test_email_destination.py` | Aviso uma vez por janela, destino sem a URL, e-mail sem SMTP |
 | `api/tests/test_reconciliation.py`, `test_migracao_0073_conciliacao.py` | Fatura, cobertura de preço, origem registrada e preservação do histórico |

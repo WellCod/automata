@@ -1,6 +1,6 @@
 ---
 tags: [módulo, operação, deploy]
-adrs: [0001, 0003, 0008, 0045]
+adrs: [0001, 0003, 0008, 0045, 0053]
 ---
 
 # 14 · Operação
@@ -98,6 +98,25 @@ Recursos em produção: API com 1 CPU e 1 GB, worker com 768 MB, banco com 512 M
 
 As tabelas do Automata têm migrations Alembic em `api/alembic/versions/`. As do Agno ficam no schema `ai` e migram pelo próprio Agno. Nunca rodar `cleanup_legacy_runs_column`.
 
+### Saúde da instância
+
+`GET /api/v1/instance/health` (scope `instance:admin`, só owner) junta a situação de cada parte e a última vez em que ela funcionou. A página **Saúde da instância** só lê: não executa nada nem fala com o Docker.
+
+| Parte | De onde vem | Vira falha quando |
+|---|---|---|
+| Banco | `pg_database_size` | a consulta falha |
+| Poller | batimento no fim de cada rodada | 10 minutos sem rodada |
+| Worker de ingestão | batimento por minuto, e a cada 5 minutos dentro de um trabalho longo | 10 minutos sem batimento |
+| Retenção | batimento no fim do expurgo diário | falhou, 26 horas sem rodar, ou prazo configurado com o poller desligado |
+| Backup | `last-success` e `last-failure` no volume `backup_status` | falhou depois do último sucesso ou 26 horas sem sucesso |
+| Fila | jobs do Agno | o job mais antigo espera há mais de 15 minutos (falha nas últimas 24 horas é atenção) |
+| Canais | mensagens recusadas nas últimas 24 horas | 3 ou mais recusas no mesmo canal desde o último envio aceito (menos que isso é atenção) |
+
+- **Desligado** é escolha de configuração (`BACKUP_BUCKET` vazio, `INGEST_WORKER=false`, retenção em 0) e não conta como falha. **Atenção** é o que está ligado e ainda não rodou nenhuma vez.
+- Os batimentos ficam em `instance_heartbeat`, uma linha por parte. Com réplicas, vale o mais recente.
+- O container de backup não recebe credencial da API: escreve a hora num volume que a API monta somente para leitura, com `nocopy`, para o volume nascer com o dono da imagem do backup.
+- `GET /api/v1/instance/setup` devolve o que falta na implantação (senha provisória, chave de modelo, agente publicado, backup, e-mail, destino de aviso), calculado do estado real. Backup só conta depois de um envio.
+
 ### Backup
 
 A restauração valida o arquivo antes de conectar ao PostgreSQL. Use [`restore.sh --validate`](../../restauracao.md#validar-antes-de-restaurar) para fazer apenas essa verificação.
@@ -141,6 +160,7 @@ O dependabot abre PRs semanais (npm e uv) e mensais (actions e Docker). Ficam ig
 | Boot e migrações | `api/entrypoint.sh`, `api/app/migrate.py`, `api/app/agno_migrations.py`, `api/alembic/` |
 | HTTPS e backup | `deploy/Caddyfile`, `deploy/backup/` |
 | Scripts | `scripts/bootstrap.sh`, `scripts/instance.sh`, `scripts/deploy-demo.sh`, `justfile`, `api/scripts/` |
+| Saúde e implantação | `api/app/instance_health.py`, `heartbeat.py`, `routers/instance.py`, migration `0082`; `web/src/app/instancia/` |
 | Replay | `api/app/agents/replay.py`, `api/fixtures/` |
 | CI e publicação | `.github/workflows/`, `.github/dependabot.yml` |
 | Variáveis | `.env.example` |
@@ -154,6 +174,7 @@ O dependabot abre PRs semanais (npm e uv) e mensais (actions e Docker). Ficam ig
 | [0003](../../adr/0003-single-tenant.md) | Uma instância completa por cliente | `tenant_id`; schema por tenant |
 | [0008](../../adr/0008-demo-com-respostas-gravadas.md) | Demo com respostas gravadas, mesma imagem | Demo ao vivo com chave real; tenant efêmero |
 | [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | Backup fora da VM, 7 diários e 4 semanais, restauração testada | — |
+| [0053](../../adr/0053-saude-e-teto-da-instancia.md) | Cada parte grava o próprio batimento; o backup avisa por arquivo | Prometheus e Grafana na instância; API com o socket do Docker |
 
 ## 7. Problemas e bugs que resolvemos
 
@@ -245,8 +266,8 @@ O [ensaio da Fase 55](../../restauracao.md#ensaio-da-fase-55) registra o build l
 
 - **Nenhuma tag `v*` publicada ainda:** a publicação nunca rodou, e `AUTOMATA_VERSION=latest` depende de uma imagem que provavelmente não existe no GHCR.
 - **O `doctor` não vê o firewall do provedor nem se o DNS aponta para esta máquina:** ele mostra o endereço, e o certificado só é conferido com o Caddy no ar.
-- **O worker de ingestão não tem healthcheck**, e o `/health` da API não sabe dele.
-- **Backup** depende de um bucket do operador; falha de envio só vai para o log.
+- **O worker de ingestão não tem healthcheck** no Docker: quem mostra se ele parou é a página de saúde, só para o owner. O `/health` público não sabe dele.
+- **Backup** depende de um bucket do operador; falha de envio aparece na página de saúde e no log, sem aviso por webhook ou e-mail.
 - **Demo remota:** a execução periódica do reset depende de configurar um servidor e as credenciais do workflow. O script local já descobre as tabelas públicas atuais.
 - **Testes locais lentos:** a suíte da API passa de 50 minutos na máquina (um Postgres por módulo), contra 5,5 no CI. Testes que importam `app.main` com o banco em `localhost` travam no Windows.
 
@@ -268,6 +289,7 @@ O [ensaio da Fase 55](../../restauracao.md#ensaio-da-fase-55) registra o build l
 | `api/tests/test_compose_env.py` | `env_file` no compose, `.env.example` completo, log limitado, painel local |
 | `scripts/tests/instance-test.sh` | `provision` retomável, `upgrade` com arquivos e imagem do backup, recusas; `doctor` só de leitura, sem segredo na saída |
 | `deploy/backup/test.sh` | Backup, validação e restauração nos cenários de falha e de sucesso |
+| `api/tests/test_instance.py` | Desligado não é falha, parte parada, arquivo do backup, consulta que quebra derruba só a parte dela, checklist |
 | `api/tests/test_health.py` | Banco fora, versão, migration, poller |
 | `api/tests/test_contrato_agno.py` | Internos do Agno e do httpx que o projeto usa |
 | CI `compose-smoke`, `api-image`, `web-image` | O sistema sobe de verdade |

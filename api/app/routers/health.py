@@ -7,12 +7,10 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import Connection, text
 
 from app.db import get_engine
+from app.heartbeat import POLLER_STALE_S
 
 router = APIRouter(tags=["health"])
 logger = logging.getLogger(__name__)
-
-# rodada do poller de avisos mais velha que isso: o laço morreu ou travou (OPS-05)
-POLLER_STALE_S = 600
 
 
 def _redis(request: Request) -> str:
@@ -21,7 +19,7 @@ def _redis(request: Request) -> str:
     return str(limiter.state()) if limiter is not None else "off"
 
 
-def _migration(connection: Connection) -> str | None:
+def read_migration(connection: Connection) -> str | None:
     """Revisão do Alembic aplicada no banco, ou None sem a tabela.
 
     O savepoint isola a falha: sem ele, a consulta errada invalidaria a conexão do health.
@@ -52,7 +50,7 @@ def health_check(request: Request) -> JSONResponse:
     try:
         with get_engine().connect() as connection:
             connection.execute(text("SELECT 1"))
-            body["migration"] = _migration(connection)
+            body["migration"] = read_migration(connection)
     except Exception as exc:
         logger.error("health check: db unreachable", extra={"error": str(exc)})
         return JSONResponse({**body, "status": "degraded", "db": "unreachable"}, status_code=503)

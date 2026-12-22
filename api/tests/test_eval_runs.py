@@ -335,6 +335,49 @@ def test_juiz_avalia_e_consumo_da_execucao(client: TestClient) -> None:
     assert after["total_tokens"] == before["total_tokens"]
 
 
+def test_juiz_para_no_teto_da_instancia(client: TestClient) -> None:
+    from sqlalchemy import delete, func, select
+    from sqlalchemy.orm import Session
+
+    from app import instance_budget
+    from app.budget import current_period
+    from app.db import get_engine
+    from app.models.instance import InstanceBudget
+    from app.models.usage import UsageEvent
+
+    agent = _agent(client, "juiz e teto")
+    _case(client, agent, "só juiz", [{"type": "judge", "criteria": "Cita o prazo"}])
+    with Session(get_engine()) as session:
+        spent = float(session.scalar(select(func.sum(UsageEvent.cost))) or 0)
+        # faltam US$ 0,00004 para o teto: o run do agente (US$ 0,00005) ainda começa, e é o
+        # consumo dele que alcança o teto antes do juiz
+        session.add(
+            UsageEvent(
+                agent_config_id=uuid.UUID(agent),
+                user_id="enchimento",
+                model_id="claude-haiku-4-5",
+                period=current_period(),
+                cost=1 - spent - 0.00004,
+            )
+        )
+        session.add(InstanceBudget(id=1, monthly_usd=1, hard_stop=True, updated_by="x"))
+        session.commit()
+    instance_budget.forget()
+    try:
+        run_id = _start(client, agent, judge_model=JUDGE).json()["id"]
+        run = client.get(f"/api/v1/configs/{agent}/eval-runs/{run_id}").json()
+    finally:
+        with Session(get_engine()) as session:
+            session.execute(delete(InstanceBudget))
+            session.execute(delete(UsageEvent).where(UsageEvent.user_id == "enchimento"))
+            session.commit()
+        instance_budget.forget()
+    [result] = run["results"]
+    assert result["status"] == "error", run
+    # só os 10 tokens do agente: ele rodou, e o juiz parou antes de chamar o modelo
+    assert run["total_tokens"] == 10, run
+
+
 def _draft(client: TestClient, config_id: str, model_id: str) -> None:
     body = {"name": "x", "description": "Use para x", "payload": {"model_id": model_id}}
     client.put(f"/api/v1/configs/{config_id}/draft", json=body).raise_for_status()

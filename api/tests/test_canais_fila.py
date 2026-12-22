@@ -369,19 +369,25 @@ def test_canal_parado_aparece_em_operacao_e_avisa(
         listed = client.get("/api/v1/operations/failed-channels").json()
         return [item for item in listed if item["id"] == channel]
 
+    def health() -> str:
+        """Situação dos canais na página de saúde da instância."""
+        body = client.get("/api/v1/instance/health").json()
+        return next(part["status"] for part in body["parts"] if part["key"] == "channels")
+
     # janela de 24 horas fechada é regra da conversa, não defeito do canal
     fake.fail_status = 400
     _wa_post(client, channel, _wa_body("5511800000014", "olá"))
-    assert failing() == []
+    assert failing() == [] and health() == "ok"
     fake.fail_status, fake.fail_code = 401, 190
     _wa_post(client, channel, _wa_body("5511800000014", "oi"))
     assert failing()[0]["failures"] == 1 and "WhatsApp" in failing()[0]["last_error"]
     # uma recusa isolada aparece na tela, mas ainda não avisa
-    assert check(now) == 0
+    assert check(now) == 0 and health() == "attention"
     for text in ("alô", "tem alguém?"):
         _wa_post(client, channel, _wa_body("5511800000014", text))
     # nenhum destino recebeu: tenta de novo na hora seguinte, não a cada minuto
     assert [check(now), check(now)] == [1, 0]
+    assert health() == "failing"
     reachable = True
     later = now + timedelta(hours=1)
     assert [check(later), check(later + timedelta(hours=1))] == [1, 0]
