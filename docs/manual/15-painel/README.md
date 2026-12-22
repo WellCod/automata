@@ -47,8 +47,9 @@ O `gen:api` roda `api/scripts/export_openapi.py` com o Python do venv da API (pr
 7. Esconda os botões que o papel não permite com `useCan("<scope>")`.
 8. Ponha no menu: um item no grupo certo de `components/layout/sidebar.tsx`, com `roles` se for restrito. Tela sem barra lateral entra em `BARE_PAGES`; tela sem sessão, também em `PUBLIC_PAGES` do `proxy.ts`.
 9. Formulário: `useForm` com `zodResolver` e `useUnsavedChangesWarning(isDirty)`. Editor de config usa `useConfigEditor` (`lib/use-config-editor.ts`), que já traz carga, aviso de saída, salvamento e a proteção contra recarga.
-10. Teste em `web/src/test/<nome>.test.tsx`, mocando `@/lib/api/client` e `next/navigation`. Fluxo crítico ganha um teste no Playwright.
-11. Atualize a página do módulo neste manual.
+10. Ponha o nome da página em `PAGE_TITLES` (`components/layout/page-title.tsx`), que forma o título da aba com o nome da instância. Um teste falha se faltar.
+11. Teste em `web/src/test/<nome>.test.tsx`, mocando `@/lib/api/client` e `next/navigation`. Fluxo crítico ganha um teste no Playwright.
+12. Atualize a página do módulo neste manual.
 
 ## 4. Como funciona por dentro
 
@@ -114,6 +115,10 @@ O cookie dura 1 hora. Quando uma chamada volta 401, `lib/session.ts` a segura e 
 
 Grupos **Criação** (agentes, times, workflows, conhecimento), **Operação** (caixa de entrada, aprovações, conversas, analytics, alertas, fila), **Configurações** (conexões; acesso e segurança) e **Minha conta**. O filtro por papel no menu é só visual: a página abre pela URL e quem barra é a API.
 
+### Título da aba e página 404
+
+O `PageTitle`, na casca, mostra "Página · Instância"; nos editores e na base, o nome do item aberto. O `layout.tsx` não declara `title`, que disputaria com ele. Endereço desconhecido cai em `app/not-found.tsx`.
+
 ### Tema, celular e acessibilidade
 
 - O tema é aplicado antes da hidratação por um script no `<head>`, a partir do `localStorage`, e acompanha o `prefers-color-scheme`. Tokens claros em `:root`, escuros em `.dark`, em hex.
@@ -135,7 +140,7 @@ O `web/Dockerfile` instala o pnpm pelo npm (o Node 26 não traz corepack), monta
 
 | O quê | Arquivo |
 |---|---|
-| Layout, providers, casca | `web/src/app/layout.tsx`, `components/providers.tsx`, `components/layout/app-shell.tsx` |
+| Layout, providers, casca | `web/src/app/layout.tsx`, `components/providers.tsx`, `components/layout/app-shell.tsx`, `components/layout/page-title.tsx` |
 | Menu e versão | `components/layout/sidebar.tsx` |
 | Tema | `lib/theme-script.ts`, `components/layout/theme.tsx`, `app/globals.css`, `DESIGN.md` |
 | Sessão vencida | `lib/session.ts`, `components/session-dialog.tsx`, `components/login-form.tsx` |
@@ -227,7 +232,7 @@ Healthcheck em `127.0.0.1` e `web/server.js` do standalone estão no [módulo 14
 - **Aviso de alteração não salva** vale para links, fechar e recarregar; o botão Voltar do navegador e o "Sair" não avisam.
 - **Polling em vez de push** em execuções, fila, aprovações e canais.
 - **Busca global** só por nome, em configs e bases.
-- **e2e cobre pouco:** 12 testes com a API simulada; a API real fica com o `compose-smoke` do CI.
+- **e2e cobre pouco:** 13 testes com a API simulada; a API real fica com o `compose-smoke` do CI.
 - **O build baixa a fonte Geist** da internet.
 
 ## 9. Como testar

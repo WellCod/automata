@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { SessionDialog } from "@/components/session-dialog";
 import { useInstance } from "@/lib/instance";
 import { GlobalSearch } from "./global-search";
+import { PageTitle } from "./page-title";
 import { BrandMark, Sidebar, SIDEBAR_ID } from "./sidebar";
 
 const BARE_PAGES = ["/login", "/trocar-senha", "/esqueci-senha", "/redefinir-senha"];
@@ -14,9 +15,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   // login, senha provisória e recuperação abrem sem a barra lateral
   const withSidebar = !BARE_PAGES.includes(pathname);
-  if (!withSidebar) return <div className="min-h-full flex-1">{children}</div>;
-
-  return <WorkspaceShell pathname={pathname}>{children}</WorkspaceShell>;
+  return (
+    <>
+      <PageTitle pathname={pathname} />
+      {withSidebar ? (
+        <WorkspaceShell pathname={pathname}>{children}</WorkspaceShell>
+      ) : (
+        <div className="min-h-full flex-1">{children}</div>
+      )}
+    </>
+  );
 }
 
 function WorkspaceShell({ children, pathname }: { children: React.ReactNode; pathname: string }) {
