@@ -271,6 +271,7 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 - **Ferramenta nova** entra aprovada no retrato sem revisão, mas só chega a um agente se alguém liberar.
 - **Publicar** e canário a partir do rascunho validam pelo catálogo gravado, sem descoberta ao vivo; o runtime barra depois.
 - **Designado por agente, não por ferramenta:** outro agente com a mesma ferramenta e sem a política segue o padrão, e um time que fixa uma versão antiga do membro usa a política dela.
+- **Run iniciado com `background=true`:** a fila do Agno só aceita o continue também com `background=true`, que o painel não manda: a decisão em Aprovações responde 409. Pela API ela funciona, mas o run volta na versão vigente e o registro não diz quem decidiu. Com aprovador designado, ninguém consegue decidir e o run só sai pelo prazo.
 - **Aprovação em bloco:** na página Aprovações, a decisão vale para todas as ferramentas pendentes do run.
 - **Viewer** vê as próprias pendências, mas não pode decidir.
 - **Excluir um servidor** é bloqueado quando há recursos vinculados e a interface mostra quais são.
