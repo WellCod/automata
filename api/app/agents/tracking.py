@@ -863,9 +863,10 @@ class TrackedWorkflow(Workflow):
                 event_name = getattr(event, "event", None)
                 if event_name in _WORKFLOW_END_EVENTS:
                     last_event = event_name
-                    if (
-                        event_name == "WorkflowCompleted"
-                        and getattr(event, "content", None) == _AGNO_NO_STEP
+                    if event_name == "WorkflowCompleted" and getattr(event, "content", None) in (
+                        None,
+                        "",
+                        _AGNO_NO_STEP,
                     ):
                         event.content = NO_STEP_RAN
                     error = getattr(event, "error", None) or error

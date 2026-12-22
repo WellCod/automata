@@ -168,6 +168,13 @@ sequenceDiagram
 - **Solução:** `FlowCondition` e `FlowRouter` repassam a resposta anterior; `FlowStep` cumpre o `on_error` em qualquer nível, com a única exceção que os contêineres repassam. Um teste compara a resposta com e sem stream.
 - **Onde:** Fase 60.
 
+### Stream terminava sem resposta
+
+- **Sintoma:** no fluxo em que a única etapa falha e está marcada para seguir, a resposta vinha com o aviso fixo sem stream e vazia com stream.
+- **Causa:** o stream só trocava o texto do Agno, e não o conteúdo vazio.
+- **Solução:** a mesma condição nos dois caminhos do `TrackedWorkflow`.
+- **Onde:** Fase 60.
+
 ### Editar a saída cortava o texto
 
 - **Sintoma:** aprovar com edição uma saída longa mandava para a próxima etapa só os primeiros 4.000 caracteres.
