@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import type { FieldValues, Path, PathValue, UseFormReturn } from "react-hook-form";
+import { toast } from "sonner";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
 import type { components } from "@/lib/api/schema.d.ts";
@@ -122,8 +123,12 @@ export function useConfigEditor<FormValues extends FieldValues & { name: string 
 
   /** Descarta a edição e põe na tela o que a outra pessoa salvou. */
   const discardAndReload = async () => {
-    const { data: latest } = await refetch();
-    if (!latest) return;
+    const { data: latest, isError } = await refetch();
+    // na falha, `data` é a cópia antiga do cache: trocaria o texto digitado por ela
+    if (isError || !latest) {
+      toast.error("Não foi possível recarregar. Seu texto continua na tela.");
+      return;
+    }
     appliedDetail.current = latest;
     baseVersionId.current = shownVersionId(latest);
     reset(toFormValues(latest));

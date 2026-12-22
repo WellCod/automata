@@ -158,6 +158,12 @@ it("rascunho salvo por outra pessoa: mantém o texto e só troca quando pedem", 
   });
   expect(result.current.form.getValues("name")).toBe("Meu texto");
 
+  // a recarga falhou: o texto não pode dar lugar à cópia antiga do cache
+  vi.mocked(client.GET).mockResolvedValueOnce({ error: { detail: "fora do ar" } } as never);
+  await act(async () => result.current.editor.discardAndReload());
+  expect(result.current.form.getValues("name")).toBe("Meu texto");
+  expect(result.current.editor.conflict).toBe(true);
+
   await act(async () => result.current.editor.discardAndReload());
   expect(result.current.form.getValues("name")).toBe("Da Ana");
   await waitFor(() => expect(result.current.editor.conflict).toBe(false));
