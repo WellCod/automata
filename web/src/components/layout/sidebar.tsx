@@ -66,7 +66,7 @@ const creation: NavItem[] = [
 ];
 
 const connections: NavItem[] = [
-  { href: "/integracoes", label: "Integrações", icon: Plug },
+  { href: "/integracoes", label: "Integrações", icon: Plug, roles: OWNER },
   { href: "/mcp", label: "Servidores MCP", icon: KeyRound },
   { href: "/canais", label: "Canais", icon: Smartphone, roles: OWNER },
 ];

@@ -9,6 +9,7 @@ import { mcpSnippet } from "@/lib/mcp-snippet";
 import type { components } from "@/lib/api/schema.d.ts";
 import { CallerBudgetEditor } from "@/components/caller-budget";
 import { Button } from "@/components/ui/button";
+import { useCan } from "@/lib/api/users";
 
 type Integration = components["schemas"]["IntegrationResponse"];
 type Issued = components["schemas"]["IssuedIntegration"];
@@ -376,6 +377,31 @@ function IntegrationRow({ item, names }: { item: Integration; names: Record<stri
 }
 
 export default function IntegrationsPage() {
+  const canIssue = useCan("integrations:write");
+  return (
+    <div className="flex min-h-screen flex-col">
+      <header className="border-border bg-background sticky top-0 z-10 flex h-11 flex-none items-center border-b px-6">
+        <h1 className="text-foreground text-sm font-medium">Integrações</h1>
+      </header>
+      <main className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-6 py-6">
+        <p className="text-muted-foreground text-[13px]">
+          Tokens para sistemas externos e assistentes de IA chamarem agentes e times pela API ou
+          como ferramentas via MCP. Cada token só enxerga e executa o que foi liberado nele. Só
+          owners emitem e revogam.
+        </p>
+        {canIssue ? (
+          <IntegrationsManager />
+        ) : (
+          <p role="status" className="text-foreground text-[13px]">
+            Seu papel não emite tokens. Peça a um owner do painel a integração de que precisa.
+          </p>
+        )}
+      </main>
+    </div>
+  );
+}
+
+function IntegrationsManager() {
   const [issued, setIssued] = useState<Issued | null>(null);
   const { data: agents } = useTestable("agent");
   const { data: teams } = useTestable("team");
@@ -392,40 +418,29 @@ export default function IntegrationsPage() {
   });
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <header className="border-border bg-background sticky top-0 z-10 flex h-11 flex-none items-center border-b px-6">
-        <h1 className="text-foreground text-sm font-medium">Integrações</h1>
-      </header>
-      <main className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-6 py-6">
-        <p className="text-muted-foreground text-[13px]">
-          Tokens para sistemas externos e assistentes de IA chamarem agentes e times pela API ou
-          como ferramentas via MCP. Cada token só enxerga e executa o que foi liberado nele. Só
-          owners emitem e revogam.
+    <>
+      {issued && <IssuedToken issued={issued} onClose={() => setIssued(null)} />}
+      <NewIntegration onIssued={setIssued} />
+
+      {isPending && <p className="text-muted-foreground text-[13px]">Carregando…</p>}
+      {isError && (
+        <p className="text-destructive text-[13px]" role="alert">
+          Não foi possível carregar as integrações. Apenas owners têm acesso.
         </p>
-
-        {issued && <IssuedToken issued={issued} onClose={() => setIssued(null)} />}
-        <NewIntegration onIssued={setIssued} />
-
-        {isPending && <p className="text-muted-foreground text-[13px]">Carregando…</p>}
-        {isError && (
-          <p className="text-destructive text-[13px]" role="alert">
-            Não foi possível carregar as integrações. Apenas owners têm acesso.
-          </p>
-        )}
-        {data && data.length === 0 && (
-          <div className="border-border flex flex-col items-center gap-2 rounded border border-dashed px-6 py-8 text-center">
-            <KeyRound className="text-accent h-5 w-5" aria-hidden />
-            <p className="text-foreground text-sm">Nenhuma integração emitida</p>
-          </div>
-        )}
-        {data && data.length > 0 && (
-          <ul className="flex flex-col gap-2" aria-label="Integrações">
-            {data.map((item) => (
-              <IntegrationRow key={item.id} item={item} names={names} />
-            ))}
-          </ul>
-        )}
-      </main>
-    </div>
+      )}
+      {data && data.length === 0 && (
+        <div className="border-border flex flex-col items-center gap-2 rounded border border-dashed px-6 py-8 text-center">
+          <KeyRound className="text-accent h-5 w-5" aria-hidden />
+          <p className="text-foreground text-sm">Nenhuma integração emitida</p>
+        </div>
+      )}
+      {data && data.length > 0 && (
+        <ul className="flex flex-col gap-2" aria-label="Integrações">
+          {data.map((item) => (
+            <IntegrationRow key={item.id} item={item} names={names} />
+          ))}
+        </ul>
+      )}
+    </>
   );
 }

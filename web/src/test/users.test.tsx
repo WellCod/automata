@@ -133,7 +133,9 @@ describe("Sidebar", () => {
     render(<Sidebar />, { wrapper });
     await screen.findByText("dono@empresa.com");
     await userEvent.click(screen.getByRole("button", { name: "Configurações" }));
-    expect(screen.getByRole("link", { name: "Integrações" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Servidores MCP" })).toBeInTheDocument();
+    // só owner emite token: para os outros o link levava a uma página de erro
+    expect(screen.queryByRole("link", { name: "Integrações" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Usuários" })).not.toBeInTheDocument();
   });
 
