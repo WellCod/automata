@@ -32,6 +32,8 @@ CALL = MessageMetrics(input_tokens=1000, output_tokens=100, total_tokens=1100)
 def recorded_runs(monkeypatch: pytest.MonkeyPatch) -> list[RunRecord]:
     records: list[RunRecord] = []
     monkeypatch.setattr(tracking, "persist", records.append)
+    # sem banco aqui: a recusa de run pausado tem teste próprio, em test_aprovacoes_e_times
+    monkeypatch.setattr(tracking, "refuse_undecided", lambda *_: None)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-teste")
     monkeypatch.delenv("DEMO_REPLAY", raising=False)
     return records

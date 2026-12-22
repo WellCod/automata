@@ -231,6 +231,13 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 - **Solução:** prazo na seção `run`, 72 horas por padrão, vencido pelo mesmo poller das etapas. Entre o vencimento e a rodada, o guard recusa a decisão.
 - **Onde:** [ADR-0049](../../adr/0049-prazo-e-aviso-de-pendencia.md).
 
+### Run em background parado para aprovação não podia ser decidido
+
+- **Sintoma:** decidir em Aprovações respondia 409. Com aprovador designado, ninguém conseguia, e o run só saía pelo prazo.
+- **Causa:** o job pausado continua dono do run, e o Agno só aceita o continue também em background. Por esse caminho o run voltava na versão vigente e sem o nome de quem decidiu.
+- **Solução:** o `ApproverMiddleware` encerra o job pausado (`settle_paused_job`, do Agno) quando quem decide pode decidir, e o continue segue o caminho comum. A aprovação continua sendo consumida uma vez só, em `claim_approvals`.
+- **Onde:** `release_paused` em `api/app/job_queue.py`.
+
 ### Aprovação vencida voltava com prazo novo
 
 - **Sintoma:** chamar o continue sem decisão num run já vencido devolvia a pendência do time a Aprovações, com outro prazo inteiro, e ela podia ser aprovada. No agente, o run cancelado virava sucesso.
@@ -271,7 +278,7 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 - **Ferramenta nova** entra aprovada no retrato sem revisão, mas só chega a um agente se alguém liberar.
 - **Publicar** e canário a partir do rascunho validam pelo catálogo gravado, sem descoberta ao vivo; o runtime barra depois.
 - **Designado por agente, não por ferramenta:** outro agente com a mesma ferramenta e sem a política segue o padrão, e um time que fixa uma versão antiga do membro usa a política dela.
-- **Run iniciado com `background=true`:** a fila do Agno só aceita o continue também com `background=true`, que o painel não manda: a decisão em Aprovações responde 409. Pela API ela funciona, mas o run volta na versão vigente e o registro não diz quem decidiu. Com aprovador designado, ninguém consegue decidir e o run só sai pelo prazo.
+- **Run iniciado com `background=true`:** depois da decisão ele termina na própria request, fora da fila. Se a API cair nesse meio tempo, não há nova tentativa automática, como em qualquer run aprovado.
 - **Aprovação em bloco:** na página Aprovações, a decisão vale para todas as ferramentas pendentes do run.
 - **Viewer** vê as próprias pendências, mas não pode decidir.
 - **Excluir um servidor** é bloqueado quando há recursos vinculados e a interface mostra quais são.
