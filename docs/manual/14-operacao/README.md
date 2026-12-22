@@ -128,7 +128,7 @@ O dependabot abre PRs semanais (npm e uv) e mensais (actions e Docker). Ficam ig
 
 ### Demo
 
-`DEMO_REPLAY=true` troca os modelos pelo `ReplayModel`, que devolve respostas gravadas em `api/fixtures/`. O agendamento do reset (`demo-reset.yml`) fica desligado enquanto o ambiente remoto da demo não estiver configurado. No Compose da demo, o reset manual depende das flags `DEMO_REPLAY=true` e `DEMO_RESET_ALLOWED=true`. Ele limpa as tabelas públicas descobertas, preserva `alembic_version` e recria os dados fictícios. Detalhes em [`DEMO.md`](../../../DEMO.md).
+`DEMO_REPLAY=true` troca os modelos pelo `ReplayModel`, que devolve respostas gravadas em `api/fixtures/`. As perguntas de `roteiro.json` usam a busca na base, o guardrail e a aprovação de verdade; a ferramenta com aprovação vem de um servidor MCP em memória (`api/app/mcp/demo.py`) que só responde no replay. O agendamento do reset (`demo-reset.yml`) fica desligado enquanto o ambiente remoto da demo não estiver configurado. No Compose da demo, o reset manual depende das flags `DEMO_REPLAY=true` e `DEMO_RESET_ALLOWED=true`. Ele limpa as tabelas públicas descobertas, preserva `alembic_version` e recria os dados fictícios. Detalhes em [`DEMO.md`](../../../DEMO.md).
 
 ## 5. Onde está o código
 

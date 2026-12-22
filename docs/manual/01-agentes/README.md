@@ -178,7 +178,7 @@ A matriz fica no código:
 
 - **Modelo fora da matriz** (lançamento novo, Azure OpenAI, endpoint compatível) entra pela variável `EXTRA_MODELS`, sem nova versão do Automata.
 - **Prazo do provedor:** 120 s e uma nova tentativa do SDK.
-- **Modo replay** (`DEMO_REPLAY=true`): o modelo é trocado por respostas gravadas em `api/fixtures/`, e retry, reserva e compressão ficam desligados.
+- **Modo replay** (`DEMO_REPLAY=true`): o modelo é trocado por respostas gravadas em `api/fixtures/` (as perguntas de `roteiro.json` casam com a resposta e chamam a ferramenta do agente; as outras seguem um ciclo), e retry, reserva e compressão ficam desligados.
 
 ### Canário
 

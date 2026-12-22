@@ -2224,7 +2224,7 @@ Vem da análise módulo por módulo de 2026-12-22: correções primeiro, porque 
 - [ ] Integração com credencial renovável e aviso de vencimento ([ADR-0052](adr/0052-integracao-com-credencial-renovavel.md)).
 - [ ] Saúde, teto de custo e previsão do mês, checklist do owner e `instance.sh doctor` ([ADR-0053](adr/0053-saude-e-teto-da-instancia.md)).
 - [x] Duplicar, arquivar, exportar, importar e nota da versão ([ADR-0055](adr/0055-ciclo-de-vida-da-configuracao.md)).
-- [ ] Demo com roteiro: pergunta casada, fonte, bloqueio e aprovação sem chave de modelo.
+- [x] Demo com roteiro: pergunta casada, fonte, bloqueio e aprovação sem chave de modelo.
 - [ ] Primeira release ensaiada numa máquina limpa. A tag depende de autorização do dono do projeto.
 
 ## Fase 62 — Qualidade medida

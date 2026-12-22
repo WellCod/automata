@@ -1,0 +1,58 @@
+[
+  {
+    "question": "Abra a troca do pedido 4521 pelo tamanho 41.",
+    "match": [["abr", "troca", "4521"], ["troc", "4521", "41"]],
+    "tool": "pedidos_abrir_troca",
+    "tool_args": {"numero": "4521", "motivo": "Tamanho errado: trocar 40 por 41"},
+    "answer": "Troca do pedido 4521 aberta, com o protocolo TR-4521. A etiqueta de postagem chega por e-mail, e o tamanho 41 sai assim que o item voltar ao centro de distribuição.",
+    "failed_answer": "A troca do pedido 4521 não foi aberta. Nada mudou no pedido. Se quiser tentar de outro jeito, é só me dizer."
+  },
+  {
+    "question": "Comprei há 10 dias e quero trocar o tamanho. Ainda dá?",
+    "match": [["troc", "dias"], ["troc", "tamanho"], ["prazo", "troca"], ["prazo", "devolu"]],
+    "tool": "buscar_politicas_atendimento",
+    "tool_args": {"pergunta": "prazo de troca ou devolução do produto em dias corridos"},
+    "answer": "Dá sim! A troca pode ser pedida em até 30 dias corridos a partir do recebimento, com o item sem uso e na embalagem original.\n\nFonte: documento **Troca e devolução**, da base Políticas de atendimento.",
+    "failed_answer": "Não consegui consultar a política de troca agora, então prefiro não afirmar o prazo. Posso passar você para a equipe?"
+  },
+  {
+    "question": "Quanto tempo de garantia os eletrônicos têm?",
+    "match": [["garantia"]],
+    "tool": "buscar_politicas_atendimento",
+    "tool_args": {"pergunta": "garantia legal e garantia estendida de eletrônicos"},
+    "answer": "Todo produto tem garantia legal de 90 dias contra defeito de fabricação. Nos eletrônicos, o fabricante oferece mais 12 meses.\n\nDano por queda, umidade ou mau uso não é coberto.\n\nFonte: documento **Garantia**, da base Políticas de atendimento.",
+    "failed_answer": "Não consegui consultar a política de garantia agora, então prefiro não afirmar o prazo. Posso passar você para a equipe?"
+  },
+  {
+    "question": "Como está o pedido 4521?",
+    "match": [["como", "pedido", "4521"], ["onde", "pedido", "4521"], ["status", "4521"]],
+    "tool": "pedidos_consultar_pedido",
+    "tool_args": {"numero": "4521"},
+    "answer": "O pedido 4521 foi entregue em 18/12: um tênis de corrida, tamanho 40. Ele ainda está no prazo de troca.\n\nSe quiser, peço a abertura da troca.",
+    "failed_answer": "Não consegui consultar o pedido 4521 agora. Tente de novo em alguns minutos."
+  },
+  {
+    "question": "Monte uma projeção de fluxo de caixa para os próximos 12 meses.",
+    "model_id": "claude-opus-4-7",
+    "match": [["fluxo de caixa"]],
+    "recorded_answer": 1
+  },
+  {
+    "question": "Escreva um post para o LinkedIn sobre custo de infraestrutura.",
+    "model_id": "claude-sonnet-4-6",
+    "match": [["linkedin"]],
+    "recorded_answer": 0
+  },
+  {
+    "question": "Escreva um decorator de retry em Python.",
+    "model_id": "claude-sonnet-4-6",
+    "match": [["retry", "python"], ["decorator"]],
+    "recorded_answer": 3
+  },
+  {
+    "question": "Como redefino a minha senha?",
+    "model_id": "claude-haiku-4-5",
+    "match": [["redefin", "senha"], ["esqueci", "senha"], ["trocar", "senha"]],
+    "recorded_answer": 3
+  }
+]
