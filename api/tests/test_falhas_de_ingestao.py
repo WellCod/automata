@@ -283,6 +283,21 @@ def test_reprocessamento_que_morre_no_worker_libera_os_documentos(
     assert all("interrompido" in content["status_message"] for content in contents.values())
 
 
+def test_reprocessar_com_listagem_cortada_preserva_o_documento(
+    client: TestClient,  # noqa: F811
+    base_id: str,
+    source: FakeSource,
+    connector_id: str,
+) -> None:
+    del source.files["b.md"]
+    source.truncated = True
+    assert client.post(f"/api/v1/knowledge-bases/{base_id}/reprocess").status_code == 202
+    cut = _by_path(client, base_id)["b.md"]
+    assert cut["status"] == "completed" and cut["chunk_count"] == 1
+    assert "cortada" in cut["status_message"]
+    assert _texts(base_id, cut["id"]) == ["Frete grátis."]
+
+
 def test_sincronizacao_com_embedder_fora_mantem_o_antigo_e_tenta_de_novo(
     client: TestClient,  # noqa: F811
     base_id: str,

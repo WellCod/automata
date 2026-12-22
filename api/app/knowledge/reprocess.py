@@ -187,7 +187,11 @@ def _reprocess_connector(
         if base is None:
             continue
         if remote is None:
-            _remove_indexed(base, content.id, "arquivo não está mais na origem")
+            if source.truncated:
+                # só uma listagem completa permite concluir que o arquivo saiu da origem
+                record_failure(content.id, "a origem devolveu a listagem cortada, sem este arquivo")
+            else:
+                _remove_indexed(base, content.id, "arquivo não está mais na origem")
             continue
         try:
             ingest(content.id, source.download(remote), external_version=remote.version)

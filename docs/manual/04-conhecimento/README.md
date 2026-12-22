@@ -166,6 +166,13 @@ flowchart LR
 - **Solução:** a listagem e o download de cada origem traduzem erro de rede e resposta inesperada num erro só (`legible_errors`), e o reprocessamento registra qualquer falha no próprio documento.
 - **Onde:** `sources.py`, `reprocess.py`.
 
+### Reprocessar apagava documento que ainda existia
+
+- **Sintoma:** em origem com mais de 5 mil itens, reprocessar tirava da base arquivos que continuavam lá.
+- **Causa:** a listagem cortada no teto era lida como se fosse completa.
+- **Solução:** só uma listagem completa permite concluir que o arquivo sumiu; na cortada, os trechos ficam e o motivo aparece no documento.
+- **Onde:** `reprocess.py`.
+
 ### A busca devolvia "nada encontrado" quando o embedder caía
 
 - **Sintoma:** com a chave do embedder errada, o agente respondia que a base não tinha nada sobre o assunto.
@@ -258,7 +265,7 @@ flowchart LR
 | `api/tests/test_agent_knowledge.py` | Agente busca na base num run real e vê a fonte; base em uso não pode ser removida. |
 | `api/tests/test_retrieval_strategy.py` | MMR, recência, HyDE, cross-encoder e filtros. |
 | `api/tests/test_evals_retrieval.py` | O documento certo volta entre os 3 primeiros: versão literal em todo PR, versão semântica com a Voyage na avaliação noturna. |
-| `api/tests/test_falhas_de_ingestao.py` | Queda no meio não duplica nem deixa trecho parcial; origem fora do ar; URL com 404. |
+| `api/tests/test_falhas_de_ingestao.py` | Queda no meio não duplica nem deixa trecho parcial; origem fora do ar; listagem cortada; URL com 404. |
 | `api/tests/test_knowledge_connectors.py`, `test_evals_conectores*.py`, `test_google_sources.py` | Sincronização pela versão remota, filtro, webhook com assinatura, worker e job travado. |
 | `api/tests/test_path_filter.py`, `test_zip_bomb.py` | Glob linear e recusa de zip que explode. |
 | `web/src/test/knowledge*.test.tsx`, `chunking-compression.test.tsx` | Painel: lista, abas, busca comparada, conectores, campos, corte e prévia. |
