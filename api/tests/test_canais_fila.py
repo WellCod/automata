@@ -338,3 +338,83 @@ def test_retomada_cumpre_o_pedido_de_saida(
     asyncio.run(service.retry_stuck())
     assert _texts(fake) == [service.EXIT_MESSAGE]
     assert _messages(channel) == []
+
+
+def test_canal_parado_aparece_em_operacao_e_avisa(
+    client: TestClient, fake: FakeProviders, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import alerts
+    from app.db import get_engine
+
+    channel = _channel(client, "whatsapp", _agent(client, "token vencido"), WA)
+    sent: list[dict[str, Any]] = []
+    reachable = False
+
+    def broadcast(_session: Session, event: str, data: dict[str, Any], _text: str) -> int:
+        sent.append({"event": event, **data})
+        return int(reachable)
+
+    monkeypatch.setattr(alerts, "destinations_for", lambda *_args: ["destino"])
+    monkeypatch.setattr(alerts, "broadcast", broadcast)
+    now = datetime.now(UTC)
+
+    def check(moment: datetime) -> int:
+        """Quantos avisos deste canal saíram nesta rodada."""
+        before = len([item for item in sent if item["channel_id"] == channel])
+        with Session(get_engine()) as session:
+            alerts.check_channels(session, moment)
+        return len([item for item in sent if item["channel_id"] == channel]) - before
+
+    def failing() -> list[dict[str, Any]]:
+        listed = client.get("/api/v1/operations/failed-channels").json()
+        return [item for item in listed if item["id"] == channel]
+
+    # janela de 24 horas fechada é regra da conversa, não defeito do canal
+    fake.fail_status = 400
+    _wa_post(client, channel, _wa_body("5511800000014", "olá"))
+    assert failing() == []
+    fake.fail_status, fake.fail_code = 401, 190
+    _wa_post(client, channel, _wa_body("5511800000014", "oi"))
+    assert failing()[0]["failures"] == 1 and "WhatsApp" in failing()[0]["last_error"]
+    # uma recusa isolada aparece na tela, mas ainda não avisa
+    assert check(now) == 0
+    for text in ("alô", "tem alguém?"):
+        _wa_post(client, channel, _wa_body("5511800000014", text))
+    # nenhum destino recebeu: tenta de novo na hora seguinte, não a cada minuto
+    assert [check(now), check(now)] == [1, 0]
+    reachable = True
+    later = now + timedelta(hours=1)
+    assert [check(later), check(later + timedelta(hours=1))] == [1, 0]
+
+    # o canal voltou a enviar
+    fake.fail_status = None
+    _wa_post(client, channel, _wa_body("5511800000014", "voltou?"))
+    assert failing() == []
+
+
+def test_fila_do_atendente_comeca_por_quem_espera_mais(client: TestClient) -> None:
+    channel = _channel(client, "whatsapp", _agent(client, "ordem da fila"), WA)
+    for person in ("5511800000015", "5511800000016"):
+        _wa_post(client, channel, _wa_body(person, "quero um atendente"))
+    listed = client.get(f"/api/v1/conversations?channel_id={channel}&status=human&limit=1").json()
+    assert listed[0]["user_id"] == "whatsapp:5511800000015"
+
+
+def test_dois_atendentes_nao_respondem_a_mesma_conversa(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.routers import conversations
+
+    attendant = "ana"
+    monkeypatch.setattr(conversations, "_actor", lambda _request: attendant)
+    channel = _channel(client, "whatsapp", _agent(client, "dois atendentes"), WA)
+    _wa_post(client, channel, _wa_body("5511800000017", "quero um atendente"))
+    (conversation,) = client.get(f"/api/v1/conversations?channel_id={channel}").json()
+    url = f"/api/v1/conversations/{conversation['id']}"
+    # quem responde primeiro fica com a conversa
+    assert client.post(f"{url}/reply", json={"text": "Oi, sou a Ana"}).status_code == 200
+    attendant = "bia"
+    refused = client.post(f"{url}/reply", json={"text": "Oi, sou a Bia"})
+    assert refused.status_code == 409 and "Outra pessoa" in refused.json()["detail"]
+    client.post(f"{url}/take").raise_for_status()
+    assert client.post(f"{url}/reply", json={"text": "Assumi"}).status_code == 200

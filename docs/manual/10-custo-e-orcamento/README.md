@@ -118,6 +118,12 @@ Se o dia tem consumo de origem desconhecida ou a origem comparada tem eventos se
 
 ## 7. Problemas e bugs que resolvemos
 
+### Aviso de orçamento perdido no mês
+
+- **Causa:** o aviso era marcado como mandado antes do envio. Se o destino estivesse fora do ar naquele minuto, ele não saía mais até o mês virar.
+- **Solução:** a marca do mês só entra quando algum destino recebe. Sem entrega, tenta de novo na hora seguinte.
+- **Onde:** Fase 60.
+
 ### Modelo sem preço
 
 O painel sinaliza os modelos sem preço na versão ativa, incluindo os membros de um time e os modelos reserva. Com teto bloqueante, todos os modelos da composição escolhida para o run precisam de preço. Sem teto bloqueante, o custo exibido pode ser parcial.

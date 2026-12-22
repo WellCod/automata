@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Activity, ArrowRight, FolderSync, ShieldCheck } from "lucide-react";
+import { Activity, ArrowRight, FolderSync, MessageSquareX, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { CatalogHeader } from "@/components/layout/catalog-header";
@@ -112,6 +112,18 @@ export default function OperationsPage() {
     retry: false,
   });
 
+  const channels = useQuery({
+    queryKey: ["operations", "failed-channels"],
+    queryFn: async ({ signal }) => {
+      const result = await client.GET("/api/v1/operations/failed-channels", { signal });
+      if (result.response.status === 403) return null;
+      if (!result.data) throw new Error("Falha ao carregar canais");
+      return result.data;
+    },
+    refetchInterval: 30_000,
+    retry: false,
+  });
+
   return (
     <main className="mx-auto w-full max-w-4xl px-4 py-6 sm:px-6">
       <CatalogHeader
@@ -158,6 +170,25 @@ export default function OperationsPage() {
                 href={resourceLink(item.kind, item.config_id) + "?aba=runs&execucao=" + item.id}
                 name={item.name}
                 detail={dateFormat.format(new Date(item.created_at))}
+              />
+            ))}
+          </Section>
+        )}
+        {channels.data !== null && (
+          <Section
+            title="Canais que não conseguem enviar"
+            icon={<MessageSquareX className="text-muted-foreground size-4" aria-hidden />}
+            pending={channels.isPending}
+            failed={channels.isError}
+            count={channels.data?.length ?? 0}
+            empty="Nenhum canal com envio recusado nas últimas 24 horas."
+          >
+            {channels.data?.map((item) => (
+              <Item
+                key={item.id}
+                href="/canais"
+                name={item.name}
+                detail={`${item.failures === 1 ? "1 mensagem recusada" : `${item.failures} mensagens recusadas`}${item.last_error ? ` · ${item.last_error}` : ""}`}
               />
             ))}
           </Section>

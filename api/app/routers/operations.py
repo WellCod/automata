@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from app.authz import Scope, require_scopes, sees_everyone
+from app.channels.health import failing_channels
 from app.db import SessionDep
 from app.models.config import AgentConfig
 from app.models.knowledge_base import KnowledgeBase
@@ -90,6 +91,34 @@ def failed_syncs(session: SessionDep) -> list[FailedSync]:
         .limit(_LIMIT)
     )
     return [FailedSync.model_validate(row) for row in session.execute(query).mappings()]
+
+
+class FailedChannel(BaseModel):
+    id: UUID
+    name: str
+    failures: int
+    last_error: str | None
+    last_failure_at: datetime
+
+
+@router.get(
+    "/failed-channels",
+    response_model=list[FailedChannel],
+    dependencies=[Depends(require_scopes(Scope.METRICS_READ))],
+)
+def failed_channels(session: SessionDep) -> list[FailedChannel]:
+    """Canais com envios recusados nas últimas 24 horas e nenhum aceito depois."""
+    since = datetime.now(UTC) - timedelta(days=1)
+    return [
+        FailedChannel(
+            id=failing.channel_id,
+            name=failing.name,
+            failures=failing.failures,
+            last_error=failing.last_error,
+            last_failure_at=failing.last_failure_at,
+        )
+        for failing in failing_channels(session, since)[:_LIMIT]
+    ]
 
 
 class OtlpQueueHealth(BaseModel):

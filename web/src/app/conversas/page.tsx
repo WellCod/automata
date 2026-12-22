@@ -16,6 +16,7 @@ import {
   useConversationActionPending,
   useConversations,
 } from "@/lib/api/channels";
+import { useMe } from "@/lib/api/users";
 import { cn } from "@/lib/utils";
 
 const TABS: { value: ConversationStatus; label: string }[] = [
@@ -55,7 +56,11 @@ function Conversation({
 }) {
   const conversationAction = useConversationAction(conversation.id);
   const actionPending = useConversationActionPending(conversation.id);
+  const { data: me } = useMe();
   const human = conversation.status === "human";
+  // a API recusa a resposta de quem não está com a conversa: dois não atendem o mesmo cliente
+  const withSomeoneElse =
+    human && !!me && !!conversation.assigned_to && conversation.assigned_to !== me.id;
 
   // mutateAsync em vez dos callbacks do mutate: eles não rodam se o atendente trocar de
   // conversa antes da resposta, e o texto já enviado continuaria na caixa
@@ -110,13 +115,13 @@ function Conversation({
         ))}
       </ol>
       <div className="flex flex-wrap gap-2">
-        {!human && (
+        {(!human || withSomeoneElse) && (
           <Button
             size="sm"
             variant="accent"
             onClick={() => void run({ action: "take" }, "Conversa assumida")}
           >
-            Assumir
+            {withSomeoneElse ? "Assumir no lugar" : "Assumir"}
           </Button>
         )}
         {human && (
@@ -134,7 +139,13 @@ function Conversation({
           </Button>
         )}
       </div>
-      {human && (
+      {withSomeoneElse && (
+        <p className="text-muted-foreground text-[12px]">
+          {conversation.assigned_label ?? "Outra pessoa"} está atendendo. Para responder, assuma a
+          conversa.
+        </p>
+      )}
+      {human && !withSomeoneElse && (
         <form
           className="flex flex-col gap-2"
           onSubmit={(event) => {
@@ -238,8 +249,9 @@ export default function ConversationsPage() {
               ))}
             </ul>
             <LimitNotice count={list.length} limit={MAX_CONVERSATIONS}>
-              Só as {MAX_CONVERSATIONS} conversas mais recentes aparecem aqui.
-              {tab !== "closed" && " Encerre as resolvidas para ver as mais antigas."}
+              {tab === "human"
+                ? `Só as ${MAX_CONVERSATIONS} que esperam há mais tempo aparecem aqui. Encerre as resolvidas para ver as mais novas.`
+                : `Só as ${MAX_CONVERSATIONS} conversas mais recentes aparecem aqui.`}
             </LimitNotice>
           </div>
           {detail && selected ? (

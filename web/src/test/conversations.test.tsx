@@ -85,6 +85,26 @@ describe("Conversas", () => {
     );
   });
 
+  it("com outra pessoa atendendo, oferece assumir em vez de responder", async () => {
+    const withAna = { ...detail, assigned_to: "u1", assigned_label: "ana@exemplo.com" };
+    vi.mocked(client.GET).mockImplementation((async (path: string) => {
+      if (path === "/api/v1/me") return { data: { id: "u2", role: "editor" } };
+      return path === "/api/v1/conversations" ? { data: [summary] } : { data: withAna };
+    }) as never);
+    vi.mocked(client.POST).mockResolvedValue({ data: withAna } as never);
+    wrap(<ConversationsPage />);
+
+    await userEvent.click(await screen.findByRole("button", { name: /whatsapp:5511999990000/ }));
+    expect(await screen.findByText(/ana@exemplo.com está atendendo/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Responder pelo canal")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Assumir no lugar" }));
+    await waitFor(() =>
+      expect(client.POST).toHaveBeenCalledWith("/api/v1/conversations/{conversation_id}/take", {
+        params: { path: { conversation_id: CONV } },
+      }),
+    );
+  });
+
   describe("com duas conversas na fila", () => {
     const OTHER = "dddddddd-dddd-dddd-dddd-dddddddddddd";
     const other = { ...detail, id: OTHER, user_id: "whatsapp:5511888880000", messages: [] };

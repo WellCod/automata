@@ -532,7 +532,9 @@ export interface paths {
     };
     /**
      * List Conversations
-     * @description Conversas mais recentes primeiro, com filtro por status e canal.
+     * @description Conversas por status e canal: as com atendente, da que espera há mais tempo à mais nova.
+     *
+     *     As outras vêm da mais recente à mais antiga.
      */
     get: operations["list_conversations_api_v1_conversations_get"];
     put?: never;
@@ -2208,6 +2210,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/operations/failed-channels": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Failed Channels
+     * @description Canais com envios recusados nas últimas 24 horas e nenhum aceito depois.
+     */
+    get: operations["failed_channels_api_v1_operations_failed_channels_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/operations/otlp-queue": {
     parameters: {
       query?: never;
@@ -2968,6 +2990,7 @@ export interface components {
         | "caller_budget.warning"
         | "caller_budget.exceeded"
         | "errors.spike"
+        | "channel.failing"
         | "suite.regressed"
         | "suite.failing"
         | "suite.recovered"
@@ -3006,6 +3029,7 @@ export interface components {
         | "caller_budget.warning"
         | "caller_budget.exceeded"
         | "errors.spike"
+        | "channel.failing"
         | "suite.regressed"
         | "suite.failing"
         | "suite.recovered"
@@ -3057,6 +3081,7 @@ export interface components {
         | "caller_budget.warning"
         | "caller_budget.exceeded"
         | "errors.spike"
+        | "channel.failing"
         | "suite.regressed"
         | "suite.failing"
         | "suite.recovered"
@@ -3089,6 +3114,7 @@ export interface components {
         | "caller_budget.warning"
         | "caller_budget.exceeded"
         | "errors.spike"
+        | "channel.failing"
         | "suite.regressed"
         | "suite.failing"
         | "suite.recovered"
@@ -4543,6 +4569,25 @@ export interface components {
       previous_run_id: string | null;
       /** Regressions */
       regressions: number;
+    };
+    /** FailedChannel */
+    FailedChannel: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Name */
+      name: string;
+      /** Failures */
+      failures: number;
+      /** Last Error */
+      last_error: string | null;
+      /**
+       * Last Failure At
+       * Format: date-time
+       */
+      last_failure_at: string;
     };
     /** FailedRun */
     FailedRun: {
@@ -10762,6 +10807,26 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["FailedSync"][];
+        };
+      };
+    };
+  };
+  failed_channels_api_v1_operations_failed_channels_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FailedChannel"][];
         };
       };
     };

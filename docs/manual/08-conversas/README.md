@@ -116,7 +116,7 @@ flowchart TB
 
 ### Atendente
 
-`/api/v1/conversations` exige `conversations:handle` (owner e editor). Assumir põe a conversa em `human`; a resposta vai para o destino da última mensagem do cliente e é gravada como `attendant:<id>`. Cada ação entra na trilha de auditoria.
+`/api/v1/conversations` exige `conversations:handle` (owner e editor). A fila "Com atendente" começa por quem espera há mais tempo. A conversa tem um dono: quem responde primeiro fica com ela, e outra pessoa recebe 409 até usar **Assumir no lugar**. Assumir põe a conversa em `human`; a resposta vai para o destino da última mensagem do cliente e é gravada como `attendant:<id>`. Cada ação entra na trilha de auditoria.
 
 ## 5. Onde está o código
 
@@ -151,6 +151,12 @@ flowchart TB
 - **Causa:** cada mensagem rodava o agente por conta própria, ao mesmo tempo, na mesma sessão. O número de conexões com o banco também crescia com a rajada.
 - **Solução:** uma resposta por vez na conversa, com o que chegou no meio junto num turno só, e teto de respostas por processo.
 - **Onde:** Fase 60.
+
+### Canal parado sem ninguém saber
+
+- **Sintoma:** com o token do provedor vencido, os clientes ficavam sem resposta e nada aparecia fora da conversa.
+- **Solução:** a **Caixa de entrada** lista os canais com envio recusado nas últimas 24 horas e nenhum aceito depois. A partir de 3 recusas sai o aviso `channel.failing`, um por dia. A janela de 24 horas do WhatsApp não conta: é regra da conversa.
+- **Onde:** `api/app/channels/health.py`, Fase 60.
 
 ### "Sair" que não era obedecido
 
