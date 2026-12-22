@@ -251,11 +251,16 @@ class UsageRepository:
         period: str,
         agent_config_id: UUID | None = None,
     ) -> list[UsageRollup]:
-        """Consumo do mês por config, com suíte incluída; `run_count` conta eventos."""
+        """Consumo do mês por config, com suíte incluída.
+
+        `run_count` conta execuções distintas: a mesma execução grava um evento do modelo e
+        outros do classificador, do HyDE e do cross-encoder. O juiz da suíte não tem `run_id`,
+        então entra nos tokens e no custo, mas não na contagem.
+        """
         stmt = select(
             UsageEvent.agent_config_id,
             UsageEvent.period,
-            func.count(UsageEvent.id).label("run_count"),
+            func.count(func.distinct(UsageEvent.run_id)).label("run_count"),
             func.sum(UsageEvent.input_tokens).label("input_tokens"),
             func.sum(UsageEvent.output_tokens).label("output_tokens"),
             func.sum(UsageEvent.total_tokens).label("total_tokens"),

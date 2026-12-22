@@ -169,6 +169,12 @@ Ver [módulo 02](../02-times/README.md#o-run-do-time-contava-só-o-líder) (#437
 - **Solução:** contexto TLS padrão.
 - **Onde:** #286, Fase 43.
 
+### "Execuções" contava eventos de consumo
+
+- **Sintoma:** o painel de custo do agente mostrava mais execuções do que as que aconteceram.
+- **Causa:** classificador, HyDE e cross-encoder gravam um `usage_event` cada um, com o mesmo `run_id`, e a contagem era de eventos.
+- **Solução:** o rollup conta `run_id` distintos, como o CSV mensal já fazia. O juiz da suíte entra nos tokens e no custo, mas não é uma execução do agente.
+
 ## 8. Limitações conhecidas
 
 - **Estimativa do teto por run:** usa o preço do modelo principal. A estimativa é checada antes de chamadas de ferramentas e fica sem preço para modelos fora da tabela. Reserva, compressão, classificador, HyDE e membros ficam fora dessa estimativa. A checagem de preço do orçamento mensal vale também quando o run não chama ferramentas.

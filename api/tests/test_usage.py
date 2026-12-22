@@ -88,6 +88,7 @@ def test_rollup_soma_tokens(session: Session, agent_id: uuid.UUID) -> None:
     repo.record_event(
         agent_config_id=agent_id,
         user_id="u1",
+        run_id="run-1",
         model_id="gpt-4o",
         input_tokens=200,
         output_tokens=100,
@@ -97,6 +98,7 @@ def test_rollup_soma_tokens(session: Session, agent_id: uuid.UUID) -> None:
     repo.record_event(
         agent_config_id=agent_id,
         user_id="u2",
+        run_id="run-2",
         model_id="gpt-4o",
         input_tokens=50,
         output_tokens=25,
@@ -110,6 +112,31 @@ def test_rollup_soma_tokens(session: Session, agent_id: uuid.UUID) -> None:
     assert r.run_count == 2
     assert r.input_tokens == 250
     assert r.total_tokens == 375
+
+
+def test_rollup_conta_execucoes_e_nao_eventos(session: Session, agent_id: uuid.UUID) -> None:
+    """Classificador, HyDE e juiz gravam eventos próprios: o painel mostrava execuções a mais."""
+    repo = UsageRepository(session)
+    period = "203002"
+    for run_id, model_id in (
+        ("run-1", "gpt-4o"),
+        ("run-1", "claude-haiku-4-5"),
+        ("run-2", "gpt-4o"),
+        (None, "claude-haiku-4-5"),
+    ):
+        repo.record_event(
+            agent_config_id=agent_id,
+            user_id="u1",
+            run_id=run_id,
+            model_id=model_id,
+            input_tokens=10,
+            output_tokens=0,
+            total_tokens=10,
+            period=period,
+        )
+    (rollup,) = repo.rollup(period=period, agent_config_id=agent_id)
+    assert rollup.run_count == 2
+    assert rollup.total_tokens == 40
 
 
 def test_rollup_sem_eventos_retorna_vazio(session: Session) -> None:
