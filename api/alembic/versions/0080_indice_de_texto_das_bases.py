@@ -2,6 +2,9 @@
 
 As tabelas ficam no schema `ai`, criadas pelo Agno na primeira ingestão; base nova já nasce com
 o índice.
+
+Criado com CONCURRENTLY, fora da transação: a montagem lê a base inteira e, sem isso, travaria a
+ingestão de todas as bases até a última terminar.
 """
 
 import sqlalchemy as sa
@@ -27,13 +30,19 @@ def _existing_tables() -> list[str]:
 
 
 def upgrade() -> None:
-    for table in _existing_tables():
-        op.execute(
-            f'CREATE INDEX IF NOT EXISTS "{table}_content_tsv" ON ai."{table}"'
-            " USING gin (to_tsvector('portuguese'::regconfig, content))"
-        )
+    tables = _existing_tables()
+    with op.get_context().autocommit_block():
+        for table in tables:
+            # montagem interrompida deixa um índice inválido com este nome, que o Postgres não usa
+            op.execute(f'DROP INDEX CONCURRENTLY IF EXISTS ai."{table}_content_tsv"')
+            op.execute(
+                f'CREATE INDEX CONCURRENTLY "{table}_content_tsv" ON ai."{table}"'
+                " USING gin (to_tsvector('portuguese'::regconfig, content))"
+            )
 
 
 def downgrade() -> None:
-    for table in _existing_tables():
-        op.execute(f'DROP INDEX IF EXISTS ai."{table}_content_tsv"')
+    tables = _existing_tables()
+    with op.get_context().autocommit_block():
+        for table in tables:
+            op.execute(f'DROP INDEX CONCURRENTLY IF EXISTS ai."{table}_content_tsv"')

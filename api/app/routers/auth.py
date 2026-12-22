@@ -162,21 +162,24 @@ def _send_reset_link(email: str, limiter: MemoryRateLimiter | RedisRateLimiter) 
             if exc.status_code != 429:
                 raise
             return
-        session.commit()
         if found is None:
             return
         user, token = found
+        user_id, recipient = user.id, user.email
+        # lidos antes do commit: depois dele, ler o usuário abriria outra transação, presa
+        # com a conexão do pool enquanto o SMTP não responde
+        session.commit()
         link = f"{get_settings().public_url.rstrip('/')}/redefinir-senha?token={token}"
         status = mailer.send(
-            [user.email],
+            [recipient],
             _RESET_SUBJECT,
             "Alguém pediu para redefinir a senha desta conta no Automata.\n\n"
             f"Para escolher uma senha nova, abra o link em até 30 minutos:\n{link}\n\n"
             "Se não foi você, ignore este e-mail: a senha atual continua valendo.",
         )
-        service.finish_reset_delivery(user.id, token, now, sent=status == mailer.SENT)
+        service.finish_reset_delivery(user_id, token, now, sent=status == mailer.SENT)
         session.commit()
-        logger.info("link de senha", extra={"user_id": str(user.id), "status": status})
+        logger.info("link de senha", extra={"user_id": str(user_id), "status": status})
 
 
 @router.post("/password/reset", response_model=TokenResponse)

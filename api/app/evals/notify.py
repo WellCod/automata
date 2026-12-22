@@ -95,6 +95,9 @@ def _notify(run_id: UUID) -> str | None:
         run = session.get(EvalRun, run_id)
         if run is None or run.trigger != "schedule":
             return None
+        # não diz nada do agente, e a próxima verde não mandaria o "voltou a passar"
+        if run.error == SUITE_INTERRUPTED_MESSAGE:
+            return None
         schedule = EvalScheduleRepository(session).get(run.agent_config_id)
         if schedule is None:
             return None

@@ -5,7 +5,7 @@
 #   scripts/instance.sh provision   cria o .env com chaves novas e sobe tudo
 #       DOMAIN=agentes.cliente.com OWNER_EMAIL=ti@cliente.com AUTOMATA_VERSION=v1.5.0
 #       (opcional: API_DOMAIN=api.cliente.com, BACKUP_BUCKET, BACKUP_ENDPOINT_URL, BACKUP_ACCESS_KEY_ID, BACKUP_SECRET_ACCESS_KEY)
-#       Se falhar no meio, rode de novo: as chaves já geradas são mantidas.
+#       Se falhar no meio, rode de novo, corrigindo o que for preciso: as chaves já geradas são mantidas.
 #   scripts/instance.sh upgrade v1.6.0   backup, troca arquivos e imagens, sobe e confere o /health
 #   scripts/instance.sh backup           um backup agora
 #   scripts/instance.sh status           /health da instância
@@ -63,42 +63,56 @@ has_backup() { grep -q '^BACKUP_BUCKET=.\+' .env; }
 start() {
   # shellcheck disable=SC2046
   "${COMPOSE[@]}" $(profiles) pull --ignore-buildable
+  # a opção acima pula a API e o painel, que têm build no compose: sem baixar à parte, uma
+  # tag que já existe na máquina, como latest, continuaria na imagem velha
+  "${COMPOSE[@]}" pull api web || log "sem imagem publicada desta versão: o compose monta do código"
   # a imagem do backup não é publicada: sai dos arquivos desta versão
   if has_backup; then "${COMPOSE[@]}" --profile backup build backup; fi
   # shellcheck disable=SC2046
   "${COMPOSE[@]}" $(profiles) up -d
 }
 
-# cria o .env com chaves novas; só vira .env quando está completo
+# cria o .env com chaves novas; só vira .env com todas elas, porque a retomada confia nele
 create_env() {
   : "${DOMAIN:?defina DOMAIN, o endereço do painel}"
   command -v openssl >/dev/null || die "openssl não encontrado"
-  local priv pub db_pass
+  local priv pub db_pass mcp_key passphrase temp
   priv="$(openssl genrsa 2048 2>/dev/null)"
   pub="$(printf '%s\n' "$priv" | openssl rsa -pubout 2>/dev/null)"
   db_pass="$(openssl rand -hex 16)"
+  mcp_key="$(openssl rand -base64 32 | tr '+/' '-_')"
+  passphrase="$(openssl rand -base64 32)"
+  temp="$(mktemp .env.XXXXXX)"
   # o PEM vai entre aspas duplas, com as quebras de linha: é assim que o compose lê
   {
     echo "$PENDING"
-    grep -vE '^JWT_(PRIVATE|PUBLIC)_KEY=' .env.example
+    grep -vE '^(JWT_(PRIVATE|PUBLIC)_KEY|POSTGRES_PASSWORD|DATABASE_URL|MCP_SECRETS_KEY|BACKUP_PASSPHRASE|AUTOMATA_VERSION)=' .env.example
     printf 'JWT_PRIVATE_KEY="%s"\nJWT_PUBLIC_KEY="%s"\n' "$priv" "$pub"
-  } >.env
-  set_var AUTOMATA_VERSION "${AUTOMATA_VERSION:-latest}"
-  set_var POSTGRES_PASSWORD "$db_pass"
-  set_var DATABASE_URL "postgresql+psycopg://automata:${db_pass}@db:5432/automata"
-  set_var MCP_SECRETS_KEY "$(openssl rand -base64 32 | tr '+/' '-_')"
-  set_var BACKUP_PASSPHRASE "$(openssl rand -base64 32)"
-  set_var DOMAIN "$DOMAIN"
-  set_var PUBLIC_URL "https://${DOMAIN}"
-  if [[ -n "${API_DOMAIN:-}" ]]; then
+    printf 'POSTGRES_PASSWORD=%s\n' "$db_pass"
+    printf 'DATABASE_URL=postgresql+psycopg://automata:%s@db:5432/automata\n' "$db_pass"
+    printf 'MCP_SECRETS_KEY=%s\nBACKUP_PASSPHRASE=%s\n' "$mcp_key" "$passphrase"
+    echo 'AUTOMATA_VERSION=latest'
+  } >"$temp"
+  chmod 600 "$temp"
+  mv -- "$temp" .env
+  log ".env criado. Guarde fora desta máquina: JWT_PRIVATE_KEY, MCP_SECRETS_KEY e BACKUP_PASSPHRASE"
+}
+
+# o que vem do ambiente vale também na retomada: domínio, versão ou bucket errado é
+# justamente o que faz o provision falhar no meio
+apply_settings() {
+  local key
+  if [ -n "${DOMAIN:-}" ]; then
+    set_var DOMAIN "$DOMAIN"
+    set_var PUBLIC_URL "https://${DOMAIN}"
+  fi
+  if [ -n "${API_DOMAIN:-}" ]; then
     set_var API_DOMAIN "$API_DOMAIN"
     set_var PUBLIC_BASE_URL "https://${API_DOMAIN}"
   fi
-  for key in BACKUP_BUCKET BACKUP_ENDPOINT_URL BACKUP_ACCESS_KEY_ID BACKUP_SECRET_ACCESS_KEY; do
+  for key in AUTOMATA_VERSION BACKUP_BUCKET BACKUP_ENDPOINT_URL BACKUP_ACCESS_KEY_ID BACKUP_SECRET_ACCESS_KEY; do
     if [ -n "${!key:-}" ]; then set_var "$key" "${!key}"; fi
   done
-  chmod 600 .env
-  log ".env criado. Guarde fora desta máquina: JWT_PRIVATE_KEY, MCP_SECRETS_KEY e BACKUP_PASSPHRASE"
 }
 
 provision() {
@@ -111,6 +125,7 @@ provision() {
   else
     die ".env já existe; provision é só para instância nova"
   fi
+  apply_settings
   start
   health 40 || die "a instância não ficou saudável; veja docker compose logs api"
   local password

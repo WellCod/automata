@@ -2,14 +2,16 @@
 
 import hashlib
 import math
+import time
 from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import pytest
 from agno.knowledge.embedder.base import Embedder
 from agno.knowledge.knowledge import Knowledge
 from agno.vectordb.pgvector import PgVector
-from sqlalchemy import create_engine, text
+from sqlalchemy import Engine, create_engine, text
 from testcontainers.postgres import PostgresContainer
 
 _DIMS = 64
@@ -189,6 +191,34 @@ def test_busca_da_nota_so_aos_candidatos_achados_pelo_indice(
         indexed_db.drop()
 
 
+def _migrate_while_ingesting(engine: Engine) -> None:
+    """Migra com uma ingestão aberta e confere que outra ainda consegue gravar."""
+    from alembic.config import Config
+
+    from alembic import command
+
+    insert = text("INSERT INTO ai.kb_antiga (id, content) VALUES (:id, 'contrato')")
+    waiting = text(
+        "SELECT count(*) FROM pg_stat_activity"
+        " WHERE query LIKE 'CREATE INDEX%' AND wait_event_type = 'Lock'"
+    )
+    with ThreadPoolExecutor(max_workers=1) as pool, engine.connect() as first:
+        first.execute(insert, {"id": "primeira"})
+        migration = pool.submit(command.upgrade, Config("alembic.ini"), "0080")
+        try:
+            with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as watcher:
+                deadline = time.monotonic() + 60
+                while not watcher.scalar(waiting):
+                    assert time.monotonic() < deadline and not migration.done()
+                    time.sleep(0.1)
+                # um CREATE INDEX comum seguraria esta gravação até o fim da montagem
+                watcher.execute(text("SET lock_timeout = '2s'"))
+                watcher.execute(insert, {"id": "segunda"})
+        finally:
+            first.commit()
+        migration.result(timeout=60)
+
+
 def test_migracao_cria_o_indice_nas_bases_que_ja_existem(monkeypatch: pytest.MonkeyPatch) -> None:
     from alembic.config import Config
 
@@ -221,7 +251,7 @@ def test_migracao_cria_o_indice_nas_bases_que_ja_existem(monkeypatch: pytest.Mon
                     ),
                     {"slug": slug, "table": table},
                 )
-        command.upgrade(Config("alembic.ini"), "0080")
+        _migrate_while_ingesting(engine)
         with engine.connect() as conn:
             assert "kb_antiga_content_tsv" in conn.scalars(index_names).all()
         command.downgrade(Config("alembic.ini"), "0076")
