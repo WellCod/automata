@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import WorkflowEditPage from "@/app/workflows/[id]/page";
@@ -162,7 +162,11 @@ describe("sessão vencida no meio do uso", () => {
     session = null;
     void fetchWithSession("/api/api/v1/approvals");
     const dialog = await screen.findByRole("dialog", { name: "Sua sessão terminou" });
+    // com o foco fora do login (a tela mal abriu), o Esc chegaria ao diálogo de baixo
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
     await userEvent.keyboard("{Escape}");
+    await userEvent.click(document.querySelector("[data-session-backdrop]")!);
+    expect(screen.getByLabelText(/^Nome/)).toHaveValue("Cobrança");
     await login(dialog);
     await waitFor(() => expect(screen.queryByText("Sua sessão terminou")).not.toBeInTheDocument());
     expect(screen.getByLabelText(/^Nome/)).toHaveValue("Cobrança");
