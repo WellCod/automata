@@ -356,7 +356,8 @@ def test_canal_parado_aparece_em_operacao_e_avisa(
 
     monkeypatch.setattr(alerts, "destinations_for", lambda *_args: ["destino"])
     monkeypatch.setattr(alerts, "broadcast", broadcast)
-    now = datetime.now(UTC)
+    # o aviso é um por dia: perto da meia-noite, as horas somadas abaixo cairiam no dia seguinte
+    now = datetime.now(UTC).replace(hour=12)
 
     def check(moment: datetime) -> int:
         """Quantos avisos deste canal saíram nesta rodada."""
