@@ -100,6 +100,9 @@ HOSTILE = {
     "pontos sem fim": "a." * 100_000 + "@x",
     "dígitos": "1" * 200_000,
     "dígitos com espaço": "1 " * 100_000,
+    "cpf com espaço": "529 982 247 26 " * 13_000,
+    "letras e dígitos": "A1" * 100_000,
+    "cnpj alfanumérico inválido": "12.ABC.345/01DE-36 " * 10_000,
 }
 
 

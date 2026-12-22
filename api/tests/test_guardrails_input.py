@@ -42,6 +42,8 @@ def test_digitos_verificadores() -> None:
     assert cpf_valido(CPF) and cpf_valido("52998224725")
     assert not cpf_valido("529.982.247-26")
     assert not cpf_valido("111.111.111-11")
+    assert cnpj_valido("12.ABC.345/01DE-35") and not cnpj_valido("12.ABC.345/01DE-53")
+    assert not cnpj_valido("12.ABC.345/01DE-3A")  # o verificador é sempre numérico
     assert cnpj_valido(CNPJ) and not cnpj_valido("11.222.333/0001-82")
     assert luhn_valido(CARTAO) and not luhn_valido("4111 1111 1111 1112")
 
@@ -52,6 +54,13 @@ def test_digitos_verificadores() -> None:
         (f"meu CPF:{CPF.replace('.', '').replace('-', '')}", ["cpf"]),
         (f"empresa {CNPJ}", ["cnpj"]),
         (f"cartão {CARTAO}", ["cartao"]),
+        ("cpf 529 982 247 25", ["cpf"]),
+        ("cpf 529.982.247 25, obrigado", ["cpf"]),
+        ("cnpj 11 222 333 0001 81", ["cnpj"]),
+        # exemplo do manual de cálculo da Receita Federal para o CNPJ alfanumérico
+        ("empresa 12.ABC.345/01DE-35", ["cnpj"]),
+        ("empresa 12ABC34501DE35", ["cnpj"]),
+        ("empresa 12.abc.345/01de-35", ["cnpj"]),
         ("me escreve em ana.souza@empresa.com.br", ["email"]),
         ("liga no (11) 98765-4321", ["telefone"]),
         ("whats +55 11 987654321", ["telefone"]),
@@ -69,6 +78,9 @@ def test_detecta_dado_pessoal(texto: str, tipos: list[str]) -> None:
         "protocolo 2026101612345678",
         "custa 1.234,56 e chega em 3 dias",
         "o código é 98765-4321",
+        "série 529 982 247 26",  # agrupado como CPF, dígito verificador errado
+        "empresa 12.ABC.345/01DE-36",  # dígito verificador errado
+        "lote ABCDEFGHIJKL35",
     ],
 )
 def test_nao_confunde_numero_comum(texto: str) -> None:

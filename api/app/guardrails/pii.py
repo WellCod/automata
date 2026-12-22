@@ -82,16 +82,24 @@ def cpf_valido(text: str) -> bool:
 
 
 def cnpj_valido(text: str) -> bool:
-    """Confere os dois dígitos verificadores; dígitos todos iguais não valem."""
-    digits = _digits(text)
-    if len(digits) != 14 or digits == digits[0] * 14:
+    """Confere os dois dígitos verificadores do CNPJ numérico ou alfanumérico.
+
+    Regra da Receita Federal para o CNPJ alfanumérico: doze posições com letra ou número e
+    dois verificadores numéricos. Cada caractere vale o código ASCII menos 48, o que
+    mantém os verificadores dos CNPJs só com números. Posições todas iguais não valem.
+    """
+    characters = re.sub(r"[^A-Z0-9]", "", text.upper())
+    if len(characters) != 14 or characters == characters[0] * 14:
         return False
+    if not characters[12:].isdecimal():
+        return False
+    values = [ord(character) - 48 for character in characters]
     for size in (12, 13):
         # pesos de 5 (ou 6) a 2 e depois de 9 a 2, pela regra da Receita
         weights = list(range(size - 7, 1, -1)) + list(range(9, 1, -1))
-        total = sum(int(digits[i]) * weights[i] for i in range(size))
+        total = sum(values[i] * weights[i] for i in range(size))
         rest = total % 11
-        if int(digits[size]) != (0 if rest < 2 else 11 - rest):
+        if values[size] != (0 if rest < 2 else 11 - rest):
             return False
     return True
 
@@ -115,8 +123,18 @@ def luhn_valido(text: str) -> bool:
 
 # Fronteira por não-dígito em vez de \b: "CPF:12345678909" também casa
 _PATTERNS: dict[PiiType, tuple[re.Pattern[str], Callable[[str], bool] | None]] = {
-    "cnpj": (re.compile(r"(?<!\d)\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}(?!\d)"), cnpj_valido),
-    "cpf": (re.compile(r"(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)"), cpf_valido),
+    # o espaço vale como separador: é como o número é ditado ou colado de um formulário
+    "cnpj": (
+        re.compile(
+            r"(?<!\d)\d{2}[. ]?\d{3}[. ]?\d{3}[/ ]?\d{4}[- ]?\d{2}(?!\d)"
+            # alfanumérico: formatado em qualquer caixa; sem formatação, só em maiúscula,
+            # para não testar toda palavra comprida com números no fim
+            r"|(?<![A-Za-z0-9])(?:[A-Za-z0-9]{2}\.[A-Za-z0-9]{3}\.[A-Za-z0-9]{3}/[A-Za-z0-9]{4}-"
+            r"|[A-Z0-9]{12})[0-9]{2}(?![A-Za-z0-9])"
+        ),
+        cnpj_valido,
+    ),
+    "cpf": (re.compile(r"(?<!\d)\d{3}[. ]?\d{3}[. ]?\d{3}[- ]?\d{2}(?!\d)"), cpf_valido),
     "cartao": (re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)"), luhn_valido),
     # limites do RFC 5321 (64 antes do @, rótulo de até 63): sem eles a busca volta
     # sobre a sequência inteira a cada posição e fica quadrática no tamanho do texto

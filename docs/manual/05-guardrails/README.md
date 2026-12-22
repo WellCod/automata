@@ -230,6 +230,13 @@ A triagem por termos retira resultados JSON acima do teto de leitura, pois um re
 - **Solução:** o filtro do stream descarta os pedaços e só publica o conteúdo final validado.
 - **Onde:** #403, 2026-11-30.
 
+### CPF com espaço e CNPJ alfanumérico passavam sem máscara
+
+- **Sintoma:** "529 982 247 25" e um CNPJ com letras chegavam ao modelo e à sessão.
+- **Causa:** o padrão só aceitava ponto, barra e hífen como separador, e só números.
+- **Solução:** o espaço vale como separador, e o CNPJ segue a [regra da Receita Federal](https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/documentos-tecnicos/cnpj/manual-dv-cnpj.pdf): doze posições com letra ou número, dois verificadores numéricos, cada caractere valendo o código ASCII menos 48. O dígito verificador continua sendo conferido, para número qualquer não virar documento.
+- **Onde:** `pii.py`.
+
 ## 8. Limitações conhecidas
 
 - **Imagem não passa pelo classificador**, que é textual. Quem precisa barrar desliga visão no agente (risco aceito no ADR-0030).
@@ -238,6 +245,7 @@ A triagem por termos retira resultados JSON acima do teto de leitura, pois um re
 - **Termos comparados por trecho**, sem fronteira de palavra: há risco de falso positivo.
 - **Classificador e moderação custam e somam latência.** A moderação manda o texto para a OpenAI.
 - **Sem texto incremental no modo teste**, efeito colateral do filtro do stream.
+- **CNPJ alfanumérico sem pontuação só é reconhecido em maiúsculas.** Com pontuação, em qualquer caixa.
 - O motivo que o classificador escreve (até 300 caracteres) vai para `block_detail`; não verificamos se ele pode ecoar o conteúdo do usuário.
 - Escrita inválida do piso responde 422; a do agente, 400.
 
