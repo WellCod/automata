@@ -5,6 +5,7 @@ import json
 import os
 import time
 from collections.abc import Callable, Generator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -510,3 +511,65 @@ def test_publicar_time_revalida_as_ferramentas_dos_membros(cenario: Cenario) -> 
     assert "membro 'membro sem ferramenta'" in publicado.json()["detail"]
     [problema] = conferencia.json()["issues"]
     assert "membro 'membro sem ferramenta'" in problema
+
+
+def _vence(horas: float) -> list[str]:
+    from app.agents.review_timeout import expire_reviews
+    from app.db import get_engine
+
+    with Session(get_engine()) as session:
+        return expire_reviews(session, datetime.now(UTC) + timedelta(hours=horas))
+
+
+@pytest.mark.parametrize("kind", ["agent", "team"])
+def test_aprovacao_sem_decisao_vence_em_72_horas(cenario: Cenario, kind: str) -> None:
+    config = cenario.agent(f"prazo-{kind}")
+    if kind == "team":
+        config = cenario.team("time-prazo", config)
+    cenario.run(f"{kind}s", config, f"s-prazo-{kind}")
+    [item] = cenario.pending(config)
+    [tool] = item["tools"]
+    faltam = datetime.fromisoformat(tool["timeout_at"]) - datetime.now(UTC)
+    assert timedelta(hours=71) < faltam <= timedelta(hours=72)
+    assert not {"timeout_at", "paused_at"} & tool["tool_execution"].keys()
+
+    assert item["run_id"] not in _vence(71)
+    assert item["run_id"] in _vence(73)
+    assert cenario.pending(config) == []
+    [run] = cenario.runs(config)
+    assert (run["status"], run["stop_reason"]) == ("cancelled", "approval_timeout")
+    assert cenario.decide(item, cenario.headers("ana")).status_code == 409 and calls == []
+    [registro] = cenario.client.get(
+        f"/api/v1/runs/{item['run_id']}/reviews", headers=cenario.owner
+    ).json()
+    assert (registro["step_name"], registro["decision"], registro["by"]) == (
+        "crm_cancelar_assinatura",
+        "tool_timeout",
+        "prazo",
+    )
+
+
+def test_prazo_vencido_recusa_a_decisao_antes_da_rodada_do_poller(cenario: Cenario) -> None:
+    config = cenario.agent("prazo-curto", run={"approval_timeout_hours": 1})
+    cenario.run("agents", config, "s-prazo-curto")
+    [item] = cenario.pending(config)
+    pendente = [
+        {
+            **item["tools"][0]["tool_execution"],
+            "timeout_at": (datetime.now(UTC) - timedelta(minutes=1)).isoformat(),
+        }
+    ]
+    _muda_pendencia(item["run_id"], pending_tools=pendente)
+    resposta = cenario.decide(item, cenario.headers("ana"))
+    assert resposta.status_code == 409 and "prazo" in resposta.json()["detail"]
+    assert calls == []
+
+
+def test_prazo_vazio_nao_vence(cenario: Cenario) -> None:
+    config = cenario.agent("sem-prazo", run={"approval_timeout_hours": None})
+    cenario.run("agents", config, "s-sem-prazo")
+    [item] = cenario.pending(config)
+    assert item["tools"][0]["timeout_at"] is None
+    assert item["run_id"] not in _vence(24 * 365)
+    assert cenario.decide(item, cenario.headers("ana")).status_code == 200
+    assert calls == [CANCELOU]

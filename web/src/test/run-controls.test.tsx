@@ -45,6 +45,22 @@ describe("controle do run", () => {
     expect(missingCapabilities(MODELS["gpt-4o"], VISION)).toEqual([]);
   });
 
+  it("a aprovação vence em 72 horas por padrão e o prazo pode ser desligado", async () => {
+    const onChange = vi.fn();
+    render(
+      <RunControlsEditor
+        value={DEFAULT_RUN}
+        onChange={onChange}
+        modelId="claude-sonnet-4-6"
+        capabilities={VISION}
+      />,
+      { wrapper },
+    );
+    expect(screen.getByLabelText("Horas até a aprovação vencer")).toHaveValue(72);
+    await userEvent.click(screen.getByRole("checkbox", { name: /vencer a aprovação/i }));
+    expect(onChange).toHaveBeenCalledWith({ ...DEFAULT_RUN, approval_timeout_hours: null });
+  });
+
   it("liga o limite, o retry e as reservas sem oferecer modelo incompatível", async () => {
     const seen: RunControls[] = [];
     function Harness() {
@@ -84,6 +100,7 @@ describe("controle do run", () => {
       compress_tool_results: null,
       max_cost_usd: null,
       background_retries: 0,
+      approval_timeout_hours: 72,
     });
     // a segunda reserva só aparece depois da primeira, sem repetir a escolhida
     const second = screen.getByLabelText("Modelo reserva 2");

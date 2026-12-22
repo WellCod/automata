@@ -5,7 +5,7 @@ import hmac
 import json
 import os
 from collections.abc import Generator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from alembic.config import Config
@@ -234,3 +234,152 @@ def test_evento_da_suite_chega_ao_destino_sem_webhook_no_agendamento(
     assert _events(receiver, start) == ["suite.failing"]
     assert json.loads(receiver.requests[-1]["body"])["config_name"] == "suíte da instância"
     client.delete(f"/api/v1/alert-destinations/{dest['id']}").raise_for_status()
+
+
+def test_aprovacao_parada_avisa_uma_vez_por_pendencia(
+    client: TestClient, receiver: Receiver
+) -> None:
+    from sqlalchemy import update
+    from sqlalchemy.orm import Session
+
+    from app import alerts
+    from app.db import get_engine
+    from app.models.run import AgentRun
+
+    config_id = _agent(client, "com aprovação")
+    destination = client.post(
+        "/api/v1/alert-destinations",
+        json={"name": "aprovadores", "url": receiver.url, "events": ["approval.waiting"]},
+    ).json()
+    now = datetime.now(UTC)
+
+    def pending(call: str, minutes: int) -> dict[str, str]:
+        paused_at = (now - timedelta(minutes=minutes)).isoformat()
+        return {"tool_call_id": call, "tool_name": "estornar", "paused_at": paused_at}
+
+    with Session(get_engine()) as session:
+        for run_id, minutes in (("espera-longa", 20), ("espera-curta", 5)):
+            session.add(
+                AgentRun(
+                    agent_config_id=config_id,
+                    user_id="ana@exemplo.com",
+                    run_id=run_id,
+                    status="paused",
+                    pending_tools=[pending("c1", minutes)],
+                )
+            )
+        session.commit()
+    since = len(receiver.requests)
+    alerts.poll_once(now)
+    alerts.poll_once(now)
+    [sent] = [json.loads(request["body"]) for request in receiver.requests[since:]]
+    assert sent["event"] == "approval.waiting"
+    assert "com aprovação" in sent["text"] and "20 minutos" in sent["text"]
+    # sem dado de quem pediu nem o que a ferramenta recebeu
+    assert "ana@exemplo.com" not in json.dumps(sent, ensure_ascii=False)
+
+    # decidida, o mesmo run pausou de novo em outra chamada: é outra pendência
+    with Session(get_engine()) as session:
+        session.execute(
+            update(AgentRun)
+            .where(AgentRun.run_id == "espera-longa")
+            .values(pending_tools=[pending("c2", 16)])
+        )
+        session.commit()
+    alerts.poll_once(now)
+    assert _events(receiver, since) == ["approval.waiting"] * 2
+    client.delete(f"/api/v1/alert-destinations/{destination['id']}")
+
+
+def test_conversa_esperando_atendente_avisa_uma_vez_por_espera(
+    client: TestClient, receiver: Receiver
+) -> None:
+    from uuid import UUID
+
+    from sqlalchemy.orm import Session
+
+    from app import alerts
+    from app.db import get_engine
+    from app.models.channel import Channel, ChannelConversation, ChannelMessage
+
+    config_id = UUID(_agent(client, "atendimento"))
+    destination = client.post(
+        "/api/v1/alert-destinations",
+        json={"name": "atendentes", "url": receiver.url, "events": ["conversation.waiting"]},
+    ).json()
+    now = datetime.now(UTC)
+
+    with Session(get_engine()) as session:
+        channel = Channel(
+            kind="whatsapp",
+            name="Loja",
+            config_id=config_id,
+            credentials_encrypted="x",
+            created_by="dona",
+        )
+        session.add(channel)
+        session.flush()
+
+        def conversation(numero: str, status: str) -> ChannelConversation:
+            row = ChannelConversation(
+                channel_id=channel.id, external_id=numero, user_id=numero, status=status
+            )
+            session.add(row)
+            session.flush()
+            return row
+
+        def message(row: ChannelConversation, author: str, minutes: int) -> None:
+            entered = author == "customer"
+            session.add(
+                ChannelMessage(
+                    channel_id=channel.id,
+                    conversation_id=row.id,
+                    direction="in" if entered else "out",
+                    author=author,
+                    text="texto da conversa",
+                    status="answered" if entered else "sent",
+                    created_at=now - timedelta(minutes=minutes),
+                )
+            )
+
+        # o agente respondeu e passou a conversa: só o aviso da passagem veio depois
+        esperando = conversation("5511900000001", "human")
+        message(esperando, "customer", 40)
+        message(esperando, "agent", 31)
+        message(esperando, "system", 30)
+        respondida = conversation("5511900000002", "human")
+        message(respondida, "customer", 40)
+        message(respondida, "attendant:dona", 30)
+        recente = conversation("5511900000003", "human")
+        message(recente, "customer", 5)
+        do_bot = conversation("5511900000004", "bot")
+        message(do_bot, "customer", 40)
+        session.commit()
+        waiting_id, channel_id = esperando.id, channel.id
+
+    since = len(receiver.requests)
+    alerts.poll_once(now)
+    alerts.poll_once(now)
+    [sent] = [json.loads(request["body"]) for request in receiver.requests[since:]]
+    assert sent["event"] == "conversation.waiting"
+    assert "Loja" in sent["text"] and "30 minutos" in sent["text"]
+    assert "5511900000001" not in json.dumps(sent)
+
+    # o atendente respondeu e o cliente voltou a esperar: é outra espera
+    with Session(get_engine()) as session:
+        for author, minutes in (("attendant:dona", 25), ("customer", 20)):
+            session.add(
+                ChannelMessage(
+                    channel_id=channel_id,
+                    conversation_id=waiting_id,
+                    direction="in" if author == "customer" else "out",
+                    author=author,
+                    text="texto da conversa",
+                    status="answered" if author == "customer" else "sent",
+                    created_at=now - timedelta(minutes=minutes),
+                )
+            )
+        session.commit()
+    alerts.poll_once(now)
+    assert _events(receiver, since) == ["conversation.waiting"] * 2
+    client.delete(f"/api/v1/alert-destinations/{destination['id']}")

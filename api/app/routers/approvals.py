@@ -39,6 +39,8 @@ class PendingTool(BaseModel):
     tool_execution: dict[str, Any]
     # RunRequirement sem a tool: a rota de times do AgentOS recebe a decisão nesse formato
     requirement: dict[str, Any] = {}
+    # prazo da decisão (ADR-0049); vazio = sem prazo
+    timeout_at: datetime | None = None
 
 
 class PendingStep(BaseModel):
@@ -69,6 +71,10 @@ class ApprovalItem(BaseModel):
     steps: list[PendingStep]
 
 
+# o que o tracking grava junto da tool e não faz parte da chamada
+_TRACKING_KEYS = {"requirement", "member_versions", "paused_at", "timeout_at"}
+
+
 def _pending_tool(pending: dict[str, Any]) -> PendingTool:
     """Separa a chamada da origem dela, que o tracking grava junto na pendência."""
     origin = pending.get("requirement") or {}
@@ -77,12 +83,9 @@ def _pending_tool(pending: dict[str, Any]) -> PendingTool:
         tool_name=pending.get("tool_name"),
         tool_args=pending.get("tool_args"),
         member_name=origin.get("member_agent_name"),
-        tool_execution={
-            key: value
-            for key, value in pending.items()
-            if key not in ("requirement", "member_versions")
-        },
+        tool_execution={key: value for key, value in pending.items() if key not in _TRACKING_KEYS},
         requirement=origin,
+        timeout_at=pending.get("timeout_at"),
     )
 
 

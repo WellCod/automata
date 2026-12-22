@@ -8,6 +8,7 @@ humana não garantia que o executado era o que foi mostrado.
 
 import json
 import re
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -22,6 +23,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request as StarletteRequest
 from starlette.types import Message
 
+from app.agents.review_timeout import is_expired
 from app.db import get_engine
 from app.models.run import AgentRun
 
@@ -31,6 +33,7 @@ _FORMS = ("application/x-www-form-urlencoded", "multipart/form-data")
 APPROVAL_KEPT = (
     "Servidor MCP fora do ar: nada foi executado e a aprovação continua pendente. Tente de novo."
 )
+EXPIRED = "O prazo desta aprovação venceu: o run é cancelado sem decisão"
 UNDECIDED = "Este run espera uma decisão humana: envie a aprovação ou a recusa da tool"
 MISMATCH = "A tool enviada não é a que estava pendente de aprovação neste run"
 
@@ -45,6 +48,12 @@ def _pending(run_id: str, config_id: UUID | None = None) -> list[dict[str, Any]]
             query = query.where(AgentRun.agent_config_id == config_id)
         rows = session.scalars(query.limit(1)).all()
     return rows[0] if rows and rows[0] else None
+
+
+def _any_expired(pending: list[dict[str, Any]] | None) -> bool:
+    """O poller cancela o run vencido só na rodada seguinte: até lá, a decisão não vale mais."""
+    now = datetime.now(UTC)
+    return any(is_expired(tool, now) for tool in pending or [])
 
 
 def refuse_undecided(run_id: str, config_id: UUID | None = None) -> None:
@@ -173,6 +182,8 @@ def claim_approvals(
         )
         if run is None:
             raise HTTPException(status_code=409, detail=MISMATCH)
+        if _any_expired(run.pending_tools):
+            raise HTTPException(status_code=409, detail=EXPIRED)
         approved = restore_approvals(run.pending_tools, decisions, stored)
         # A próxima pausa válida grava uma nova geração. Em falha ou queda, a decisão
         # anterior continua consumida porque o efeito externo pode ter sido executado.
@@ -255,4 +266,6 @@ class ContinueGuardMiddleware(BaseHTTPMiddleware):
         pending = await run_in_threadpool(_pending, run_id)
         if pending is None or mismatch(pending, sent):
             return JSONResponse({"detail": MISMATCH}, status_code=409)
+        if _any_expired(pending):
+            return JSONResponse({"detail": EXPIRED}, status_code=409)
         return None

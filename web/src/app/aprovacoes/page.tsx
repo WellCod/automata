@@ -33,6 +33,22 @@ const WHEN_TEXT: Record<"before" | "after" | "loop", string> = {
   loop: " terminou uma volta e espera a decisão de seguir ou pedir outra",
 };
 
+/** Prazo da decisão; vencido, avisa que o run vai ser cancelado. */
+function Deadline({ at, what }: { at: string | null | undefined; what: string }) {
+  if (!at) return null;
+  if (expired(at))
+    return (
+      <p className="text-[12px] text-amber-600 dark:text-amber-400" role="status">
+        Prazo vencido em {when(at)}: {what} sem decisão.
+      </p>
+    );
+  return (
+    <p className="text-muted-foreground text-[12px]">
+      Sem decisão até {when(at)}, {what}.
+    </p>
+  );
+}
+
 /** Etapa de workflow pausada para revisão: aprovar ou recusar. */
 function WorkflowApprovalCard({ item }: { item: ApprovalItem }) {
   const queryClient = useQueryClient();
@@ -76,17 +92,7 @@ function WorkflowApprovalCard({ item }: { item: ApprovalItem }) {
               {step.output}
             </pre>
           )}
-          {step.timeout_at && expired(step.timeout_at) ? (
-            <p className="text-[12px] text-amber-600 dark:text-amber-400" role="status">
-              Prazo vencido em {when(step.timeout_at)}: o workflow é cancelado sem decisão.
-            </p>
-          ) : (
-            step.timeout_at && (
-              <p className="text-muted-foreground text-[12px]">
-                Sem decisão até {when(step.timeout_at)}, o workflow é cancelado.
-              </p>
-            )
-          )}
+          <Deadline at={step.timeout_at} what="o workflow é cancelado" />
         </div>
       ))}
       {decide.isError && (
@@ -113,6 +119,8 @@ function WorkflowApprovalCard({ item }: { item: ApprovalItem }) {
 /** Tools de um agente que pedem confirmação humana; a decisão vale para todas de uma vez. */
 function ApprovalCard({ item }: { item: ApprovalItem }) {
   const queryClient = useQueryClient();
+  // as tools de uma pausa nascem juntas, com o mesmo prazo
+  const deadline = item.tools[0]?.timeout_at;
   const decide = useMutation({
     mutationFn: async (approve: boolean) => {
       // a decisão é o continue do próprio AgentOS, com `confirmed` em cada tool
@@ -184,24 +192,29 @@ function ApprovalCard({ item }: { item: ApprovalItem }) {
         ))}
       </ul>
 
+      <Deadline at={deadline} what="a execução é cancelada" />
+
       {decide.isError && (
         <p className="text-destructive text-[13px]" role="alert">
           {decide.error.message}
         </p>
       )}
 
-      <div className="flex gap-2">
-        <Button disabled={decide.isPending} onClick={() => decide.mutate(true)} variant="strong">
-          Aprovar
-        </Button>
-        <Button
-          disabled={decide.isPending}
-          onClick={() => decide.mutate(false)}
-          variant="subtleDestructive"
-        >
-          Rejeitar
-        </Button>
-      </div>
+      {/* vencida, a API recusa a decisão e o poller cancela o run (ADR-0049) */}
+      {!(deadline && expired(deadline)) && (
+        <div className="flex gap-2">
+          <Button disabled={decide.isPending} onClick={() => decide.mutate(true)} variant="strong">
+            Aprovar
+          </Button>
+          <Button
+            disabled={decide.isPending}
+            onClick={() => decide.mutate(false)}
+            variant="subtleDestructive"
+          >
+            Rejeitar
+          </Button>
+        </div>
+      )}
     </li>
   );
 }

@@ -281,10 +281,12 @@ def poll_once(now: datetime | None = None) -> None:
     from app.job_queue import check_jobs
     from app.reconciliation import check_divergence
     from app.retention import check_retention
+    from app.waiting_alerts import check_waiting
 
     checks = (
-        # prazo da revisão humana vencido (Fase 44); não manda aviso, só cancela o run
+        # prazo da decisão humana vencido (Fase 44); não manda aviso, só cancela o run
         expire_reviews,
+        check_waiting,
         check_stale_runs,
         check_budgets,
         check_caller_budgets,

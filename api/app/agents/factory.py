@@ -403,6 +403,7 @@ def agent_from(
     if isinstance(agent, TrackedAgent):
         agent.automata_config_id = config_id
         agent.automata_version_id = resolved.version_id
+        agent.automata_approval_timeout_hours = payload.run.approval_timeout_hours
         agent.automata_blocks = blocks
         agent.automata_interrupted = interrupted
         agent.automata_model_id = required_model(payload)
@@ -611,6 +612,7 @@ def team_from(
         str(member_id): str(member_version.version_id)
         for member_id, member_version in resolved.members
     }
+    team.automata_approval_timeout_hours = leader.payload.run.approval_timeout_hours
     team.automata_blocks = blocks
     team.automata_member_usage = member_usage
     team.automata_interrupted = interrupted

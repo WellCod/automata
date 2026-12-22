@@ -2976,6 +2976,8 @@ export interface components {
         | "job.failed"
         | "cost.divergence"
         | "otlp.rejected"
+        | "approval.waiting"
+        | "conversation.waiting"
       )[];
     };
     /** AlertDestinationIssued */
@@ -3014,6 +3016,8 @@ export interface components {
         | "job.failed"
         | "cost.divergence"
         | "otlp.rejected"
+        | "approval.waiting"
+        | "conversation.waiting"
       )[];
       /** Created By */
       created_by: string;
@@ -3065,6 +3069,8 @@ export interface components {
         | "job.failed"
         | "cost.divergence"
         | "otlp.rejected"
+        | "approval.waiting"
+        | "conversation.waiting"
       )[];
       /** Created By */
       created_by: string;
@@ -3097,6 +3103,8 @@ export interface components {
         | "job.failed"
         | "cost.divergence"
         | "otlp.rejected"
+        | "approval.waiting"
+        | "conversation.waiting"
       )[];
     };
     /** AlertTestResult */
@@ -5567,6 +5575,8 @@ export interface components {
       requirement: {
         [key: string]: unknown;
       };
+      /** Timeout At */
+      timeout_at?: string | null;
     };
     /** PeriodComparison */
     PeriodComparison: {
@@ -5835,7 +5845,7 @@ export interface components {
     };
     /**
      * RunControls
-     * @description Controle do run (ADR-0027). Padrão vazio: nenhum agente publicado muda sem versão nova.
+     * @description Controle do run (ADR-0027). Só o prazo da aprovação vem ligado por padrão.
      */
     RunControls: {
       /** Tool Call Limit */
@@ -5855,6 +5865,11 @@ export interface components {
        * @default 0
        */
       background_retries: number;
+      /**
+       * Approval Timeout Hours
+       * @default 72
+       */
+      approval_timeout_hours: number | null;
     };
     /** RunTrace */
     RunTrace: {

@@ -18,7 +18,7 @@ import re
 from collections.abc import AsyncIterator
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import Any
 from uuid import UUID, uuid4
@@ -188,14 +188,17 @@ def persist(record: RunRecord) -> None:
 
 
 def _pending_tools(
-    output: AnyOutput | None, member_versions: dict[str, str] | None = None
+    output: AnyOutput | None,
+    member_versions: dict[str, str] | None = None,
+    timeout_hours: int | None = None,
 ) -> list[dict[str, Any]] | None:
     """Tools que pausaram o run aguardando confirmação humana, inclusive as de membro.
 
     A tool do membro não está em `output.tools`: o time só traz o requisito dela, com o
     membro e o run em que parou. Esses dados vão junto em `requirement`, porque o Agno
     precisa deles para devolver a decisão ao membro certo. `member_versions` acompanha a
-    pendência de um time para a retomada montar os membros como estavam.
+    pendência de um time para a retomada montar os membros como estavam, e `timeout_hours`
+    vira o prazo da decisão (ADR-0049).
     """
     if output is None or output.status != RunStatus.paused:
         return None
@@ -215,9 +218,13 @@ def _pending_tools(
         and tool.confirmed is None
         and tool.tool_call_id not in own_calls
     ]
+    now = datetime.now(UTC)
+    stamps: dict[str, Any] = {"paused_at": now.isoformat()}
+    if timeout_hours is not None:
+        stamps["timeout_at"] = (now + timedelta(hours=timeout_hours)).isoformat()
     if member_versions:
-        pending = [{**tool, "member_versions": member_versions} for tool in pending]
-    return pending or None
+        stamps["member_versions"] = member_versions
+    return [{**tool, **stamps} for tool in pending] or None
 
 
 def _status_of(output: AnyOutput | None, last_event: str | None) -> str:
@@ -248,6 +255,8 @@ class RunTracking:
     automata_version_id: UUID | None = None
     # versão de cada membro neste run, por id do config; só o time tem
     automata_member_versions: dict[str, str] | None = None
+    # prazo da aprovação de tool; em time, o do líder vale também para as dos membros
+    automata_approval_timeout_hours: int | None = None
     automata_model_id: str = ""
     # preenchido pelos guardrails de entrada da factory
     automata_blocks: BlockLog | None = None
@@ -634,7 +643,9 @@ class RunTracking:
             cost=add_costs(leader_cost, members.cost),
             billing_costs=by_source,
             session_id=kwargs.get("session_id") or (output.session_id if output else None),
-            pending_tools=_pending_tools(output, self.automata_member_versions),
+            pending_tools=_pending_tools(
+                output, self.automata_member_versions, self.automata_approval_timeout_hours
+            ),
             parent_run_id=current_workflow_run.get(),
             eval_run_id=evaluation.eval_run_id if evaluation else None,
             blocked_by=block.rule if final_status == "blocked" and block else None,
@@ -782,6 +793,7 @@ def pending_steps(requirements: list[Any] | None) -> list[dict[str, Any]] | None
                 ),
                 "timeout_at": timeout_at.isoformat() if timeout_at else None,
                 "retry_count": getattr(requirement, "retry_count", 0),
+                "paused_at": datetime.now(UTC).isoformat(),
             }
         )
     return summaries

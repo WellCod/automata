@@ -57,7 +57,7 @@ flowchart LR
 - Grava uma linha por run em `agent_run` e o consumo em `usage_event`, numa transação, numa thread. Falha de banco vira log e não derruba a resposta.
 - O continue de uma aprovação atualiza a mesma linha e soma a duração.
 - Time grava **um** run, no id do time ([módulo 02](../02-times/README.md)). Etapa de workflow grava o próprio run com `parent_run_id` apontando o run do workflow. Run da suíte leva `eval_run_id` e fica fora de listas e métricas.
-- `stop_reason` marca a parada que não é erro: `run_cost_limit` (teto de custo) e `review_timeout` (prazo de revisão).
+- `stop_reason` marca a parada que não é erro: `run_cost_limit` (teto de custo), `review_timeout` (prazo de revisão de etapa) e `approval_timeout` (prazo da aprovação de ferramenta).
 - `version_id` guarda a versão que respondeu, para o canário ([módulo 01](../01-agentes/README.md)).
 
 ### Fila em segundo plano
@@ -189,7 +189,7 @@ A fila do OTLP no banco, o isolamento por destino e o tratamento de recusas est�
 ## 8. Limitações conhecidas
 
 - **Diagnóstico de erro:** o histórico e a árvore mostram ao owner o tipo da falha e o ID de requisição quando for um UUID. A mensagem permanece genérica para todos os papéis.
-- **O poller depende da suíte agendada:** sem `EVAL_SCHEDULER_ENABLED`, não há repetição da fila, aviso de falha, prazo de revisão nem retenção, e o `/health` não acusa.
+- **O poller depende da suíte agendada:** sem `EVAL_SCHEDULER_ENABLED`, não há repetição da fila, aviso de falha ou de pendência, cancelamento de decisão vencida nem retenção, e o `/health` não acusa.
 - **OTLP:** o painel mostra lotes isolados; trocar a `JWT_PRIVATE_KEY` isola os pendentes; sem retenção ligada, as tabelas da fila crescem sem limite.
 - **Fila:** só o owner vê; mostra os últimos 50 jobs.
 - **Execuções** por polling de 5 segundos, sem SSE. Workflow não tem aba Desempenho.

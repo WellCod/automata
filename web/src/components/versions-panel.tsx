@@ -89,6 +89,13 @@ function diffPayload(current: ConfigPayload, draft: ConfigPayload): string[] {
   // controle do run e schema (ADR-0027): mudar o schema muda o contrato de quem integra
   const runA: Partial<NonNullable<ConfigPayload["run"]>> = current.run ?? {};
   const runB: Partial<NonNullable<ConfigPayload["run"]>> = draft.run ?? {};
+  // campo ausente em versão antiga vale o padrão da API; `null` é sem prazo
+  const deadline = (run: { approval_timeout_hours?: number | null }) =>
+    run.approval_timeout_hours === undefined ? 72 : run.approval_timeout_hours;
+  if (deadline(runA) !== deadline(runB)) {
+    const label = (hours: number | null) => (hours === null ? "sem" : `${hours} h`);
+    diffs.push(`prazo da aprovação: ${label(deadline(runA))} → ${label(deadline(runB))}`);
+  }
   if ((runA.tool_call_limit ?? null) !== (runB.tool_call_limit ?? null))
     diffs.push(
       `limite de tools: ${runA.tool_call_limit ?? "sem"} → ${runB.tool_call_limit ?? "sem"}`,

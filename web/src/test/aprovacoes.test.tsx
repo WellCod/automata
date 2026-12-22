@@ -78,6 +78,21 @@ describe("aprovação de ferramenta", () => {
     expect(screen.getByRole("button", { name: "Aprovar" })).toBeEnabled();
   });
 
+  it("mostra o prazo e, vencido, não oferece a decisão", async () => {
+    const withDeadline = (runId: string, timeoutAt: string) => ({
+      ...teamItem,
+      run_id: runId,
+      tools: [{ ...teamItem.tools[0], timeout_at: timeoutAt }],
+    });
+    renderPage([
+      withDeadline("no-prazo", new Date(Date.now() + 3_600_000).toISOString()),
+      withDeadline("vencida", new Date(Date.now() - 60_000).toISOString()),
+    ]);
+    expect(await screen.findByText(/Sem decisão até .*a execução é cancelada/)).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Prazo vencido");
+    expect(screen.getAllByRole("button", { name: "Aprovar" })).toHaveLength(1);
+  });
+
   it("run que quebra depois da decisão avisa em vez de sumir", async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ status: "ERROR" })));
     renderPage([teamItem]);

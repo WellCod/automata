@@ -15,6 +15,7 @@ export const DECISION_LABEL: Record<string, string> = {
   loop_done: "seguiu com a volta",
   loop_again: "pediu outra volta",
   timeout: "venceu sem decisão e cancelou o workflow",
+  tool_timeout: "venceu sem decisão e cancelou a execução de",
 };
 
 function when(iso: string): string {
