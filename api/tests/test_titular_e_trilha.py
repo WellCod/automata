@@ -10,7 +10,7 @@ from alembic.config import Config
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
-from sqlalchemy import Column, MetaData, String, Table, func, select
+from sqlalchemy import Column, MetaData, String, Table, func, select, text
 from sqlalchemy.orm import Session, undefer
 from testcontainers.postgres import PostgresContainer
 
@@ -19,6 +19,8 @@ from app.settings import get_settings
 
 # o protocolo do Postgres aceita no máximo 65535 parâmetros num comando
 ABOVE_PARAMETER_LIMIT = 70_000
+# conta que só existe no container do teste
+_SENHA = "Senha-Forte-2026"
 
 
 def _key_pair() -> tuple[str, str]:
@@ -119,7 +121,7 @@ def test_conta_ativa_mantem_o_autor_na_trilha_e_a_removida_vira_pseudonimo(
 
     created = client.post(
         "/api/v1/users",
-        json={"email": "ana@exemplo.com", "password": "Senha-Forte-2026", "role": "editor"},
+        json={"email": "ana@exemplo.com", "password": _SENHA, "role": "editor"},
         headers=_owner(),
     )
     assert created.status_code == 201, created.text
@@ -146,7 +148,7 @@ def test_conta_removida_depois_da_exclusao_perde_o_autor(client: TestClient) -> 
 
     user_id = client.post(
         "/api/v1/users",
-        json={"email": "bia@exemplo.com", "password": "Senha-Forte-2026", "role": "editor"},
+        json={"email": "bia@exemplo.com", "password": _SENHA, "role": "editor"},
         headers=_owner(),
     ).json()["id"]
     request_id = _record(user_id)
@@ -160,6 +162,20 @@ def test_conta_removida_depois_da_exclusao_perde_o_autor(client: TestClient) -> 
     ).raise_for_status()
     client.delete(f"/api/v1/users/{user_id}", headers=_owner()).raise_for_status()
     assert _event(request_id).actor == pseudonym(user_id)
+
+
+def test_exclusao_depois_da_conta_removida_tira_o_id_de_quem_pediu(client: TestClient) -> None:
+    """O pedido que a própria pessoa fez guarda o id dela como autor, na lista do owner."""
+    from app.data_subjects import erase, pseudonym
+
+    user_id = str(uuid4())
+    own_request = _subject_request(requested_by=user_id, source="self", status="expired")
+    of_integration = _subject_request(requested_by="integration:loja", source="integration")
+    erase(user_id)
+    assert _load(own_request).requested_by == pseudonym(user_id)
+    # o token segue existindo e lista os próprios pedidos por este campo
+    erase("integration:loja")
+    assert _load(of_integration).requested_by == "integration:loja"
 
 
 def test_retencao_zero_guarda_a_trilha_sem_limite(client: TestClient) -> None:
@@ -267,7 +283,7 @@ def test_link_de_senha_sai_depois_da_resposta(
     get_settings.cache_clear()
     client.post(
         "/api/v1/users",
-        json={"email": "caio@exemplo.com", "password": "Senha-Forte-2026", "role": "viewer"},
+        json={"email": "caio@exemplo.com", "password": _SENHA, "role": "viewer"},
         headers=_owner(),
     ).raise_for_status()
     sent: list[str] = []
@@ -292,6 +308,37 @@ def test_link_de_senha_sai_depois_da_resposta(
             assert sent == ["caio@exemplo.com"]
             sent.clear()
     assert sent == []
+
+
+def test_envio_do_link_de_senha_nao_segura_transacao(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Com o SMTP lento, cada pedido prendia uma conexão do pool até o envio terminar."""
+    import app.mailer as mailer
+    from app.db import get_engine
+
+    monkeypatch.setenv("PUBLIC_URL", "https://painel.exemplo.com")
+    get_settings.cache_clear()
+    client.post(
+        "/api/v1/users",
+        json={"email": "davi@exemplo.com", "password": _SENHA, "role": "viewer"},
+        headers=_owner(),
+    ).raise_for_status()
+    idle_in_transaction: list[int] = []
+
+    def send(*_: object) -> str:
+        with get_engine().connect() as conn:
+            query = (
+                "SELECT count(*) FROM pg_stat_activity WHERE state = 'idle in transaction'"
+                " AND pid <> pg_backend_pid() AND query ILIKE '%user_account%'"
+            )
+            idle_in_transaction.append(int(conn.execute(text(query)).scalar_one()))
+        return mailer.SENT
+
+    monkeypatch.setattr(mailer, "configured", lambda: True)
+    monkeypatch.setattr(mailer, "send", send)
+    client.post("/api/v1/auth/password/forgot", json={"email": "davi@exemplo.com"})
+    assert idle_in_transaction == [0]
 
 
 def test_sso_recusado_entra_na_trilha(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -392,15 +392,37 @@ def _delete(conn: Connection, table: Table | None, column: str, values: list[Any
     return int(conn.execute(table.delete().where(one_of(table.c[column], values))).rowcount or 0)
 
 
+def _account_id(user_id: str) -> UUID | None:
+    """Id de usuário do painel; None para token de integração e pessoa de canal."""
+    try:
+        return UUID(user_id)
+    except ValueError:
+        return None
+
+
 def has_account(session: Session, user_id: str) -> bool:
     """Se o titular é um usuário do painel cuja conta ainda existe."""
     from app.models.user import User
 
-    try:
-        account_id = UUID(user_id)
-    except ValueError:
-        return False
-    return session.get(User, account_id) is not None
+    account_id = _account_id(user_id)
+    return account_id is not None and session.get(User, account_id) is not None
+
+
+def _forget_trail(session: Session, user_id: str, alias: str) -> int:
+    """Troca o id pelo pseudônimo na trilha e nos pedidos que a própria pessoa fez.
+
+    O autor do pedido só muda para quem era usuário do painel: o token de integração segue
+    existindo e lista os próprios pedidos por esse campo.
+    """
+    from app.audit import forget_subject
+
+    if _account_id(user_id) is not None:
+        session.execute(
+            update(DataSubjectRequest)
+            .where(DataSubjectRequest.requested_by == user_id)
+            .values(requested_by=alias)
+        )
+    return forget_subject(session, user_id, alias)
 
 
 def forget_removed_account(session: Session, user_id: str) -> str | None:
@@ -409,8 +431,6 @@ def forget_removed_account(session: Session, user_id: str) -> str | None:
     A exclusão com a conta ativa mantém o autor; a pessoa não precisa pedir de novo ao sair.
     Devolve o pseudônimo, ou None quando não houve pedido.
     """
-    from app.audit import forget_subject
-
     asked = session.scalar(
         select(DataSubjectRequest.id)
         .where(
@@ -422,13 +442,7 @@ def forget_removed_account(session: Session, user_id: str) -> str | None:
     if asked is None:
         return None
     alias = pseudonym(user_id)
-    forget_subject(session, user_id, alias)
-    # o pedido feito pela própria pessoa guarda o id dela como autor
-    session.execute(
-        update(DataSubjectRequest)
-        .where(DataSubjectRequest.requested_by == user_id)
-        .values(requested_by=alias)
-    )
+    _forget_trail(session, user_id, alias)
     return alias
 
 
@@ -514,11 +528,9 @@ def erase(user_id: str) -> dict[str, int]:
             if run_ids
             else 0
         )
-        from app.audit import forget_subject
-
         # quem ainda tem conta no painel continua respondendo pelo que fez (ADR-0056)
         counts["audit_events"] = (
-            0 if has_account(session, user_id) else forget_subject(session, user_id, alias)
+            0 if has_account(session, user_id) else _forget_trail(session, user_id, alias)
         )
         from app.channels import subject as channel_subject
 
