@@ -11,18 +11,20 @@ O webhook do canal responde 200 e trata a mensagem numa tarefa do processo (ADR-
 
 **Gravar antes do 200.** O webhook confere a assinatura, grava a mensagem (dedupe pelo id do provedor) e só então responde. A tabela de mensagens é a fila: não entra um segundo mecanismo.
 
-**Uma conversa, uma resposta por vez.** O trabalhador reivindica a conversa, não a mensagem, com `FOR UPDATE SKIP LOCKED` numa transação curta e um prazo renovado por batimento, como os jobs de ingestão (ADR-0039). Nenhuma conexão fica presa durante o run. Mensagens que chegaram juntas viram um turno só, na ordem de chegada.
+**Uma conversa, uma resposta por vez.** A resposta reserva a conversa, não só a mensagem, com a trava de sessão do Postgres que já protegia a mensagem. Quem não consegue a reserva sai: quem está com ela confere a fila de novo ao terminar. Mensagens que chegaram juntas viram um turno só, na ordem de chegada.
 
-**Teto global.** `CHANNEL_MAX_CONCURRENT` (padrão 8 por processo) limita as respostas em andamento. O excesso espera na fila.
+**Teto global.** `CHANNEL_MAX_CONCURRENT` (padrão 8 por processo) limita as respostas em andamento e, com elas, as conexões extras com o banco. O excesso espera na fila.
 
 **Comandos passam na frente.** "Sair" e o pedido de atendente são tratados na entrada, antes do limite de mensagens e da fila, e valem mesmo com um run em andamento, cuja resposta é descartada. O aviso de que é IA sai na primeira resposta ao contato, seja ela qual for.
 
-**O agente sabe o que o atendente disse.** Ao devolver a conversa, as mensagens do atendente entram no contexto do próximo run, marcadas como fala humana.
+**O agente sabe o que o atendente disse.** Ao devolver a conversa, as mensagens do atendente entram no contexto do próximo run, com dado pessoal mascarado e marcadas como fala da equipe. As mensagens do cliente nesse período ficam de fora: vão para o contexto do sistema, e texto de terceiro não deve ganhar peso de instrução.
+
+**Canal parado aparece.** Envio recusado sem nenhum aceito depois aparece na caixa de entrada e gera o aviso `channel.failing`.
 
 ## Alternativas descartadas
 
 - **Redis como fila:** ele é opcional na instância, e o Postgres já resolve no volume esperado.
-- **Lock por conversa segurando conexão:** é o que esgota o banco numa rajada.
+- **Reserva com prazo e batimento, sem conexão presa:** com o teto, a conexão da trava deixa de ser risco. A trava some na hora em que o processo cai, enquanto o prazo faria a conversa esperar o vencimento, e a exclusão do titular já depende dela para saber que o worker saiu.
 - **Responder cada mensagem em ordem:** três mensagens curtas seguidas pedem uma resposta, não três.
 
 ## Consequências

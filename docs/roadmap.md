@@ -2213,7 +2213,7 @@ Vem da análise módulo por módulo de 2026-12-22: correções primeiro, porque 
 - [ ] Aprovações e times: ferramenta de membro aprovável, aprovação só consumida quando a ferramenta pode rodar, retomada na versão que pausou, prazo e aviso ([ADR-0049](adr/0049-prazo-e-aviso-de-pendencia.md)), aprovador designado ([ADR-0050](adr/0050-aprovador-designado.md)).
 - [ ] Canais: mensagem gravada antes do 200, fila por conversa e teto global ([ADR-0051](adr/0051-fila-por-conversa-nos-canais.md)).
 - [ ] Painel: rascunho preservado nos editores e nas conversas, login por cima da tela, título por página.
-- [ ] Conhecimento e guardrails: reprocessamento e nova tentativa sem duplicar nem perder documento, falso positivo dos termos, moderação com falha visível.
+- [ ] Conhecimento e guardrails: reprocessamento e nova tentativa sem duplicar nem perder documento, falso positivo dos termos, moderação com falha visível ([ADR-0066](adr/0066-troca-atomica-dos-trechos-e-moderacao-com-falha-visivel.md)).
 - [ ] Dados do titular e trilha: retenção em lotes, IP real e autor da trilha ([ADR-0056](adr/0056-trilha-do-proprio-titular.md)), prazos e arquivos exportados.
 - [ ] Evals e operação: trava que considera a mudança nos casos, backup em instância nova, `instance.sh` repetível, CI para mudança de infraestrutura.
 

@@ -91,3 +91,4 @@ A última seção é a que importa mais. Decisão sem critério de reversão é 
 | [0063](0063-guardrails-em-observacao.md) | Simulador e modo observação dos guardrails | Proposto |
 | [0064](0064-suite-sem-efeito-e-varios-modelos.md) | Suíte com ferramenta simulada, vários modelos e repetição do juiz | Proposto |
 | [0065](0065-orcamento-por-usuario-final-e-alertas.md) | Orçamento por usuário final e por workflow, e alertas com limite próprio | Proposto |
+| [0066](0066-troca-atomica-dos-trechos-e-moderacao-com-falha-visivel.md) | Troca atômica dos trechos e moderação com falha visível | Proposto |
