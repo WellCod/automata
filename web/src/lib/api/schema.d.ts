@@ -302,6 +302,110 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/configs/{config_id}/duplicate": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Duplicate Config
+     * @description Cria um config novo com o rascunho deste, ou a versão vigente, como rascunho.
+     */
+    post: operations["duplicate_config_api_v1_configs__config_id__duplicate_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/configs/{config_id}/archive": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Archive Config
+     * @description Tira de circulação. Recusado enquanto um time, workflow, canal ou token depender dele.
+     */
+    post: operations["archive_config_api_v1_configs__config_id__archive_post"];
+    /**
+     * Unarchive Config
+     * @description Volta a circular, se o plano ainda tem lugar.
+     */
+    delete: operations["unarchive_config_api_v1_configs__config_id__archive_delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/configs/{config_id}/export": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Export
+     * @description Arquivo com a versão vigente e o que ela cita, sem segredo, URL nem conteúdo de base.
+     */
+    get: operations["export_api_v1_configs__config_id__export_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/configs/import/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Preview Import
+     * @description Faz a importação inteira e desfaz: mostra o que cria, o que aproveita e o que falta.
+     */
+    post: operations["preview_import_api_v1_configs_import_preview_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/configs/import": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Import Config
+     * @description Grava os rascunhos numa transação só: ou entra tudo, ou nada.
+     */
+    post: operations["import_config_api_v1_configs_import_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/configs": {
     parameters: {
       query?: never;
@@ -2834,6 +2938,8 @@ export interface components {
       updated_at: string;
       current_version: components["schemas"]["AgentConfigVersionSummary"] | null;
       draft_version: components["schemas"]["AgentConfigVersionSummary"] | null;
+      /** Archived At */
+      archived_at?: string | null;
       payload: components["schemas"]["ConfigPayload"] | null;
     };
     /** AgentConfigPage */
@@ -2871,6 +2977,8 @@ export interface components {
       updated_at: string;
       current_version: components["schemas"]["AgentConfigVersionSummary"] | null;
       draft_version: components["schemas"]["AgentConfigVersionSummary"] | null;
+      /** Archived At */
+      archived_at?: string | null;
     };
     /** AgentConfigVersionDetail */
     AgentConfigVersionDetail: {
@@ -3759,6 +3867,36 @@ export interface components {
      * @enum {string}
      */
     ConfigKind: "agent" | "team" | "workflow";
+    /** ConfigPackage */
+    ConfigPackage: {
+      kind: components["schemas"]["ConfigKind"];
+      /** Name */
+      name: string;
+      /** Description */
+      description: string;
+      /** Payload */
+      payload: {
+        [key: string]: unknown;
+      };
+      /**
+       * Format Version
+       * @default 1
+       * @constant
+       */
+      format_version: 1;
+      /** Mcp Servers */
+      mcp_servers?: {
+        [key: string]: components["schemas"]["ResourceReference"];
+      };
+      /** Knowledge Bases */
+      knowledge_bases?: {
+        [key: string]: components["schemas"]["ResourceReference"];
+      };
+      /** Configs */
+      configs?: {
+        [key: string]: components["schemas"]["ExportedConfig"];
+      };
+    };
     /**
      * ConfigPayload
      * @description Payload JSONB de uma versão de configuração.
@@ -4697,6 +4835,18 @@ export interface components {
       /** Regressions */
       regressions: number;
     };
+    /** ExportedConfig */
+    ExportedConfig: {
+      kind: components["schemas"]["ConfigKind"];
+      /** Name */
+      name: string;
+      /** Description */
+      description: string;
+      /** Payload */
+      payload: {
+        [key: string]: unknown;
+      };
+    };
     /** FailedChannel */
     FailedChannel: {
       /**
@@ -4888,6 +5038,28 @@ export interface components {
     HTTPValidationError: {
       /** Detail */
       detail?: components["schemas"]["ValidationError"][];
+    };
+    /**
+     * ImportResult
+     * @description O que a importação cria, aproveita e deixa de fora.
+     */
+    ImportResult: {
+      /** Configs */
+      configs: components["schemas"]["ImportedConfig"][];
+      /** Warnings */
+      warnings: string[];
+      /** Errors */
+      errors?: string[];
+    };
+    /** ImportedConfig */
+    ImportedConfig: {
+      kind: components["schemas"]["ConfigKind"];
+      /** Name */
+      name: string;
+      /** Created */
+      created: boolean;
+      /** Id */
+      id?: string | null;
     };
     /** InitialAgentDraft */
     InitialAgentDraft: {
@@ -5800,6 +5972,8 @@ export interface components {
       draft_version_id: string;
       /** Current Version Id */
       current_version_id: string | null;
+      /** Label */
+      label?: string | null;
     };
     /** QueueJob */
     QueueJob: {
@@ -5908,6 +6082,16 @@ export interface components {
       token: string;
       /** New Password */
       new_password: string;
+    };
+    /**
+     * ResourceReference
+     * @description Servidor MCP ou base citados no payload: o destino procura pelo slug.
+     */
+    ResourceReference: {
+      /** Slug */
+      slug: string;
+      /** Name */
+      name: string;
     };
     /**
      * RetrievalSettings
@@ -7344,6 +7528,196 @@ export interface operations {
       };
     };
   };
+  duplicate_config_api_v1_configs__config_id__duplicate_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        config_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentConfigResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  archive_config_api_v1_configs__config_id__archive_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        config_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentConfigResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  unarchive_config_api_v1_configs__config_id__archive_delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        config_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentConfigResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  export_api_v1_configs__config_id__export_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        config_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ConfigPackage"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  preview_import_api_v1_configs_import_preview_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ConfigPackage"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ImportResult"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  import_config_api_v1_configs_import_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ConfigPackage"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ImportResult"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   list_configs_api_v1_configs_get: {
     parameters: {
       query?: {
@@ -7353,6 +7727,8 @@ export interface operations {
         q?: string | null;
         status?: components["schemas"]["ConfigPayloadStatus"] | null;
         kind?: components["schemas"]["ConfigKind"] | null;
+        /** @description Só os arquivados */
+        archived?: boolean;
       };
       header?: never;
       path?: never;

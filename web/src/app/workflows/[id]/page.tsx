@@ -18,6 +18,7 @@ import { WorkflowTestPanel } from "@/components/workflow-test-panel";
 import { type ConfigDetail, type ConfigPayload, useConfigEditor } from "@/lib/use-config-editor";
 import { cn } from "@/lib/utils";
 import { structureErrors, type WorkflowNode } from "@/lib/workflow-tree";
+import { ConfigLifecycle } from "@/components/config-lifecycle";
 import { Button } from "@/components/ui/button";
 import { useCan } from "@/lib/api/users";
 
@@ -76,12 +77,13 @@ export default function WorkflowEditPage() {
     resolver: zodResolver(schema),
     defaultValues: { name: "", description: "", steps: [], history_runs: 0 },
   });
-  const { data, isPending, loadFailed, refetch, isDirty, save } = useConfigEditor({
-    configId: id,
-    form,
-    toFormValues,
-    toPayload,
-  });
+  const { data, isPending, loadFailed, refetch, isDirty, save, conflict, discardAndReload } =
+    useConfigEditor({
+      configId: id,
+      form,
+      toFormValues,
+      toPayload,
+    });
 
   if (isPending) return <ConfigLoading />;
   if (loadFailed) {
@@ -131,6 +133,15 @@ export default function WorkflowEditPage() {
           )}
         </div>
       </header>
+
+      {data && (
+        <ConfigLifecycle
+          config={data}
+          basePath="/workflows"
+          canWrite={canWrite}
+          conflict={conflict ? discardAndReload : undefined}
+        />
+      )}
 
       <div className="flex flex-1 flex-col lg:flex-row">
         <div className="min-w-0 flex-1 px-6 py-6 lg:px-8">

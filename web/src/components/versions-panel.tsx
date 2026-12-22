@@ -317,7 +317,7 @@ export function VersionsPanel({
               stale={stale || (preview.current_version_id !== null && !previewCurrent)}
               busy={publishMutation.isPending}
               error={publishMutation.error?.message}
-              onConfirm={() => publishMutation.mutate(preview)}
+              onConfirm={(label) => publishMutation.mutate({ ...preview, ...(label && { label }) })}
             />
           )}
         </Dialog.Root>
@@ -458,6 +458,9 @@ export function VersionsPanel({
                       )}
                   </div>
                 </div>
+                {version.label && (
+                  <p className="text-foreground text-xs wrap-anywhere">{version.label}</p>
+                )}
                 {diffs.length > 0 && (
                   <p className="text-muted-foreground text-[11px]">Alterado: {diffs.join(", ")}</p>
                 )}

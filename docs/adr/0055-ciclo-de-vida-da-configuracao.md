@@ -11,9 +11,9 @@ Não há como tirar de circulação um agente sem apagar o histórico, aproveita
 
 **Duplicar** cria um config novo com o payload do rascunho (ou da vigente), sem versões, orçamento, canais nem tokens. O nome ganha "(cópia)".
 
-**Arquivar** tira o config das listas, das rotas de run e da contagem do plano, e guarda versões, runs e custos. É recusado enquanto alguém depender dele (time, workflow, canal, token), com a lista de quem. Desarquivar respeita o limite do plano.
+**Arquivar** tira o config das listas, das rotas de run e da contagem do plano, e guarda versões, runs e custos. É recusado enquanto alguém depender dele (time, workflow, canal, integração, aprovação pendente), com a lista de quem. Desarquivar respeita o limite do plano.
 
-**Exportar e importar** usam um JSON com `format_version`, o payload e as dependências por nome (servidores MCP por slug, bases por nome, membros e etapas aninhados). Segredo, URL de servidor e conteúdo de base nunca saem. A importação mostra antes o que encontrou, o que falta e o que vai criar, e só grava rascunho: publicar continua sendo uma decisão na instância de destino.
+**Exportar e importar** usam um JSON com `format_version`, o payload e as dependências por nome (servidores MCP por slug, bases também por slug, membros e etapas aninhados). Segredo, URL de servidor e conteúdo de base nunca saem. A importação mostra antes o que encontrou, o que falta e o que vai criar, e só grava rascunho: publicar continua sendo uma decisão na instância de destino.
 
 **Nota da versão** opcional ao publicar, mostrada na lista de versões e na trilha.
 

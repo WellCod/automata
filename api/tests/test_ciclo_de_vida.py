@@ -3,7 +3,7 @@
 import os
 import uuid
 from collections.abc import Generator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -187,21 +187,12 @@ def test_arquivar_e_recusado_com_time_e_workflow_dependentes(client: TestClient)
 
 def test_arquivar_e_recusado_com_canal_token_ou_aprovacao(client: TestClient) -> None:
     from app.models.channel import Channel
-    from app.models.integration import IntegrationToken
+    from app.models.integration import Integration
     from app.models.run import AgentRun
 
     with_channel, with_token, with_approval, with_old_token = (
         _create(client, _name()) for _ in range(4)
     )
-
-    def token(name: str, agent_id: str, expires_at: datetime) -> IntegrationToken:
-        return IntegrationToken(
-            name=name,
-            jti=uuid.uuid4().hex,
-            agent_ids=[agent_id],
-            created_by="teste",
-            expires_at=expires_at,
-        )
 
     now = datetime.now(UTC)
     _add(
@@ -212,8 +203,10 @@ def test_arquivar_e_recusado_com_canal_token_ou_aprovacao(client: TestClient) ->
             credentials_encrypted="x",
             created_by="teste",
         ),
-        token("site", with_token, now + timedelta(days=1)),
-        token("vencido", with_old_token, now - timedelta(days=1)),
+        Integration(name="site", agent_ids=[with_token], created_by="teste"),
+        Integration(
+            name="revogada", agent_ids=[with_old_token], created_by="teste", revoked_at=now
+        ),
         AgentRun(
             run_id=uuid.uuid4().hex,
             user_id="teste",
@@ -222,7 +215,7 @@ def test_arquivar_e_recusado_com_canal_token_ou_aprovacao(client: TestClient) ->
         ),
     )
     assert "canal 'Suporte'" in _archive(client, with_channel).json()["detail"]
-    assert "token de integração 'site'" in _archive(client, with_token).json()["detail"]
+    assert "integração 'site'" in _archive(client, with_token).json()["detail"]
     assert "aprovação pendente" in _archive(client, with_approval).json()["detail"]
     assert _archive(client, with_old_token).status_code == 200
 

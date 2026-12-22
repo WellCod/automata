@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.models.channel import Channel
 from app.models.config import AgentConfig, AgentConfigVersion
-from app.models.integration import IntegrationToken
+from app.models.integration import Integration
 from app.models.run import AgentRun
 from app.repositories.config import ConfigRepository
 from app.schemas.config import ConfigKind, ConfigPayload, ConfigPayloadStatus
@@ -70,20 +70,20 @@ def archive_blockers(session: Session, config: AgentConfig) -> list[str]:
     )
     blockers += [f"canal '{name}'" for name in channels]
     config_id = [str(config.id)]
-    tokens = session.scalars(
-        select(IntegrationToken.name)
+    # com a credencial vencida a integração ainda pode ser renovada: só a revogada não depende mais
+    integrations = session.scalars(
+        select(Integration.name)
         .where(
-            IntegrationToken.revoked_at.is_(None),
-            IntegrationToken.expires_at > datetime.now(UTC),
+            Integration.revoked_at.is_(None),
             or_(
-                IntegrationToken.agent_ids.contains(config_id),
-                IntegrationToken.team_ids.contains(config_id),
-                IntegrationToken.eval_ids.contains(config_id),
+                Integration.agent_ids.contains(config_id),
+                Integration.team_ids.contains(config_id),
+                Integration.eval_ids.contains(config_id),
             ),
         )
-        .order_by(IntegrationToken.name)
+        .order_by(Integration.name)
     )
-    blockers += [f"token de integração '{name}'" for name in tokens]
+    blockers += [f"integração '{name}'" for name in integrations]
     waiting = session.scalar(
         select(AgentRun.id)
         .where(AgentRun.agent_config_id == config.id, AgentRun.status == "paused")

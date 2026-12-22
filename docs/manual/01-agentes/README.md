@@ -54,6 +54,17 @@ Na aba **Versões**, escolha uma versão publicada antiga e clique em **Voltar p
 
 Cada conversa fica numa versão só do começo ao fim: o sorteio é pela sessão, não por mensagem.
 
+### Duplicar, arquivar e levar para outra instância
+
+Os botões ficam no topo da página do agente, do time e do workflow.
+
+- **Duplicar** cria "Nome (cópia)" com o rascunho de agora. Versões, orçamento, canais e integrações não vão junto.
+- **Arquivar** tira de circulação: para de responder, sai das listas e deixa de contar no plano. O histórico fica. Se um time, workflow, canal, integração ou aprovação pendente depende dele, o painel recusa e diz qual. **Desarquivar** está na página do config e no fim da lista, em **Arquivados**.
+- **Exportar** baixa um arquivo JSON com a versão ativa (sem publicação, o rascunho) e os agentes que ela usa. Ele leva as instruções; não leva segredo, endereço de servidor MCP nem conteúdo de base.
+- **Importar**, na lista, mostra antes o que entra, o que já existe aqui e o que falta. Tudo entra como rascunho.
+
+Ao publicar, a **nota da versão** é opcional e aparece na lista de versões e na trilha.
+
 ### Controlar custo e falhas (aba Configuração → Controle do run)
 
 | Opção | O que faz |
@@ -141,6 +152,16 @@ O AgentOS lê a lista de agentes a cada request, e o Automata mantém essa lista
 - **Agente novo:** a rota de publicação chama `sync()` logo depois do commit e acrescenta a factory à lista.
 - **Outras réplicas da API:** um middleware sincroniza a lista a cada 5 segundos nas rotas de agentes, times, MCP e configuração.
 
+- **Agente arquivado:** a mesma sincronização tira a factory da lista. Entre uma e outra, `load_version` recusa o run.
+
+### Arquivar e importar
+
+- Quem cita um config (time, workflow, canal, integração) prende a linha dele com `get_config_to_link`, e arquivar trava a mesma linha para escrita. Um espera o outro: não dá para criar o vínculo e arquivar ao mesmo tempo.
+- O arquivo exportado leva slug e nome dos servidores MCP e das bases, e a importação procura pelo **slug**. O que falta sai do rascunho com aviso, assim como ferramenta que não existe ou aguarda revisão.
+- Membro ou etapa: um publicado de mesmo nome e tipo é aproveitado; sem nenhum, ou com mais de um, entra um rascunho novo. Publicar o time continua exigindo os membros publicados.
+- A prévia faz a importação inteira e desfaz a transação, então mostra o mesmo que a importação faria.
+- Versão fixada de membro e aprovadores designados não vão no arquivo: só existem na instância de origem.
+
 ### Modelos
 
 A matriz fica no código:
@@ -179,10 +200,12 @@ A matriz fica no código:
 | Saída estruturada | `api/app/agents/output_schema.py` |
 | Canário | `api/app/agents/canary.py`, `api/app/routers/canary.py`, `api/app/session_id.py` |
 | Versionamento | `api/app/services/config.py`, `api/app/repositories/config.py`, `api/app/models/config.py`, `api/app/schemas/config.py`, `api/app/routers/configs.py` |
+| Duplicar, arquivar, exportar e importar | `api/app/routers/config_lifecycle.py`, `api/app/services/config_lifecycle.py`, `config_portability.py` |
 | Linter de prompt | `api/app/linter/prompt.py`, `api/app/routers/linter.py` |
 | Agentes de exemplo | `api/app/routers/templates.py`, `api/app/seed.py` |
 | Painel: lista e editor | `web/src/app/page.tsx`, `web/src/app/agents/[id]/page.tsx` |
-| Painel: componentes | `model-selector.tsx`, `lint-panel.tsx`, `run-controls-editor.tsx`, `output-schema-editor.tsx`, `versions-panel.tsx`, `publish-preview.tsx`, `canary-panel.tsx`, `test-panel.tsx` em `web/src/components/` |
+| Painel: componentes | `model-selector.tsx`, `lint-panel.tsx`, `run-controls-editor.tsx`, `output-schema-editor.tsx`, `versions-panel.tsx`, `publish-preview.tsx`, `canary-panel.tsx`, `test-panel.tsx`, `config-lifecycle.tsx`, `import-config.tsx`, `archived-configs.tsx` em `web/src/components/` |
+| Painel: carga e salvamento do editor | `web/src/lib/use-config-editor.ts` |
 
 ## 6. Decisões
 
@@ -199,6 +222,7 @@ A matriz fica no código:
 | [0040](../../adr/0040-liberacao-gradual-de-versao.md) | Canário por sessão, promoção manual | Sorteio por mensagem; promoção automática por métrica |
 | [0041](../../adr/0041-trilha-de-auditoria.md) | Trilha com o antes e o depois de publicar, reverter e mexer no canário | — |
 | [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | Padrões seguros só no primeiro rascunho; rascunho testável antes da primeira publicação | — |
+| [0055](../../adr/0055-ciclo-de-vida-da-configuracao.md) | Arquivar em vez de apagar; importação que só grava rascunho | Apagar de vez; importar por id |
 
 ## 7. Problemas e bugs que resolvemos
 
@@ -308,7 +332,8 @@ A matriz fica no código:
 
 - **Sintoma:** duas pessoas (ou duas abas) abriam o mesmo rascunho, e quem salvava por último apagava o trabalho da outra sem aviso. A publicação já conferia, o salvamento não.
 - **Solução:** `base_version_id` no salvamento e 409 quando o conteúdo mudou. A comparação é pelo conteúdo, e não só pelo id: publicar copia o rascunho para uma versão nova, e isso não apaga a edição de ninguém.
-- **Onde:** `ConfigService.check_draft_base`.
+- **No painel:** o editor manda a versão que está na tela, e não a última que a consulta trouxe, que se atualiza por baixo do formulário em edição. No conflito o texto continua na tela, e **Descartar e recarregar** traz o que a outra pessoa salvou.
+- **Onde:** `ConfigService.check_draft_base`, `web/src/lib/use-config-editor.ts`.
 
 ### Nome longo demais dava erro interno
 
@@ -329,6 +354,7 @@ A matriz fica no código:
 - **Estimativa de custo fixa.** A prévia supõe 1.000 tokens de entrada e 300 de saída por chamada.
 - **Publicar revalida só o MCP.** Modelo e capabilities são conferidos ao salvar o rascunho, não de novo ao publicar.
 - **Conflito de rascunho só para quem informa a base.** Cliente da API que não manda `base_version_id` ainda sobrescreve sem aviso.
+- **Arquivar não interrompe** uma conversa em andamento: o run que já começou termina.
 - **Autor da versão.** As rotas gravam `panel` como autor; quem fez de fato fica na trilha de auditoria.
 
 ## 9. Como testar
@@ -337,6 +363,7 @@ A matriz fica no código:
 |---|---|
 | `api/tests/test_config_service.py` | Publicar cria versão nova; rollback só move o ponteiro. |
 | `api/tests/test_rascunho_e_nomes.py` | Salvar sobre rascunho mudado por outra pessoa dá 409; publicar e reverter não; nome acima de 255 é 422. |
+| `api/tests/test_ciclo_de_vida.py` | Cópia sem versões; arquivado fora das listas e do run; recusa com a lista de quem usa; arquivo sem URL de servidor; importação aproveita, avisa ou desfaz tudo. |
 | `api/tests/test_padroes_seguros.py` | Agente novo nasce com defesas; número de versão é único. |
 | `api/tests/test_factory_runtime.py` | Versão de outro agente recusada; publicar sem restart grava o run; conversa leva os turnos anteriores; rollback bloqueado por ferramenta removida. |
 | `api/tests/test_registry.py` | Sincronização da lista, TTL e banco fora do ar. |
@@ -346,6 +373,7 @@ A matriz fica no código:
 | `api/tests/test_run_cost.py`, `test_evals_controle_de_custo.py` | Teto encerra o run com resposta e motivo gravado. |
 | `api/tests/test_canary.py`, `test_evals_canario.py` | Sorteio estável por sessão, teto de 50%, líder segue o canário, modo teste usa a versão pedida. |
 | `api/tests/test_contrato_agno.py` | Os internos do Agno que o app usa continuam existindo. |
+| `web/src/test/ciclo-de-vida.test.tsx` | Arquivar recusado, cópia, importação com prévia e conflito de rascunho na tela. |
 | `web/src/test/versions-panel.test.tsx`, `canary-panel.test.tsx`, `test-panel.test.tsx`, `model-selector.test.tsx` | Publicar, reverter, canário, modo teste e seletor de modelo no painel. |
 
 Para conferir à mão sem chave de LLM, suba a API em modo replay (veja o [`DEMO.md`](../../../DEMO.md)), crie um agente, salve, teste, publique e faça rollback.

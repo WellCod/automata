@@ -1,6 +1,10 @@
 // Ação da trilha (ADR-0041) em português: a API grava método e rota modelo
 const LABELS: [RegExp, string][] = [
   [/^POST \/api\/v1\/configs$/, "Criou config"],
+  [/^POST \/api\/v1\/configs\/import$/, "Importou configuração"],
+  [/^POST \/api\/v1\/configs\/\{config_id\}\/duplicate$/, "Duplicou config"],
+  [/^POST \/api\/v1\/configs\/\{config_id\}\/archive$/, "Arquivou config"],
+  [/^DELETE \/api\/v1\/configs\/\{config_id\}\/archive$/, "Desarquivou config"],
   [/^PUT \/api\/v1\/configs\/\{config_id\}\/draft$/, "Salvou rascunho"],
   [/^POST \/api\/v1\/configs\/\{config_id\}\/publish$/, "Publicou versão"],
   [/^POST \/api\/v1\/configs\/\{config_id\}\/rollback$/, "Reverteu versão"],
@@ -87,6 +91,7 @@ export function describeDetail(
     lines.push(
       `vigente: ${versionLabel(detail.current_before)} → ${versionLabel(detail.current_after)}`,
     );
+  if (typeof detail.label === "string") lines.push(`nota: ${shortText(detail.label)}`);
   if ("canary_version" in detail) {
     const percentText = typeof detail.percent === "number" ? ` em ${detail.percent}%` : "";
     lines.push(`canário: ${versionLabel(detail.canary_version)}${percentText}`);
