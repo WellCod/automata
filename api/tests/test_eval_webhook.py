@@ -252,6 +252,27 @@ def test_queda_da_api_no_meio_nao_esconde_a_regressao(
     assert _tick(agent) == "suite.regressed"
 
 
+def test_execucao_dada_como_interrompida_nao_avisa_falha(
+    client: TestClient, receiver: Receiver
+) -> None:
+    import uuid
+
+    from app.evals import runner
+    from app.evals.notify import notify_after
+
+    agent = _scheduled_agent(client, "réplica lenta")
+    client.put(
+        f"/api/v1/configs/{agent}/eval-schedule/webhook", json={"url": receiver.url}
+    ).raise_for_status()
+    assert _tick(agent) is None
+    assert _tick(agent) is None
+    runs = client.get(f"/api/v1/configs/{agent}/eval-runs").json()
+    slow = uuid.UUID(runs[0]["id"])
+    runner._set(slow, status="failed", error=runner.SUITE_INTERRUPTED_MESSAGE)
+    # a réplica lenta termina e chama o aviso: a queda não diz que o agente parou de passar
+    assert notify_after(slow) is None
+
+
 def test_sem_webhook_nao_avisa(client: TestClient) -> None:
     agent = _scheduled_agent(client, "sem webhook")
     _set_check(client, agent, {"type": "text", "kind": "contains", "value": "palavra-ausente"})
