@@ -20,6 +20,8 @@ export const EVENT_LABELS: Record<AlertEvent, string> = {
   "job.failed": "Run em background falhou",
   "cost.divergence": "Custo diferente do informado pelo provedor",
   "otlp.rejected": "Coletor OTLP recusou o envio",
+  // credencial sem substituta a 14, 7 e 1 dia do vencimento (ADR-0052)
+  "integration.expiring": "Credencial de integração perto de vencer",
 };
 
 export const ALERT_EVENTS = Object.keys(EVENT_LABELS) as AlertEvent[];

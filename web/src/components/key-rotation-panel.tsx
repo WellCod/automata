@@ -78,11 +78,11 @@ export function KeyRotationView({ status }: { status: KeyRotationStatus }) {
         </dl>
         {outside > 0 && (
           <p className="text-muted-foreground mt-2 text-[13px]">
-            Emita um token novo para cada sistema marcado com &quot;chave anterior&quot; em{" "}
+            Renove a credencial de cada sistema marcado com &quot;chave anterior&quot; em{" "}
             <Link href="/integracoes" className="text-accent underline">
               Integrações
             </Link>{" "}
-            e revogue o antigo depois que o sistema trocar.
+            e troque o token no sistema antes do fim da sobreposição.
           </p>
         )}
       </section>

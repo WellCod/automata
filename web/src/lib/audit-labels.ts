@@ -15,8 +15,11 @@ const LABELS: [RegExp, string][] = [
   [/^PATCH \/api\/v1\/users\/\{user_id\}$/, "Alterou usuário"],
   [/^POST \/api\/v1\/users\/\{user_id\}\/password$/, "Redefiniu senha"],
   [/^DELETE \/api\/v1\/users\/\{user_id\}$/, "Removeu usuário"],
-  [/^POST \/api\/v1\/integrations$/, "Emitiu token de integração"],
-  [/^DELETE \/api\/v1\/integrations\//, "Revogou token de integração"],
+  [/^POST \/api\/v1\/integrations$/, "Criou integração"],
+  [/^PUT \/api\/v1\/integrations\//, "Mudou acesso de integração"],
+  [/^POST \/api\/v1\/integrations\/[^/]+\/credentials$/, "Renovou credencial de integração"],
+  [/^DELETE \/api\/v1\/integrations\/[^/]+\/credentials\//, "Revogou credencial de integração"],
+  [/^DELETE \/api\/v1\/integrations\//, "Revogou integração"],
   [/\/data-subjects\/\{user_id\}\/export$/, "Exportou dados de titular"],
   [/\/data-subjects\/\{user_id\}\/erase$/, "Apagou dados de titular"],
   [/^POST \/api\/v1\/me\/data\/erase$/, "Pediu a exclusão dos próprios dados"],
@@ -91,6 +94,10 @@ export function describeDetail(
   if ("percent_before" in detail)
     lines.push(
       `percentual: ${shortText(detail.percent_before)}% → ${shortText(detail.percent_after)}%`,
+    );
+  if (typeof detail.overlap_days === "number")
+    lines.push(
+      `sobreposição: ${detail.overlap_days} ${detail.overlap_days === 1 ? "dia" : "dias"}`,
     );
   const before = detail.before as Detail | null | undefined;
   const after = detail.after as Detail | null | undefined;

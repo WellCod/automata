@@ -1205,7 +1205,7 @@ export interface paths {
     put?: never;
     /**
      * Issue
-     * @description Emite o token com os scopes dos agentes, times e suítes escolhidos; mostrado uma vez.
+     * @description Cria a integração com o acesso escolhido e a primeira credencial, mostrada uma vez.
      */
     post: operations["issue_api_v1_integrations_post"];
     delete?: never;
@@ -1222,13 +1222,57 @@ export interface paths {
       cookie?: never;
     };
     get?: never;
-    put?: never;
+    /**
+     * Update Access
+     * @description Muda nome e acesso da integração; vale para as credenciais já emitidas.
+     */
+    put: operations["update_access_api_v1_integrations__integration_id__put"];
     post?: never;
     /**
      * Revoke
-     * @description Revoga o token pelo jti; revogar de novo não muda nada.
+     * @description Revoga a integração e todas as credenciais; revogar de novo não muda nada.
      */
     delete: operations["revoke_api_v1_integrations__integration_id__delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/integrations/{integration_id}/credentials": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Renew
+     * @description Emite outra credencial da mesma integração; a anterior vale até o fim da sobreposição.
+     */
+    post: operations["renew_api_v1_integrations__integration_id__credentials_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/integrations/{integration_id}/credentials/{credential_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Revoke Credential
+     * @description Revoga uma credencial só; a integração continua e pode ser renovada.
+     */
+    delete: operations["revoke_credential_api_v1_integrations__integration_id__credentials__credential_id__delete"];
     options?: never;
     head?: never;
     patch?: never;
@@ -2976,6 +3020,7 @@ export interface components {
         | "job.failed"
         | "cost.divergence"
         | "otlp.rejected"
+        | "integration.expiring"
       )[];
     };
     /** AlertDestinationIssued */
@@ -3014,6 +3059,7 @@ export interface components {
         | "job.failed"
         | "cost.divergence"
         | "otlp.rejected"
+        | "integration.expiring"
       )[];
       /** Created By */
       created_by: string;
@@ -3065,6 +3111,7 @@ export interface components {
         | "job.failed"
         | "cost.divergence"
         | "otlp.rejected"
+        | "integration.expiring"
       )[];
       /** Created By */
       created_by: string;
@@ -3097,6 +3144,7 @@ export interface components {
         | "job.failed"
         | "cost.divergence"
         | "otlp.rejected"
+        | "integration.expiring"
       )[];
     };
     /** AlertTestResult */
@@ -3947,6 +3995,48 @@ export interface components {
        * Format: uuid
        */
       id: string;
+    };
+    /** CredentialRenewal */
+    CredentialRenewal: {
+      /**
+       * Expires In Days
+       * @default 30
+       */
+      expires_in_days: number;
+      /**
+       * Overlap Days
+       * @default 7
+       */
+      overlap_days: number;
+    };
+    /** CredentialResponse */
+    CredentialResponse: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "active" | "overlap" | "expired" | "revoked";
+      /** Created By */
+      created_by: string;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Expires At
+       * Format: date-time
+       */
+      expires_at: string;
+      /** Revoked At */
+      revoked_at: string | null;
+      /** On Current Key */
+      on_current_key: boolean;
     };
     /** CrossEncoderInfo */
     CrossEncoderInfo: {
@@ -4835,8 +4925,29 @@ export interface components {
       revoked_at: string | null;
       /** On Current Key */
       on_current_key: boolean;
+      /** Credentials */
+      credentials: components["schemas"]["CredentialResponse"][];
     };
-    /** IssuedIntegration */
+    /** IntegrationUpdate */
+    IntegrationUpdate: {
+      /** Name */
+      name: string;
+      /** Agent Ids */
+      agent_ids?: string[];
+      /** Team Ids */
+      team_ids?: string[];
+      /** Eval Ids */
+      eval_ids?: string[];
+      /**
+       * Data Subjects
+       * @default false
+       */
+      data_subjects: boolean;
+    };
+    /**
+     * IssuedIntegration
+     * @description Integração com o token da credencial recém-emitida.
+     */
     IssuedIntegration: {
       /**
        * Id
@@ -4872,6 +4983,8 @@ export interface components {
       revoked_at: string | null;
       /** On Current Key */
       on_current_key: boolean;
+      /** Credentials */
+      credentials: components["schemas"]["CredentialResponse"][];
       /** Token */
       token: string;
       /** Mcp Url */
@@ -8845,12 +8958,114 @@ export interface operations {
       };
     };
   };
+  update_access_api_v1_integrations__integration_id__put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        integration_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["IntegrationUpdate"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["IntegrationResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   revoke_api_v1_integrations__integration_id__delete: {
     parameters: {
       query?: never;
       header?: never;
       path: {
         integration_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["IntegrationResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  renew_api_v1_integrations__integration_id__credentials_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        integration_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CredentialRenewal"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["IssuedIntegration"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  revoke_credential_api_v1_integrations__integration_id__credentials__credential_id__delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        integration_id: string;
+        credential_id: string;
       };
       cookie?: never;
     };
