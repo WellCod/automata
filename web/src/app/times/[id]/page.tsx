@@ -3,7 +3,6 @@
 import { useWorkspaceTab } from "@/lib/workspace-url";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Brain,
   Activity,
@@ -16,7 +15,7 @@ import {
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useGuardrailFloor } from "@/lib/api/guardrail-floor";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import {
@@ -26,6 +25,7 @@ import {
   GuardrailsEditor,
   withDefaults,
 } from "@/components/guardrails-editor";
+import { ConfigLoadError, ConfigLoading } from "@/components/config-load-state";
 import { EvalSuitePanel } from "@/components/eval-suite-panel";
 import { MemoriesPanel } from "@/components/memories-panel";
 import {
@@ -49,8 +49,7 @@ import { RunsPanel } from "@/components/runs-panel";
 import { TeamMembersPicker, usePublishedAgents } from "@/components/team-members-picker";
 import { TestPanel } from "@/components/test-panel";
 import { VersionsPanel } from "@/components/versions-panel";
-import client from "@/lib/api/client";
-import { apiErrorMessage } from "@/lib/api/errors";
+import { type ConfigDetail, type ConfigPayload, useConfigEditor } from "@/lib/use-config-editor";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useCan } from "@/lib/api/users";
@@ -143,6 +142,64 @@ const EMPTY_CAPS = { extended_thinking: false, structured_output: false, vision:
 const inputCls =
   "w-full rounded border border-border bg-[var(--input)] px-3 py-1.5 text-[13px] text-foreground placeholder:text-muted-foreground transition-colors focus:border-accent focus:outline-none";
 
+function toFormValues(detail: ConfigDetail): FormValues {
+  const payload = detail.payload;
+  // nunca salvo: o formulário abre com as defesas do ADR-0045 ligadas
+  const fresh = !detail.current_version && !detail.draft_version;
+  return {
+    name: detail.name,
+    description: detail.description,
+    model_id: payload?.model_id ?? "",
+    capabilities: payload?.capabilities ?? EMPTY_CAPS,
+    instructions: {
+      persona: payload?.instructions?.persona ?? "",
+      situation: payload?.instructions?.situation ?? "",
+      tone: payload?.instructions?.tone ?? "",
+      objective: payload?.instructions?.objective ?? "",
+      guardrails: payload?.instructions?.guardrails ?? "",
+    },
+    mcp_servers: (payload?.mcp_servers ?? []).map((binding) => ({
+      server_id: binding.server_id,
+      tools: binding.tools ?? null,
+      require_confirmation: binding.require_confirmation ?? [],
+    })),
+    knowledge: (payload?.knowledge ?? []).map((source) => ({
+      base_id: source.base_id,
+      max_results: source.max_results ?? 5,
+    })),
+    guardrails: fresh ? SAFE_NEW_GUARDRAILS : withDefaults(payload?.guardrails),
+    run: fresh ? SAFE_NEW_RUN : withRunDefaults(payload?.run),
+    memory: withMemoryDefaults(payload?.memory),
+    team: {
+      mode: payload?.team?.mode ?? "coordinate",
+      members: (payload?.team?.members ?? []).map((member) => ({
+        agent_id: member.agent_id,
+        version_id: member.version_id ?? null,
+      })),
+      max_iterations: payload?.team?.max_iterations ?? 10,
+      share_member_interactions: payload?.team?.share_member_interactions ?? false,
+    },
+  };
+}
+
+function toPayload(values: FormValues, savedPayload: ConfigDetail["payload"]): ConfigPayload {
+  return {
+    schema_version: 2,
+    model_id: values.model_id,
+    instructions: values.instructions,
+    mcp_servers: values.mcp_servers,
+    capabilities: values.capabilities,
+    knowledge: values.knowledge,
+    guardrails: values.guardrails,
+    metadata: savedPayload?.metadata ?? {},
+    run: values.run,
+    memory: values.memory,
+    // schema do líder só pela API por enquanto: repassa o da versão (ADR-0027)
+    output_schema: savedPayload?.output_schema,
+    team: values.team,
+  };
+}
+
 export default function TeamEditPage() {
   const canWrite = useCan("configs:write");
   const canPublish = useCan("configs:publish");
@@ -153,7 +210,6 @@ export default function TeamEditPage() {
   const { id } = useParams<{ id: string }>();
   const { data: floor } = useGuardrailFloor(id);
   const fieldId = useId();
-  const queryClient = useQueryClient();
   const [activePanel, setActivePanel] = useWorkspaceTab(PANEL_TABS, "teste");
   const [caseFromRun, setCaseFromRun] = useState<string | null>(null);
   const { data: agents } = usePublishedAgents();
@@ -161,17 +217,6 @@ export default function TeamEditPage() {
     () => Object.fromEntries((agents ?? []).map((a) => [a.id, a.name])),
     [agents],
   );
-
-  const { data, isPending } = useQuery({
-    queryKey: ["config", id],
-    queryFn: async () => {
-      const result = await client.GET("/api/v1/configs/{config_id}", {
-        params: { path: { config_id: id } },
-      });
-      if (result.error) throw new Error("Falha ao carregar time");
-      return result.data!;
-    },
-  });
 
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -200,88 +245,21 @@ export default function TeamEditPage() {
     name: ["capabilities", "mcp_servers", "knowledge", "model_id"],
   });
 
-  const { reset } = form;
-  useEffect(() => {
-    if (!data) return;
-    const payload = data.payload;
-    // nunca salvo: o formulário abre com as defesas do ADR-0045 ligadas
-    const fresh = !data.current_version && !data.draft_version;
-    reset({
-      name: data.name,
-      description: data.description,
-      model_id: payload?.model_id ?? "",
-      capabilities: payload?.capabilities ?? EMPTY_CAPS,
-      instructions: {
-        persona: payload?.instructions?.persona ?? "",
-        situation: payload?.instructions?.situation ?? "",
-        tone: payload?.instructions?.tone ?? "",
-        objective: payload?.instructions?.objective ?? "",
-        guardrails: payload?.instructions?.guardrails ?? "",
-      },
-      mcp_servers: (payload?.mcp_servers ?? []).map((binding) => ({
-        server_id: binding.server_id,
-        tools: binding.tools ?? null,
-        require_confirmation: binding.require_confirmation ?? [],
-      })),
-      knowledge: (payload?.knowledge ?? []).map((source) => ({
-        base_id: source.base_id,
-        max_results: source.max_results ?? 5,
-      })),
-      guardrails: fresh ? SAFE_NEW_GUARDRAILS : withDefaults(payload?.guardrails),
-      run: fresh ? SAFE_NEW_RUN : withRunDefaults(payload?.run),
-      memory: withMemoryDefaults(payload?.memory),
-      team: {
-        mode: payload?.team?.mode ?? "coordinate",
-        members: (payload?.team?.members ?? []).map((member) => ({
-          agent_id: member.agent_id,
-          version_id: member.version_id ?? null,
-        })),
-        max_iterations: payload?.team?.max_iterations ?? 10,
-        share_member_interactions: payload?.team?.share_member_interactions ?? false,
-      },
-    });
-  }, [data, reset]);
-
-  const save = useMutation({
-    mutationFn: async (values: FormValues) => {
-      const result = await client.PUT("/api/v1/configs/{config_id}/draft", {
-        params: { path: { config_id: id } },
-        body: {
-          name: values.name,
-          description: values.description,
-          payload: {
-            schema_version: 2,
-            model_id: values.model_id,
-            instructions: values.instructions,
-            mcp_servers: values.mcp_servers,
-            capabilities: values.capabilities,
-            knowledge: values.knowledge,
-            guardrails: values.guardrails,
-            metadata: data?.payload?.metadata ?? {},
-            run: values.run,
-            memory: values.memory,
-            // schema do líder só pela API por enquanto: repassa o da versão (ADR-0027)
-            output_schema: data?.payload?.output_schema,
-            team: values.team,
-          },
-        },
-      });
-      if (result.error) throw new Error(apiErrorMessage(result.error, "Falha ao salvar rascunho"));
-      return result.data!;
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["configs"] });
-      void queryClient.invalidateQueries({ queryKey: ["config", id] });
-      void queryClient.invalidateQueries({ queryKey: ["versions", id] });
-    },
+  const { data, isPending, loadFailed, refetch, isDirty, save } = useConfigEditor({
+    configId: id,
+    form,
+    toFormValues,
+    toPayload,
   });
 
-  if (isPending) {
+  if (isPending) return <ConfigLoading />;
+  if (loadFailed) {
     return (
-      <div className="border-border bg-background flex h-11 items-center border-b px-6">
-        <span className="sr-only">Carregando…</span>
-        <div className="bg-muted h-3.5 w-48 animate-pulse rounded" />
-      </div>
+      <ConfigLoadError
+        message="Erro ao carregar o time."
+        backHref="/times"
+        onRetry={() => void refetch()}
+      />
     );
   }
 
@@ -307,9 +285,12 @@ export default function TeamEditPage() {
               {save.error.message}
             </span>
           )}
-          {save.isSuccess && !form.formState.isDirty && (
-            <span className="text-accent text-[11px]">Salvo</span>
+          {isDirty && !save.isPending && (
+            <span className="hidden text-[11px] text-amber-600 sm:inline dark:text-amber-400">
+              Alterações não salvas
+            </span>
           )}
+          {save.isSuccess && !isDirty && <span className="text-accent text-[11px]">Salvo</span>}
           {canWrite ? (
             <Button type="submit" form="team-form" disabled={save.isPending} variant="strong">
               {save.isPending ? "Salvando…" : "Salvar rascunho"}
@@ -552,7 +533,7 @@ export default function TeamEditPage() {
                 comparisonKind={canWrite && canRun ? "teams" : undefined}
                 currentVersionId={data?.current_version?.id}
                 draftVersionId={data ? (data.draft_version?.id ?? null) : undefined}
-                hasUnsavedChanges={form.formState.isDirty}
+                hasUnsavedChanges={isDirty}
                 canPublish={canPublish}
                 canRunSuite={canRunSuite}
               />

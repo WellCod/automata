@@ -46,7 +46,7 @@ O `gen:api` roda `api/scripts/export_openapi.py` com o Python do venv da API (pr
 6. Abas e seções vão para a URL (`useWorkspaceTab`, `useWorkspaceParam`), para o link funcionar.
 7. Esconda os botões que o papel não permite com `useCan("<scope>")`.
 8. Ponha no menu: um item no grupo certo de `components/layout/sidebar.tsx`, com `roles` se for restrito. Tela sem barra lateral entra em `BARE_PAGES`; tela sem sessão, também em `PUBLIC_PAGES` do `proxy.ts`.
-9. Formulário: `useForm` com `zodResolver`, `useUnsavedChangesWarning(isDirty)` e um `dirtyRef` se a tela recarrega dados.
+9. Formulário: `useForm` com `zodResolver` e `useUnsavedChangesWarning(isDirty)`. Editor de config usa `useConfigEditor` (`lib/use-config-editor.ts`), que já traz carga, aviso de saída, salvamento e a proteção contra recarga.
 10. Teste em `web/src/test/<nome>.test.tsx`, mocando `@/lib/api/client` e `next/navigation`. Fluxo crítico ganha um teste no Playwright.
 11. Atualize a página do módulo neste manual.
 
@@ -82,6 +82,14 @@ O `gen:api` roda `api/scripts/export_openapi.py` com o Python do venv da API (pr
 O client gerado tem `baseUrl: "/api"`. `client.GET("/api/v1/configs")` sai como `/api/api/v1/configs`; o `[...proxy]` recebe `api/v1/configs`, troca o cookie pelo Bearer e repassa. O `QueryClient` usa `staleTime` de 30 segundos.
 
 Fora do client gerado ficam as rotas de autenticação, o `/api/health` e as rotas do AgentOS que o modo teste usa (runs, continue, cancel), estas com `fetch` direto e o parser SSE de `lib/sse.ts`.
+
+### Editores de agente, time e workflow
+
+Os três usam o hook `useConfigEditor`; cada página só diz como ir do config ao formulário (`toFormValues`) e do formulário ao payload (`toPayload`).
+
+- O config é recarregado por publicar, reverter, canário e foco na janela. A recarga atualiza cabeçalho, versões e modo teste na hora, mas só entra no formulário sem alteração pendente. Desfazer a edição à mão traz o que chegou nesse meio tempo.
+- Salvar volta a acompanhar o servidor. O que foi digitado durante o salvamento fica na tela como não salvo.
+- Config que não carrega mostra o erro com "Tentar de novo", sem formulário. Recarga que falha com a tela já aberta não troca nada.
 
 ### Polling
 
@@ -123,7 +131,7 @@ O `web/Dockerfile` instala o pnpm pelo npm (o Node 26 não traz corepack), monta
 | Tema | `lib/theme-script.ts`, `components/layout/theme.tsx`, `app/globals.css`, `DESIGN.md` |
 | Busca global | `components/layout/global-search.tsx` |
 | Client e tipos | `lib/api/client.ts`, `lib/api/schema.d.ts`, `lib/api/errors.ts`, `scripts/gen-api.mjs` |
-| Utilidades | `lib/format.ts`, `lib/analytics-format.ts`, `lib/instance.ts`, `lib/workspace-url.ts`, `lib/use-unsaved-changes.ts`, `lib/sse.ts` |
+| Utilidades | `lib/format.ts`, `lib/analytics-format.ts`, `lib/instance.ts`, `lib/workspace-url.ts`, `lib/use-unsaved-changes.ts`, `lib/use-config-editor.ts`, `lib/sse.ts` |
 | Configuração | `next.config.ts`, `tsconfig.json`, `eslint.config.mjs`, `.prettierrc`, `web/.env.example`, `Dockerfile` |
 | Testes | `web/src/test/`, `vitest.config.mts`, `web/e2e/`, `playwright.config.ts` |
 
@@ -173,8 +181,14 @@ O `web/Dockerfile` instala o pnpm pelo npm (o Node 26 não traz corepack), monta
 
 ### Formulário apagado por refetch
 
-- **Causa:** o refetch ao focar a janela resetava o formulário com os dados do servidor.
-- **Solução:** `dirtyRef` impede o reset enquanto há alteração não salva.
+- **Sintoma:** voltar à janela, publicar, reverter ou mexer no canário apagava o que não tinha sido salvo. No time também não havia aviso ao sair.
+- **Causa:** a recarga do config resetava o formulário com os dados do servidor. A guarda existia só no editor de agente, cada editor tinha a sua cópia da carga e do salvamento.
+- **Solução:** `useConfigEditor` nos três, com a guarda, o aviso de saída e o salvamento num lugar só.
+
+### Editor vazio com "Salvar" ligado
+
+- **Sintoma:** time ou workflow que não carregava abria em branco, e salvar gravaria o vazio por cima.
+- **Solução:** sem dados não há formulário: erro, "Tentar de novo" e "Voltar".
 
 ### Marca da instância nunca chegava ao painel
 
@@ -194,7 +208,7 @@ Healthcheck em `127.0.0.1` e `web/server.js` do standalone estão no [módulo 14
 
 - **Sem trava de página por papel:** o menu esconde, mas a página abre pela URL; só a API barra.
 - **Sessão vencida no meio do uso:** não há tratamento global de 401; as telas mostram erro, e a volta ao login só acontece na próxima navegação.
-- **Aviso de alteração não salva** só no agente e no workflow, não no time.
+- **Aviso de alteração não salva** vale para links, fechar e recarregar; o botão Voltar do navegador e o "Sair" não avisam.
 - **Polling em vez de push** em execuções, fila, aprovações e canais.
 - **Busca global** só por nome, em configs e bases.
 - **e2e cobre pouco:** 11 testes com a API simulada; a API real fica com o `compose-smoke` do CI.
@@ -210,5 +224,6 @@ Healthcheck em `127.0.0.1` e `web/server.js` do standalone estão no [módulo 14
 | `web/src/test/theme-contrast.test.ts` | Contraste nos dois temas |
 | `web/src/test/format.test.ts`, `instance.test.ts` | Formatação pt-BR e reais |
 | `web/src/test/sse.test.ts` | Parser SSE |
+| `web/src/test/config-editors.test.tsx` | Os três editores: recarga, salvamento, aviso de saída e falha de carga |
 | `web/src/test/bff-proxy-route.test.ts`, `health-route.test.ts` | BFF |
 | `web/e2e/fluxo-critico.spec.ts`, `login.spec.ts` | Fluxo crítico e login antes da hidratação |
