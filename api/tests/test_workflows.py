@@ -13,6 +13,7 @@ from testcontainers.postgres import PostgresContainer
 
 from alembic import command
 from app.agents.replay import ReplayModel
+from app.agents.tracking import NO_STEP_RAN
 from app.agents.workflow_factory import rule_matches
 from app.privacy import EXECUTION_ERROR
 from app.schemas.workflow import WorkflowRule
@@ -683,3 +684,110 @@ def test_revisao_por_volta_so_no_nivel_principal_e_com_uma_etapa(client: TestCli
             f"/api/v1/configs/{wf}/draft", json={**body, "payload": {"workflow": {"steps": steps}}}
         )
         assert resp.status_code == 422 and expected in resp.text, resp.text
+
+
+# --- resposta e erro dentro de condição, roteador e paralelo ---
+
+
+def _tree(client: TestClient, name: str, steps: list[dict[str, Any]]) -> str:
+    return _publish(client, "workflow", name, {"workflow": {"steps": steps}})
+
+
+def _stream_reply(client: TestClient, workflow_id: str, message: str) -> Any:
+    """Conteúdo do WorkflowCompleted, que é a resposta de quem usa stream."""
+    import json
+
+    body = client.post(
+        f"/workflows/{workflow_id}/runs", data={"message": message, "stream": "true"}
+    ).text
+    events = [json.loads(line[6:]) for line in body.splitlines() if line.startswith("data: {")]
+    completed = [event for event in events if event.get("event") == "WorkflowCompleted"]
+    assert completed, body
+    return completed[-1]["content"]
+
+
+def _condition(name: str, steps: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
+    rule = {"source": "input", "kind": "contains", "value": "reembolso"}
+    return {"type": "condition", "name": name, "rule": rule, "steps": steps, **extra}
+
+
+def _router(name: str, step: dict[str, Any]) -> dict[str, Any]:
+    rule = {"source": "input", "kind": "contains", "value": "reembolso"}
+    other = {"rule": {**rule, "value": "troca"}, "step": {**step, "name": "outro"}}
+    return {"type": "router", "name": name, "routes": [{"rule": rule, "step": step}, other]}
+
+
+@pytest.mark.parametrize("container", ["condicao", "roteador"])
+def test_desvio_que_nao_roda_mantem_a_resposta_anterior(client: TestClient, container: str) -> None:
+    triagem = _agent(client, f"{container} triagem", "claude-haiku-4-5")
+    extra = _agent(client, f"{container} extra", "o3-mini")
+    step = _step("extra", extra)
+    node = _condition("desvio", [step]) if container == "condicao" else _router("desvio", step)
+    wf = _tree(client, f"desvio {container}", [_step("triagem", triagem), node])
+    # a resposta é a mesma com e sem stream, e nunca o texto interno do Agno
+    assert _run(client, wf, "bom dia")["content"] == "triagem concluída"
+    assert _stream_reply(client, wf, "bom dia") == "triagem concluída"
+    assert _runs(client, extra) == 0
+
+
+def _nested(container: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
+    if container == "condicao":
+        return _condition("grupo", steps)
+    if container == "roteador":
+        return _router("grupo", steps[0])
+    if container == "paralelo":
+        return {"type": "parallel", "name": "grupo", "branches": steps}
+    return {"type": "loop", "name": "grupo", "steps": steps, "max_iterations": 1}
+
+
+@pytest.mark.parametrize("container", ["condicao", "roteador", "paralelo", "laco"])
+def test_etapa_com_erro_dentro_de_conteiner_para_o_fluxo(
+    client: TestClient, container: str
+) -> None:
+    quebrado = _agent(client, f"{container} quebrado", "gpt-4o")
+    ramo = _agent(client, f"{container} ramo", "o3-mini")
+    depois = _agent(client, f"{container} depois", "claude-haiku-4-5")
+    steps = [_step("quebrado", quebrado), _step("ramo", ramo)]
+    wf = _tree(client, f"para {container}", [_nested(container, steps), _step("depois", depois)])
+    out = _run(client, wf, "quero reembolso")
+    assert out["status"] == "ERROR"
+    assert out["content"] == EXECUTION_ERROR
+    body = client.post(
+        f"/workflows/{wf}/runs", data={"message": "quero reembolso", "stream": "true"}
+    ).text
+    assert "WorkflowError" in body and "provedor fora do ar" not in body
+    assert _runs(client, depois) == 0
+    assert {r["status"] for r in _items(client, wf)} == {"error"}
+
+
+@pytest.mark.parametrize("container", ["condicao", "paralelo", "laco"])
+def test_etapa_que_segue_dentro_de_conteiner(client: TestClient, container: str) -> None:
+    quebrado = _agent(client, f"{container} segue quebrado", "gpt-4o")
+    ramo = _agent(client, f"{container} segue ramo", "o3-mini")
+    steps = [_step("quebrado", quebrado, on_error="continue"), _step("ramo", ramo)]
+    nodes = [_nested(container, steps)]
+    if container == "paralelo":
+        # o workflow não pode terminar num paralelo
+        nodes.append(_step("fim", _agent(client, "fim do paralelo", "claude-haiku-4-5")))
+    wf = _tree(client, f"segue {container}", nodes)
+    out = _run(client, wf, "quero reembolso")
+    assert out["status"] == "COMPLETED"
+    assert "failed" not in out["content"]
+    assert _runs(client, ramo) == 1
+    assert "failed" not in str(_stream_reply(client, wf, "quero reembolso"))
+
+
+def test_ultima_etapa_que_falha_e_segue_nao_vaza_texto_interno(client: TestClient) -> None:
+    triagem = _agent(client, "final triagem", "claude-haiku-4-5")
+    quebrado = _agent(client, "final quebrado", "gpt-4o")
+    steps = [_step("triagem", triagem), _step("quebrado", quebrado, on_error="continue")]
+    wf = _tree(client, "final que segue", steps)
+    assert _run(client, wf, "oi")["content"] == "triagem concluída"
+    assert _stream_reply(client, wf, "oi") == "triagem concluída"
+
+
+def test_nenhuma_etapa_rodou_responde_em_portugues(client: TestClient) -> None:
+    extra = _agent(client, "sozinho extra", "o3-mini")
+    wf = _tree(client, "sozinho", [_condition("desvio", [_step("extra", extra)])])
+    assert _run(client, wf, "bom dia")["content"] == NO_STEP_RAN
+    assert _stream_reply(client, wf, "bom dia") == NO_STEP_RAN

@@ -8,14 +8,17 @@ que o Agno não repassa às etapas por conta própria.
 
 import asyncio
 import re
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
 from agno.db.base import AsyncBaseDb, BaseDb
+from agno.exceptions import RunCancelledException
 from agno.factory.utils import FactoryValidationError, RequestContext
 from agno.workflow import Condition, Loop, OnError, Parallel, Router, Step, StepInput, StepOutput
 from agno.workflow.factory import WorkflowFactory
+from agno.workflow.step import UnresolvableCallableError
 from agno.workflow.types import HumanReview, OnReject, OnTimeout, StepType
 from agno.workflow.workflow import STEP_TYPE_MAPPING
 from fastapi import HTTPException
@@ -158,12 +161,17 @@ def load_workflow(config_id: UUID, version_id: UUID | None) -> ResolvedWorkflow:
 
 def _find(outputs: dict[str, StepOutput] | None, name: str) -> StepOutput | None:
     """Saída de uma etapa pelo nome, também dentro de paralelo, condição, laço e roteador."""
-    pending = list((outputs or {}).values())
-    while pending:
-        output = pending.pop(0)
+    return _find_latest(list((outputs or {}).values()), name)
+
+
+def _find_latest(outputs: list[StepOutput], name: str) -> StepOutput | None:
+    # de trás para a frente: o laço guarda todas as voltas, e vale a mais recente
+    for output in reversed(outputs):
         if output.step_name == name:
             return output
-        pending.extend(output.steps or [])
+        nested = _find_latest(output.steps or [], name)
+        if nested is not None:
+            return nested
     return None
 
 
@@ -194,7 +202,89 @@ def render_input(
     return _PLACEHOLDER.sub(fill, template or "")
 
 
-class MappedStep(Step):
+class StepStopsWorkflow(UnresolvableCallableError):
+    """Etapa "se falhar, para o fluxo" falhou dentro de um contêiner.
+
+    Condição, roteador e paralelo do Agno engolem a exceção da etapa e seguem como
+    sucesso. A única que todos repassam, com stream e sem, é a que esta classe estende.
+    """
+
+
+def _previous_content(step_input: StepInput) -> Any:
+    """Resposta que já existia antes do nó, para ele repassar quando não produz nada."""
+    return step_input.get_last_step_content() or step_input.previous_step_content
+
+
+class FlowStep(Step):
+    """Etapa que cumpre o `on_error` do payload em qualquer nível da árvore.
+
+    "Segue" repassa a resposta anterior: o Agno poria "Step X failed" como entrada da
+    próxima etapa ou como resposta ao usuário.
+    """
+
+    def __init__(self, *args: Any, nested: bool, stops_on_error: bool, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.nested = nested
+        self.stops_on_error = stops_on_error
+
+    def _after_failure(self, error: Exception, step_input: StepInput) -> StepOutput:
+        """Saída da etapa que falhou e segue, ou a exceção que para o fluxo."""
+        if not self.stops_on_error:
+            return StepOutput(
+                step_name=self.name,
+                step_id=self.step_id,
+                content=_previous_content(step_input),
+                success=False,
+                error=str(error),
+            )
+        if self.nested:
+            raise StepStopsWorkflow(str(error)) from error
+        raise error
+
+    async def aexecute(self, step_input: StepInput, *args: Any, **kwargs: Any) -> StepOutput:
+        try:
+            return await super().aexecute(step_input, *args, **kwargs)
+        except RunCancelledException, UnresolvableCallableError:
+            raise
+        except Exception as error:
+            return self._after_failure(error, step_input)
+
+    async def aexecute_stream(
+        self, step_input: StepInput, *args: Any, **kwargs: Any
+    ) -> AsyncIterator[Any]:
+        try:
+            async for event in super().aexecute_stream(step_input, *args, **kwargs):
+                yield event
+        except RunCancelledException, UnresolvableCallableError:
+            raise
+        except Exception as error:
+            yield self._after_failure(error, step_input)
+
+
+def _keep_previous_answer(output: StepOutput, step_input: StepInput) -> StepOutput:
+    """Desvio em que nenhuma etapa rodou repassa a resposta anterior.
+
+    Sem stream, o Agno devolve um texto interno em inglês ("not met - skipped"), que
+    chegava ao usuário e à próxima etapa; com stream, não devolve nada.
+    """
+    if not output.steps and not output.is_paused:
+        output.content = _previous_content(step_input)
+    return output
+
+
+class FlowCondition(Condition):
+    async def aexecute(self, step_input: StepInput, *args: Any, **kwargs: Any) -> StepOutput:
+        output = await super().aexecute(step_input, *args, **kwargs)
+        return _keep_previous_answer(output, step_input)
+
+
+class FlowRouter(Router):
+    async def aexecute(self, step_input: StepInput, *args: Any, **kwargs: Any) -> StepOutput:
+        output = await super().aexecute(step_input, *args, **kwargs)
+        return _keep_previous_answer(output, step_input)
+
+
+class MappedStep(FlowStep):
     """Etapa que escolhe o que o agente recebe, no lugar da saída anterior."""
 
     def __init__(self, *args: Any, input_mode: str, template: str | None, **kwargs: Any) -> None:
@@ -212,7 +302,10 @@ class MappedStep(Step):
 
 # o Agno descreve as etapas pelo tipo exato (STEP_TYPE_MAPPING[type(step)]): sem isto a
 # subclasse quebra ao montar os dados do workflow
+STEP_TYPE_MAPPING[FlowStep] = StepType.STEP
 STEP_TYPE_MAPPING[MappedStep] = StepType.STEP
+STEP_TYPE_MAPPING[FlowCondition] = StepType.CONDITION
+STEP_TYPE_MAPPING[FlowRouter] = StepType.ROUTER
 
 
 def router_selector(routes: list[tuple[WorkflowRule, str]], default: str | None) -> Any:
@@ -230,8 +323,11 @@ def router_selector(routes: list[tuple[WorkflowRule, str]], default: str | None)
     return select
 
 
-def _step(resolved: ResolvedStep) -> Step:
-    """Step do Agno com uma instância nova do agente ou do time, que grava o próprio run."""
+def _step(resolved: ResolvedStep, *, nested: bool) -> Step:
+    """Step do Agno com uma instância nova do agente ou do time, que grava o próprio run.
+
+    `nested` diz se a etapa está dentro de paralelo, condição, laço ou roteador.
+    """
     node = resolved.node
     if resolved.agent is not None:
         assert node.agent_id is not None
@@ -250,13 +346,17 @@ def _step(resolved: ResolvedStep) -> Step:
             human_review=human_review_for(node),
             input_mode=node.input,
             template=node.template,
+            nested=nested,
+            stops_on_error=node.on_error == "stop",
             **executor_kwargs,
         )
-    return Step(
+    return FlowStep(
         name=node.name,
+        nested=nested,
+        stops_on_error=node.on_error == "stop",
         max_retries=node.max_retries,
         human_review=human_review_for(node),
-        **executor_kwargs,  # type: ignore[arg-type]
+        **executor_kwargs,
     )
 
 
@@ -301,24 +401,26 @@ def loop_review_for(node: LoopNode) -> HumanReview | None:
     )
 
 
-def build_nodes(nodes: list[WorkflowNode], resolved: ResolvedWorkflow) -> list[Any]:
+def build_nodes(
+    nodes: list[WorkflowNode], resolved: ResolvedWorkflow, *, nested: bool = False
+) -> list[Any]:
     """Converte a árvore do payload nos nós do Agno, recursivamente."""
     built: list[Any] = []
     for node in nodes:
         if isinstance(node, StepNode):
-            built.append(_step(resolved.executors[node.name]))
+            built.append(_step(resolved.executors[node.name], nested=nested))
         elif isinstance(node, ParallelNode):
             branches: list[Any] = [
-                _step(resolved.executors[branch.name]) for branch in node.branches
+                _step(resolved.executors[branch.name], nested=True) for branch in node.branches
             ]
             built.append(Parallel(*branches, name=node.name))
         elif isinstance(node, ConditionNode):
             built.append(
-                Condition(
+                FlowCondition(
                     name=node.name,
                     evaluator=condition_evaluator(node.rule),
-                    steps=build_nodes(node.steps, resolved),
-                    else_steps=build_nodes(node.else_steps, resolved) or None,
+                    steps=build_nodes(node.steps, resolved, nested=True),
+                    else_steps=build_nodes(node.else_steps, resolved, nested=True) or None,
                 )
             )
         elif isinstance(node, RouterNode):
@@ -327,10 +429,11 @@ def build_nodes(nodes: list[WorkflowNode], resolved: ResolvedWorkflow) -> list[A
                 [node.default] if node.default else []
             )
             built.append(
-                Router(
+                FlowRouter(
                     name=node.name,
                     choices=[
-                        _step(resolved.executors[route_step.name]) for route_step in route_steps
+                        _step(resolved.executors[route_step.name], nested=True)
+                        for route_step in route_steps
                     ],
                     selector=router_selector(
                         [(route.rule, route.step.name) for route in node.routes],
@@ -342,7 +445,7 @@ def build_nodes(nodes: list[WorkflowNode], resolved: ResolvedWorkflow) -> list[A
             built.append(
                 Loop(
                     name=node.name,
-                    steps=build_nodes(node.steps, resolved),
+                    steps=build_nodes(node.steps, resolved, nested=True),
                     max_iterations=node.max_iterations,
                     end_condition=loop_end_condition(node.until) if node.until else None,
                     human_review=loop_review_for(node),

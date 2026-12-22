@@ -675,6 +675,11 @@ def pending_steps(requirements: list[Any] | None) -> list[dict[str, Any]] | None
     return summaries
 
 
+# resposta quando nenhum desvio casou com a mensagem; o Agno devolveria vazio ou o texto dele
+NO_STEP_RAN = "Nenhuma etapa deste fluxo se aplica à sua mensagem."
+_AGNO_NO_STEP = "No steps executed"
+
+
 class TrackedWorkflow(Workflow):
     """Workflow que registra o próprio run e transforma etapa que parou em run com erro.
 
@@ -800,6 +805,8 @@ class TrackedWorkflow(Workflow):
         error = EXECUTION_ERROR if status == "error" else None
         if error:
             output.content = error
+        elif status == "success" and output.content in (None, "", _AGNO_NO_STEP):
+            output.content = NO_STEP_RAN
         pending = pending_steps(output.step_requirements) if status == "paused" else None
         await RunTracking._save(
             self._record(kwargs, start, output, output.run_id, status, error, pending)
@@ -821,6 +828,11 @@ class TrackedWorkflow(Workflow):
                 event_name = getattr(event, "event", None)
                 if event_name in _WORKFLOW_END_EVENTS:
                     last_event = event_name
+                    if (
+                        event_name == "WorkflowCompleted"
+                        and getattr(event, "content", None) == _AGNO_NO_STEP
+                    ):
+                        event.content = NO_STEP_RAN
                     error = getattr(event, "error", None) or error
                 elif (
                     event_name == "StepStarted"

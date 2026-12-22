@@ -28,7 +28,8 @@ def spent(messages: list[Any] | None, model_id: str) -> float:
     """Custo das chamadas ao modelo já feitas no run, pela tabela de preços."""
     input_tokens = output_tokens = 0
     for message in messages or []:
-        if getattr(message, "role", None) != "assistant":
+        # o histórico da conversa vem com as métricas dos runs antigos, já cobrados
+        if getattr(message, "role", None) != "assistant" or getattr(message, "from_history", False):
             continue
         metrics = getattr(message, "metrics", None)
         input_tokens += int(getattr(metrics, "input_tokens", 0) or 0)
