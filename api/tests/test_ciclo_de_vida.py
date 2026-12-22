@@ -500,3 +500,61 @@ def test_arquivado_nao_liga_canario(client: TestClient) -> None:
         f"/api/v1/configs/{agent}/canary", json={"percent": 10, "version_id": first}
     )
     assert started.status_code == 409, started.text
+
+
+def test_aprovador_so_por_pessoa_vai_no_arquivo_como_owner(client: TestClient) -> None:
+    """Sem as pessoas da origem a política ficaria vazia, e o arquivo não entraria."""
+    from app.db import get_engine
+    from app.models.config import AgentConfigVersion
+
+    agent = _create(client, _name())
+    version_id = uuid.UUID(_detail(client, agent)["current_version"]["id"])
+    with Session(get_engine()) as session:
+        version = session.get_one(AgentConfigVersion, version_id)
+        run = {**version.payload["run"], "approvers": {"user_ids": [str(uuid.uuid4())]}}
+        version.payload = {**version.payload, "run": run}
+        session.commit()
+    package = _package(client, agent)
+    assert package["payload"]["run"]["approvers"]["roles"] == ["owner"]
+    imported = client.post("/api/v1/configs/import", json=package)
+    assert imported.status_code == 201, imported.text
+    assert "escolha de novo as pessoas" in " ".join(imported.json()["warnings"])
+
+
+def test_membros_de_mesmo_nome_nao_viram_o_mesmo(client: TestClient) -> None:
+    name, team_name = _name(), _name()
+    first, second = _create(client, name), _create(client, _name())
+    payload = _team_payload(first)
+    payload["team"]["members"].append({"agent_id": second})
+    package = _package(client, _create(client, team_name, payload, kind="team"))
+    # na origem os dois tinham o nome que aqui só um tem
+    package["configs"][second]["name"] = name
+    imported = client.post("/api/v1/configs/import", json=package)
+    assert imported.status_code == 201, imported.text
+    team = client.get(f"/api/v1/configs/{imported.json()['configs'][-1]['id']}")
+    assert team.status_code == 200
+    members = [member["agent_id"] for member in team.json()["payload"]["team"]["members"]]
+    assert len(set(members)) == 2 and first in members
+
+
+def test_dois_servidores_com_o_mesmo_slug_no_arquivo_sao_recusados(client: TestClient) -> None:
+    server_id, base_id, _ = _knowledge_and_mcp()
+    package = _package(client, _create(client, _name(), _linked_payload(server_id, base_id)))
+    other = str(uuid.uuid4())
+    package["mcp_servers"][other] = package["mcp_servers"][server_id]
+    package["payload"]["mcp_servers"].append(
+        {**package["payload"]["mcp_servers"][0], "server_id": other}
+    )
+    refused = client.post("/api/v1/configs/import", json=package)
+    assert refused.status_code == 400, refused.text
+    assert "servidor MCP repetido" in refused.json()["detail"]
+
+
+def test_arquivo_sem_lista_de_confirmacao_pede_todas(client: TestClient) -> None:
+    server_id, base_id, _ = _knowledge_and_mcp()
+    package = _package(client, _create(client, _name(), _linked_payload(server_id, base_id)))
+    del package["payload"]["mcp_servers"][0]["require_confirmation"]
+    imported = client.post("/api/v1/configs/import", json=package)
+    assert imported.status_code == 201, imported.text
+    payload = _detail(client, imported.json()["configs"][0]["id"])["payload"]
+    assert payload["mcp_servers"][0]["require_confirmation"] == ["consultar", "cancelar"]

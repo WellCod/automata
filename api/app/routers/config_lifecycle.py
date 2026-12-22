@@ -132,7 +132,8 @@ def export(config_id: UUID, session: SessionDep, response: Response) -> ConfigPa
 
 def _import(package: ConfigPackage, session: Session, request: Request) -> ImportResult:
     def check_write(config: AgentConfig, payload: ConfigPayload) -> None:
-        require_mcp_confirmation_policy(request, config, payload, session)
+        # como no salvamento: vínculo sem a lista de confirmação ganha todas
+        require_mcp_confirmation_policy(request, config, payload, session, draft_input=True)
 
     return Importer(session, author="panel", check_write=check_write).run(package)
 

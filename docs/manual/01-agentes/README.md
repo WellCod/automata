@@ -160,7 +160,8 @@ O AgentOS lê a lista de agentes a cada request, e o Automata mantém essa lista
 - O arquivo exportado leva slug e nome dos servidores MCP e das bases, e a importação procura pelo **slug**. O que falta sai do rascunho com aviso, assim como ferramenta que não existe ou aguarda revisão.
 - Membro ou etapa: um publicado de mesmo nome e tipo é aproveitado; sem nenhum, ou com mais de um, entra um rascunho novo. Publicar o time continua exigindo os membros publicados.
 - A prévia faz a importação inteira e desfaz a transação, então mostra o mesmo que a importação faria.
-- Versão fixada de membro e aprovadores designados não vão no arquivo: só existem na instância de origem.
+- Versão fixada de membro e aprovadores designados não vão no arquivo: só existem na instância de origem. Se a política era só por pessoa, ela vai como "só o owner aprova", com aviso na importação.
+- Depois de trocar os ids, a importação valida o payload de novo: arquivo com dois servidores ou duas bases de mesmo slug é recusado. Dois membros de mesmo nome continuam sendo dois.
 - Desarquivar confere a versão vigente como na publicação: com um membro ou etapa ainda arquivado, responde 409 e diz qual.
 - Arquivado não liga canário. A aprovação que impede arquivar é a que aparece em **Aprovações**; run de suíte parado numa ferramenta não conta.
 
