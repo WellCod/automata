@@ -46,12 +46,14 @@ from app.knowledge.tools import knowledge_instructions, knowledge_tool
 from app.mcp.client import build_mcp_tools
 from app.mcp.egress import EgressDenied
 from app.models.knowledge_base import KnowledgeBase
+from app.person_budget import PersonBudgetGuardrail
 from app.privacy import protect_run_output
 from app.repositories.config import ConfigRepository
 from app.repositories.knowledge_base import KnowledgeBaseRepository
 from app.repositories.mcp_server import McpServerRepository
 from app.schemas.config import ConfigPayload
 from app.secrets import SecretsKeyMissing
+from app.spend_scope import current_person, person_of_integration
 
 
 class FactoryInput(BaseModel):
@@ -300,6 +302,7 @@ def pre_hooks_for(
                 BudgetGuardrail(config_id, resolved.budget_limit_usd, blocks, model_ids=ids)
             )
         hooks.append(CallerBudgetGuardrail(blocks, model_ids=ids))
+        hooks.append(PersonBudgetGuardrail(blocks, model_ids=ids))
         hooks.append(InstanceBudgetGuardrail(blocks, model_ids=ids))
     hooks.extend(input_guardrails(resolved.payload.guardrails, blocks, config_id))
     return hooks or None
@@ -404,7 +407,9 @@ def agent_from(
     if member_usage is not None:
         # primeiro da lista: o guardrail de saída pode barrar e interromper os ganchos
         # seguintes, e o consumo da chamada já aconteceu
-        post_hooks.insert(0, member_usage.hook(required_model(payload)))
+        post_hooks.insert(
+            0, member_usage.hook(required_model(payload), str(config_id), resolved.name)
+        )
     model = model_for(required_model(payload), payload)
     agent = agent_class(
         id=str(config_id),
@@ -479,12 +484,18 @@ def memory_owner(ctx: RequestContext) -> str | None:
 
 
 async def _bind_session(ctx: RequestContext) -> None:
-    """Vincula a sessão do JWT de integração antes de resolver o componente."""
-    actor = current_actor.get()
-    if actor is None or not actor.startswith("integration:"):
-        return
+    """Vincula a sessão do JWT de integração antes de resolver o componente.
+
+    Também diz de qual pessoa é o gasto do run (ADR-0065). Na fila não há token na requisição:
+    vale o `user_id` gravado no job, que veio dele. Sempre atribui, mesmo None: a tarefa que
+    executa a fila atende um job depois do outro.
+    """
     end_user = ctx.input.end_user if isinstance(ctx.input, FactoryInput) else None
     end_user = end_user or session_end_user.get()
+    actor = current_actor.get()
+    current_person.set(person_of_integration(actor or ctx.user_id, end_user))
+    if actor is None or not actor.startswith("integration:"):
+        return
     if ctx.session_id is None:
         if end_user is not None:
             raise FactoryValidationError("Informe session_id para vincular o titular")

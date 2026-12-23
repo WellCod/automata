@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, Numeric, String, func
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, Numeric, String, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -27,6 +27,21 @@ class UsageEvent(Base):
         Index("ix_usage_event_eval_run_id", "eval_run_id"),
         # orçamento por quem chama (ADR-0031)
         Index("ix_usage_event_user_period_cost", "user_id", "period", postgresql_include=["cost"]),
+        # teto por pessoa e orçamento de workflow (ADR-0065)
+        Index(
+            "ix_usage_event_person_cost",
+            "person_key",
+            "period",
+            postgresql_include=["cost"],
+            postgresql_where=text("person_key IS NOT NULL"),
+        ),
+        Index(
+            "ix_usage_event_workflow_cost",
+            "workflow_config_id",
+            "period",
+            postgresql_include=["cost"],
+            postgresql_where=text("workflow_config_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -49,6 +64,11 @@ class UsageEvent(Base):
     eval_run_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("eval_run.id", ondelete="SET NULL"), nullable=True
     )
+    # hash da integração ou do canal com a pessoa (ADR-0065): soma o teto sem guardar quem é
+    person_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # workflow em que a etapa rodou. Sem chave estrangeira: o consumo é do agente e fica
+    # mesmo sem o workflow
+    workflow_config_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

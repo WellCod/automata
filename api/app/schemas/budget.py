@@ -1,4 +1,5 @@
-from typing import Literal
+from decimal import Decimal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -20,3 +21,12 @@ class BudgetResponse(BaseModel):
     spent_usd: float
     percent: float | None
     level: Literal["ok", "warning", "exceeded"] | None
+
+
+# teto mensal por usuário final ou remetente (ADR-0065); vazio não limita
+PersonLimit = Annotated[float | None, Field(ge=0.01, le=1_000_000)]
+
+
+def person_limit(value: float | None) -> Decimal | None:
+    """Teto por pessoa no formato da coluna, em centavos."""
+    return Decimal(str(round(value, 2))) if value is not None else None

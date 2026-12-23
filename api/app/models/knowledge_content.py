@@ -64,6 +64,13 @@ class KnowledgeContent(Base):
     next_refresh_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, index=True
     )
+    # última vez que o conteúdo foi indexado ou conferido igual na origem. `updated_at` não
+    # serve: muda também com falha, campo editado e troca do intervalo
+    last_ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # reindexações agendadas de URL que falharam em seguida; zera na primeira que dá certo
+    refresh_failures: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

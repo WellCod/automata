@@ -35,6 +35,8 @@ class KnowledgeBase(Base):
     chunking: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
+    # avisa quando um conteúdo passa desse prazo sem ser conferido; vazio não avisa
+    stale_after_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     updated_by: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

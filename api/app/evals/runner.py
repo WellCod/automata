@@ -28,6 +28,7 @@ from app.agents.workflow_factory import (
     history_kwargs,
     load_workflow,
     rule_matches,
+    track_workflow,
 )
 from app.budget import RULE_BUDGET, BudgetGuardrail, hard_limit, month_spend
 from app.db import get_db, get_engine
@@ -207,8 +208,7 @@ def _runner_for(
             user_id=actor,
             **history_kwargs(resolved),
         )
-        workflow.automata_config_id = config_id
-        workflow.automata_version_id = resolved.version_id
+        track_workflow(workflow, config_id, resolved)
         return "agent", WorkflowUnderTest(workflow, set(resolved.executors))
     if kind == "team":
         return "team", team_from(config_id, load_team(config_id, version_id, suite=suite))

@@ -1,7 +1,8 @@
 import uuid
 from datetime import datetime
+from decimal import Decimal
 
-from sqlalchemy import DateTime, ForeignKey, SmallInteger, String, func
+from sqlalchemy import DateTime, ForeignKey, Numeric, SmallInteger, String, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -25,6 +26,8 @@ class Integration(Base):
     eval_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     # valem no lugar dos gravados no JWT: mudar o acesso não exige emitir de novo
     scopes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    # teto mensal de cada usuário final, um valor só para todos (ADR-0065); vazio não limita
+    person_monthly_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 4), nullable=True)
     created_by: Mapped[str] = mapped_column(String(255), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(

@@ -250,3 +250,42 @@ def test_mensagens_simultaneas_de_pessoa_nova(client: TestClient) -> None:
             )
         )
     assert count == 1
+
+
+def test_teto_por_remetente_no_canal(client: TestClient, fake: FakeProviders) -> None:
+    """O teto é de cada pessoa do canal, e o aviso que ela recebe não mostra valores."""
+    from app.db import get_engine
+    from app.person_budget import PERSON_BUDGET_MESSAGE
+    from app.repositories.usage import UsageRepository
+    from app.spend_scope import person_key
+
+    agent = _publish(client, "agent", "teto do canal", {"model_id": "claude-haiku-4-5"})
+    channel = _channel(client, "whatsapp", agent, WA)
+    current = client.get("/api/v1/channels").json()
+    saved = next(item for item in current if item["id"] == channel)
+    body = {
+        key: saved[key]
+        for key in ("name", "config_id", "enabled", "handoff_enabled", "handoff_keywords")
+    }
+    body |= {"handoff_message": saved["handoff_message"], "welcome_message": ""}
+    updated = client.put(f"/api/v1/channels/{channel}", json={**body, "person_monthly_usd": 1})
+    assert updated.json()["person_monthly_usd"] == 1
+    # ligar e desligar o canal por um cliente antigo não apaga o teto
+    assert client.put(f"/api/v1/channels/{channel}", json=body).json()["person_monthly_usd"] == 1
+
+    with Session(get_engine()) as session:
+        UsageRepository(session).record_event(
+            agent_config_id=uuid.UUID(agent),
+            user_id="whatsapp:5511950000001",
+            model_id="claude-haiku-4-5",
+            input_tokens=1,
+            output_tokens=1,
+            total_tokens=2,
+            cost=1,
+            person_key=person_key("channel", channel, "whatsapp:5511950000001"),
+        )
+        session.commit()
+    _wa_post(client, channel, _wa_body("5511950000001", "oi"))
+    assert fake.sent[-1][1]["text"]["body"] == PERSON_BUDGET_MESSAGE
+    _wa_post(client, channel, _wa_body("5511950000002", "oi"))
+    assert fake.sent[-1][1]["text"]["body"] == "mensagens: 1"

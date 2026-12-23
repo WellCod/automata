@@ -1,4 +1,4 @@
-from app.models.alert import AlertDestination, AlertSent
+from app.models.alert import AlertDestination, AlertEpisode, AlertSent, AlertThreshold
 from app.models.audit import AuditEvent
 from app.models.caller_budget import CallerBudget
 from app.models.channel import Channel, ChannelConversation, ChannelMessage
@@ -28,7 +28,9 @@ from app.models.user import User, UserInvite, UserRole, UserSession
 __all__ = [
     "AuditEvent",
     "AlertDestination",
+    "AlertEpisode",
     "AlertSent",
+    "AlertThreshold",
     "CallerBudget",
     "Channel",
     "ChannelActivity",

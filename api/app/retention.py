@@ -165,6 +165,17 @@ def purge(now: datetime, days: int) -> dict[str, int]:
                     .values(user_id=pseudonym(subject))
                 )
             )
+        # a chave da pessoa só serve ao teto do mês corrente (ADR-0065); à parte do laço acima
+        # porque o consumo de titular excluído já está com pseudônimo e também a perde
+        session.execute(
+            update(UsageEvent)
+            .where(
+                UsageEvent.person_key.is_not(None),
+                UsageEvent.created_at < cutoff,
+                UsageEvent.period != current_period(now),
+            )
+            .values(person_key=None)
+        )
         counts["channel_messages"] = _affected(
             session.execute(delete(ChannelMessage).where(ChannelMessage.created_at < cutoff))
         )
