@@ -42,6 +42,67 @@ def upgrade() -> None:
     op.create_index("ix_run_feedback_config", "run_feedback", ["agent_config_id", "created_at"])
     op.create_index("ix_run_feedback_person", "run_feedback", ["rated_by"])
     op.create_index("ix_run_feedback_created_at", "run_feedback", ["created_at"])
+    op.create_table(
+        "knowledge_gap",
+        sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
+        sa.Column(
+            "base_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("knowledge_base.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        sa.Column(
+            "agent_config_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("agent_config.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        sa.Column("group_key", sa.String(64), nullable=False),
+        sa.Column("question", sa.Text(), nullable=False),
+        sa.Column("user_id", sa.String(255), nullable=False),
+        sa.Column("session_id", sa.String(255), nullable=False),
+        sa.Column("times", sa.Integer(), nullable=False),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+        ),
+        sa.Column(
+            "last_seen_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+        ),
+    )
+    op.create_index(
+        "uq_knowledge_gap_group_person",
+        "knowledge_gap",
+        ["base_id", "group_key", "user_id", "session_id"],
+        unique=True,
+    )
+    op.create_index("ix_knowledge_gap_base_seen", "knowledge_gap", ["base_id", "last_seen_at"])
+    op.create_index("ix_knowledge_gap_user", "knowledge_gap", ["user_id"])
+    op.create_index("ix_knowledge_gap_last_seen", "knowledge_gap", ["last_seen_at"])
+    op.create_table(
+        "run_source",
+        sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
+        sa.Column("run_id", sa.String(255), nullable=False),
+        sa.Column(
+            "agent_config_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("agent_config.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        # sem chave estrangeira: o registro fica legível depois de a base ou o documento sair
+        sa.Column("base_id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("base_name", sa.String(255), nullable=False),
+        sa.Column("content_id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("content_name", sa.String(255), nullable=False),
+        sa.Column("content_hash", sa.String(64), nullable=False),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+        ),
+    )
+    op.create_index(
+        "uq_run_source", "run_source", ["run_id", "content_id", "content_hash"], unique=True
+    )
+    op.create_index("ix_run_source_created_at", "run_source", ["created_at"])
+    op.create_index("ix_run_source_config", "run_source", ["agent_config_id", "created_at"])
     # tabela grande: fora da transação, para não travar a gravação dos runs
     with op.get_context().autocommit_block():
         op.execute(
@@ -53,4 +114,6 @@ def upgrade() -> None:
 def downgrade() -> None:
     with op.get_context().autocommit_block():
         op.execute("DROP INDEX CONCURRENTLY IF EXISTS ix_agent_run_session_created")
+    op.drop_table("run_source")
+    op.drop_table("knowledge_gap")
     op.drop_table("run_feedback")

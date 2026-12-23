@@ -28,6 +28,7 @@ export const COUNT_LABELS: Record<string, string> = {
   metrics: "Métricas do Agno",
   agent_runs: "Runs registrados",
   run_feedback: "Avaliações de respostas",
+  knowledge_gaps: "Perguntas sem resposta",
   usage_events: "Eventos de consumo",
   usage_periods: "Meses de consumo",
   eval_cases_unlinked: "Casos de teste desligados",

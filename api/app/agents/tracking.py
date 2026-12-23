@@ -50,6 +50,7 @@ from app.continue_guard import (
 )
 from app.db import get_engine
 from app.guardrails.input import BlockLog
+from app.knowledge.gaps import KnowledgeLog, UsedSource, save_gaps, save_sources
 from app.logging_config import request_id_var
 from app.mcp.client import McpUnavailable, connect_strict
 from app.pricing import answered_by, billing_costs, run_cost
@@ -117,6 +118,9 @@ class RunRecord:
     observed_detail: list[dict[str, Any]] | None = None
     stop_reason: str | None = None
     version_id: UUID | None = None
+    # documentos usados e perguntas que as bases não responderam (ADR-0054)
+    sources: list[UsedSource] = field(default_factory=list)
+    gaps: list[tuple[UUID, str]] = field(default_factory=list)
 
 
 # run do workflow em andamento; etapas (inclusive ramos paralelos, que copiam o contexto)
@@ -189,7 +193,23 @@ def persist(record: RunRecord) -> None:
                 period=datetime.now(UTC).strftime("%Y%m"),
                 eval_run_id=record.eval_run_id,
             )
+        if record.run_id and record.sources:
+            try:
+                with session.begin_nested():
+                    save_sources(session, record.run_id, record.agent_config_id, record.sources)
+            except Exception as exc:
+                # sem a versão dos documentos, o run e o custo continuam valendo
+                logger.warning(
+                    "documentos do run não gravados", extra={"error_type": type(exc).__name__}
+                )
         session.commit()
+
+
+def _persist_all(record: RunRecord) -> None:
+    """Run e lacunas na mesma thread, quando já não dá para aguardar a gravação."""
+    persist(record)
+    if record.run_id and record.gaps:
+        save_gaps(record.run_id, record.agent_config_id, record.gaps)
 
 
 @dataclass(frozen=True)
@@ -283,6 +303,8 @@ class RunTracking:
     automata_approval_timeout_hours: int | None = None
     automata_approvers: ApprovalPolicies | None = None
     automata_model_id: str = ""
+    # buscas do agente ou, em time, as do líder e de cada membro
+    automata_knowledge: tuple[KnowledgeLog, ...] = ()
     # preenchido pelos guardrails de entrada da factory
     automata_blocks: BlockLog | None = None
     # só no time: consumo anotado pelos membros, somado ao do líder ao gravar o run
@@ -651,12 +673,23 @@ class RunTracking:
                     # já soma líder e membros
                     metrics, members = counted, MemberTotals()
             self.automata_interrupted.clear()
+        sources: list[UsedSource] = []
+        gaps: list[tuple[UUID, str]] = []
+        for log in self.automata_knowledge:
+            used, missed = log.drain()
+            sources += used
+            gaps += missed
+        if evaluation is not None:
+            # a pergunta da suíte é inventada: não diz o que falta na base
+            sources, gaps = [], []
         leader_cost = run_cost(metrics, self.automata_model_id)
         by_source = billing_costs(metrics, self.automata_model_id, leader_cost)
         merge_billing_costs(by_source, members.billing_costs)
         return RunRecord(
             agent_config_id=self.automata_config_id,
             version_id=self.automata_version_id,
+            sources=sources,
+            gaps=gaps,
             # com reserva, o modelo que respondeu (ADR-0027)
             model_id=answered_by(metrics, self.automata_model_id),
             user_id=kwargs.get("user_id")
@@ -703,14 +736,20 @@ class RunTracking:
             await asyncio.to_thread(persist, record)
         except Exception as exc:
             logger.error("falha ao registrar run", extra={"error": str(exc)})
+            return
+        if record.run_id and record.gaps:
+            # sem aguardar: a lacuna é para o curador, e a resposta não espera por ela
+            asyncio.get_running_loop().run_in_executor(
+                None, save_gaps, record.run_id, record.agent_config_id, record.gaps
+            )
 
     @staticmethod
     def _schedule(record: RunRecord) -> None:
         # Durante cancelamento não dá para aguardar: grava em thread sem bloquear
         try:
-            asyncio.get_running_loop().run_in_executor(None, persist, record)
+            asyncio.get_running_loop().run_in_executor(None, _persist_all, record)
         except RuntimeError:
-            persist(record)
+            _persist_all(record)
 
 
 async def _close_all(tools: list[MCPTools]) -> None:

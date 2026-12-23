@@ -11,6 +11,7 @@ from app.budget import RULE_BUDGET
 from app.db import SessionDep
 from app.feedback import UNFINISHED, Rating, Reason, anonymized
 from app.feedback import by_run as feedback_by_run
+from app.knowledge.gaps import SourceUse, sources_by_run
 from app.models.feedback import RunFeedback
 from app.models.run import AgentRun
 from app.privacy import EXECUTION_ERROR, redact_text
@@ -110,6 +111,23 @@ def feedback_entries(entries: list[RunFeedback], request: Request, run: AgentRun
     ]
 
 
+class RunSourceEntry(BaseModel):
+    """Documento que embasou a resposta e como ele está hoje (ADR-0054)."""
+
+    base_name: str
+    content_name: str
+    # versão usada: segue a mesma depois de o documento mudar ou sair
+    content_hash: str
+    state: Literal["current", "changed", "removed"]
+
+
+def source_entries(sources: list[SourceUse], request: Request, run: AgentRun) -> list[Any]:
+    """Documentos do run, só para quem pode ver a conversa."""
+    if not sees_conversation(request, run.user_id):
+        return []
+    return [RunSourceEntry.model_validate(source, from_attributes=True) for source in sources]
+
+
 def can_rate(request: Request, kind: str, run: AgentRun) -> bool:
     """Se quem pede pode avaliar a resposta, pelas mesmas regras da rota de avaliação."""
     return (
@@ -150,6 +168,7 @@ class AgentRunResponse(BaseModel):
     cost: float | None = None
     feedback: list[RunFeedbackEntry] = []
     can_rate: bool = False
+    sources: list[RunSourceEntry] = []
     # leva à conversa inteira; só para quem pode vê-la
     session_id: str | None = None
     created_at: datetime
@@ -265,6 +284,7 @@ def list_runs(
         rating=feedback,
     )
     ratings = feedback_by_run(session, [run.run_id for run in runs if run.run_id])
+    sources = sources_by_run(session, [run.run_id for run in runs if run.run_id])
     # consumo do workflow é o das etapas, gravado nos agentes e times que rodaram
     # por run_id: (etapas, tokens, custo)
     step_consumption: dict[str, tuple[int | None, int | None, float | None]] = {}
@@ -308,6 +328,7 @@ def list_runs(
                 cost=step_consumption.get(run.run_id or "", (None, None, None))[2],
                 feedback=feedback_entries(ratings.get(run.run_id or "", []), request, run),
                 can_rate=can_rate(request, config.kind, run),
+                sources=source_entries(sources.get(run.run_id or "", []), request, run),
                 session_id=run.session_id
                 if sees_conversation(request, run.user_id) and run.eval_run_id is None
                 else None,

@@ -1,6 +1,6 @@
 ---
 tags: [módulo, privacidade, lgpd]
-adrs: [0032, 0036, 0041, 0043, 0044, 0045]
+adrs: [0032, 0036, 0041, 0043, 0044, 0045, 0054]
 ---
 
 # 12 · Privacidade e LGPD
@@ -73,12 +73,12 @@ flowchart TB
 
 ### Consulta
 
-Conta, por SQL, as tabelas do Agno que têm `user_id` (sessões, runs, memórias, aprovações, traces, metas, métricas por usuário e outras), as transcrições e compactações pelas sessões do titular, e ainda `agent_run`, `usage_event`, as mensagens de canal e as avaliações (`run_feedback`) que a pessoa fez ou que foram feitas nas conversas dela. Os nomes das tabelas do Agno vêm do próprio `PostgresDb`. Para um usuário final de integração, a consulta usa o vínculo da sessão para encontrar o histórico daquele titular.
+Conta, por SQL, as tabelas do Agno que têm `user_id` (sessões, runs, memórias, aprovações, traces, metas, métricas por usuário e outras), as transcrições e compactações pelas sessões do titular, e ainda `agent_run`, `usage_event`, as mensagens de canal as avaliações (`run_feedback`) que a pessoa fez ou que foram feitas nas conversas dela e as perguntas sem resposta (`knowledge_gap`). Os nomes das tabelas do Agno vêm do próprio `PostgresDb`. Para um usuário final de integração, a consulta usa o vínculo da sessão para encontrar o histórico daquele titular.
 
 ### Exportação
 
 1. O pedido é gravado com o id em claro e o prazo, e a rota responde 202.
-2. Em segundo plano, a exportação reúne as linhas, os spans, as transcrições, os runs, as avaliações, o consumo por mês e as conversas de canal. A avaliação feita por outra pessoa vai sem dizer quem avaliou.
+2. Em segundo plano, a exportação reúne as linhas, os spans, as transcrições, os runs, as avaliações, as perguntas sem resposta, o consumo por mês e as conversas de canal. A avaliação feita por outra pessoa vai sem dizer quem avaliou.
 3. O arquivo é **sanitizado**: credenciais removidas, diagnósticos de erro omitidos ou mascarados, `screened_tools` reduzido a ferramenta, regra e hora.
 4. Grava em gzip **só se a exclusão não tiver chegado antes**. Se chegou, o pedido vira `expired`.
 5. O download sanitiza de novo (cobre arquivos antigos). Vencidos os 7 dias, o arquivo e o id em claro somem.
@@ -90,7 +90,7 @@ O pedido é gravado **sem** o id em claro; ele só existe no argumento da tarefa
 Enquanto uma exclusão está pendente ou em execução, novos pedidos de exportação da integração inteira retornam HTTP 409. As exportações individuais dos outros titulares continuam disponíveis. Se uma exclusão já estava pendente ou em execução na migração 0076, a exportação agregada fica suspensa em todas as integrações até esse pedido sair do estado ativo, porque a versão anterior não guardava o vínculo.
 
 1. Numa transação, por SQL no schema `ai`: transcrições, compactações e runs pelas sessões, na ordem do `delete_session` do Agno; traces marcados para a fila OTLP não reenviar; spans e todas as tabelas com `user_id`.
-2. Na mesma transação, em `agent_run`, o id vira pseudônimo e o conteúdo (erro, pendências, revisões, bloqueio) é limpo; em `usage_event`, o id vira pseudônimo; casos de teste perdem o vínculo com a conversa; a trilha troca o id pelo pseudônimo, menos para quem ainda tem conta no painel ([ADR-0056](../../adr/0056-trilha-do-proprio-titular.md)); as conversas de canal são apagadas; as avaliações perdem o comentário e o autor, e a nota segue contando; o orçamento de quem chama passa para o pseudônimo.
+2. Na mesma transação, em `agent_run`, o id vira pseudônimo e o conteúdo (erro, pendências, revisões, bloqueio) é limpo; em `usage_event`, o id vira pseudônimo; casos de teste perdem o vínculo com a conversa; a trilha troca o id pelo pseudônimo, menos para quem ainda tem conta no painel ([ADR-0056](../../adr/0056-trilha-do-proprio-titular.md)); as conversas de canal são apagadas; as avaliações perdem o comentário e o autor, e a nota segue contando; as perguntas sem resposta são apagadas; o orçamento de quem chama passa para o pseudônimo.
 
 Ao pedir os dados de um usuário final de integração, a exportação e a exclusão usam apenas as sessões vinculadas a ele. A exclusão remove o vínculo junto com o histórico, e os traces dessas sessões saem também da fila OTLP. O consumo faturado no token continua associado ao orçamento da integração.
 
@@ -110,6 +110,7 @@ Uma vez por dia, com prazo maior que zero:
 - apaga os traces velhos e marca-os na fila OTLP;
 - em `agent_run` e `usage_event`, troca o id por `retencao-expirada` e limpa o conteúdo;
 - apaga mensagens de canal e conversas vazias;
+- apaga as perguntas sem resposta que não se repetiram no prazo;
 - nas avaliações, limpa a pessoa e o comentário e mantém a nota.
 
 ### Redação

@@ -3,9 +3,9 @@
 Com `CONVERSATION_RETENTION_DAYS` acima de zero, a rodada diária do poller apaga o que
 passou do prazo: sessões do Agno com runs, transcrições e compactações (na ordem do
 `delete_session`, como a exclusão do titular), traces com spans, aprovações, resultados
-de tool guardados e mensagens de canal. `agent_run` e `usage_event` ficam para as
-métricas e o custo, com `EXPIRED_USER` no lugar do id de quem falou e sem o conteúdo
-que o run guardava. A nota da avaliação também fica, sem a pessoa e sem o comentário.
+de tool guardados, mensagens de canal e perguntas sem resposta. `agent_run` e `usage_event`
+ficam para as métricas e o custo, com `EXPIRED_USER` no lugar do id de quem falou e sem o
+conteúdo que o run guardava. A nota da avaliação também fica, sem a pessoa e sem o comentário.
 """
 
 import logging
@@ -23,6 +23,7 @@ from app.heartbeat import beat
 from app.integration_sessions import forget_integration_sessions
 from app.models.channel import ChannelConversation, ChannelMessage
 from app.models.feedback import RunFeedback
+from app.models.knowledge_usage import KnowledgeGap
 from app.models.run import AgentRun
 from app.models.usage import UsageEvent
 from app.otlp_queue import erase_queued_traces
@@ -144,6 +145,9 @@ def purge(now: datetime, days: int) -> dict[str, int]:
                 )
                 .values(rated_by=None, comment=None)
             )
+        )
+        counts["knowledge_gaps"] = _affected(
+            session.execute(delete(KnowledgeGap).where(KnowledgeGap.last_seen_at < cutoff))
         )
         eligible = (
             UsageEvent.created_at < cutoff,

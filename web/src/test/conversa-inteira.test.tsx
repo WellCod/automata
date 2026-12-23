@@ -25,6 +25,7 @@ const turn = (id: string, message: string) => ({
   cost: 0.02,
   cost_partial: false,
   feedback: [],
+  sources: [],
   can_rate: false,
   created_at: "2026-12-22T12:00:00Z",
 });

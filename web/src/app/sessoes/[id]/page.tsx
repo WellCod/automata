@@ -4,6 +4,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { FeedbackList, RateRun } from "@/components/run-feedback";
+import { RunSources } from "@/components/run-sources";
 import { Button } from "@/components/ui/button";
 import client from "@/lib/api/client";
 import type { components } from "@/lib/api/schema.d.ts";
@@ -73,6 +74,7 @@ function Turn({ turn }: { turn: SessionTurn }) {
           <RateRun runId={turn.run_id} current={turn.feedback.find((entry) => entry.mine)} />
         )}
         <FeedbackList entries={turn.feedback} />
+        <RunSources sources={turn.sources} />
       </div>
     </li>
   );

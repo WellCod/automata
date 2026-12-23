@@ -17,6 +17,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { ReviewHistory } from "@/components/review-history";
 import { FeedbackList, RateRun } from "@/components/run-feedback";
+import { RunSources } from "@/components/run-sources";
 import { RunTrace } from "@/components/run-trace";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -238,6 +239,7 @@ function RunItem({
             <RateRun runId={run.run_id} current={feedback.find((entry) => entry.mine)} />
           )}
           <FeedbackList entries={feedback} />
+          <RunSources sources={run.sources ?? []} />
           {run.session_id && (
             <Link
               href={`/sessoes/${encodeURIComponent(run.session_id)}`}

@@ -1,6 +1,6 @@
 ---
 tags: [módulo, conhecimento, rag]
-adrs: [0012, 0017, 0024, 0029, 0030, 0033, 0039]
+adrs: [0012, 0017, 0024, 0029, 0030, 0033, 0039, 0054]
 ---
 
 # 04 · Bases de conhecimento (RAG)
@@ -57,6 +57,12 @@ A **prévia** mostra como um texto colado seria cortado, sem gravar nem cobrar. 
 
 Na aba **Busca de teste**, digite uma pergunta: o painel mostra lado a lado o resultado com a estratégia da base e com a busca simples, os tokens que o HyDE gastou e se um filtro foi descartado. O viewer também pode buscar.
 
+### Perguntas sem resposta
+
+A aba **Sem resposta** junta as perguntas que os agentes levaram à base e que nada nela respondia, das que apareceram em mais conversas às de menos. É a lista do que falta escrever. Depois de publicar o documento, tire a pergunta da lista; se ela voltar a ficar sem resposta, reaparece. Só quem edita bases vê a aba, e o texto vem sem dado pessoal.
+
+Na execução e na conversa inteira, **Documentos usados** mostra o que embasou cada resposta e avisa quando o documento mudou ou saiu depois.
+
 ### Conectores (só o owner cadastra)
 
 1. Na aba **Conectores**, escolha a origem e informe onde ler (repositório e branch, bucket e prefixo, site e pasta, pasta do Drive) e a credencial, que fica cifrada.
@@ -104,6 +110,23 @@ flowchart LR
 5. Cross-encoder, se ligado; em falha, a busca segue sem ele. Depois MMR ou recência.
 6. A ferramenta devolve um JSON com a base, os trechos, o documento e a fonte de cada um. URL assinada sai só como a origem. O resultado ainda passa pelo exame de resultado de ferramenta (módulo Guardrails).
 
+### Pergunta sem resposta
+
+A busca sempre devolve os trechos mais próximos, mesmo longe do assunto, então "nada relevante" precisa de uma regra. A pergunta conta quando a base está vazia ou quando os **dois** sinais concordam:
+
+- o trecho mais próximo fica abaixo do piso de semelhança do embedder (0,45 na Voyage, 0,30 na OpenAI); e
+- nenhum trecho tem metade dos termos da pergunta.
+
+Erro da busca não conta: o Agno devolve lista vazia quando o banco falha, e lista vazia numa base com documentos fica de fora. Também não contam a busca de teste, a suíte e a busca que um filtro restringiu.
+
+- **Grupo:** hash dos termos da pergunta, sem acento, sem palavra vazia, no singular simples e com todo número igual. "Qual o prazo de troca?" e "prazos para trocas" caem juntas; sinônimos, não. Nenhum modelo é chamado.
+- **Gravação:** a ferramenta só anota no run. A lacuna vai para `knowledge_gap` depois da resposta, numa thread que ninguém espera; falha dela vira log.
+- **Tetos:** 300 caracteres por pergunta, 10 por run e 5 mil linhas por base, saindo as mais antigas.
+
+### Versão do documento usado
+
+Cada documento que a busca entrega ao modelo é gravado em `run_source` com o `content_hash` daquele momento, lido na mesma consulta do trecho. A linha não tem chave estrangeira: depois de o documento mudar ou sair, ela continua dizendo qual versão embasou a resposta. O nome do documento só aparece para quem vê a conversa.
+
 ### Conectores, agendamento e webhook
 
 - **Sincronização:** lista a origem (até 5 mil itens), aplica o filtro por nome, as extensões aceitas e o tamanho, e processa até 500 arquivos. Compara pela versão remota de cada arquivo (sha do GitHub, ETag do S3, eTag do SharePoint, md5 do Drive, generation do Cloud Storage). Um inventário parcial preserva os documentos já indexados. O limite de download também preserva arquivos que continuam na origem. A versão remota só é gravada quando a indexação termina: arquivo que falhou é tentado de novo na próxima. O token do SharePoint fica restrito ao Microsoft Graph durante a paginação.
@@ -126,11 +149,12 @@ flowchart LR
 | Download de URL com proteção de rede | `fetch.py` |
 | Pipeline da busca | `search.py`, `rerank.py`, `filters.py` |
 | Ferramenta `buscar_<slug>` e instruções | `tools.py` |
+| Perguntas sem resposta e documentos usados | `gaps.py`, `api/app/models/knowledge_usage.py`; migration `0086` |
 | Reprocessamento e reindexação | `reprocess.py`, `schedule.py` |
 | Conectores | `sources.py` (GitHub, S3, SharePoint), `google_sources.py` (Drive, Cloud Storage), `connector_sync.py`, `path_filter.py`, `s3_transport.py` |
 | Fila e worker | `jobs.py`, `worker.py` |
 | Rotas | `api/app/routers/knowledge_bases.py`, `knowledge_contents.py`, `knowledge_connectors.py`, `connector_webhook.py` |
-| Painel | `web/src/app/conhecimento/`, `knowledge-connectors.tsx`, `retrieval-settings.tsx`, `chunking-settings.tsx`, `document-fields.tsx`, `knowledge-selector.tsx` em `web/src/components/` |
+| Painel | `web/src/app/conhecimento/`, `knowledge-connectors.tsx`, `retrieval-settings.tsx`, `chunking-settings.tsx`, `document-fields.tsx`, `knowledge-selector.tsx`, `knowledge-gaps.tsx`, `run-sources.tsx` em `web/src/components/` |
 
 ## 6. Decisões
 
@@ -143,6 +167,7 @@ flowchart LR
 | [0030](../../adr/0030-guardrails-por-modelo.md) | Varredura de injeção que marca o documento e mantém o trecho | Não indexar o trecho suspeito (some com informação legítima sem ninguém ver) |
 | [0033](../../adr/0033-reranker-e-filtros-na-recuperacao.md) | Cross-encoder por base e filtros escolhidos pelo modelo | Reranker local; filtros fixos por agente |
 | [0039](../../adr/0039-conectores-e-worker-de-ingestao.md) | Drive e Cloud Storage com JWT próprio, glob por nome, webhook assinado e worker com fila no banco | Biblioteca do Google; regex no filtro; fila do Agno |
+| [0054](../../adr/0054-avaliacao-e-resultados.md) | Pergunta sem resposta agrupada por termos e versão do documento gravada por run | Agrupar por embedding ou modelo (custo por pergunta) |
 
 ## 7. Problemas e bugs que resolvemos
 
@@ -289,7 +314,9 @@ Medido em 2026-12-22 num Postgres 17 de teste, em máquina dividida com outros p
 - **Limites por sincronização:** 500 arquivos, 5 mil itens listados, 5 níveis de pasta no SharePoint e no Drive.
 - **Upload aceita menos tipos que os conectores:** o upload não aceita HTML.
 - **Worker fora do ar** para a ingestão, e o `/health` da API não sabe dele.
-- **Sem versão do conteúdo:** não dá para saber que texto estava na base quando uma resposta foi dada.
+- **Versão do conteúdo é a impressão digital, não o texto:** dá para saber que a resposta usou outra versão, não ler o texto antigo. Documento indexado antes da Fase 62 funciona igual; run anterior a ela não tem o registro.
+- **Documento entregue não é documento citado:** o registro mostra o que a busca deu ao modelo, mesmo que a resposta não o use.
+- **Pisos de semelhança são estimativas** e não foram calibrados com conteúdo real de cada embedder. Por isso nunca decidem sozinhos, e a regra erra para o lado de não listar.
 - **Webhook da origem:** com `API_DOMAIN` no perfil `tls`, use a URL do subdomínio da API exibida ao gerar o segredo. Sem uma origem pública configurada, o painel mostra apenas o caminho.
 - **Remoção de base:** a API recusa excluir bases usadas pela versão vigente, pelo rascunho ou pelo canário. A aba Dependências ainda lista apenas agentes.
 
@@ -300,6 +327,7 @@ Medido em 2026-12-22 num Postgres 17 de teste, em máquina dividida com outros p
 | `api/tests/test_knowledge_bases.py` | Cadastro, embedder sem chave recusado, remover base apaga a tabela vetorial, permissões. |
 | `api/tests/test_knowledge_contents.py` | Upload indexa e fica buscável; erro do embedder vira mensagem; URL interna barrada; corte, prévia, reprocessamento; PDF com instrução embutida marcado. |
 | `api/tests/test_agent_knowledge.py` | Agente busca na base num run real e vê a fonte; base em uso não pode ser removida. |
+| `api/tests/test_uso_da_base.py`, `web/src/test/uso-da-base.test.tsx` | Pergunta sem resposta agrupada, mascarada e com teto; erro da busca fora; versão do documento legível depois de ele sair. |
 | `api/tests/test_pgvector.py` | Busca por candidatos igual à leitura inteira; plano usa o índice; migração cria o índice nas bases antigas. |
 | `api/tests/test_retrieval_strategy.py` | MMR, recência, HyDE, cross-encoder e filtros. |
 | `api/tests/test_evals_retrieval.py` | O documento certo volta entre os 3 primeiros: versão literal em todo PR, versão semântica com a Voyage na avaliação noturna. |

@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from app.authz import Scope, require_scopes, sees_everyone
 from app.db import SessionDep
 from app.feedback import by_run as feedback_by_run
+from app.knowledge.gaps import sources_by_run
 from app.privacy import redact_text
 from app.repositories.conversation import (
     MAX_TEXT_CHARS,
@@ -16,7 +17,13 @@ from app.repositories.conversation import (
     ConversationRepository,
     Texts,
 )
-from app.routers.runs import RunFeedbackEntry, can_rate, feedback_entries
+from app.routers.runs import (
+    RunFeedbackEntry,
+    RunSourceEntry,
+    can_rate,
+    feedback_entries,
+    source_entries,
+)
 
 router = APIRouter(
     prefix="/api/v1/sessions",
@@ -49,6 +56,8 @@ class SessionTurn(BaseModel):
     cost_partial: bool
     feedback: list[RunFeedbackEntry]
     can_rate: bool
+    # documentos das bases que embasaram a resposta
+    sources: list[RunSourceEntry]
     created_at: datetime
 
 
@@ -101,6 +110,7 @@ def get_session_detail(
     consumption = repo.consumption(run_ids)
     versions, configs = repo.versions(runs), repo.configs(runs)
     ratings = feedback_by_run(session, run_ids)
+    sources = sources_by_run(session, run_ids)
     turns: list[SessionTurn] = []
     for run in runs:
         key = run.run_id or ""
@@ -128,6 +138,7 @@ def get_session_detail(
                 cost_partial=used.partial,
                 feedback=feedback_entries(ratings.get(key, []), request, run),
                 can_rate=can_rate(request, config.kind, run),
+                sources=source_entries(sources.get(key, []), request, run),
                 created_at=run.created_at,
             )
         )

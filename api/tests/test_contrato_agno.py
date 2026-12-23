@@ -59,6 +59,8 @@ def test_internos_do_agno_usados_pelo_app() -> None:
     assert callable(getattr(MCPTools, "_connect", None))
     # `app/knowledge/hybrid.py` restringe a busca aos candidatos por este ponto
     assert "_apply_user_scope" in PgVector.hybrid_search.__code__.co_names
+    # e lê por este a versão do documento de cada trecho
+    assert "_with_recency" in PgVector.hybrid_search.__code__.co_names
     # `app/mcp/client.py` fecha a sessão parcial por ele quando a conexão falha
     assert callable(getattr(MCPTools, "_safe_cleanup", None))
 

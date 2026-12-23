@@ -23,6 +23,8 @@ logger = logging.getLogger(__name__)
 
 SEARCH_LANGUAGE = "portuguese"
 MAX_TEXT_CANDIDATES = 2000
+# prefixo próprio para não cobrir um campo que o usuário deu ao documento
+CONTENT_HASH_KEY = "_automata_content_hash"
 
 # por contexto, e não no objeto: o modelo pode pedir duas buscas da mesma base ao mesmo tempo, e
 # uma não pode usar os candidatos da outra
@@ -71,10 +73,22 @@ class IndexedPgVector(PgVector):
     def _apply_user_scope(self, stmt: Any, user_id: str | None) -> Any:
         """Ponto em que o Agno restringe as linhas antes de dar nota: entram os candidatos."""
         scoped = super()._apply_user_scope(stmt, user_id)
+        if "hybrid_score" in scoped.selected_columns:
+            # a versão do documento sai na mesma leitura do trecho: consultada depois, uma
+            # reindexação no meio trocaria o hash do texto que o modelo leu
+            scoped = scoped.add_columns(self.table.c.content_hash)
         candidates = _candidate_ids.get()
         if candidates is None:
             return scoped
         return scoped.where(self.table.c.id.in_(candidates))
+
+    def _with_recency(self, meta_data: Any, result: Any) -> dict[str, Any]:
+        """Ponto em que o Agno monta os metadados do trecho: entra a versão do documento."""
+        merged = super()._with_recency(meta_data, result)
+        content_hash = getattr(result, "content_hash", None)
+        if content_hash:
+            merged[CONTENT_HASH_KEY] = content_hash
+        return merged
 
     def _find_candidates(
         self, query: str, limit: int, filters: Any, user_id: str | None

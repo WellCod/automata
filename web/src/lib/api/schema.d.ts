@@ -1720,6 +1720,46 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/knowledge-bases/{base_id}/gaps": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Gaps
+     * @description Perguntas sem resposta do período, das mais repetidas às menos; só para quem cura a base.
+     */
+    get: operations["list_gaps_api_v1_knowledge_bases__base_id__gaps_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/knowledge-bases/{base_id}/gaps/{group_key}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Dismiss Gap
+     * @description Tira o grupo da lista; se a pergunta voltar a ficar sem resposta, ele reaparece.
+     */
+    delete: operations["dismiss_gap_api_v1_knowledge_bases__base_id__gaps__group_key__delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/knowledge-bases/{base_id}/search": {
     parameters: {
       query?: never;
@@ -3362,6 +3402,11 @@ export interface components {
        * @default false
        */
       can_rate: boolean;
+      /**
+       * Sources
+       * @default []
+       */
+      sources: components["schemas"]["RunSourceEntry"][];
       /** Session Id */
       session_id?: string | null;
       /**
@@ -5906,6 +5951,30 @@ export interface components {
        */
       queued: boolean;
     };
+    /**
+     * KnowledgeGapGroup
+     * @description Perguntas parecidas que a base não respondeu, sem dado pessoal (ADR-0054).
+     */
+    KnowledgeGapGroup: {
+      /** Group Key */
+      group_key: string;
+      /** Question */
+      question: string;
+      /** Times */
+      times: number;
+      /** Conversations */
+      conversations: number;
+      /**
+       * First Seen At
+       * Format: date-time
+       */
+      first_seen_at: string;
+      /**
+       * Last Seen At
+       * Format: date-time
+       */
+      last_seen_at: string;
+    };
     /** LintWarning */
     LintWarning: {
       /** Section */
@@ -6735,6 +6804,23 @@ export interface components {
       /** Mine */
       mine: boolean;
     };
+    /**
+     * RunSourceEntry
+     * @description Documento que embasou a resposta e como ele está hoje (ADR-0054).
+     */
+    RunSourceEntry: {
+      /** Base Name */
+      base_name: string;
+      /** Content Name */
+      content_name: string;
+      /** Content Hash */
+      content_hash: string;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "current" | "changed" | "removed";
+    };
     /** RunTrace */
     RunTrace: {
       /** Trace Id */
@@ -6924,6 +7010,8 @@ export interface components {
       feedback: components["schemas"]["RunFeedbackEntry"][];
       /** Can Rate */
       can_rate: boolean;
+      /** Sources */
+      sources: components["schemas"]["RunSourceEntry"][];
       /**
        * Created At
        * Format: date-time
@@ -10869,6 +10957,69 @@ export interface operations {
       header?: never;
       path: {
         base_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_gaps_api_v1_knowledge_bases__base_id__gaps_get: {
+    parameters: {
+      query?: {
+        days?: number;
+      };
+      header?: never;
+      path: {
+        base_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["KnowledgeGapGroup"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  dismiss_gap_api_v1_knowledge_bases__base_id__gaps__group_key__delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        base_id: string;
+        group_key: string;
       };
       cookie?: never;
     };

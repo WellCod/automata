@@ -190,6 +190,7 @@ describe("workflowUsage", () => {
       screened_tools: [],
       reviewable: false,
       feedback: [],
+      sources: [],
       can_rate: false,
       observed: [],
       created_at: "2026-10-19T00:00:00Z",

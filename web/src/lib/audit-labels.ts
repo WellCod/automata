@@ -19,6 +19,12 @@ const LABELS: [RegExp, string][] = [
   [/^PUT \/api\/v1\/configs\/\{config_id\}\/runs\/\{run_id\}\/block-review$/, "Revisou bloqueio"],
   [/^POST \/api\/v1\/runs\/\{run_id\}\/feedback$/, "Avaliou uma resposta"],
   [/^DELETE \/api\/v1\/runs\/\{run_id\}\/feedback$/, "Desfez uma avaliação"],
+  [/^GET \/api\/v1\/sessions\/\{session_id\}$/, "Leu uma conversa inteira"],
+  [/^GET \/api\/v1\/knowledge-bases\/\{base_id\}\/gaps$/, "Leu perguntas sem resposta"],
+  [
+    /^DELETE \/api\/v1\/knowledge-bases\/\{base_id\}\/gaps\/\{group_key\}$/,
+    "Tirou pergunta sem resposta",
+  ],
   [/^PUT \/api\/v1\/instance\/budget$/, "Mudou o teto de custo da instância"],
   [/^POST \/api\/v1\/users$/, "Criou usuário"],
   [/^PATCH \/api\/v1\/users\/\{user_id\}$/, "Alterou usuário"],

@@ -78,6 +78,7 @@ flowchart LR
 - **Quem vê:** a mesma regra das execuções. O owner vê todas; os outros, só os próprios turnos. Conversa inexistente e conversa de outra pessoa respondem o mesmo 404. O leitor não vê conversa de ninguém além da própria.
 - **Página:** 20 turnos por vez, até 50, com o cursor `before`. Só os textos da página são lidos do Agno, até 20 mil caracteres cada, sem credencial e sem dado pessoal.
 - **Totais:** turnos e custo da conversa toda, somados no banco. As etapas entram no turno do workflow; run de teste fica fora.
+- **Documentos usados** por turno, com a versão de então ([módulo 04](../04-conhecimento/README.md#versão-do-documento-usado)).
 - A leitura entra na trilha de auditoria.
 
 ### Fila em segundo plano

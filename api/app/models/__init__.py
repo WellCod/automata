@@ -14,6 +14,7 @@ from app.models.integration import Integration, IntegrationSession, IntegrationT
 from app.models.knowledge_base import KnowledgeBase
 from app.models.knowledge_connector import KnowledgeConnector
 from app.models.knowledge_content import KnowledgeContent, KnowledgeContentOriginal
+from app.models.knowledge_usage import KnowledgeGap, RunSource
 from app.models.mcp_server import McpServer, McpToolReviewApproval
 from app.models.oidc_login import OidcLogin
 from app.models.otlp_batch import OtlpBatch, OtlpDeliveryStats, OtlpErasedTrace
@@ -37,6 +38,8 @@ __all__ = [
     "Base",
     "DataSubjectRequest",
     "IngestJob",
+    "KnowledgeGap",
+    "RunSource",
     "InstanceBudget",
     "InstanceGuardrails",
     "InstanceHeartbeat",
