@@ -101,6 +101,8 @@ class KnowledgeBaseUpdate(BaseModel):
     retrieval: RetrievalSettings | None = None
     # ausente no PUT mantém o corte gravado; na criação vale a recursiva
     chunking: ChunkingSettings | None = None
+    # dias sem atualização até avisar (ADR-0065); vazio não avisa e ausente no PUT mantém
+    stale_after_days: int | None = Field(default=None, ge=1, le=3650)
 
     @model_validator(mode="after")
     def sobreposicao_menor(self) -> KnowledgeBaseUpdate:
@@ -128,6 +130,7 @@ class KnowledgeBaseResponse(BaseModel):
     chunk_size: int
     retrieval: RetrievalSettings
     chunking: ChunkingSettings
+    stale_after_days: int | None = None
     # ingestão e buscas desde a criação (ADR-0012)
     embedding_tokens: int = 0
     embedding_cost: float | None = None

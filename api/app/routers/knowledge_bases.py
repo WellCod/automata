@@ -83,6 +83,7 @@ def to_response(b: KnowledgeBase, usage: EmbeddingTotals | None = None) -> Knowl
         chunk_size=b.chunk_size,
         retrieval=RetrievalSettings.model_validate(b.retrieval or {}),
         chunking=ChunkingSettings.model_validate(b.chunking or {}),
+        stale_after_days=b.stale_after_days,
         embedding_tokens=usage.tokens if usage else 0,
         embedding_cost=usage.cost if usage else None,
         updated_by=b.updated_by,
@@ -201,6 +202,7 @@ def create_base(
         chunk_size=body.chunk_size,
         retrieval=(body.retrieval or RetrievalSettings()).model_dump(),
         chunking=(body.chunking or ChunkingSettings()).model_dump(),
+        stale_after_days=body.stale_after_days,
         vector_table=f"kb_{base_id.hex}",
         updated_by=_actor(request),
     )
@@ -234,6 +236,8 @@ def update_base(
     base.chunking = chunking.model_dump()
     if body.retrieval is not None:
         base.retrieval = body.retrieval.model_dump()
+    if "stale_after_days" in body.model_fields_set:
+        base.stale_after_days = body.stale_after_days
     base.updated_by = _actor(request)
     session.commit()
     session.refresh(base)

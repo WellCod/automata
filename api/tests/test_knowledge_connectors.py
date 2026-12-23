@@ -762,6 +762,13 @@ def _overdue(model: Any, row_id: str, column: str) -> None:
         session.commit()
 
 
+def _freshness(model: Any, row_id: str, column: str) -> Any:
+    from app.db import get_engine
+
+    with Session(get_engine()) as session:
+        return getattr(session.get(model, UUID(row_id)), column)
+
+
 def test_url_reindexa_no_intervalo_so_quando_muda(
     client: TestClient, base_id: str, github: FakeGitHub
 ) -> None:
@@ -782,7 +789,10 @@ def test_url_reindexa_no_intervalo_so_quando_muda(
     tokens = _embedding_tokens(base_id)
     _, urls = schedule.claim_due()
     assert urls == [UUID(created["id"])]
+    confirmed = _freshness(KnowledgeContent, created["id"], "last_ok_at")
     assert schedule.refresh_url(UUID(created["id"])) is False
+    # a página respondeu igual: o conteúdo foi conferido e não está desatualizado (ADR-0065)
+    assert _freshness(KnowledgeContent, created["id"], "last_ok_at") > confirmed
     assert _embedding_tokens(base_id) == tokens
     # o próximo horário foi marcado na reivindicação: não volta no minuto seguinte
     assert schedule.claim_due()[1] == []
@@ -796,6 +806,16 @@ def test_url_reindexa_no_intervalo_so_quando_muda(
     ).json()
     texts = " ".join(hit["text"] for hit in found)
     assert "20h" in texts and "18h" not in texts
+
+    # página fora do ar: as falhas seguidas contam, e a primeira resposta zera
+    page = github.page
+    github.page = ""
+    for failures in (1, 2):
+        assert schedule.refresh_url(UUID(created["id"])) is False
+        assert _freshness(KnowledgeContent, created["id"], "refresh_failures") == failures
+    github.page = page
+    schedule.refresh_url(UUID(created["id"]))
+    assert _freshness(KnowledgeContent, created["id"], "refresh_failures") == 0
 
     # desligar a reindexação; arquivo e texto não têm intervalo
     off = client.put(
@@ -819,6 +839,7 @@ def test_conector_sincroniza_no_intervalo(
     from app.knowledge import schedule
     from app.knowledge.connector_sync import sync
     from app.models.knowledge_connector import KnowledgeConnector
+    from app.models.knowledge_content import KnowledgeContent
 
     github.files = {"docs/troca.md": "Troca em 30 dias."}
     connector = client.post(
@@ -842,6 +863,21 @@ def test_conector_sincroniza_no_intervalo(
     done = client.get(f"/api/v1/knowledge-bases/{base_id}/connectors").json()[0]
     assert done["last_status"] == "ok" and done["last_summary"]["added"] == 1
     assert schedule.claim_due()[0] == []
+
+    # arquivo na mesma versão não é baixado, mas foi conferido (ADR-0065)
+    (document,) = client.get(f"/api/v1/knowledge-bases/{base_id}/contents").json()
+    confirmed = _freshness(KnowledgeContent, document["id"], "last_ok_at")
+    sync(connectors[0])
+    assert _freshness(KnowledgeContent, document["id"], "last_ok_at") > confirmed
+
+    # origem recusando: as falhas seguidas contam, e a volta zera
+    github.listing_status = 503
+    for failures in (1, 2):
+        sync(connectors[0])
+        assert _freshness(KnowledgeConnector, connector["id"], "sync_failures") == failures
+    github.listing_status = 200
+    sync(connectors[0])
+    assert _freshness(KnowledgeConnector, connector["id"], "sync_failures") == 0
 
 
 def test_webhook_da_origem_sincroniza_com_assinatura(

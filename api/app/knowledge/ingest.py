@@ -269,6 +269,8 @@ def ingest(
             row.chunk_count = stored
             row.suspect_chunks = suspects
             row.content_hash = digest
+            row.last_ok_at = datetime.now(UTC)
+            row.refresh_failures = 0
             row.size_bytes = len(data)
             if extension is not None:
                 row.extension = extension
