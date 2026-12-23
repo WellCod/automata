@@ -290,6 +290,32 @@ def test_mensagem_do_whatsapp_vira_run_e_resposta(client: TestClient, fake: Fake
     assert {s for s, _ in _runs(agent)} == {session_id}
 
 
+@pytest.mark.parametrize("kind", ["whatsapp", "slack"])
+def test_erro_do_modelo_nao_sai_como_resposta(
+    client: TestClient, fake: FakeProviders, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """O Agno devolve o erro do provedor como texto do run, com modelo e detalhe interno."""
+    import app.agents.factory as factory
+    from app.channels.service import FAILED
+
+    class BrokenModel(FixedReplyModel):
+        async def ainvoke(self, *args: Any, **kwargs: Any) -> Any:
+            raise RuntimeError("claude-haiku-4-5 fora do ar em http://interno:9000")
+
+    monkeypatch.setattr(factory, "resolve_model", lambda *a, **k: BrokenModel(id="m", reply=""))
+    agent = _agent(client, f"modelo caído {kind}")
+    channel = _channel(client, kind, agent, WA if kind == "whatsapp" else SLACK)
+    if kind == "whatsapp":
+        _wa_post(client, channel, _wa_body("5511955550000", "Oi")).raise_for_status()
+    else:
+        event = {"type": "message", "channel_type": "im", "channel": "D9", "user": "U9"}
+        event |= {"text": "Oi", "ts": "1700000099.000001"}
+        payload = {"type": "event_callback", "event_id": "EvErro", "event": event}
+        _slack_post(client, channel, payload).raise_for_status()
+    texts = [body.get("text") for _, body in fake.sent]
+    assert [t["body"] if isinstance(t, dict) else t for t in texts] == [FAILED]
+
+
 def test_mensagem_que_nao_e_texto_recebe_aviso(client: TestClient, fake: FakeProviders) -> None:
     agent = _agent(client, "não texto")
     channel = _channel(client, "whatsapp", agent, WA)

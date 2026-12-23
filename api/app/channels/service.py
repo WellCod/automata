@@ -833,13 +833,9 @@ async def _answer(
             # o texto do run com erro é interno; o cliente recebe o aviso de falha. O do
             # orçamento é escrito para quem lê e sai como resposta, igual ao do agente
             raise RuntimeError("workflow terminou com erro")
-        if (
-            channel.web_settings
-            and run.status == RunStatus.error
-            and not await asyncio.to_thread(_was_blocked, run.run_id)
-        ):
-            # o Agno devolve o erro do provedor como resposta, e a página é pública. Bloqueio
-            # de guardrail também termina em erro, mas o texto dele é escrito para quem lê
+        if run.status == RunStatus.error and not await asyncio.to_thread(_was_blocked, run.run_id):
+            # o Agno devolve o erro do provedor como resposta, com detalhe interno. Bloqueio de
+            # guardrail também termina em erro, mas o texto dele é escrito para quem lê
             raise RuntimeError("run terminou com erro")
     except Exception as exc:
         if await asyncio.to_thread(_message_status, saved.message_id) != PROCESSING:
