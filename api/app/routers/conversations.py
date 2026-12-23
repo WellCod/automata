@@ -1,8 +1,9 @@
 """Conversas dos canais para quem atende (ADR-0044): assumir, responder, devolver ao
 agente e encerrar. Owner e editor (`conversations:handle`)."""
 
+from dataclasses import asdict
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -13,10 +14,12 @@ from starlette.concurrency import run_in_threadpool
 from app import outbound
 from app.audit import note
 from app.authz import Scope, require_scopes
-from app.channels import activity, service
+from app.channels import activity, locks, providers, service, templates, window
+from app.data_subjects import erase_in_progress
 from app.db import SessionDep
 from app.models.channel import Channel, ChannelConversation, ChannelMessage
 from app.repositories.user import emails_by_id
+from app.secrets import decrypt_json
 
 router = APIRouter(
     prefix="/api/v1/conversations",
@@ -26,6 +29,7 @@ router = APIRouter(
 
 Status = Literal["bot", "human", "closed"]
 MAX_MESSAGES = 200
+LEAVING = "Esta pessoa pediu para sair. O canal não a procura mais"
 
 
 class ConversationSummary(BaseModel):
@@ -51,14 +55,61 @@ class MessageResponse(BaseModel):
     status: str
     error: str | None
     created_at: datetime
+    # o texto veio de um áudio transcrito, ou o áudio ainda está sem texto (ADR-0061)
+    from_audio: bool = False
+    # nome do modelo aprovado, quando a mensagem saiu de um
+    template: str | None = None
 
 
 class ConversationDetail(ConversationSummary):
     messages: list[MessageResponse]
+    # falso no WhatsApp com a janela de 24 horas fechada: só modelo de mensagem sai
+    free_text_allowed: bool
+    # fim da janela; vazio no Slack, que não tem uma, e com ela fechada
+    window_closes_at: datetime | None
+    # o canal tem a conta do WhatsApp Business, de onde os modelos são lidos
+    templates_available: bool
 
 
 class ReplyInput(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
+
+
+class TemplateVariable(BaseModel):
+    key: str
+    part: Literal["header", "body"]
+    name: str
+    example: str | None
+
+
+class MessageTemplate(BaseModel):
+    name: str
+    language: str
+    category: str
+    header: str | None
+    body: str
+    footer: str | None
+    buttons: list[str]
+    variables: list[TemplateVariable]
+    # motivo de não dar para enviar por aqui
+    unsupported: str | None
+
+
+class TemplateList(BaseModel):
+    templates: list[MessageTemplate]
+    # a conta tem mais modelos do que a leitura alcança
+    truncated: bool
+
+
+class TemplateInput(BaseModel):
+    # o mesmo id não manda duas vezes: a tela gera um por preenchimento
+    request_id: UUID
+    name: str = Field(min_length=1, max_length=512)
+    language: str = Field(min_length=1, max_length=16)
+    # chave da variável -> texto; a quantidade e o tamanho são conferidos contra o modelo
+    values: dict[Annotated[str, Field(max_length=80)], Annotated[str, Field(max_length=1024)]] = (
+        Field(default_factory=dict, max_length=100)
+    )
 
 
 def _actor(request: Request) -> str:
@@ -152,8 +203,13 @@ def _detail(
         if message.author.startswith("attendant:")
     }
     labels = emails_by_id(session, attendants)
+    is_whatsapp = channel.kind == "whatsapp"
+    closes_at = window.closes_at(session, conversation.id) if is_whatsapp else None
     return ConversationDetail(
         **summary.model_dump(),
+        free_text_allowed=not is_whatsapp or closes_at is not None,
+        window_closes_at=closes_at,
+        templates_available=is_whatsapp and channel.business_account_id is not None,
         messages=[
             MessageResponse(
                 id=message.id,
@@ -166,6 +222,8 @@ def _detail(
                 status=message.status,
                 error=message.error,
                 created_at=message.created_at,
+                from_audio=bool((message.meta or {}).get("from_audio")),
+                template=((message.meta or {}).get("template") or {}).get("name"),
             )
             for message in messages
         ],
@@ -258,6 +316,17 @@ def _assign_if_free(session: SessionDep, conversation: ChannelConversation, acto
     session.commit()
 
 
+def _require_handling(conversation: ChannelConversation, actor: str) -> None:
+    """Só quem está com a conversa fala por ela."""
+    if conversation.status != "human":
+        raise HTTPException(status_code=409, detail="Assuma a conversa antes de responder")
+    if conversation.assigned_to not in (None, actor):
+        # dois atendentes no mesmo cliente se atropelam; assumir troca de mãos às claras
+        raise HTTPException(
+            status_code=409, detail="Outra pessoa está atendendo. Assuma a conversa para responder"
+        )
+
+
 @router.post("/{conversation_id}/reply", response_model=ConversationDetail)
 async def reply(
     conversation_id: UUID, body: ReplyInput, request: Request, session: SessionDep
@@ -265,36 +334,119 @@ async def reply(
     """Resposta do atendente ao cliente pelo canal; só com a conversa assumida."""
     # a sessão é síncrona: cada acesso ao banco vai para a thread, fora do event loop
     conversation, channel = await run_in_threadpool(_load, session, conversation_id)
-    if conversation.status != "human":
-        raise HTTPException(status_code=409, detail="Assuma a conversa antes de responder")
     actor = _actor(request)
-    if conversation.assigned_to not in (None, actor):
-        # dois atendentes no mesmo cliente se atropelam; assumir troca de mãos às claras
-        raise HTTPException(
-            status_code=409, detail="Outra pessoa está atendendo. Assuma a conversa para responder"
-        )
+    _require_handling(conversation, actor)
     if conversation.assigned_to is None:
         # antes do envio, para o segundo atendente já ser recusado
         await run_in_threadpool(_assign_if_free, session, conversation, actor)
-    last_in = await run_in_threadpool(
-        lambda: session.scalars(
-            select(ChannelMessage)
-            .where(
-                ChannelMessage.conversation_id == conversation.id, ChannelMessage.direction == "in"
-            )
-            .order_by(desc(ChannelMessage.created_at))
-            .limit(1)
-        ).first()
-    )
+    last_in = await run_in_threadpool(window.last_inbound, session, conversation.id)
     # o destino da resposta (telefone ou canal do Slack) vem da última mensagem recebida
     reply_to = (last_in.meta or {}).get("reply_to") if last_in is not None else None
     if not reply_to:
         raise HTTPException(status_code=409, detail="A conversa não tem mensagem do cliente")
+    if channel.kind == "whatsapp" and not await run_in_threadpool(
+        window.closes_at, session, conversation.id
+    ):
+        raise HTTPException(status_code=409, detail=window.CLOSED_MESSAGE)
     delivered, error = await run_in_threadpool(
         service.deliver, channel, conversation.id, reply_to, body.text.strip(), f"attendant:{actor}"
     )
     if not delivered:
+        if error and error.endswith(providers.WINDOW_CLOSED):
+            # a conta da Meta fechou antes da nossa: o detalhe seguinte já vem com a janela fechada
+            raise HTTPException(status_code=409, detail=window.CLOSED_MESSAGE)
         raise HTTPException(status_code=502, detail=f"O canal recusou a resposta: {error}")
     # a mensagem enviada foi gravada em outra sessão; recarrega para o detalhe trazê-la
     session.expire_all()
     return await run_in_threadpool(_detail, session, conversation, channel)
+
+
+def _account_or_409(channel: Channel) -> str:
+    if channel.kind != "whatsapp":
+        raise HTTPException(status_code=409, detail="Só o WhatsApp tem modelos de mensagem")
+    if channel.business_account_id is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Falta o ID da conta do WhatsApp Business no canal. O owner preenche em Canais",
+        )
+    return channel.business_account_id
+
+
+@router.get("/{conversation_id}/templates", response_model=TemplateList)
+def list_templates(conversation_id: UUID, session: SessionDep) -> TemplateList:
+    """Modelos de mensagem aprovados na Meta, lidos agora da conta do canal."""
+    _, channel = _load(session, conversation_id)
+    account_id = _account_or_409(channel)
+    credentials = decrypt_json(channel.credentials_encrypted)
+    # devolve a conexão antes de esperar pela Meta
+    session.commit()
+    try:
+        found, truncated = templates.fetch(credentials, account_id)
+    except templates.TemplatesUnavailable as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return TemplateList(
+        templates=[MessageTemplate.model_validate(asdict(item)) for item in found],
+        truncated=truncated,
+    )
+
+
+@router.post("/{conversation_id}/template", response_model=ConversationDetail)
+def send_template(
+    conversation_id: UUID, body: TemplateInput, request: Request, session: SessionDep
+) -> ConversationDetail:
+    """Manda um modelo aprovado com as variáveis preenchidas; só com a conversa assumida.
+
+    Vale dentro e fora da janela de 24 horas. Repetir o mesmo `request_id` não manda de novo.
+    """
+    conversation, channel = _load(session, conversation_id)
+    actor = _actor(request)
+    _require_handling(conversation, actor)
+    account_id = _account_or_409(channel)
+    credentials = decrypt_json(channel.credentials_encrypted)
+    user_id, number = conversation.user_id, conversation.external_id
+    # o texto das variáveis fica só na conversa: ele é dado da pessoa
+    note(request, template=body.name, language=body.language, variables=len(body.values))
+    session.commit()
+    try:
+        found, _ = templates.fetch(credentials, account_id, name=body.name)
+        template = templates.find(found, body.name, body.language)
+        if template is None:
+            raise HTTPException(status_code=409, detail="O modelo não está mais aprovado na Meta")
+        message, text = templates.fill(template, body.values)
+    except templates.TemplatesUnavailable as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except templates.InvalidValues as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # a exclusão pedida agora espera o envio terminar; a que já começou o impede
+    with locks.hold_subject(user_id) as allowed:
+        if not allowed or erase_in_progress(session, user_id):
+            raise HTTPException(status_code=409, detail=LEAVING)
+        # de novo com a conversa travada: a espera pela Meta deu tempo de outra pessoa assumir
+        conversation, _ = _load(session, conversation_id, lock=True)
+        _require_handling(conversation, actor)
+        if templates.asked_to_leave(session, conversation_id):
+            raise HTTPException(status_code=409, detail=LEAVING)
+        conversation.assigned_to = actor
+        try:
+            message_id = templates.claim(
+                session,
+                conversation,
+                request_id=body.request_id,
+                author=f"attendant:{actor}",
+                template=template,
+                text=text,
+            )
+        except templates.SendRefused as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if message_id is not None:
+            try:
+                external_id = providers.whatsapp_send_template(credentials, number, message)
+            except providers.SendError as exc:
+                templates.finish(session, message_id, None, exc)
+                raise HTTPException(
+                    status_code=502, detail=f"O canal recusou o modelo: {exc}"
+                ) from exc
+            templates.finish(session, message_id, external_id, None)
+    session.expire_all()
+    conversation, channel = _load(session, conversation_id)
+    return _detail(session, conversation, channel)

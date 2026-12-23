@@ -60,6 +60,9 @@ class PersonBudgetGuardrail(_Guardrail):
         self.model_ids = model_ids
 
     def _check(self, run_input: AnyInput) -> None:
+        self.check_current()
+
+    def check_current(self) -> None:
         person = current_person.get()
         found = _limit_and_spend(person) if person is not None else None
         if found is None:
@@ -77,6 +80,11 @@ class PersonBudgetGuardrail(_Guardrail):
     async def _acheck(self, run_input: AnyInput) -> None:
         # to_thread copia o contexto: a pessoa do run chega ao exame
         await asyncio.to_thread(self._check, run_input)
+
+
+def check_person() -> None:
+    """O mesmo exame do hook, para a chamada paga antes do run (transcrição, ADR-0061)."""
+    PersonBudgetGuardrail().check_current()
 
 
 def person_of_paused_run(run_id: str) -> Person | None:

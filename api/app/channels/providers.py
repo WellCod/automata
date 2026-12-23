@@ -26,6 +26,18 @@ SLACK_URL = "https://slack.com/api"
 # fora das 24 horas depois da última mensagem do contato, a Meta só aceita modelo aprovado
 WINDOW_CLOSED_CODE = 131047
 WINDOW_CLOSED = "A janela de 24 horas está fechada."
+# códigos da Meta que quem atende consegue resolver ou precisa entender
+_KNOWN_CODES: dict[int | None, str] = {
+    WINDOW_CLOSED_CODE: WINDOW_CLOSED,
+    131026: "O número não recebe mensagens deste canal.",
+    131049: "A Meta segurou a mensagem para não cansar o contato. Tente em outro dia.",
+    131050: "A pessoa pediu à Meta para não receber mensagens de marketing desta empresa.",
+    132000: "As variáveis não batem com o modelo.",
+    132001: "O modelo não existe neste idioma ou não está aprovado.",
+    132012: "Uma variável está num formato que o modelo não aceita.",
+    132015: "O modelo está pausado pela Meta por baixa qualidade.",
+    132016: "O modelo foi desativado pela Meta.",
+}
 TIMEOUT_S = 15.0
 # 5 minutos de tolerância no relógio do Slack, como a documentação dele pede
 SLACK_MAX_AGE_S = 300
@@ -40,7 +52,22 @@ CREDENTIAL_FIELDS: dict[str, tuple[str, ...]] = {
 
 
 class SendError(RuntimeError):
-    """O provedor recusou ou não respondeu; a mensagem fica `failed` com o motivo."""
+    """O provedor recusou ou não respondeu; a mensagem fica `failed` com o motivo.
+
+    `unconfirmed` é a falta de resposta: a mensagem pode ter saído.
+    """
+
+    def __init__(self, message: str, *, unconfirmed: bool = False) -> None:
+        super().__init__(message)
+        self.unconfirmed = unconfirmed
+
+
+@dataclass(frozen=True)
+class AudioRef:
+    """Áudio citado no webhook: só o id e o tipo, nunca o conteúdo nem o endereço."""
+
+    media_id: str
+    mime_type: str
 
 
 @dataclass(frozen=True)
@@ -53,6 +80,9 @@ class Inbound:
     text: str | None
     # para responder na mesma thread do Slack
     reply_to: dict[str, str]
+    audio: AudioRef | None = None
+    # hora no provedor: o webhook atrasado não estica a janela de 24 horas
+    sent_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -128,10 +158,13 @@ def whatsapp_messages(payload: dict[str, Any], phone_number_id: str | None = Non
             # reação não é mensagem: vai para `whatsapp_reactions`
             if not sender or not message_id or message.get("type") == "reaction":
                 continue
+            kind = message.get("type")
             # mídia, localização e afins entram com texto None
-            body = (
-                (message.get("text") or {}).get("body") if message.get("type") == "text" else None
-            )
+            body = (message.get("text") or {}).get("body") if kind == "text" else None
+            if kind == "button":
+                # toque na resposta rápida de um modelo de mensagem: o texto é o do botão
+                body = (message.get("button") or {}).get("text")
+            recording = (message.get("audio") or {}) if kind == "audio" else {}
             inbound_messages.append(
                 Inbound(
                     external_id=message_id,
@@ -139,6 +172,12 @@ def whatsapp_messages(payload: dict[str, Any], phone_number_id: str | None = Non
                     sender=sender,
                     text=str(body) if body else None,
                     reply_to={"to": sender},
+                    audio=(
+                        AudioRef(str(recording["id"]), str(recording.get("mime_type") or ""))
+                        if recording.get("id")
+                        else None
+                    ),
+                    sent_at=_event_time(message.get("timestamp")),
                 )
             )
     return inbound_messages
@@ -196,17 +235,24 @@ def whatsapp_failures(
 def _whatsapp_reason(prefix: str, code: int | None) -> str:
     """Motivo legível a partir do código da Meta, sem reutilizar o texto recebido."""
     reason = f"{prefix} (código {code})" if code is not None else prefix
-    return f"{reason}. {WINDOW_CLOSED}" if code == WINDOW_CLOSED_CODE else reason
+    return f"{reason}. {_KNOWN_CODES[code]}" if code in _KNOWN_CODES else reason
 
 
 def whatsapp_send(creds: dict[str, str], reply_to: dict[str, str], text: str) -> str | None:
     """Envia texto pela Cloud API; devolve o id da mensagem no WhatsApp."""
-    payload = {
-        "messaging_product": "whatsapp",
-        "to": reply_to["to"],
-        "type": "text",
-        "text": {"body": text[:WHATSAPP_MAX_TEXT]},
-    }
+    return _whatsapp_post(
+        creds, reply_to["to"], {"type": "text", "text": {"body": text[:WHATSAPP_MAX_TEXT]}}
+    )
+
+
+def whatsapp_send_template(creds: dict[str, str], to: str, template: dict[str, Any]) -> str | None:
+    """Envia um modelo aprovado; `template` é o objeto da Cloud API, já conferido."""
+    return _whatsapp_post(creds, to, {"type": "template", "template": template})
+
+
+def _whatsapp_post(creds: dict[str, str], to: str, message: dict[str, Any]) -> str | None:
+    """Manda a mensagem e traduz a recusa num motivo sem texto do provedor."""
+    payload = {"messaging_product": "whatsapp", "to": to, **message}
     try:
         with _http() as client:
             response = client.post(
@@ -215,19 +261,24 @@ def whatsapp_send(creds: dict[str, str], reply_to: dict[str, str], text: str) ->
                 headers={"Authorization": f"Bearer {creds['access_token']}"},
             )
     except (httpx.HTTPError, ValueError) as exc:
-        raise SendError(f"WhatsApp fora do ar: {exc.__class__.__name__}") from exc
+        # sem conexão nada saiu; depois dela, a Meta pode ter aceitado sem conseguir dizer
+        never_left = isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, ValueError))
+        raise SendError(
+            f"WhatsApp fora do ar: {exc.__class__.__name__}", unconfirmed=not never_left
+        ) from exc
     if response.status_code >= 400:
         code = None
         with suppress(AttributeError, ValueError):
             code = response.json().get("error", {}).get("code")
         # O motivo conhecido fica legível sem reutilizar o texto recebido.
         detail = f", código {code}" if type(code) is int else ""
-        message = f"WhatsApp recusou ({response.status_code}{detail})"
-        if code == WINDOW_CLOSED_CODE:
-            message += f". {WINDOW_CLOSED}"
-        raise SendError(message)
-    messages = response.json().get("messages") or [{}]
-    return str(messages[0].get("id")) if messages[0].get("id") else None
+        refusal = f"WhatsApp recusou ({response.status_code}{detail})"
+        if type(code) is int and code in _KNOWN_CODES:
+            refusal += f". {_KNOWN_CODES[code]}"
+        raise SendError(refusal, unconfirmed=response.status_code >= 500)
+    with suppress(AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return str(response.json()["messages"][0]["id"])
+    return None
 
 
 # --- Slack --------------------------------------------------------------------

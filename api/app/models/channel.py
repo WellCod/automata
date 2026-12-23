@@ -52,6 +52,10 @@ class Channel(Base):
     )
     # teto mensal de cada remetente, um valor só para todos (ADR-0065); vazio não limita
     person_monthly_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 4), nullable=True)
+    # modelo que transcreve o áudio do WhatsApp (ADR-0061); vazio é desligado
+    transcription_model: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # conta do WhatsApp Business, de onde saem os modelos de mensagem; não é segredo
+    business_account_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_by: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -85,6 +89,8 @@ class ChannelConversation(Base):
     handoff_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # quando o aviso de primeiro contato saiu
     welcomed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # quando a pessoa soube que o áudio dela é transcrito por outro provedor (ADR-0061)
+    audio_notice_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_message_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -106,6 +112,14 @@ class ChannelMessage(Base):
             unique=True,
             postgresql_where=text("external_id IS NOT NULL"),
         ),
+        # o mesmo envio de modelo pedido duas vezes (clique repetido) é uma linha só
+        Index(
+            "uq_channel_message_request",
+            "conversation_id",
+            "request_id",
+            unique=True,
+            postgresql_where=text("request_id IS NOT NULL"),
+        ),
         Index("ix_channel_message_conversation", "conversation_id", "created_at"),
     )
 
@@ -124,11 +138,14 @@ class ChannelMessage(Base):
     # customer | agent | system | attendant:<user_id>
     author: Mapped[str] = mapped_column(String(255), nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
-    # entrada: received | processing | review | answered...; saída: sent | failed | ignored
+    # entrada: received | transcribing | processing | review | answered...;
+    # saída: sending | sent | failed | ignored
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     run_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     meta: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    # id que a tela dá a cada envio de modelo de mensagem (ADR-0061)
+    request_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

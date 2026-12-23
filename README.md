@@ -217,6 +217,8 @@ Um agente, time ou workflow publicado atende no **WhatsApp** (Cloud API da Meta)
 
 Quando o cliente pede uma pessoa ("quero falar com um atendente"), quando o agente decide transferir ou quando o run para esperando uma aprovação, a conversa passa para a fila da página **Conversas**. Ali o atendente assume, responde pelo próprio canal com o nome gravado e devolve ao agente quando terminar. As conversas entram nos pedidos do titular pelo número ([ADR-0044](docs/adr/0044-canais-de-conversa-e-atendente.md)).
 
+No WhatsApp, o owner pode ligar a **transcrição de áudio** por canal: a voz vai para a OpenAI, a gravação é descartada e o texto segue como mensagem comum, com os mesmos guardrails, limites e orçamentos. Depois de 24 horas sem mensagem da pessoa, a Meta só aceita um **modelo aprovado**, e a caixa de texto do atendente dá lugar ao seletor, com variáveis e prévia. O agente nunca inicia conversa ([ADR-0061](docs/adr/0061-audio-e-modelos-no-whatsapp.md)).
+
 ### Avaliação e resultados
 
 Quem conversou marca a resposta como boa ou ruim no painel, pela API ou reagindo com 👍 e 👎 no WhatsApp e no Slack. A resposta ruim vira caso de teste em um clique, e a **conversa inteira** mostra os turnos com a versão, o custo e a avaliação de cada um.

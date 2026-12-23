@@ -63,7 +63,7 @@ flowchart LR
 - **Custo informado vence:** se o provedor mandou custo, inclusive 0, vale o informado. Senão, tokens × preço da tabela (`api/app/pricing.py`).
 - **Tabela de preços:** lista pública em dólar por milhão de tokens, com `EXTRA_MODELS` e `MODEL_PRICES` (JSON) por cima. Modelo sem preço não ganha valor inventado.
 - **Por modelo:** cada entrada do `RunMetrics.details` é precificada pelo próprio modelo, então a reserva, a compressão e o resumo da compactação entram pelo preço certo. O `usage_event` guarda o modelo que respondeu.
-- **Custos laterais:** chamadas fora do run do Agno (HyDE, cross-encoder, classificadores, exame de ferramenta, juiz da suíte) gravam um `usage_event` do agente com o mesmo `run_id` (`api/app/side_usage.py`). O cross-encoder custa por busca, não por token.
+- **Custos laterais:** chamadas fora do run do Agno (HyDE, cross-encoder, classificadores, exame de ferramenta, juiz da suíte) gravam um `usage_event` do agente com o mesmo `run_id` (`api/app/side_usage.py`). O cross-encoder custa por busca, não por token, e a transcrição de áudio do WhatsApp, por minuto ([módulo 08](../08-conversas/README.md#áudio-vira-texto)); os tetos do agente, de quem chama, da pessoa e da instância são conferidos antes dela.
 - **Embedding** vai para uma tabela própria e fica fora do orçamento ([módulo 04](../04-conhecimento/README.md)).
 
 - **Run interrompido** (cancelado ou com a conexão fechada): o consumo sai das mensagens do run. A chamada que estava em andamento entra por estimativa, de 4 caracteres por token, porque o provedor só informa o uso no fim.
@@ -98,7 +98,7 @@ flowchart LR
 
 ### Tabela de preços
 
-`GET /api/v1/models/price-table` lista os modelos da matriz, os do `EXTRA_MODELS` e os que gastaram no mês, com preço, origem (tabela, `EXTRA_MODELS` ou `MODEL_PRICES`) e se estão em uso.
+`GET /api/v1/models/price-table` lista os modelos da matriz, os do `EXTRA_MODELS` e os que gastaram no mês, com preço, origem (tabela, `EXTRA_MODELS` ou `MODEL_PRICES`) e se estão em uso. O que é cobrado por busca ou por minuto fica de fora: o preço está em `CROSS_ENCODER_PRICES` e `TRANSCRIPTION_PRICES`, e só muda com o código.
 
 ### Teto da instância
 

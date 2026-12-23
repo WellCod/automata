@@ -1,6 +1,6 @@
 ---
 tags: [módulo, conversas, memória, canais]
-adrs: [0019, 0025, 0035, 0044, 0045, 0051, 0054]
+adrs: [0019, 0025, 0035, 0044, 0045, 0051, 0054, 0061]
 ---
 
 # 08 · Conversas
@@ -15,6 +15,8 @@ Este módulo cobre tudo o que faz um agente **conversar** em vez de responder me
 - **Memória do usuário.** Opcionalmente, o agente lembra fatos sobre a pessoa de uma conversa para outra ("prefere ser atendido por e-mail"). Cada agente só lê o que ele mesmo guardou, os dados pessoais são mascarados antes de gravar e a memória vence num prazo.
 - **Canais.** Um agente, time ou workflow publicado atende no **WhatsApp** e no **Slack**. Cada pessoa vira uma conversa com histórico e memória próprios.
 - **Atendente.** Quando o cliente pede uma pessoa, quando o agente decide transferir ou quando uma ferramenta espera aprovação, a conversa vai para a fila **Conversas**, onde alguém da equipe assume e responde pelo próprio canal.
+
+No WhatsApp, o owner pode ligar a **transcrição de áudio**: a mensagem de voz vira texto e segue como qualquer outra. E o atendente pode mandar um **modelo de mensagem** aprovado na Meta quando a janela de 24 horas fecha.
 
 Na primeira mensagem do canal, o cliente é avisado de que fala com uma IA. Escrevendo "SAIR", a conversa acaba e os dados dele são apagados.
 
@@ -41,6 +43,18 @@ Na primeira mensagem do canal, o cliente é avisado de que fala com uma IA. Escr
 3. Ajuste a passagem para atendente (palavras como "atendente" e "humano", e a mensagem), o aviso de primeiro contato e as palavras de saída.
 4. Clique em **Testar** para conferir a credencial sem mandar mensagem.
 5. No provedor, aponte o webhook para `https://<painel>/hooks/channels/<id do canal>`.
+
+### Áudio no WhatsApp
+
+1. A API precisa da `OPENAI_API_KEY`. Sem ela, a opção não aparece.
+2. Em **Canais**, edite o canal e escolha o modelo em **Transcrição de áudio**. Vem desligada: quem manda áudio recebe o pedido para escrever.
+3. Mantenha a mensagem de primeiro contato. A frase que avisa da transcrição sai junto dela; sem a mensagem, ninguém é avisado.
+
+### Modelos de mensagem
+
+1. Crie o modelo no Gerenciador do WhatsApp e espere a aprovação da Meta.
+2. Em **Canais**, preencha o **ID da conta do WhatsApp Business**. O token do canal precisa da permissão `whatsapp_business_management`. **Testar credencial** confere a leitura.
+3. Em **Conversas**, assuma a conversa. Com a janela fechada, a caixa de texto dá lugar ao seletor: escolha o modelo, preencha as variáveis, confira a prévia e envie.
 
 ### Avaliação pelo cliente
 
@@ -111,7 +125,7 @@ flowchart TB
 1. A API não tem porta publicada, então o webhook entra pelo painel, que repassa o corpo cru e os cabeçalhos de assinatura.
 2. A API confere a assinatura (WhatsApp por `X-Hub-Signature-256`; Slack `v0`, com no máximo 5 minutos), extrai as mensagens, **grava** e só então responde 200. O agente roda depois, em segundo plano. Evento de outro número do mesmo app da Meta é ignorado.
 3. Cada mensagem usa uma chave de deduplicação. No Slack, eventos `message` e `app_mention` com o mesmo canal e horário da mensagem contam uma vez.
-4. "SAIR" e o pedido de atendente são reconhecidos na entrada, na frente do limite e da fila: valem mesmo com o agente respondendo, e a resposta que estava a caminho é descartada. Num webhook com várias mensagens, o pedido é tratado primeiro. Depois vêm os limites de 20 por minuto e 200 por dia por remetente; mídia recebe um aviso de "só texto".
+4. "SAIR" e o pedido de atendente são reconhecidos na entrada, na frente do limite e da fila: valem mesmo com o agente respondendo, e a resposta que estava a caminho é descartada. Num webhook com várias mensagens, o pedido é tratado primeiro. Depois vêm os limites de 20 por minuto e 200 por dia por remetente; mídia recebe um aviso de "só texto", menos o áudio com a [transcrição ligada](#áudio-vira-texto).
    - **Fila por conversa.** A tabela de mensagens é a fila. Uma conversa tem uma resposta por vez, entre réplicas (trava do Postgres), e as mensagens seguidas da mesma pessoa que chegaram enquanto o agente pensava viram um turno só, na ordem. Cada processo responde até `CHANNEL_MAX_CONCURRENT` (8) conversas ao mesmo tempo; o resto espera. Se uma pessoa assumir durante a espera, o agente não roda.
    - **Aviso de IA.** Sai antes da primeira resposta, seja ela do agente, do "só texto" ou da passagem para atendente. Se o provedor recusar, sai na próxima.
 5. O agente é montado com canário, a memória do remetente e a sessão da conversa. Com a passagem ligada, ganha a ferramenta `transferir_para_atendente`. Se uma pessoa da equipe já falou nesta conversa, as últimas 20 falas dela entram no contexto do agente, com dado pessoal mascarado.
@@ -119,6 +133,33 @@ flowchart TB
 7. O run pausado por confirmação de ferramenta passa a conversa ao atendente: não há como aprovar pelo canal.
 8. Mensagem presa (API caiu depois do 200): o poller retoma a partir de 2 minutos, com `SKIP LOCKED`; depois de 1 hora vira falha, menos o pedido de saída ou de atendente, que é cumprido. Por isso toda mensagem tratada sai de `received`: `answered` (o agente respondeu), `attendant` (ficou para uma pessoa), `ignored` com o motivo, `review` (espera uma revisão humana) ou `failed`.
 9. O WhatsApp aceita o envio e pode recusar a entrega depois. O webhook de status marca a mensagem como `failed` com o motivo, e o atendente vê na conversa.
+
+### Áudio vira texto
+
+```mermaid
+flowchart LR
+    A[Áudio gravado<br/>só o id da mídia] --> N[Aviso da transcrição<br/>se ainda não saiu]
+    N --> B{Orçamentos}
+    B -->|estourado| X[ignored, com aviso]
+    B --> D["Download da Meta<br/>2 MB, 5 min, ogg"]
+    D --> T["OpenAI<br/>custo gravado"]
+    T --> M[Texto na mensagem<br/>volta a received]
+    M --> Q[Pedidos e fila de sempre]
+    D -->|falha| O["ignored + só texto"]
+    T -->|falha| O
+```
+
+- Nada disso roda no webhook. A mensagem fica `transcribing`, e o que a pessoa escreve depois espera o texto do áudio, para a resposta sair na ordem.
+- O áudio só existe na memória do processo. O id da mídia, que daria acesso a ele na Meta, sai da mensagem no fim. A conversa mostra **Áudio transcrito**.
+- "Sair" e "atendente" ditos no áudio valem como escritos. Com uma pessoa atendendo, o áudio também é transcrito.
+- O token do canal só vai para `lookaside.fbsbx.com`, por HTTPS, e redirecionamento é recusado.
+- A chamada à OpenAI é marcada antes de sair. Se a API cair ali, a retomada pede que a pessoa escreva, em vez de pagar de novo.
+
+### Janela de 24 horas e modelos
+
+A API calcula a janela da hora em que a pessoa mandou a última mensagem. `free_text_allowed` na conversa diz à tela o que mostrar, e `reply` fora da janela dá 409. Se a Meta recusar por janela antes disso, a nossa fecha junto até a próxima mensagem. O Slack não tem janela.
+
+O modelo é relido da Meta a cada envio, e as variáveis são conferidas contra essa definição. Formato que não sabemos preencher (mídia no cabeçalho, botão com variável, código de acesso, carrossel) aparece desabilitado com o motivo. A mensagem é gravada como `sending` antes de sair, com o `request_id` da tela, e o segundo clique encontra essa linha. O agente não tem caminho até o envio de modelo.
 
 ### Workflow com revisão humana
 
@@ -174,10 +215,12 @@ Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso
 | Canal: processamento, passagem, saída | `api/app/channels/service.py` |
 | Canal: resposta depois da revisão | `api/app/channels/reviews.py` |
 | Dias de conversa e atendente | `api/app/channels/activity.py`, `api/app/models/channel_activity.py` |
+| Canal: áudio até o texto | `api/app/channels/audio.py` (Meta, OpenAI, duração, orçamento), `voice.py` (fila) |
+| Canal: janela de 24 horas e modelos | `api/app/channels/window.py`, `templates.py` |
 | Reações como avaliação | `api/app/channels/reactions.py`, `api/app/feedback.py` |
 | Webhook, cadastro e fila do atendente | `api/app/routers/channel_hooks.py`, `channels.py`, `conversations.py` |
-| Modelos e migrations | `api/app/models/channel.py`; `0058` (canais), `0060` (aviso e saída) |
-| Painel | `conversation-editor.tsx`, `memory-editor.tsx`, `memories-panel.tsx`, `web/src/app/{canais,conversas,minhas-memorias}/`, `web/src/app/hooks/channels/[id]/route.ts` |
+| Modelos e migrations | `api/app/models/channel.py`; `0058` (canais), `0060` (aviso e saída), `0092` (áudio e modelos) |
+| Painel | `conversation-editor.tsx`, `memory-editor.tsx`, `memories-panel.tsx`, `template-sender.tsx`, `web/src/app/{canais,conversas,minhas-memorias}/`, `web/src/app/hooks/channels/[id]/route.ts` |
 
 ## 6. Decisões
 
@@ -189,6 +232,7 @@ Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso
 | [0044](../../adr/0044-canais-de-conversa-e-atendente.md) | Canal próprio por cadastro, webhook assinado, sessão = conversa, passagem para atendente | Interfaces do Agno (agente fixo no boot, credencial no ambiente); helpdesk externo |
 | 0051 (Fase 60) | A tabela de mensagens é a fila, com uma resposta por vez em cada conversa e teto por processo | Fila do Agno no Redis (opcional na instância); uma conexão do pool por resposta |
 | [0057](../../adr/0057-workflow-para-fora-e-webhook-de-saida.md) | Workflow no canal, com aviso na revisão e entrega a partir do banco | Só quem pausou entrega; passar para atendente toda revisão |
+| [0061](../../adr/0061-audio-e-modelos-no-whatsapp.md) | Transcrição opcional por canal; modelo aprovado enviado só pelo atendente | Transcrever sempre; criar modelo pelo painel |
 | [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | `end_user` no token de integração; aviso de IA e palavra de saída | — |
 
 ## 7. Problemas e bugs que resolvemos
@@ -315,7 +359,12 @@ O prazo também podia vencer durante a montagem do agente. A reserva da mensagem
 - **Workflow sem memória**, nem nas etapas: a factory do workflow não passa o dono da memória aos agentes delas.
 - **Prazo da memória** pela versão vigente: config só com rascunho nunca expira; o prazo conta da última atualização, e ler não renova.
 - **Encerrar não abre conversa nova:** a próxima mensagem volta ao agente com a mesma sessão e o mesmo histórico. Só "SAIR" apaga.
-- **Canal só texto**, sem template do WhatsApp: resposta do atendente fora da janela de 24 horas falha, e a resposta de um workflow decidido depois disso também.
+- **Áudio só do WhatsApp e só gravação de voz** (ogg): arquivo mp3 ou m4a, imagem e documento recebem o "só texto". Teto de 2 MB e 5 minutos.
+- **"Sair" falado acima do limite** de mensagens não é ouvido: o áudio nem é transcrito.
+- **Queda durante a transcrição:** a OpenAI pode ter cobrado um áudio cujo custo não foi gravado. A pessoa recebe o pedido para escrever.
+- **Workflow decidido depois da janela de 24 horas:** a resposta falha. Só o atendente manda modelo.
+- **Modelos do WhatsApp:** até 1.000 lidos por conta, sem mídia nem variável em botão. O que a Meta cobra pelo envio não entra no custo.
+- **Nada conferido com conta real:** o host da mídia e o formato dos modelos vêm da documentação da Meta de 2026-12-23.
 - **Reação sem comentário:** o canal só dá a nota. Com 👍 e 👎 ao mesmo tempo no Slack, tirar o último não devolve a nota do primeiro.
 - **Sem aprovação pelo canal:** run pausado por ferramenta vai para o atendente, e revisão de workflow se decide no painel.
 - **Revisão com o laço da API desligado** (`EVAL_SCHEDULER_ENABLED=false`): só entrega quando a decisão chega neste processo. Prazo vencido e outra réplica dependem do laço.
@@ -333,6 +382,8 @@ O prazo também podia vencer durante a montagem do agente. A reserva da mensagem
 | `api/tests/test_padroes_seguros.py` | Memória por usuário final do integrador |
 | `api/tests/test_canais_fila.py` | Gravação antes do 200, turno único em ordem, teto, "sair" e atendente acima do limite, aviso de IA, entrega recusada, contexto do atendente |
 | `api/tests/test_channels.py`, `test_evals_canais.py` | Cadastro, assinatura, reenvio, passagem pelos três caminhos, atendente, "SAIR", remetente da thread, mensagem presa, canário por pessoa, time no Slack |
+| `api/tests/test_audio_no_whatsapp.py` | Desligado por padrão, token só para a Meta, tetos de bytes e duração, custo do agente e da pessoa, orçamento estourado, reenvio e queda sem cobrar duas vezes, aviso, "sair" falado, exclusão no meio |
+| `api/tests/test_modelos_de_mensagem.py` | Só aprovados, paginação e teto, formatos não suportados, variáveis conferidas na API, janela, clique repetido, quem saiu, trilha sem as variáveis |
 | `api/tests/test_canal_workflow.py` | Workflow no canal: aviso, resposta única depois da decisão, outra réplica, recusa, prazo, cancelamento, atendente, thread com duas pessoas |
 | `api/tests/test_avaliacao_canal.py` | Reação avalia, troca e desfaz sem virar mensagem nem run, só de quem perguntou |
-| `web/src/test/channel-hooks-route.test.ts`, `conversations.test.tsx`, `memory.test.tsx`, `conversation.test.tsx` | Repasse do webhook, fila do atendente, memória e compactação no editor |
+| `web/src/test/channel-hooks-route.test.ts`, `conversations.test.tsx`, `memory.test.tsx`, `conversation.test.tsx` | Repasse do webhook, fila do atendente, modelo fora da janela, transcrição no canal, memória e compactação no editor |

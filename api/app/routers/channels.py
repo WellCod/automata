@@ -2,7 +2,7 @@
 
 import logging
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 import httpx
@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from app.audit import note
 from app.authz import Scope, require_scopes
-from app.channels import providers
+from app.channels import audio, providers, templates
 from app.db import SessionDep
 from app.models.channel import (
     DEFAULT_EXIT_KEYWORDS,
@@ -46,6 +46,10 @@ def _keywords(keywords: list[str]) -> list[str]:
     return cleaned
 
 
+# id numérico da conta; vazio apaga
+AccountId = Annotated[str, Field(pattern=r"^\d{5,32}$")]
+
+
 class ChannelInput(BaseModel):
     kind: Kind
     name: str = Field(min_length=1, max_length=80)
@@ -63,6 +67,10 @@ class ChannelInput(BaseModel):
     )
     # teto mensal em dólar de cada remetente; ausente no PUT mantém o atual, null remove
     person_monthly_usd: PersonLimit = None
+    # modelo que transcreve o áudio do WhatsApp; ausente ou null é desligado (ADR-0061)
+    transcription_model: str | None = None
+    # conta do WhatsApp Business, de onde saem os modelos de mensagem; não é segredo
+    business_account_id: AccountId | None = None
 
     _kw = field_validator("handoff_keywords", "exit_keywords")(_keywords)
 
@@ -80,6 +88,9 @@ class ChannelUpdate(BaseModel):
     )
     # teto mensal em dólar de cada remetente; ausente no PUT mantém o atual, null remove
     person_monthly_usd: PersonLimit = None
+    # ausentes no PUT mantêm o atual; null desliga a transcrição ou apaga a conta
+    transcription_model: str | None = None
+    business_account_id: AccountId | None = None
     # vazio mantém a credencial atual; preenchido troca os campos enviados
     credentials: dict[str, str] | None = None
 
@@ -99,12 +110,19 @@ class ChannelResponse(BaseModel):
     welcome_message: str
     exit_keywords: list[str]
     person_monthly_usd: float | None = None
+    transcription_model: str | None = None
+    business_account_id: str | None = None
     # avisos sobre o agente ligado (ex.: tool com confirmação, que no canal vira atendente)
     warnings: list[str] = []
     # caminho que o provedor chama; a credencial nunca volta
     webhook_path: str
     credential_fields: list[str]
     created_at: datetime
+
+
+class TranscriptionModel(BaseModel):
+    id: str
+    usd_per_minute: float
 
 
 class ChannelTest(BaseModel):
@@ -115,6 +133,14 @@ class ChannelTest(BaseModel):
 def _person_limit_usd(channel: Channel) -> float | None:
     limit_usd = channel.person_monthly_usd
     return float(limit_usd) if limit_usd is not None else None
+
+
+def _audited(channel: Channel) -> dict[str, object]:
+    """O que muda gasto ou manda voz a outro provedor, para a trilha."""
+    return {
+        "person_monthly_usd": _person_limit_usd(channel),
+        "transcription_model": channel.transcription_model,
+    }
 
 
 def _response(channel: Channel, config_name: str | None) -> ChannelResponse:
@@ -132,6 +158,8 @@ def _response(channel: Channel, config_name: str | None) -> ChannelResponse:
         welcome_message=channel.welcome_message,
         exit_keywords=list(channel.exit_keywords),
         person_monthly_usd=_person_limit_usd(channel),
+        transcription_model=channel.transcription_model,
+        business_account_id=channel.business_account_id,
         webhook_path=f"/hooks/channels/{channel.id}",
         credential_fields=sorted(decrypt_json(channel.credentials_encrypted)),
         created_at=channel.created_at,
@@ -152,6 +180,19 @@ def _check_credentials(kind: str, credentials: dict[str, str]) -> dict[str, str]
     if any(len(value) > 2000 for value in cleaned.values()):
         raise HTTPException(status_code=422, detail="Credencial grande demais")
     return cleaned
+
+
+def _whatsapp_options(
+    kind: str, transcription_model: str | None, business_account_id: str | None
+) -> None:
+    """Transcrição e conta do WhatsApp Business só valem no WhatsApp, e com modelo oferecido."""
+    if kind != "whatsapp" and (transcription_model or business_account_id):
+        raise HTTPException(status_code=422, detail="Áudio e modelos são só do WhatsApp")
+    if transcription_model and transcription_model not in audio.available_models():
+        raise HTTPException(
+            status_code=422,
+            detail="Modelo de transcrição indisponível. Confira a OPENAI_API_KEY da API",
+        )
 
 
 def _seal(credentials: dict[str, str]) -> str:
@@ -228,10 +269,20 @@ def list_channels(session: SessionDep) -> list[ChannelResponse]:
     return [_response(channel, name) for channel, name in rows]
 
 
+@router.get("/transcription-models", response_model=list[TranscriptionModel])
+def list_transcription_models() -> list[TranscriptionModel]:
+    """Modelos de transcrição com chave configurada; lista vazia quando não há nenhum."""
+    return [
+        TranscriptionModel(id=model, usd_per_minute=audio.TRANSCRIPTION_PRICES[model])
+        for model in audio.available_models()
+    ]
+
+
 @router.post("", response_model=ChannelResponse, status_code=201)
 def create_channel(body: ChannelInput, request: Request, session: SessionDep) -> ChannelResponse:
     config = _config_or_422(session, body.config_id)
     credentials = _check_credentials(body.kind, body.credentials)
+    _whatsapp_options(body.kind, body.transcription_model, body.business_account_id)
     channel = Channel(
         kind=body.kind,
         name=body.name.strip(),
@@ -244,9 +295,12 @@ def create_channel(body: ChannelInput, request: Request, session: SessionDep) ->
         welcome_message=body.welcome_message.strip(),
         exit_keywords=body.exit_keywords,
         person_monthly_usd=person_limit(body.person_monthly_usd),
+        transcription_model=body.transcription_model,
+        business_account_id=body.business_account_id,
         created_by=_actor(request),
     )
     session.add(channel)
+    note(request, after=_audited(channel))
     session.commit()
     session.refresh(channel)
     return _with_warnings(_response(channel, config.name), session, config)
@@ -257,7 +311,7 @@ def update_channel(
     channel_id: UUID, body: ChannelUpdate, session: SessionDep, request: Request
 ) -> ChannelResponse:
     channel = _channel_or_404(session, channel_id)
-    before = {"person_monthly_usd": _person_limit_usd(channel)}
+    before = _audited(channel)
     config = _config_or_422(session, body.config_id)
     if body.credentials:
         # troca só os campos enviados e mantém os outros da credencial atual
@@ -273,7 +327,19 @@ def update_channel(
     channel.exit_keywords = body.exit_keywords
     if "person_monthly_usd" in body.model_fields_set:
         channel.person_monthly_usd = person_limit(body.person_monthly_usd)
-    note(request, before=before, after={"person_monthly_usd": _person_limit_usd(channel)})
+    given = body.model_fields_set
+    # o modelo já ligado passa mesmo sem a chave: o owner precisa poder salvar o resto
+    changed_model = (
+        body.transcription_model
+        if body.transcription_model != channel.transcription_model
+        else None
+    )
+    _whatsapp_options(channel.kind, changed_model, body.business_account_id)
+    if "transcription_model" in given:
+        channel.transcription_model = body.transcription_model
+    if "business_account_id" in given:
+        channel.business_account_id = body.business_account_id
+    note(request, before=before, after=_audited(channel))
     session.commit()
     session.refresh(channel)
     return _with_warnings(_response(channel, config.name), session, config)
@@ -305,7 +371,14 @@ def test_channel(channel_id: UUID, session: SessionDep) -> ChannelTest:
                         ok=False, detail=f"Meta recusou ({graph_response.status_code})"
                     )
                 number = graph_response.json().get("display_phone_number", "")
-                return ChannelTest(ok=True, detail=f"Número {number}".strip())
+                detail = f"Número {number}".strip()
+                if channel.business_account_id is None:
+                    return ChannelTest(ok=True, detail=detail)
+                try:
+                    templates.fetch(credentials, channel.business_account_id, max_pages=1)
+                except templates.TemplatesUnavailable as exc:
+                    return ChannelTest(ok=False, detail=f"{detail}. {exc}")
+                return ChannelTest(ok=True, detail=f"{detail}. Modelos de mensagem liberados")
             # o Slack responde 200 com ok=false para token inválido
             slack_response = client.post(
                 f"{providers.SLACK_URL}/auth.test",
