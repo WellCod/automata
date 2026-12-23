@@ -62,6 +62,16 @@ Cada módulo é uma funcionalidade do produto, não uma pasta de código. A orde
 | 14 | [Operação](14-operacao/README.md) | Deploy, backup, migrações, CI e dependências | escrito |
 | 15 | [Painel](15-painel/README.md) | Como o front está organizado | escrito |
 
+## Visões que atravessam os módulos
+
+| Página | Para quê |
+|---|---|
+| [Funcionalidades](funcionalidades.md) | Tudo o que a plataforma faz, em detalhe e com telas |
+| [Arquitetura](arquitetura.md) | Como as peças se encaixam e como cada parte funciona por dentro |
+| [Segurança](seguranca.md) | O que protege cada parte |
+| [Testes, evals e CI](testes-e-ci.md) | O que é testado, quando roda e o que barra um PR |
+| [Instalação em produção](instalacao.md) | Compose, TLS, backup e operação por script |
+
 ## Como cada módulo está escrito
 
 Todo módulo segue o mesmo roteiro (o modelo está em [_modelo-de-modulo.md](_modelo-de-modulo.md)). As primeiras seções servem para apresentar o projeto a quem não programa; as últimas, para quem vai mexer no código:
@@ -97,7 +107,7 @@ Todo módulo segue o mesmo roteiro (o modelo está em [_modelo-de-modulo.md](_mo
 
 | Arquivo | Para quê |
 |---|---|
-| [`README.md`](../../README.md) | A vitrine: o que o produto faz, com telas. |
+| [`README.md`](../../README.md) | A vitrine: o problema, como rodar e cada funcionalidade em duas linhas. |
 | [`api/README.md`](../../api/README.md) | Referência técnica densa da API, opção por opção. |
 | [`docs/adr/`](../adr/README.md) | Por que cada decisão foi tomada. |
 | [`docs/roadmap.md`](../roadmap.md) | A história por fase: auditorias, achados e critérios de aceite. |
@@ -127,5 +137,7 @@ bash scripts/bootstrap.sh                                            # chaves, .
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up    # API em :8000, migrations no boot
 pnpm --filter web dev                                                # painel em :3000
 ```
+
+A porta 8000 só é publicada pelo override de dev. Em produção, a API fica na rede do compose e o painel fala com ela por `http://api:8000`. Depois de um `git pull` que mexa em `api/uv.lock`, recrie a API com `--build -V`. Sem o `-V`, o volume anônimo do venv mantém as dependências antigas.
 
 Sem chave de LLM, ligue o modo replay e rode o seed da demo: o passo a passo está no [`DEMO.md`](../../DEMO.md).

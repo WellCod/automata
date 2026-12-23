@@ -1763,7 +1763,7 @@ A entrega de código da fase entrou na `main` entre os PRs [#454](https://github
 
 A retenção dos testes segue a opção seletiva do ADR-0046. Os detalhes vencidos são removidos conforme o prazo da instância. As linhas, vereditos, tempos, tokens e custos ficam disponíveis.
 
-O ensaio de operação usa Compose e dados fictícios. Veja o [registro de backup e restauração](restauracao.md#ensaio-da-fase-55).
+O ensaio de operação usa Compose e dados fictícios. Veja o [registro de backup e restauração](restauracao.md#ensaio-isolado).
 
 ### Correções integradas antes do fechamento
 
