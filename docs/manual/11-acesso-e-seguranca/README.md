@@ -1,6 +1,6 @@
 ---
 tags: [módulo, acesso, segurança]
-adrs: [0005, 0026, 0041, 0042, 0045]
+adrs: [0005, 0026, 0041, 0042, 0045, 0058]
 ---
 
 # 11 · Acesso e segurança
@@ -9,7 +9,7 @@ adrs: [0005, 0026, 0041, 0042, 0045]
 
 ## 1. O que é
 
-Quem entra no painel usa e-mail e senha ou o login da empresa (**SSO**). A API devolve um **token** (JWT) que vale 1 hora e fica num cookie que o JavaScript da página não consegue ler.
+Quem entra no painel usa e-mail e senha ou o login da empresa (**SSO**). A API devolve um **token** (JWT) que vale 1 hora e fica num cookie que o JavaScript da página não consegue ler. Enquanto a pessoa usa o painel, o token é trocado sozinho, até 12 horas depois do login.
 
 O token diz o que a pessoa pode fazer. Há três **papéis**:
 
@@ -33,16 +33,31 @@ O navegador nunca fala direto com a API: um intermediário no servidor do painel
 
 ## 3. Como usar
 
+### Convite (owner)
+
+1. Em **Usuários**, clique em **Convidar**, informe o e-mail e o papel.
+2. Com SMTP e `PUBLIC_URL` configurados, o link chega por e-mail. Sem isso, a tela mostra o link uma vez, para copiar e repassar.
+3. A pessoa abre o link, escolhe a senha e já entra. O link vale 72 horas e uma vez só.
+4. O convite pendente aparece na página e conta como assento do plano. **Reenviar** gera outro link e derruba o anterior; **Cancelar convite** derruba o link e devolve o assento.
+
+Com `PASSWORD_LOGIN=false`, só dá para convidar owner: as outras contas nascem no login por SSO.
+
 ### Usuários (owner)
 
-1. Em **Usuários**, clique em **Novo usuário**, informe o e-mail e o papel. A senha inicial é provisória.
+1. Para criar a conta já com senha, clique em **Novo usuário** e informe o e-mail e o papel. A senha inicial é provisória.
 2. No primeiro acesso, a pessoa é levada a **Trocar senha** antes de qualquer outra tela.
 3. Para mudar o papel ou desativar, edite a linha. A sessão aberta cai na hora.
 4. Só dá para remover uma conta já desativada, e nunca a própria. O último owner ativo não pode ser rebaixado nem desativado.
 
+### Sessões
+
+- **Minhas sessões**, em Minha conta, lista onde a conta está aberta: navegador, rede do IP, início e último uso. Dá para encerrar uma ou todas as outras.
+- **Usuários → Sessões** mostra ao owner as de qualquer conta. **Encerrar todas** derruba também uma sessão que não esteja na lista.
+- A sessão acaba com 20 minutos a uma hora sem uso, conforme o momento da última troca do token, ou 12 horas depois do login. Tela aberta sem ninguém mexendo não conta como uso.
+
 ### Senha
 
-- **Trocar a própria:** menu do usuário → trocar senha (pede a atual).
+- **Trocar a própria:** menu do usuário → trocar senha (pede a atual). Encerra as outras sessões e mantém a atual.
 - **Esqueci a senha:** na tela de login. Chega um link por e-mail que vale 30 minutos e uma vez só. Exige SMTP e `PUBLIC_URL` configurados.
 - **Política:** no mínimo 12 caracteres, com uma maiúscula e um dígito.
 
@@ -79,10 +94,31 @@ flowchart LR
 - **Rotas próprias** (`/api/v1`): cada router declara `require_scopes(...)` (`api/app/authz.py`). `require_resource_scope` aceita o scope global ou um por recurso, como `evals:<id>:run` dos tokens de integração.
 - **Painel:** `useCan(scope)` esconde botões que o papel não permite. É só conforto; quem garante é a API.
 
+### Sessão e renovação
+
+Cada login (senha, SSO, link de senha ou convite) cria uma linha em `user_session`. O token leva o id dela na claim `sid`. A claim não se chama `session_id` porque o middleware do Agno usa esse nome para a conversa.
+
+1. O painel avisa `/api/auth/renew` quando há clique, tecla ou rolagem, no máximo a cada 5 minutos. As consultas periódicas não passam por ali.
+2. O BFF chama `POST /api/v1/auth/session/renew`. A API trava a conta e a sessão e confere no banco: conta ativa, senha não provisória, corte, sessão aberta.
+3. Com 20 minutos ou mais pela frente, só anota o último uso (no máximo uma gravação por minuto). Com menos, emite o token novo, com os scopes do papel atual e sem passar de 12 horas da hora do login guardada na linha.
+4. O token novo vai só para o cookie. A resposta ao navegador não o leva.
+
+- **Folga de 60 segundos.** O `jti` trocado entra em `revoked_token` com `revoked_at` no futuro. Toda réplica relê a tabela em até 30 s, então conhece o prazo antes de ele acabar e recusa o token na hora certa.
+- **Várias abas.** Quem chega com o token anterior dentro da folga recebe o mesmo token novo, refeito a partir do `jti` e das horas guardados na linha. Nunca nasce um token por aba.
+- **Não renovam:** token de integração, de senha provisória e o emitido antes da migration 0085, que vale até vencer.
+- **Navegador e IP** são gravados só no login: o rótulo ("Chrome no Windows") e a rede (/24 no IPv4, /48 no IPv6). O IP completo não é guardado ali.
+- **Limpeza diária:** sessão acabada há mais de um dia, `jti` vencido e convite vencido há mais de 30 dias.
+
+### Convite
+
+`user_invite` só tem convite pendente: aceitar e cancelar apagam a linha. O banco guarda o sha256 do segredo, que vai no fragmento do link (`/convite#token=...`). O navegador não manda o fragmento ao servidor, então ele não aparece em log nem no `Referer`.
+
+O aceite é público, com limite de 20 por minuto por IP. Link vencido, usado, cancelado, inventado ou de e-mail que já tem conta dá a mesma resposta. A criação da conta passa pela trava das criações: de dois aceites ao mesmo tempo, um vira conta e o outro é recusado, e a conta de assentos é refeita ali. Sem assento, o link continua valendo. Os convites enviados por um owner caem quando ele é rebaixado ou desativado.
+
 ### Invalidação de sessão
 
-- **Logout:** grava o `jti` em `revoked_token`.
-- **Corte:** `user_account.tokens_valid_after`. Token com `iat` igual ou anterior ao corte é recusado. Mudar papel, desativar, trocar ou redefinir senha move o corte.
+- **Logout e encerrar sessão:** gravam em `revoked_token` o `jti` vigente e o que ainda estiver na folga, e fecham a linha da sessão. Token sem `sid` tem só o próprio `jti` revogado.
+- **Corte:** `user_account.tokens_valid_after`. Token com `iat` igual ou anterior ao corte é recusado. Mudar papel, desativar, trocar ou redefinir senha e o "Encerrar todas" do owner movem o corte.
 - **Usuário removido:** recusado mesmo sem linha no banco.
 - `RevokedTokens` guarda tudo isso em cache e relê do banco a cada 30 s. Na réplica que fez a ação vale na hora; nas outras, em até 30 s.
 
@@ -119,7 +155,7 @@ O `AuditMiddleware` (`api/app/audit.py`) grava depois da resposta, sem o corpo d
 
 - toda escrita, inclusive as nativas do AgentOS, e o continue das aprovações;
 - leituras sensíveis (titulares, memórias, conversas, traces), no máximo uma linha por pessoa e rota a cada 10 minutos;
-- login e SSO, pela própria rota.
+- login, SSO e renovação, pela própria rota. Da renovação entram a troca de token e a recusa, com o motivo, e não cada aviso de uso.
 
 Nas ações de produção (publicar, rollback, canário, usuários, piso), a rota acrescenta o antes e o depois. A retenção é de 365 dias (`AUDIT_RETENTION_DAYS`; zero guarda sem limite), e só o owner lê.
 
@@ -142,14 +178,15 @@ Do mais externo para o mais interno: bloqueio de WebSocket → request-id → he
 | Scopes e dependências | `api/app/authz.py`, `api/app/schemas/user.py` (`ROLE_SCOPES`, política de senha) |
 | Token, kid e verificação | `api/app/auth.py` |
 | Contas, argon2, reset e SSO | `api/app/services/user.py`, `api/app/oidc.py` |
+| Sessões: abertura, renovação, encerramento e limpeza | `api/app/user_sessions.py` |
 | Rotas | `api/app/routers/auth.py`, `users.py`, `audit.py`, `key_rotation.py` |
 | Revogação e ator | `api/app/integrations.py` (`RevokedTokens`, `RevocationMiddleware`) |
 | Trilha | `api/app/audit.py` |
 | IP, limites e WebSocket | `api/app/proxy.py`, `rate_limit.py`, `run_limit.py`, `websocket_guard.py` |
 | Segredos e rotação | `api/app/secrets.py`, `rotate_secrets.py` |
 | Headers e ordem dos middlewares | `api/app/main.py` |
-| Migrations | `0004` (usuários), `0012` (revogação), `0016` (corte), `0035` (kid), `0055` (trilha), `0056`/`0057` (SSO), `0059` (senha provisória e reset) |
-| Painel | `web/src/proxy.ts`, `web/src/app/api/[...proxy]/`, `web/src/app/api/auth/`, `web/src/lib/bff/`, `web/src/lib/api/users.ts` (`useCan`), páginas `login`, `trocar-senha`, `usuarios`, `chaves`, `auditoria`, `web/next.config.ts` (CSP) |
+| Migrations | `0004` (usuários), `0012` (revogação), `0016` (corte), `0035` (kid), `0055` (trilha), `0056`/`0057` (SSO), `0059` (senha provisória e reset), `0085` (convite e sessões) |
+| Painel | `web/src/proxy.ts`, `web/src/app/api/[...proxy]/`, `web/src/app/api/auth/`, `web/src/lib/bff/`, `web/src/lib/api/users.ts` (`useCan`), `web/src/lib/session-renewal.ts`, páginas `login`, `convite`, `trocar-senha`, `minhas-sessoes`, `usuarios`, `chaves`, `auditoria`, `web/next.config.ts` (CSP) |
 
 ## 6. Decisões
 
@@ -160,6 +197,7 @@ Do mais externo para o mais interno: bloqueio de WebSocket → request-id → he
 | [0041](../../adr/0041-trilha-de-auditoria.md) | Trilha por middleware, sem corpo, antes e depois só em produção, 365 dias | Gravar em cada rota; gravar o corpo; hash encadeado |
 | [0042](../../adr/0042-login-por-oidc.md) | OIDC genérico com PKCE feito pela API, um provedor, papel pelo grupo | SDK do Clerk; SAML; fluxo no Node; SCIM |
 | [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | Senha própria, troca obrigatória, recuperação por e-mail; MFA pelo SSO | — |
+| [0058](../../adr/0058-convite-e-sessoes.md) | Convite por link de uso único, renovação com uso até 12 horas e sessões que se encerram uma a uma | Token longo; sessão opaca no lugar do JWT |
 
 ## 7. Problemas e bugs que resolvemos
 
@@ -276,7 +314,9 @@ A trilha registra as leituras de traces, revisões e aprovações pendentes. A r
 
 ## 8. Limitações conhecidas
 
-- **Sessão de 1 hora fixa**, sem renovação. Quem é removido no provedor de SSO perde o acesso no próximo login; a sessão aberta dura até 1 hora.
+- **Quem é removido no provedor de SSO** perde o acesso no próximo login. A renovação não consulta o provedor: com uso, a sessão aberta dura até 12 horas do login. Para cortar antes, desative a conta ou encerre as sessões dela.
+- **Token roubado renova** como o verdadeiro, até as 12 horas. Aparece na trilha, mas não como outra sessão na lista.
+- **Sessão aberta antes da migration 0085** não está na lista. "Encerrar todas as outras" não a alcança; ela vence em até 1 hora, e o owner a derruba com "Encerrar todas".
 - **Até 30 s** para outras réplicas enxergarem uma revogação. Se a API não conseguir carregar ou renovar a lista de revogações, uma sessão cuja validade não puder ser confirmada recebe `503`.
 - **Um provedor de SSO** por instância; sem SAML, sem SCIM. MFA só pelo provedor.
 - **CSRF só pela `Origin`:** requisição sem `Origin` passa (o cookie é `sameSite=lax`).
@@ -295,6 +335,8 @@ A trilha registra as leituras de traces, revisões e aprovações pendentes. A r
 | `api/tests/test_auth.py`, `test_users.py`, `test_users_admin.py` | Emissão, 401/403, papéis, corte de sessão, último owner, usuário removido |
 | `api/tests/test_logout.py` | Revogação só da sessão, token sem prefixo, WebSocket fechado |
 | `api/tests/test_senha_do_usuario.py` | Senha provisória, link de uso único e vencido, sem SMTP |
+| `api/tests/test_convite.py` | Uso único com dois aceites ao mesmo tempo, vencido, cancelado, reenviado, assentos, SSO, limite por IP, trilha sem segredo |
+| `api/tests/test_sessoes.py` | Prazo de 12 horas, folga, abas ao mesmo tempo, recusas, encerrar uma, as outras e pelo owner, retenção, titular |
 | `api/tests/test_oidc.py`, `test_evals_sso.py` | Provedor falso, ES256, troca de chave do provedor, `azp`, provedor na rede interna barrado |
 | `api/tests/test_key_rotation*.py`, `test_secrets_rotation.py`, `test_evals_rotacao.py` | Troca com e sem a chave anterior; toda coluna cifrada está na lista do comando |
 | `api/tests/test_audit.py`, `test_evals_auditoria.py` | O que entra, antes e depois, pseudônimo, retenção, service accounts, 500, export |
@@ -303,4 +345,5 @@ A trilha registra as leituras de traces, revisões e aprovações pendentes. A r
 | `api/tests/test_security_headers.py` | HSTS atrás de proxy, docs só em desenvolvimento |
 | `web/src/test/bundle-secrets.test.ts` | Nenhum segredo no bundle do navegador |
 | `web/src/test/proxy-keys.test.ts`, `oidc-routes.test.ts`, `bff-proxy-route.test.ts` | Chave anterior no painel, SSO e proxy |
+| `web/src/test/session-routes.test.ts`, `session-renewal.test.tsx`, `sessions-and-invites.test.tsx` | Token novo só no cookie, tela parada não renova, páginas de convite e sessões |
 | `web/e2e/login.spec.ts` | POST nativo antes da hidratação |

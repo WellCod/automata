@@ -46,6 +46,10 @@ SECRET = "segredo-do-prompt-7781"
         # Fase 49: criar usuário e as escritas nativas do AgentOS entram
         ("POST", "/api/v1/auth/users", True),
         ("POST", "/api/v1/auth/oidc/callback", False),
+        ("POST", "/api/v1/auth/session/renew", False),
+        ("POST", "/api/v1/auth/invite/accept", True),
+        ("GET", "/api/v1/users/x/sessions", True),
+        ("DELETE", "/api/v1/me/sessions", True),
         ("POST", "/approvals/a/resolve", True),
         ("DELETE", "/sessions/s1", True),
         ("PATCH", "/memories/m1", True),

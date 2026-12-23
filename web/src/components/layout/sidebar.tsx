@@ -19,6 +19,7 @@ import {
   LockKeyhole,
   LogOut,
   MessagesSquare,
+  MonitorSmartphone,
   Plug,
   Search,
   Settings,
@@ -84,6 +85,7 @@ const security: NavItem[] = [
 const account: NavItem[] = [
   { href: "/meus-dados", label: "Meus dados", icon: FileLock },
   { href: "/minhas-memorias", label: "Minhas memórias", icon: Brain },
+  { href: "/minhas-sessoes", label: "Minhas sessões", icon: MonitorSmartphone },
   { href: "/trocar-senha", label: "Trocar senha", icon: Lock },
 ];
 

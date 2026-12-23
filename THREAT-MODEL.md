@@ -67,7 +67,7 @@ Não vão para produção: `api/tests/**`, `web/e2e/**`, `scripts/**`, `docker-c
 - sinks: repasse à API com o token do usuário; redirecionamentos do login e do SSO
 
 ### S2 Login, senha e SSO
-- paths: `api/app/routers/auth.py`, `api/app/auth.py`, `api/app/oidc.py`, `api/app/services/user.py`, `api/app/rate_limit.py`, `api/app/proxy.py`
+- paths: `api/app/routers/auth.py`, `api/app/auth.py`, `api/app/oidc.py`, `api/app/services/user.py`, `api/app/user_sessions.py`, `api/app/rate_limit.py`, `api/app/proxy.py`
 - reached by: P1, P10
 - input: e-mail e senha, token de reset, `code` e `state` do provedor, `id_token`, IP repassado
 - invariants:
@@ -76,6 +76,8 @@ Não vão para produção: `api/tests/**`, `web/e2e/**`, `scripts/**`, `docker-c
   - I3 O `state` do SSO é de uso único e preso ao hash de um segredo do navegador; o `id_token` é conferido em algoritmo, audiência, emissor, validade, `nonce` e `azp`. Enforced: `api/app/oidc.py`.
   - I4 Conta nova ou ligada por e-mail no SSO exige e-mail verificado. Enforced: `api/app/services/user.py`.
   - I5 Token de reset vale 30 minutos e uma vez só. Enforced: `api/app/services/user.py`.
+  - I6 Convite vale 72 horas e uma vez só, com o papel fixado por quem convidou, e a recusa não diz se a conta existe. Enforced: `api/app/services/user.py` `accept_invite`.
+  - I7 A renovação confere conta, papel, corte e sessão no banco e nunca passa de 12 horas do login. Enforced: `api/app/user_sessions.py` `renew`.
 - sinks: emissão de JWT; criação e ligação de conta; envio de e-mail
 
 ### S3 Rotas da API e do AgentOS

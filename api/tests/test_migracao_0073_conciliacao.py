@@ -22,13 +22,11 @@ from app.agents.models_map import resolve_model
 from app.agents.tracking import TrackedAgent
 from app.analytics_range import AnalyticsRange
 from app.db import get_db, get_engine
-from app.models.config import AgentConfigVersion
 from app.models.provider_cost import ProviderCost
 from app.models.usage import UsageEvent
-from app.repositories.run import RunRepository
 from app.routers.metrics import get_summary
 from app.routers.usage import export_usage
-from app.schemas.config import ConfigPayload, ConfigPayloadStatus
+from app.schemas.config import ConfigPayload
 from app.settings import get_settings
 from tests.agno_migration_fixture import seed_conversations, snapshot
 
@@ -61,7 +59,8 @@ def _snapshot_public_history(engine: Engine) -> dict[str, list[str]]:
 
 def _seed_historical_usage(session: Session) -> UUID:
     resource_id = uuid4()
-    # O ORM já conhece colunas posteriores à 0072. O agente entra pelo schema daquela época.
+    # O ORM já conhece colunas posteriores à 0072: agente, versão, run e consumo entram pelo
+    # schema daquela época.
     session.execute(
         text("""
             INSERT INTO agent_config (id, name, description)
@@ -69,31 +68,38 @@ def _seed_historical_usage(session: Session) -> UUID:
         """),
         {"id": resource_id},
     )
-    published = AgentConfigVersion(
-        config_id=resource_id,
-        version_number=1,
-        name="Agente fictício da migração",
-        description="Histórico da 0072",
-        status=ConfigPayloadStatus.published,
-        payload=ConfigPayload(model_id="gpt-4o").model_dump(mode="json"),
-        author="fixture",
+    version_id = uuid4()
+    session.execute(
+        text("""
+            INSERT INTO agent_config_version (
+                id, config_id, version_number, name, description, status, payload, author
+            )
+            VALUES (
+                :id, :resource, 1, 'Agente fictício da migração', 'Histórico da 0072',
+                'published', CAST(:payload AS jsonb), 'fixture'
+            )
+        """),
+        {
+            "id": version_id,
+            "resource": resource_id,
+            "payload": json.dumps(ConfigPayload(model_id="gpt-4o").model_dump(mode="json")),
+        },
     )
-    session.add(published)
-    session.flush()
     session.execute(
         text("UPDATE agent_config SET current_version_id = :version WHERE id = :id"),
-        {"version": published.id, "id": resource_id},
+        {"version": version_id, "id": resource_id},
     )
-    run = RunRepository(session).record(
-        agent_config_id=resource_id,
-        user_id="fixture",
-        status="success",
-        run_id="execucao-0072",
-        version_id=published.id,
-        duration_ms=220,
+    session.execute(
+        text("""
+            INSERT INTO agent_run (
+                id, agent_config_id, user_id, status, run_id, version_id, duration_ms, created_at
+            )
+            VALUES (
+                :id, :resource, 'fixture', 'success', 'execucao-0072', :version, 220, :at
+            )
+        """),
+        {"id": uuid4(), "resource": resource_id, "version": version_id, "at": HISTORICAL_AT},
     )
-    run.created_at = HISTORICAL_AT
-    # Os modelos ORM já conhecem a 0073. Grava o consumo pelo schema da 0072.
     for cost in (Decimal("0.12345678"), None):
         session.execute(
             text("""
@@ -215,10 +221,13 @@ def test_migracao_0073_preserva_historico_e_separa_custos_por_origem(
             command.upgrade(config, "0073")
             assert _snapshot_public_history(engine) == old_history
             assert snapshot(agno_db) == old_sessions
-
-            today = datetime.now(UTC).date()
             with Session(engine) as session:
                 assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0073"
+
+            # o código atual lê e grava colunas de migrations posteriores à 0073
+            command.upgrade(config, "head")
+            today = datetime.now(UTC).date()
+            with Session(engine) as session:
                 assert session.scalars(select(UsageEvent.billing_costs)).all() == [None, None]
                 assert session.scalar(text("SELECT billing_source FROM embedding_usage")) is None
                 summary = get_summary(session, AnalyticsRange(HISTORICAL_DAY, HISTORICAL_DAY))

@@ -28,10 +28,12 @@ const PAGE_TITLES: Record<string, string> = {
   "/auditoria": "Auditoria",
   "/meus-dados": "Meus dados",
   "/minhas-memorias": "Minhas memórias",
+  "/minhas-sessoes": "Minhas sessões",
   "/trocar-senha": "Trocar senha",
   "/login": "Entrar",
   "/esqueci-senha": "Esqueci minha senha",
   "/redefinir-senha": "Escolher nova senha",
+  "/convite": "Aceitar convite",
 };
 
 // páginas de um item só: o nome dele sai da consulta que a própria página faz

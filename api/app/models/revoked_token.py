@@ -7,7 +7,10 @@ from app.models.config import Base
 
 
 class RevokedToken(Base):
-    """jti de token de sessão revogado no logout; a linha só importa até o token expirar."""
+    """jti de token de sessão que deixou de valer; a linha só importa até o token expirar.
+
+    `revoked_at` no futuro é a folga do token trocado na renovação (ADR-0058).
+    """
 
     __tablename__ = "revoked_token"
     __table_args__ = (Index("ix_revoked_token_expires_at", "expires_at"),)

@@ -1,33 +1,33 @@
 import hashlib
 import logging
 from datetime import UTC, datetime
+from uuid import UUID
 
 import jwt
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app import mailer, oidc
-from app.auth import decode_token, issue_token
+from app import mailer, oidc, user_sessions
+from app.audit import note
+from app.auth import decode_token
 from app.db import SessionDep, get_engine
 from app.integrations import bearer_token
-from app.models.revoked_token import RevokedToken
 from app.models.user import UserRole
 from app.proxy import known_client_ip
 from app.rate_limit import MemoryRateLimiter, RedisRateLimiter
 from app.repositories.user import UserRepository
 from app.schemas.user import (
-    ROLE_SCOPES,
+    AcceptInviteInput,
     CreateUserInput,
     ForgotPasswordInput,
     LoginInput,
+    RenewResponse,
     ResetWithTokenInput,
     TokenResponse,
     UserResponse,
 )
-from app.services.user import UserService
+from app.services.user import SeatsFullError, UserService
 from app.settings import get_settings
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -56,16 +56,24 @@ def _require_admin(request: Request, authorization: str = Header(...)) -> None:
 
 
 def _audit_login(
-    request: Request, user_id: str | None, status: int, detail: dict[str, str]
+    request: Request,
+    user_id: str | None,
+    status: int,
+    detail: dict[str, str],
+    *,
+    action: str = "POST /api/v1/auth/login",
 ) -> None:
-    """Login entra na trilha pela rota, porque o middleware não sabe quem é antes (COM-07)."""
+    """Login entra na trilha pela rota, porque o middleware não sabe quem é antes (COM-07).
+
+    A renovação também: só a troca de token e a recusa viram linha, não cada consulta.
+    """
     from app.audit import record
     from app.logging_config import request_id_var
 
     try:
         record(
             actor=user_id,
-            action="POST /api/v1/auth/login",
+            action=action,
             params={},
             status_code=status,
             ip=known_client_ip(request),
@@ -103,11 +111,8 @@ def login(request: Request, body: LoginInput, session: SessionDep) -> TokenRespo
         # sem login por senha, só o owner de emergência entra assim (ADR-0042)
         if not get_settings().password_login and user_role != UserRole.owner:
             raise ValueError("login por senha desligado")
-        scopes = [] if must_change_password else ROLE_SCOPES[user_role]
-        extra: dict[str, object] | None = (
-            {"must_change_password": True} if must_change_password else None
-        )
-        token = issue_token(user_id, scopes, extra=extra, issued_after=user.tokens_valid_after)
+        # com senha provisória, o token sai sem scope e só serve para a troca
+        token = user_sessions.start(session, user, user_sessions.origin_of(request))
         session.commit()
     except ValueError as exc:
         limiter.login_failure(login_key)
@@ -201,7 +206,7 @@ def reset_password_with_token(
     if not get_settings().password_login and role != UserRole.owner:
         session.rollback()
         raise HTTPException(status_code=403, detail="Login por senha desligado")
-    token = issue_token(user_id, ROLE_SCOPES[role], issued_after=sessions_cutoff)
+    token = user_sessions.start(session, user, user_sessions.origin_of(request))
     session.commit()
     # avisa o cache de revogação deste processo na hora, sem esperar a recarga
     revoked_tokens = getattr(request.app.state, "revoked_tokens", None)
@@ -212,9 +217,76 @@ def reset_password_with_token(
     return TokenResponse(access_token=token)
 
 
+_BAD_INVITE = "Convite inválido ou vencido. Peça outro a quem convidou."
+
+
+@router.post("/invite/accept", response_model=TokenResponse)
+def accept_invite(request: Request, body: AcceptInviteInput, session: SessionDep) -> TokenResponse:
+    """Cria a conta do convite com a senha escolhida pela pessoa, que já sai com a sessão."""
+    ip = known_client_ip(request)
+    if ip is not None:
+        request.app.state.rate_limiter.check(f"invite:ip:{ip}", limit=_LOGIN_LIMIT_PER_IP)
+    try:
+        user, invite_id = UserService(UserRepository(session)).accept_invite(
+            body.token, body.new_password
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=400, detail=_BAD_INVITE) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except SeatsFullError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="Não há assento livre no plano. Fale com quem convidou; o link segue valendo.",
+        ) from exc
+    user_id = str(user.id)
+    token = user_sessions.start(session, user, user_sessions.origin_of(request))
+    session.commit()
+    request.state.user_id = user_id
+    note(request, invite_id=invite_id)
+    logger.info("convite aceito", extra={"user_id": user_id})
+    return TokenResponse(access_token=token)
+
+
+@router.post("/session/renew", response_model=RenewResponse)
+def renew_session(
+    request: Request, session: SessionDep, authorization: str = Header(...)
+) -> RenewResponse:
+    """Troca o token perto do vencimento; antes disso só marca o último uso (ADR-0058).
+
+    Fica em `/auth`, que o proxy genérico do painel recusa: o token novo nunca chega ao
+    JavaScript da página.
+    """
+    try:
+        claims = decode_token(bearer_token(authorization))
+    except jwt.InvalidTokenError as exc:
+        raise HTTPException(status_code=401, detail="Token inválido") from exc
+    action = "POST /api/v1/auth/session/renew"
+    session_id = str(claims.get("sid", ""))
+    try:
+        renewal = user_sessions.renew(session, claims, datetime.now(UTC))
+    except user_sessions.NotRenewable as exc:
+        raise HTTPException(status_code=409, detail="Este token não é renovável") from exc
+    except user_sessions.SessionOver as exc:
+        session.rollback()
+        user_id = str(claims.get("sub", ""))
+        logger.info("renovação recusada", extra={"user_id": user_id, "reason": str(exc)})
+        _audit_login(
+            request, user_id, 401, {"reason": str(exc), "session_id": session_id}, action=action
+        )
+        raise HTTPException(status_code=401, detail="Sessão encerrada") from exc
+    session.commit()
+    if renewal.retired_jti is not None and renewal.retired_until is not None:
+        revoked_tokens = getattr(request.app.state, "revoked_tokens", None)
+        if revoked_tokens is not None:
+            revoked_tokens.retire_at(renewal.retired_jti, renewal.retired_until.timestamp())
+        _audit_login(request, claims["sub"], 200, {"session_id": session_id}, action=action)
+    return RenewResponse(access_token=renewal.token)
+
+
 @router.post("/logout", status_code=204)
 def logout(request: Request, session: SessionDep, authorization: str = Header(...)) -> Response:
-    """Revoga o token da sessão: o RevocationMiddleware passa a recusá-lo até expirar."""
+    """Encerra a sessão: o RevocationMiddleware passa a recusar os tokens dela até expirarem."""
     token = bearer_token(authorization)
     try:
         payload = decode_token(token)
@@ -223,20 +295,23 @@ def logout(request: Request, session: SessionDep, authorization: str = Header(..
     jti = payload.get("jti")
     # token emitido antes do jti existir: não há o que revogar, expira sozinho
     if isinstance(jti, str):
-        now = datetime.now(UTC)
-        # grava a revogação e aproveita para limpar as que já expiraram
-        session.execute(
-            insert(RevokedToken)
-            .values(
-                jti=jti,
-                user_id=str(payload.get("sub", "")),
-                expires_at=datetime.fromtimestamp(payload["exp"], UTC),
-            )
-            .on_conflict_do_nothing(index_elements=["jti"])
+        subject = str(payload.get("sub", ""))
+        revoked = [jti]
+        session_id = user_sessions.session_id_of(request)
+        if session_id is not None:
+            # pela sessão, e não só pelo token: quem sai pode estar com o cookie de antes da
+            # última renovação, e o token novo continuaria valendo
+            _, ended = user_sessions.end(session, UUID(subject), only=session_id)
+            revoked += ended
+        user_sessions.revoke_jti(
+            session,
+            jti,
+            subject,
+            datetime.fromtimestamp(payload["exp"], UTC),
+            datetime.now(UTC),
         )
-        session.execute(delete(RevokedToken).where(RevokedToken.expires_at <= now))
         session.commit()
-        request.app.state.revoked_tokens.revoke_now(jti)
+        user_sessions.forget_in_cache(request.app.state.revoked_tokens, revoked)
         logger.info("logout", extra={"user_id": payload.get("sub")})
     return Response(status_code=204)
 
@@ -362,7 +437,7 @@ def oidc_callback(request: Request, body: OidcCallback, session: SessionDep) -> 
         _audit_refused_sso(request, 403, "account", identity.email)
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     user_id, user_role = str(user.id), user.role
-    token = issue_token(user_id, ROLE_SCOPES[user_role], issued_after=user.tokens_valid_after)
+    token = user_sessions.start(session, user, user_sessions.origin_of(request))
     session.commit()
     revoked_tokens = getattr(request.app.state, "revoked_tokens", None)
     if sessions_cutoff is not None and revoked_tokens is not None:

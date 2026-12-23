@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { clientIp } from "@/lib/bff/client-ip";
+import { API_URL, forwardHeaders } from "@/lib/bff/oidc";
 import { setSessionCookie } from "@/lib/bff/session-cookie";
-
-const API_URL = process.env.AUTOMATA_API_URL ?? "http://localhost:8000";
 
 function seeOther(location: string): NextResponse {
   return new NextResponse(null, {
@@ -22,14 +20,10 @@ export async function POST(req: NextRequest) {
       ? { email: form.get("email"), password: form.get("password") }
       : await req.json();
 
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    // Sem isso todo login chega à API com o IP do BFF e o rate limit vira global.
-    const ip = clientIp(req);
-    if (ip) headers["X-Forwarded-For"] = ip;
-
     const upstream = await fetch(API_URL + "/api/v1/auth/login", {
       method: "POST",
-      headers,
+      // Sem o IP do cliente todo login chega com o do BFF e o rate limit vira global.
+      headers: forwardHeaders(req),
       body: JSON.stringify(body),
     });
 

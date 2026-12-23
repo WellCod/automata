@@ -8,26 +8,27 @@ import { Button } from "@/components/ui/button";
 import { PasswordInput } from "@/components/ui/password-input";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Badge } from "@/components/ui/status-badge";
+import { UserInvites } from "@/components/user-invites";
+import { UserSessions } from "@/components/user-sessions";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
 import {
   ROLE_HINTS,
   ROLE_LABELS,
+  ROLES,
   temporaryPassword,
   type UserAccount,
   type UserRole,
   useMe,
   useUsers,
 } from "@/lib/api/users";
+import { formatDateTime } from "@/lib/format";
 
 const inputCls =
   "w-full rounded border border-border bg-[var(--input)] px-3 py-1.5 text-[13px] text-foreground placeholder:text-muted-foreground transition-colors focus:border-accent focus:outline-none";
 
-const ROLES: UserRole[] = ["owner", "editor", "viewer"];
-
 function formatDate(iso: string | null | undefined): string {
-  if (!iso) return "nunca";
-  return new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+  return iso ? formatDateTime(iso) : "nunca";
 }
 
 // recarrega a lista depois de criar, alterar ou remover
@@ -134,7 +135,7 @@ function NewUserForm({ onDone }: { onDone: () => void }) {
 
 function UserRow({ user, isSelf }: { user: UserAccount; isSelf: boolean }) {
   const invalidate = useInvalidate();
-  const [mode, setMode] = useState<"password" | "remove" | null>(null);
+  const [mode, setMode] = useState<"password" | "remove" | "sessions" | null>(null);
   const [password, setPassword] = useState("");
 
   const update = useMutation({
@@ -234,6 +235,7 @@ function UserRow({ user, isSelf }: { user: UserAccount; isSelf: boolean }) {
             )}
           </form>
         )}
+        {mode === "sessions" && <UserSessions userId={user.id} onClose={() => setMode(null)} />}
       </td>
       <td className="px-4 py-2.5">
         <select
@@ -277,6 +279,12 @@ function UserRow({ user, isSelf }: { user: UserAccount; isSelf: boolean }) {
             </>
           ) : (
             <>
+              {/* as próprias ficam em Minhas sessões, que não derruba a atual */}
+              {!isSelf && (
+                <Button size="xs" variant="muted" onClick={() => setMode("sessions")}>
+                  Sessões
+                </Button>
+              )}
               {!user.sso && (
                 <Button size="xs" variant="muted" onClick={() => setMode("password")}>
                   Redefinir senha
@@ -307,24 +315,32 @@ export default function UsersPage() {
   const { data: me } = useMe();
   const { data: users, isPending, isError, error } = useUsers();
   const [creating, setCreating] = useState(false);
+  const [inviting, setInviting] = useState(false);
 
   return (
     <div className="flex min-h-screen flex-col">
       <header className="border-border bg-background sticky top-0 z-10 flex h-11 flex-none items-center justify-between border-b px-6">
         <h1 className="text-foreground text-sm font-medium">Usuários</h1>
-        <Button variant="accent" onClick={() => setCreating(true)} disabled={creating}>
-          Novo usuário
-        </Button>
+        <div className="flex gap-2">
+          <Button variant="muted" onClick={() => setCreating(true)} disabled={creating}>
+            Novo usuário
+          </Button>
+          <Button variant="accent" onClick={() => setInviting(true)} disabled={inviting}>
+            Convidar
+          </Button>
+        </div>
       </header>
 
       <main className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-6 py-6">
         <p className="text-muted-foreground text-[13px]">
           Quem acessa o painel e com qual papel. Mudar papel, desativar ou redefinir senha encerra
-          na hora as sessões abertas da pessoa. Senha criada ou redefinida aqui é provisória: a
-          pessoa troca no próximo login. Para remover, desative antes.
+          na hora as sessões abertas da pessoa. No convite ela escolhe a própria senha; a criada ou
+          redefinida aqui é provisória e troca no próximo login. Para remover, desative antes.
         </p>
 
         {creating && <NewUserForm onDone={() => setCreating(false)} />}
+
+        {users && <UserInvites creating={inviting} onDone={() => setInviting(false)} />}
 
         {isPending && <p className="text-muted-foreground text-[13px]">Carregando…</p>}
         {isError && (

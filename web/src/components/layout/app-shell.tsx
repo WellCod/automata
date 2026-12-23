@@ -5,15 +5,16 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { SessionDialog } from "@/components/session-dialog";
 import { useInstance } from "@/lib/instance";
+import { useSessionRenewal } from "@/lib/session-renewal";
 import { GlobalSearch } from "./global-search";
 import { PageTitle } from "./page-title";
 import { BrandMark, Sidebar, SIDEBAR_ID } from "./sidebar";
 
-const BARE_PAGES = ["/login", "/trocar-senha", "/esqueci-senha", "/redefinir-senha"];
+const BARE_PAGES = ["/login", "/trocar-senha", "/esqueci-senha", "/redefinir-senha", "/convite"];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  // login, senha provisória e recuperação abrem sem a barra lateral
+  // login, senha provisória, recuperação e convite abrem sem a barra lateral
   const withSidebar = !BARE_PAGES.includes(pathname);
   return (
     <>
@@ -29,6 +30,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
 function WorkspaceShell({ children, pathname }: { children: React.ReactNode; pathname: string }) {
   const instance = useInstance();
+  useSessionRenewal();
   const menuButton = useRef<HTMLButtonElement>(null);
   const searchTrigger = useRef<HTMLButtonElement>(null);
   const [searchOpen, setSearchOpen] = useState(false);

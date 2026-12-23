@@ -43,6 +43,11 @@ export function useSessionExpired(): boolean {
   );
 }
 
+/** Leitura avulsa, sem contar como diálogo na tela (é o que `useSessionExpired` faz). */
+export function isSessionExpired(): boolean {
+  return expired;
+}
+
 export function reportSessionExpired() {
   if (dialogListeners.size > 0 && !signingOut) setExpired(true);
 }

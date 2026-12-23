@@ -24,3 +24,14 @@ O owner cria a conta e passa uma senha provisória por fora. A sessão dura uma 
 
 - Mais uma leitura por renovação, não por requisição.
 - Navegador e IP da sessão entram na exportação e na exclusão do titular.
+- Quem é removido no provedor de SSO pode seguir na sessão aberta por até 12 horas, e não mais 1 hora (ADR-0042). O owner corta antes desativando a conta ou encerrando as sessões.
+
+## Detalhes da implementação
+
+- **Hora do login no banco.** O token leva só o id da sessão (`sid`). O prazo de 12 horas sai de `user_session.started_at`, que o cliente não altera.
+- **Uso é gesto da pessoa.** O painel avisa a API em clique, tecla ou rolagem, no máximo a cada 5 minutos. Consulta periódica não conta.
+- **Abas ao mesmo tempo recebem o mesmo token.** A renovação é feita com a sessão travada, e quem chega com o `jti` anterior dentro da folga recebe o token vigente, refeito igual.
+- **Folga pelo `revoked_token`.** O `jti` trocado é gravado com `revoked_at` 60 segundos à frente. O cache de revogação relê a cada 30 segundos, então toda réplica conhece o prazo antes de ele acabar.
+- **Segredo do convite no fragmento do link** (`#token=`), que o navegador não manda a servidor nenhum.
+- **Convite aceito ou cancelado sai da tabela.** Uso único sem guardar estado nem o e-mail de quem não entrou.
+- **IP aproximado:** /24 no IPv4 e /48 no IPv6, gravado só no login, com o rótulo do navegador.

@@ -94,7 +94,7 @@ Os três usam o hook `useConfigEditor`; cada página só diz como ir do config a
 
 ### Sessão vencida no meio do uso
 
-O cookie dura 1 hora. Quando uma chamada volta 401, `lib/session.ts` a segura e o `SessionDialog` (montado na casca) abre o login por cima da tela, que continua montada. Depois da entrada a chamada é refeita uma vez, e um "Salvar rascunho" interrompido termina sozinho. Refazer escrita é seguro porque o 401 quer dizer que a API não a executou.
+O cookie dura 1 hora e é renovado pelo uso, até 12 horas do login: `lib/session-renewal.ts`, montado na casca, avisa o BFF quando há clique, tecla ou rolagem ([módulo 11](../11-acesso-e-seguranca/README.md#sessão-e-renovação)). Consulta periódica não renova. Quando uma chamada volta 401, `lib/session.ts` a segura e o `SessionDialog` (montado na casca) abre o login por cima da tela, que continua montada. Depois da entrada a chamada é refeita uma vez, e um "Salvar rascunho" interrompido termina sozinho. Refazer escrita é seguro porque o 401 quer dizer que a API não a executou.
 
 - O botão do provedor (SSO) e "Esqueci minha senha" abrem em outra aba. O diálogo consulta `/api/v1/me` a cada 3 segundos e ao voltar para a janela, e fecha quando a sessão existe.
 - Senha provisória: o diálogo aponta para a troca em outra aba e continua depois dela.
@@ -147,7 +147,7 @@ O `web/Dockerfile` instala o pnpm pelo npm (o Node 26 não traz corepack), monta
 | Layout, providers, casca | `web/src/app/layout.tsx`, `components/providers.tsx`, `components/layout/app-shell.tsx`, `components/layout/page-title.tsx` |
 | Menu e versão | `components/layout/sidebar.tsx` |
 | Tema | `lib/theme-script.ts`, `components/layout/theme.tsx`, `app/globals.css`, `DESIGN.md` |
-| Sessão vencida | `lib/session.ts`, `components/session-dialog.tsx`, `components/login-form.tsx` |
+| Sessão vencida e renovação | `lib/session.ts`, `lib/session-renewal.ts`, `components/session-dialog.tsx`, `components/login-form.tsx` |
 | Busca global | `components/layout/global-search.tsx` |
 | Client e tipos | `lib/api/client.ts`, `lib/api/schema.d.ts`, `lib/api/errors.ts`, `scripts/gen-api.mjs` |
 | Utilidades | `lib/format.ts`, `lib/analytics-format.ts`, `lib/instance.ts`, `lib/workspace-url.ts`, `lib/use-unsaved-changes.ts`, `lib/use-config-editor.ts`, `lib/sse.ts` |

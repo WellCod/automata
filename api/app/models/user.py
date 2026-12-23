@@ -75,3 +75,59 @@ class PasswordReset(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class UserInvite(Base):
+    """Convite pendente (ADR-0058): a linha sai no aceite e no cancelamento.
+
+    Por não haver linha de convite usado, o link vale uma vez só sem guardar estado, e o
+    e-mail de quem não entrou não fica no banco.
+    """
+
+    __tablename__ = "user_invite"
+    __table_args__ = (Index("ix_user_invite_email_lower", text("lower(email)"), unique=True),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[UserRole] = mapped_column(Enum(UserRole, name="userrole"), nullable=False)
+    # só o hash: vazamento da tabela não dá o link
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # id de quem convidou: os convites caem quando ele deixa de ser owner
+    created_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class UserSession(Base):
+    """Sessão do painel (ADR-0058), do login até o encerramento ou o prazo de 12 horas.
+
+    Os tokens dela se sucedem na renovação; a linha diz qual `jti` vale agora e qual foi o
+    anterior, ainda aceito durante a folga.
+    """
+
+    __tablename__ = "user_session"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("user_account.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    # hora do login: o prazo máximo conta daqui e nunca anda
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    jti: Mapped[str] = mapped_column(String(64), nullable=False)
+    token_issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # vencimento do token vigente; sem uso, a sessão acaba aqui
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+    previous_jti: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    previous_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # como a sessão foi aberta: rótulo do navegador e rede do IP, nunca o IP inteiro
+    browser: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ip_network: Mapped[str | None] = mapped_column(String(64), nullable=True)
