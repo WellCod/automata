@@ -15,7 +15,7 @@ import asyncio
 import contextlib
 import logging
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -37,7 +37,7 @@ from agno.workflow import Workflow
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from app.agents.member_usage import MemberTotals, MemberUsage, add_costs
+from app.agents.member_usage import MemberTotals, MemberUsage
 from app.agents.run_cost import COST_LIMIT_MESSAGE, STOP_RUN_COST
 from app.agents.run_usage import InterruptedUsage, metrics_dict, metrics_since
 from app.billing_source import BillingCosts, merge_billing_costs
@@ -53,10 +53,13 @@ from app.guardrails.input import BlockLog
 from app.knowledge.gaps import KnowledgeLog, UsedSource, save_gaps, save_sources
 from app.logging_config import request_id_var
 from app.mcp.client import McpUnavailable, connect_strict
+from app.member_shares import add_costs
 from app.pricing import answered_by, billing_costs, run_cost
 from app.privacy import EXECUTION_ERROR
 from app.repositories.run import RunRepository
 from app.repositories.usage import UsageRepository
+from app.spend_scope import attribution, current_workflow_config
+from app.workflow_budget import WorkflowBudget, current_workflow_budget
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +121,12 @@ class RunRecord:
     observed_detail: list[dict[str, Any]] | None = None
     stop_reason: str | None = None
     version_id: UUID | None = None
+    # consumo de cada membro, só em run de time (ADR-0065)
+    member_usage: list[dict[str, Any]] | None = None
+    # de quem é o gasto além do agente; no registro porque o run cancelado é gravado numa
+    # thread que não herda o contexto
+    person_key: str | None = None
+    workflow_config_id: UUID | None = None
     # documentos usados e perguntas que as bases não responderam (ADR-0054)
     sources: list[UsedSource] = field(default_factory=list)
     gaps: list[tuple[UUID, str]] = field(default_factory=list)
@@ -185,6 +194,7 @@ def persist(record: RunRecord) -> None:
             observed_detail=record.observed_detail,
             stop_reason=record.stop_reason,
             version_id=record.version_id,
+            member_usage=record.member_usage,
         )
         if record.total_tokens:
             UsageRepository(session).record_event(
@@ -199,6 +209,8 @@ def persist(record: RunRecord) -> None:
                 billing_costs=record.billing_costs,
                 period=datetime.now(UTC).strftime("%Y%m"),
                 eval_run_id=record.eval_run_id,
+                person_key=record.person_key,
+                workflow_config_id=record.workflow_config_id,
             )
         if record.run_id and record.sources:
             try:
@@ -678,8 +690,10 @@ class RunTracking:
         evaluation = current_eval_run.get()
         # no time, as métricas do run são só do líder: os membros entram pelo que anotaram
         members = MemberTotals()
+        member_usage: list[dict[str, Any]] | None = None
         if self.automata_member_usage is not None:
             members = self.automata_member_usage.totals()
+            member_usage = self.automata_member_usage.by_member() or None
             self.automata_member_usage.clear()
         if self.automata_interrupted is not None:
             if final_status == "cancelled" or output is None:
@@ -708,6 +722,8 @@ class RunTracking:
         return RunRecord(
             agent_config_id=self.automata_config_id,
             version_id=self.automata_version_id,
+            member_usage=member_usage,
+            **attribution(),
             sources=sources,
             gaps=gaps,
             # com reserva, o modelo que respondeu (ADR-0027)
@@ -942,6 +958,8 @@ class TrackedWorkflow(Workflow):
 
     automata_config_id: UUID | None = None
     automata_version_id: UUID | None = None
+    # teto do mês; None sem orçamento ou com o bloqueio desligado (ADR-0065)
+    automata_budget: WorkflowBudget | None = None
 
     def arun(self, *args: Any, **kwargs: Any) -> Any:
         if self.automata_config_id is None or kwargs.get("background"):
@@ -950,8 +968,8 @@ class TrackedWorkflow(Workflow):
         kwargs["run_id"] = kwargs.get("run_id") or str(uuid4())
         result = super().arun(*args, **kwargs)
         if asyncio.iscoroutine(result):
-            return self._track_output(result, kwargs)
-        return self._track_stream(result, kwargs)
+            return self._track_output(result, kwargs, new_run=True)
+        return self._track_stream(result, kwargs, new_run=True)
 
     async def acontinue_run(self, *args: Any, **kwargs: Any) -> Any:
         """Continue depois da revisão humana: atualiza o mesmo agent_run (ADR-0023)."""
@@ -1015,9 +1033,15 @@ class TrackedWorkflow(Workflow):
         assert self.automata_config_id is not None
         # caso da suíte (ADR-0022): o run do workflow fica fora das conversas, como as etapas
         evaluation = current_eval_run.get()
+        block = self.automata_budget.block if self.automata_budget is not None else None
+        if status == "error" and block is not None:
+            # o orçamento parou o fluxo: não é falha e não entra na taxa de erro
+            status, error, error_type = "blocked", block.message, None
         return RunRecord(
             agent_config_id=self.automata_config_id,
             version_id=self.automata_version_id,
+            blocked_by=block.rule if status == "blocked" and block else None,
+            block_detail=block.detail if status == "blocked" and block else None,
             model_id="",
             user_id=kwargs.get("user_id") or self.user_id or "anonymous",
             run_id=run_id or (output.run_id if output is not None else None),
@@ -1044,12 +1068,45 @@ class TrackedWorkflow(Workflow):
             status=RunStatus.error,
         )
 
-    async def _track_output(self, coro: Any, kwargs: dict[str, Any]) -> Any:
+    @contextlib.contextmanager
+    def _spending(self) -> Iterator[None]:
+        """Liga o gasto e o teto das etapas a este workflow enquanto a tarefa dura."""
+        tokens = (
+            current_workflow_config.set(self.automata_config_id),
+            current_workflow_budget.set(self.automata_budget),
+        )
+        try:
+            yield
+        finally:
+            current_workflow_config.reset(tokens[0])
+            current_workflow_budget.reset(tokens[1])
+
+    async def _over_budget(self, new_run: bool) -> bool:
+        """Se o run novo nem começa. A retomada começa: recusar ou encerrar não gasta, e a
+        etapa que vier depois é conferida por conta própria."""
+        return new_run and self.automata_budget is not None and await self.automata_budget.blocks()
+
+    def _stop_message(self) -> str:
+        """O que quem chamou lê quando o fluxo para: o orçamento ou a mensagem de falha."""
+        block = self.automata_budget.block if self.automata_budget is not None else None
+        return block.message if block is not None else EXECUTION_ERROR
+
+    async def _track_output(
+        self, coro: Any, kwargs: dict[str, Any], *, new_run: bool = False
+    ) -> Any:
         """Workflow sem stream, com o run_id no contexto para as etapas se ligarem a ele."""
         start = monotonic()
+        if await self._over_budget(new_run):
+            coro.close()
+            refused = self._failed(kwargs, None, self._stop_message())
+            await RunTracking._save(
+                self._record(kwargs, start, refused, refused.run_id, "error", None)
+            )
+            return refused
         token = current_workflow_run.set(kwargs["run_id"])
         try:
-            output = await coro
+            with self._spending():
+                output = await coro
         except asyncio.CancelledError:
             # com o id: na retomada interrompida, é o run pausado que passa a cancelado
             RunTracking._schedule(
@@ -1057,7 +1114,7 @@ class TrackedWorkflow(Workflow):
             )
             raise
         except Exception as exc:
-            failed = self._failed(kwargs, None, EXECUTION_ERROR)
+            failed = self._failed(kwargs, None, self._stop_message())
             await RunTracking._save(
                 self._record(
                     kwargs,
@@ -1084,15 +1141,38 @@ class TrackedWorkflow(Workflow):
         )
         return output
 
-    async def _track_stream(self, stream: AsyncIterator[Any], kwargs: dict[str, Any]) -> Any:
+    def _stopped_event(self, run_id: str | None, session_id: str | None) -> WorkflowErrorEvent:
+        """Evento de fim do fluxo parado. O tipo `input_check_error` é o dos bloqueios: sem
+        ele, o filtro das respostas trocaria a mensagem de orçamento pela de falha."""
+        budget_stop = self.automata_budget is not None and self.automata_budget.block is not None
+        return WorkflowErrorEvent(
+            workflow_id=self.id,
+            run_id=run_id,
+            session_id=session_id,
+            error=self._stop_message(),
+            error_type="input_check_error" if budget_stop else "step_failed",
+        )
+
+    async def _track_stream(
+        self, stream: AsyncIterator[Any], kwargs: dict[str, Any], *, new_run: bool = False
+    ) -> Any:
         """Workflow em stream: o desfecho sai do último evento de fim ou de pausa."""
         start = monotonic()
+        if await self._over_budget(new_run):
+            await stream.aclose()  # type: ignore[attr-defined]
+            yield self._stopped_event(kwargs.get("run_id"), kwargs.get("session_id"))
+            await RunTracking._save(
+                self._record(kwargs, start, None, kwargs.get("run_id"), "error", None)
+            )
+            return
         run_id: str | None = kwargs.get("run_id")
         last_event: str | None = None
         error: str | None = None
         pending: list[dict[str, Any]] | None = None
         # gerador: o contexto vale enquanto ele é iterado, na task de quem consome o stream
         current_workflow_run.set(run_id)
+        current_workflow_config.set(self.automata_config_id)
+        current_workflow_budget.set(self.automata_budget)
         try:
             async for event in stream:
                 run_id = getattr(event, "run_id", None) or run_id
@@ -1119,13 +1199,7 @@ class TrackedWorkflow(Workflow):
             RunTracking._schedule(self._record(kwargs, start, None, run_id, "cancelled", None))
             raise
         except Exception as exc:
-            yield WorkflowErrorEvent(
-                workflow_id=self.id,
-                run_id=run_id,
-                session_id=kwargs.get("session_id"),
-                error=EXECUTION_ERROR,
-                error_type="step_failed",
-            )
+            yield self._stopped_event(run_id, kwargs.get("session_id"))
             await RunTracking._save(
                 self._record(
                     kwargs,
@@ -1138,6 +1212,11 @@ class TrackedWorkflow(Workflow):
                 )
             )
             return
+        finally:
+            # o gerador divide o contexto com quem o consome: o próximo run da mesma tarefa
+            # não pode herdar o workflow nem o teto deste
+            current_workflow_config.set(None)
+            current_workflow_budget.set(None)
         status = _WORKFLOW_END_EVENTS.get(last_event or "", "success")
         # pausa vista só pela etapa: os requisitos vêm do run que o Agno gravou
         if status == "paused" and pending is None and run_id is not None:

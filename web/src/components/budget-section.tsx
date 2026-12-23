@@ -34,7 +34,28 @@ const BAR_CLS: Record<NonNullable<Budget["level"]>, string> = {
   exceeded: "bg-destructive",
 };
 
-export function BudgetSection({ configId }: { configId: string }) {
+export type BudgetKind = "agent" | "workflow";
+
+// o que o gasto soma e o que acontece ao estourar mudam no workflow (ADR-0065)
+const SUMMED: Record<BudgetKind, string> = {
+  agent:
+    "somando conversas, testes, membros de time e chamadas auxiliares (HyDE, classificadores, juiz)",
+  workflow: "somando tudo o que as etapas gastam dentro deste fluxo, em conversas e testes",
+};
+const HARD_STOP: Record<BudgetKind, string> = {
+  agent:
+    "Estourado, o agente responde com a mensagem de orçamento esgotado até o mês virar ou o limite subir.",
+  workflow:
+    "Estourado, o fluxo não começa. Se estourar no meio, ele para antes da próxima etapa, com o motivo na execução.",
+};
+
+export function BudgetSection({
+  configId,
+  kind = "agent",
+}: {
+  configId: string;
+  kind?: BudgetKind;
+}) {
   const { data, isError } = useQuery<Budget>({
     queryKey: ["budget", configId],
     queryFn: async () => {
@@ -55,11 +76,20 @@ export function BudgetSection({ configId }: { configId: string }) {
       key={`${data.monthly_usd}-${data.alert_percent}-${data.hard_stop}`}
       configId={configId}
       data={data}
+      kind={kind}
     />
   );
 }
 
-function BudgetCard({ configId, data }: { configId: string; data: Budget }) {
+function BudgetCard({
+  configId,
+  data,
+  kind,
+}: {
+  configId: string;
+  data: Budget;
+  kind: BudgetKind;
+}) {
   const canEdit = useCan("configs:write");
   const queryClient = useQueryClient();
   const [limit, setLimit] = useState(data.monthly_usd != null ? String(data.monthly_usd) : "");
@@ -116,8 +146,8 @@ function BudgetCard({ configId, data }: { configId: string; data: Budget }) {
         </div>
       )}
       <p className="text-muted-foreground text-[11px]">
-        Custo estimado pela tabela de preços do modelo, somando conversas, testes, membros de time e
-        chamadas auxiliares (HyDE, classificadores, juiz). Mudar o limite não pede nova versão.
+        Custo estimado pela tabela de preços do modelo, {SUMMED[kind]}. Mudar o limite não pede nova
+        versão.
       </p>
       {/* trocar o limite pede configs:write; quem só lê vê o gasto, sem o formulário */}
       {canEdit && (
@@ -165,8 +195,7 @@ function BudgetCard({ configId, data }: { configId: string; data: Budget }) {
       )}
       {hardStop && (
         <p className="text-muted-foreground text-[11px]">
-          Estourado, o agente responde com a mensagem de orçamento esgotado até o mês virar ou o
-          limite subir. Os avisos saem pelos destinos da página Alertas.
+          {HARD_STOP[kind]} Os avisos saem pelos destinos da página Alertas.
         </p>
       )}
       {save.error && (

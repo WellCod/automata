@@ -79,17 +79,27 @@ def level_for(spent: float, limit_usd: float) -> tuple[float, budget.Level]:
     return percent, "warning" if percent >= WARNING_PERCENT else "ok"
 
 
-def published_models_without_price(session: Session) -> list[str]:
-    """Modelos sem preço em uso: com o bloqueio ligado, os agentes deles param."""
+def published_models(session: Session) -> tuple[str, ...]:
+    """Modelos principais e reserva das versões vigentes, sem as arquivadas."""
     payloads = session.scalars(
         select(AgentConfigVersion.payload)
         .join(AgentConfig, AgentConfig.current_version_id == AgentConfigVersion.id)
         .where(AgentConfig.archived_at.is_(None))
     )
-    model_ids = budget.budget_model_ids(
-        *(ConfigPayload.model_validate(payload) for payload in payloads)
+    return budget.budget_model_ids(*(ConfigPayload.model_validate(payload) for payload in payloads))
+
+
+def published_models_without_price(session: Session) -> list[str]:
+    """Modelos sem preço em uso: com o bloqueio ligado, os agentes deles param."""
+    return list(missing_prices(published_models(session)))
+
+
+def models_in_use(session: Session) -> set[str]:
+    """Publicados ou com consumo no mês, que inclui juiz, classificador e resumo."""
+    consumed = session.scalars(
+        select(UsageEvent.model_id).where(UsageEvent.period == budget.current_period()).distinct()
     )
-    return list(missing_prices(model_ids))
+    return {*published_models(session), *consumed}
 
 
 @dataclass(frozen=True)

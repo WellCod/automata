@@ -19,12 +19,14 @@ from sqlalchemy.orm import Session
 
 from app.agents.review_timeout import STOP_REVIEW_TIMEOUT
 from app.agents.tracking import AGNO_NO_STEP, NO_STEP_RAN
+from app.budget import RULE_BUDGET
 from app.channels import locks, service
 from app.data_subjects import erase_in_progress
 from app.db import get_db, get_engine
 from app.models.channel import Channel, ChannelConversation, ChannelMessage
 from app.models.run import AgentRun
 from app.privacy import EXECUTION_ERROR, redact_text
+from app.workflow_budget import WORKFLOW_BUDGET_MESSAGE
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +53,8 @@ class _Outcome:
     status: str
     stop_reason: str | None
     rejected: bool
+    # o orçamento do fluxo acabou numa etapa depois da decisão (ADR-0065)
+    over_budget: bool
 
 
 @dataclass(frozen=True)
@@ -134,6 +138,7 @@ def _admit(message_id: UUID, subjects: tuple[str, ...]) -> _Outcome | None:
             run.status if run is not None else "error",
             run.stop_reason if run is not None else None,
             any(entry.get("decision") == "rejected" for entry in last_decision),
+            run is not None and run.blocked_by == RULE_BUDGET,
         )
         session.commit()
         return outcome
@@ -157,6 +162,8 @@ async def _answer_of(outcome: _Outcome, run_id: str, session_id: str) -> str | N
 
 def _notice(outcome: _Outcome) -> str:
     """O que dizer quando não há resposta do fluxo."""
+    if outcome.over_budget:
+        return WORKFLOW_BUDGET_MESSAGE
     if outcome.status != "cancelled":
         return service.FAILED
     if outcome.stop_reason == STOP_REVIEW_TIMEOUT:

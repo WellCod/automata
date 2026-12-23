@@ -9,11 +9,12 @@ from app import budget
 from app.audit import note
 from app.authz import Scope, require_scopes
 from app.db import SessionDep
-from app.models.config import AgentConfig, AgentConfigVersion
+from app.models.config import AgentConfig
 from app.pricing import missing_prices
 from app.repositories.config import ConfigRepository
 from app.schemas.budget import BudgetInput, BudgetResponse
 from app.schemas.config import ConfigPayload
+from app.schemas.workflow import step_nodes
 
 router = APIRouter(
     prefix="/api/v1/configs/{config_id}/budget",
@@ -29,32 +30,44 @@ def _config_or_404(session: SessionDep, config_id: UUID) -> AgentConfig:
     return config
 
 
+def _payloads_in_use(
+    repo: ConfigRepository, config_id: UUID, version_id: UUID | None
+) -> list[ConfigPayload]:
+    """Versões que podem chamar modelo num run: a do config, as dos membros e as das etapas.
+
+    `version_id` vazio é a vigente. Workflow tem time, que tem membros: a recursão para aí.
+    """
+    if version_id is None:
+        config = repo.get_config(config_id)
+        version_id = config.current_version_id if config else None
+    version = repo.get_version(version_id) if version_id is not None else None
+    if version is None or version.config_id != config_id:
+        return []
+    payload = ConfigPayload.model_validate(version.payload)
+    linked = [(m.agent_id, m.version_id) for m in payload.team.members] if payload.team else []
+    if payload.workflow is not None:
+        linked += [
+            (executor_id, step.version_id)
+            for step in step_nodes(payload.workflow.steps)
+            if (executor_id := step.agent_id or step.team_id) is not None
+        ]
+    return [
+        payload,
+        *(
+            nested
+            for linked_id, linked_version_id in dict.fromkeys(linked)
+            for nested in _payloads_in_use(repo, linked_id, linked_version_id)
+        ),
+    ]
+
+
 def _response(session: SessionDep, config: AgentConfig) -> BudgetResponse:
     """Orçamento do config com o gasto e o nível de alerta do mês corrente."""
     period = budget.current_period()
     state = budget.state_for(config, budget.month_spend(session, config.id, period))
-    version = (
-        session.get(AgentConfigVersion, config.current_version_id)
-        if config.current_version_id
-        else None
+    unpriced = missing_prices(
+        budget.budget_model_ids(*_payloads_in_use(ConfigRepository(session), config.id, None))
     )
-    unpriced: tuple[str, ...] = ()
-    if version is not None:
-        payload = ConfigPayload.model_validate(version.payload)
-        payloads = [payload]
-        repo = ConfigRepository(session)
-        if payload.team is not None:
-            for member in payload.team.members:
-                member_version_id = member.version_id
-                if member_version_id is None:
-                    member_config = repo.get_config(member.agent_id)
-                    member_version_id = member_config.current_version_id if member_config else None
-                if member_version_id is None:
-                    continue
-                member_version = repo.get_version(member_version_id)
-                if member_version is not None and member_version.config_id == member.agent_id:
-                    payloads.append(ConfigPayload.model_validate(member_version.payload))
-        unpriced = missing_prices(budget.budget_model_ids(*payloads))
     return BudgetResponse(
         models_without_price=list(unpriced),
         monthly_usd=state.limit_usd,
@@ -82,13 +95,6 @@ def update_budget(
 ) -> BudgetResponse:
     """Troca o orçamento do config, com o antes e o depois na trilha de auditoria."""
     config = _config_or_404(session, config_id)
-    if config.kind == "workflow":
-        # o workflow não tem guardrail de orçamento: o consumo das etapas cai no agente de
-        # cada uma, então aceitar o valor daria a impressão de um limite que nada aplica
-        raise HTTPException(
-            status_code=422,
-            detail="Workflow não tem orçamento próprio; defina nos agentes das etapas.",
-        )
     note(
         request,
         before={

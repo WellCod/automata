@@ -270,17 +270,6 @@ def test_remover_orcamento_guarda_o_valor_removido_na_trilha(client: TestClient)
     assert removed["after"] is None
 
 
-def test_workflow_recusa_orcamento_que_nada_aplicaria(client: TestClient) -> None:
-    created = client.post(
-        "/api/v1/configs",
-        json={"name": "fluxo sem orçamento", "description": "x", "kind": "workflow"},
-    )
-    workflow_id = created.json()["id"]
-    resp = client.put(f"/api/v1/configs/{workflow_id}/budget", json={"monthly_usd": 10})
-    assert resp.status_code == 422
-    assert "agentes das etapas" in resp.json()["detail"]
-
-
 def test_periodo_enorme_e_filtro_running_nas_execucoes(client: TestClient) -> None:
     agent = _agent(client, "período enorme")
     metrics = client.get(f"/api/v1/configs/{agent}/metrics", params={"period": "99999999999d"})

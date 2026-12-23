@@ -92,6 +92,8 @@ class UsageRepository:
         period: str | None = None,
         eval_run_id: UUID | None = None,
         billing_costs: BillingCosts | None = None,
+        person_key: str | None = None,
+        workflow_config_id: UUID | None = None,
     ) -> UsageEvent:
         """Grava o consumo de uma chamada; sem `period`, o mês corrente em UTC."""
         if period is None:
@@ -108,6 +110,8 @@ class UsageRepository:
             cost=cost,
             eval_run_id=eval_run_id,
             billing_costs=billing_costs,
+            person_key=person_key,
+            workflow_config_id=workflow_config_id,
         )
         self._session.add(event)
         self._session.flush()

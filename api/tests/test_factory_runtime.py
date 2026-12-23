@@ -1219,3 +1219,8 @@ def test_revisa_contrato_mcp_alterado_e_mostra_impacto(
         assert allowed["tool_changes"] == []
         assert run() == "COMPLETED"
         assert calls == ["42", "42"]
+        # sumiu do servidor: o run falha, e o painel e o aviso ficam sabendo (ADR-0065)
+        fake.local_provider.remove_tool("listar_planos")
+        client.post(f"/agents/{agent}/runs", data={"message": "Oi", "stream": "false"})
+        left = client.get(server_path).raise_for_status().json()
+        assert [tool["name"] for tool in left["tools"]] == ["buscar_cliente"]

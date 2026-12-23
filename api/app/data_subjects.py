@@ -527,12 +527,14 @@ def erase(user_id: str) -> dict[str, int]:
     A conversa sai na ordem do `delete_session` do Agno (transcrições, runs e sessão),
     com as compactações junto. No consumo e nos runs registrados, o id vira pseudônimo.
     """
+    from app.budget import current_period
     from app.channels.locks import wait_for_channel_work
     from app.feedback import authored_by as feedback_author
     from app.feedback import subject_filter as feedback_filter
     from app.integration_sessions import forget_integration_sessions, split_integration_subject
     from app.models.caller_budget import CallerBudget
     from app.models.eval import EvalCase
+    from app.person_budget import person_keys
 
     counts: dict[str, int] = {}
     alias = user_id if user_id.startswith("apagado:") else pseudonym(user_id)
@@ -630,6 +632,16 @@ def erase(user_id: str) -> dict[str, int]:
             session.execute(
                 update(UsageEvent).where(UsageEvent.user_id == user_id).values(user_id=alias)
             )
+        )
+        # a chave da pessoa (ADR-0065) fica só no mês corrente: pedir a exclusão não zera o
+        # teto, como o orçamento por chamador já faz com o pseudônimo
+        session.execute(
+            update(UsageEvent)
+            .where(
+                one_of(UsageEvent.person_key, person_keys(session, user_id)),
+                UsageEvent.period != current_period(),
+            )
+            .values(person_key=None)
         )
         # caso de teste criado a partir de conversa do titular perde o vínculo com o run
         counts["eval_cases_unlinked"] = (

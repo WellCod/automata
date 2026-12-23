@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 
+from app.audit import note
 from app.authz import Scope, require_scopes
 from app.channels import providers
 from app.db import SessionDep
@@ -22,6 +23,7 @@ from app.models.channel import (
 )
 from app.models.config import AgentConfig
 from app.repositories.config import ConfigRepository
+from app.schemas.budget import PersonLimit, person_limit
 from app.secrets import SecretsKeyMissing, decrypt_json, encrypt_json
 from app.services.config import confirmation_in_steps
 
@@ -59,6 +61,8 @@ class ChannelInput(BaseModel):
     exit_keywords: list[str] = Field(
         default_factory=lambda: list(DEFAULT_EXIT_KEYWORDS), max_length=10
     )
+    # teto mensal em dólar de cada remetente; ausente no PUT mantém o atual, null remove
+    person_monthly_usd: PersonLimit = None
 
     _kw = field_validator("handoff_keywords", "exit_keywords")(_keywords)
 
@@ -74,6 +78,8 @@ class ChannelUpdate(BaseModel):
     exit_keywords: list[str] = Field(
         default_factory=lambda: list(DEFAULT_EXIT_KEYWORDS), max_length=10
     )
+    # teto mensal em dólar de cada remetente; ausente no PUT mantém o atual, null remove
+    person_monthly_usd: PersonLimit = None
     # vazio mantém a credencial atual; preenchido troca os campos enviados
     credentials: dict[str, str] | None = None
 
@@ -92,6 +98,7 @@ class ChannelResponse(BaseModel):
     handoff_message: str
     welcome_message: str
     exit_keywords: list[str]
+    person_monthly_usd: float | None = None
     # avisos sobre o agente ligado (ex.: tool com confirmação, que no canal vira atendente)
     warnings: list[str] = []
     # caminho que o provedor chama; a credencial nunca volta
@@ -103,6 +110,11 @@ class ChannelResponse(BaseModel):
 class ChannelTest(BaseModel):
     ok: bool
     detail: str
+
+
+def _person_limit_usd(channel: Channel) -> float | None:
+    limit_usd = channel.person_monthly_usd
+    return float(limit_usd) if limit_usd is not None else None
 
 
 def _response(channel: Channel, config_name: str | None) -> ChannelResponse:
@@ -119,6 +131,7 @@ def _response(channel: Channel, config_name: str | None) -> ChannelResponse:
         handoff_message=channel.handoff_message,
         welcome_message=channel.welcome_message,
         exit_keywords=list(channel.exit_keywords),
+        person_monthly_usd=_person_limit_usd(channel),
         webhook_path=f"/hooks/channels/{channel.id}",
         credential_fields=sorted(decrypt_json(channel.credentials_encrypted)),
         created_at=channel.created_at,
@@ -230,6 +243,7 @@ def create_channel(body: ChannelInput, request: Request, session: SessionDep) ->
         handoff_message=body.handoff_message,
         welcome_message=body.welcome_message.strip(),
         exit_keywords=body.exit_keywords,
+        person_monthly_usd=person_limit(body.person_monthly_usd),
         created_by=_actor(request),
     )
     session.add(channel)
@@ -239,8 +253,11 @@ def create_channel(body: ChannelInput, request: Request, session: SessionDep) ->
 
 
 @router.put("/{channel_id}", response_model=ChannelResponse)
-def update_channel(channel_id: UUID, body: ChannelUpdate, session: SessionDep) -> ChannelResponse:
+def update_channel(
+    channel_id: UUID, body: ChannelUpdate, session: SessionDep, request: Request
+) -> ChannelResponse:
     channel = _channel_or_404(session, channel_id)
+    before = {"person_monthly_usd": _person_limit_usd(channel)}
     config = _config_or_422(session, body.config_id)
     if body.credentials:
         # troca só os campos enviados e mantém os outros da credencial atual
@@ -254,6 +271,9 @@ def update_channel(channel_id: UUID, body: ChannelUpdate, session: SessionDep) -
     channel.handoff_message = body.handoff_message
     channel.welcome_message = body.welcome_message.strip()
     channel.exit_keywords = body.exit_keywords
+    if "person_monthly_usd" in body.model_fields_set:
+        channel.person_monthly_usd = person_limit(body.person_monthly_usd)
+    note(request, before=before, after={"person_monthly_usd": _person_limit_usd(channel)})
     session.commit()
     session.refresh(channel)
     return _with_warnings(_response(channel, config.name), session, config)

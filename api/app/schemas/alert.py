@@ -12,6 +12,8 @@ AlertEvent = Literal[
     "caller_budget.warning",
     "caller_budget.exceeded",
     "errors.spike",
+    # p95 acima do limite escolhido (ADR-0065)
+    "latency.high",
     # canal que parou de conseguir enviar (ADR-0051)
     "channel.failing",
     "suite.regressed",
@@ -30,6 +32,10 @@ AlertEvent = Literal[
     "conversation.waiting",
     # credencial de integração perto de vencer (ADR-0052)
     "integration.expiring",
+    # base e servidor MCP (ADR-0065)
+    "knowledge.stale",
+    "knowledge.sync_failing",
+    "mcp.changed",
 ]
 
 

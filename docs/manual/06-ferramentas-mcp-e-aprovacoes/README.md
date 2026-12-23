@@ -103,6 +103,15 @@ Em time, a ferramenta pode ser de um **membro**. O Agno não a lista em `tools`:
 
 A decisão vai para a rota nativa do AgentOS `POST /agents|teams/{id}/runs/{run_id}/continue`. O `ContinueGuardMiddleware` recusa com 409 uma decisão REST que não corresponda a `pending_tools`. No runtime compartilhado com o MCP, a decisão precisa corresponder à pendência do run, e o Automata reconstrói a chamada com os dados gravados. A retomada conecta os servidores MCP e só então consome a pendência, em uma única transação, inclusive entre réplicas. Servidor fora do ar responde 424 (no stream, `mcp_unavailable`), nada roda e a pendência continua. Depois de consumida ela não volta, mesmo se o run quebrar: a ferramenta pode ter executado. Continue de run pausado sem nenhuma decisão é recusado com 409. A retomada usa a versão em que o run pausou, mesmo que outra tenha sido publicada depois. Outra decisão para a mesma pendência é recusada. Antes de executar, os argumentos ainda passam pelos termos bloqueados e pela máscara de dado pessoal.
 
+### Aviso de servidor que mudou
+
+Quem assina `mcp.changed` em **Alertas** recebe um aviso quando uma ferramenta **aprovada** muda de contrato ou some da lista, com o nome do servidor e a contagem. O texto da ferramenta vem de terceiros e não vai no aviso.
+
+- O sinal é o catálogo observado, que os runs e o teste de conexão já gravam. O poller não abre conexão própria: servidor fora do ar viraria aviso falso.
+- Ferramenta nova, que ninguém aprovou, não avisa: nenhum agente a usa.
+- Ferramenta liberada que sumiu é gravada pelo run que falhou por causa dela (`record_missing`). Lista vazia não conta, porque costuma ser o servidor subindo.
+- A mesma mudança não se repete; outra mudança, ou a mesma depois de resolvida, avisa de novo.
+
 ### Prazo e aviso
 
 **Quem decide** ([ADR-0050](../../adr/0050-aprovador-designado.md)). Sem `run.approvers`, decide quem pediu ou o owner. Com ele, os designados e o owner; `block_requester` tira quem pediu. A política é gravada na pendência, e só o owner a muda. O `ApproverMiddleware` confere, responde 403 a quem não pode e apresenta o dono do run ao AgentOS quando a decisão é de outra pessoa. O designado recebe só o desfecho, nunca a conversa. Em time, vale a política do líder e, sem ela, a do membro dono da ferramenta. A revisão de etapa de workflow não tem designado.
@@ -136,6 +145,7 @@ Rollback e canário de versão já publicada fazem uma descoberta ao vivo (`vers
 | Vínculo e validação | `api/app/schemas/config.py` (`McpServerBinding`), `services/config.py` (`_mcp_errors`, `version_mcp_issues`) |
 | Montagem e run | `api/app/agents/factory.py` (`_mcp_tools_for`), `agents/tracking.py` (`_connect_mcp`, `_pending_tools`) |
 | Aprovações e continue | `api/app/routers/approvals.py`, `api/app/continue_guard.py`, `api/app/approvers.py`, `api/app/agents/paused_version.py` |
+| Aviso de servidor que mudou | `api/app/problem_alerts.py` |
 | Prazo e aviso de pendência | `api/app/agents/review_timeout.py`, `api/app/waiting_alerts.py` |
 | Migrations | `0008` (servidor), `0009` (`pending_tools`), `0066` (catálogo observado), `0067` (histórico de revisões) |
 | Painel | `web/src/app/mcp/`, `mcp-server-form.tsx`, `mcp-tools-selector.tsx`, `mcp-tool-review.tsx`, `mcp-contract-diff.tsx`, `web/src/app/aprovacoes/`, `test-panel.tsx` |
@@ -295,7 +305,7 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 - **Designado por agente, não por ferramenta:** outro agente com a mesma ferramenta e sem a política segue o padrão, e um time que fixa uma versão antiga do membro usa a política dela.
 - **Ferramenta removida do servidor** ainda derruba o run inteiro, porque o Agno recusa a conexão quando falta uma ferramenta liberada.
 - **Contrato que muda durante a pausa:** a decisão é consumida e a ferramenta responde com o aviso de revisão, sem executar. É preciso pedir de novo depois da revisão.
-- **Mudança sem uso não aparece:** o painel só sabe dela quando um agente roda ou alguém testa a conexão.
+- **Mudança sem uso não aparece:** o painel e o aviso só sabem dela quando um agente roda ou alguém testa a conexão.
 - **Run iniciado com `background=true`:** depois da decisão ele termina na própria request, fora da fila. Se a API cair nesse meio tempo, não há nova tentativa automática, como em qualquer run aprovado.
 - **Aprovação em bloco:** na página Aprovações, a decisão vale para todas as ferramentas pendentes do run.
 - **Viewer** vê as próprias pendências, mas não pode decidir.

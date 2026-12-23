@@ -123,6 +123,8 @@ describe("conciliação", () => {
   });
 });
 
+const DEFAULT_LIMITS = { error_rate_percent: 50, p95_ms: null, min_runs: 5, window_minutes: 15 };
+
 describe("retry no controle do run e aviso por e-mail", () => {
   it("liga a repetição e avisa do risco", async () => {
     let last: RunControls = DEFAULT_RUN;
@@ -152,6 +154,8 @@ describe("retry no controle do run e aviso por e-mail", () => {
     vi.mocked(client.GET).mockImplementation((async (path: string) => {
       if (path === "/api/v1/alert-destinations/channels")
         return { data: { webhook: true, email: true }, error: undefined };
+      if (path === "/api/v1/alert-thresholds")
+        return { data: { instance: DEFAULT_LIMITS, agents: [] }, error: undefined };
       return { data: [], error: undefined };
     }) as never);
     vi.mocked(client.POST).mockResolvedValue({

@@ -18,7 +18,7 @@ from agno.exceptions import CheckTrigger
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.db import get_engine
+from app.db import get_engine, one_of
 from app.guardrails.input import AnyInput, BlockLog, _block, _Guardrail
 from app.models.config import AgentConfig
 from app.models.usage import UsageEvent
@@ -42,27 +42,41 @@ def current_period(now: datetime | None = None) -> str:
     return (now or datetime.now(UTC)).strftime("%Y%m")
 
 
+# em nome de quem o gasto entra: do agente que chamou o modelo e, dentro de um fluxo, também
+# do workflow (ADR-0065). O juiz da suíte do workflow é gravado no próprio workflow
+_SPENDERS = (UsageEvent.agent_config_id, UsageEvent.workflow_config_id)
+
+
 def month_spend(session: Session, config_id: UUID, period: str | None = None) -> float:
     """Gasto do config no período (`AAAAMM`, o corrente por padrão)."""
-    total = session.scalar(
-        select(func.coalesce(func.sum(UsageEvent.cost), 0)).where(
-            UsageEvent.agent_config_id == config_id,
-            UsageEvent.period == (period or current_period()),
+    return sum(
+        float(
+            session.scalar(
+                select(func.coalesce(func.sum(UsageEvent.cost), 0)).where(
+                    spender == config_id, UsageEvent.period == (period or current_period())
+                )
+            )
+            or 0
         )
+        for spender in _SPENDERS
     )
-    return float(total or 0)
 
 
 def month_spends(session: Session, config_ids: list[UUID], period: str) -> dict[UUID, float]:
-    """Gasto do mês de vários configs numa consulta, pelo índice com o custo (Fase 44)."""
+    """Gasto do mês de vários configs, cada soma pelo seu índice com o custo (Fase 44)."""
     if not config_ids:
         return {}
-    rows = session.execute(
-        select(UsageEvent.agent_config_id, func.coalesce(func.sum(UsageEvent.cost), 0))
-        .where(UsageEvent.period == period, UsageEvent.agent_config_id.in_(config_ids))
-        .group_by(UsageEvent.agent_config_id)
-    )
-    return {config_id: float(total or 0) for config_id, total in rows}
+    spends: dict[UUID, float] = {}
+    for spender in _SPENDERS:
+        rows = session.execute(
+            select(spender, func.coalesce(func.sum(UsageEvent.cost), 0))
+            # o índice do workflow é parcial: sem o `is_not` o planejador pode ignorá-lo
+            .where(UsageEvent.period == period, spender.is_not(None), one_of(spender, config_ids))
+            .group_by(spender)
+        )
+        for config_id, total in rows:
+            spends[config_id] = spends.get(config_id, 0.0) + float(total or 0)
+    return spends
 
 
 def cached_spend(config_id: UUID) -> float:

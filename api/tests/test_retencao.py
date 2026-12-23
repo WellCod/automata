@@ -454,3 +454,39 @@ def test_retencao_preserva_gasto_corrente_e_pseudonimiza_competencia_antiga(
             .all()
         )
         assert owners == {current: user, previous: pseudonym(user)}
+
+
+def test_retencao_apaga_a_chave_da_pessoa_so_dos_meses_fechados(client: TestClient) -> None:
+    """O limite por pessoa (ADR-0065) precisa só do mês corrente; o resto não fica guardado."""
+    from app.budget import current_period
+    from app.db import get_engine
+    from app.models.usage import UsageEvent
+    from app.retention import purge
+    from app.spend_scope import person_key
+
+    current, previous = current_period(NOW), current_period(OLD)
+    key = person_key("integration", "integracao-ficticia", "pessoa-ficticia")
+    agent = _agent(client)
+    with Session(get_engine()) as session:
+        for period in (current, previous):
+            session.add(
+                UsageEvent(
+                    agent_config_id=agent,
+                    user_id="integration:integracao-ficticia",
+                    model_id="ficticio",
+                    period=period,
+                    cost=2,
+                    person_key=key,
+                    created_at=OLD,
+                )
+            )
+        session.commit()
+
+    purge(NOW, 30)
+    with Session(get_engine()) as session:
+        rows = session.execute(
+            select(UsageEvent.period, UsageEvent.person_key).where(
+                UsageEvent.agent_config_id == agent
+            )
+        ).tuples()
+        assert dict(rows.all()) == {current: key, previous: None}

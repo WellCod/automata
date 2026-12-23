@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+from app.routers.alert_thresholds import router as alert_thresholds_router
 from app.routers.alerts import router as alerts_router
 from app.routers.approvals import router as approvals_router
 from app.routers.audit import router as audit_router
@@ -51,6 +52,7 @@ from app.routers.users import router as users_router
 # do OpenAPI usam a mesma lista para os tipos do painel não divergirem.
 PROTECTED_ROUTERS: list[APIRouter] = [
     alerts_router,
+    alert_thresholds_router,
     approvals_router,
     audit_router,
     budget_router,

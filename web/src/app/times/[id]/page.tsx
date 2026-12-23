@@ -37,6 +37,7 @@ import {
 } from "@/components/memory-editor";
 import { KnowledgeSelector } from "@/components/knowledge-selector";
 import { McpToolsSelector } from "@/components/mcp-tools-selector";
+import { LintPanel } from "@/components/lint-panel";
 import { MetricsPanel } from "@/components/metrics-panel";
 import { ModelSelector } from "@/components/model-selector";
 import {
@@ -267,6 +268,10 @@ export default function TeamEditPage() {
   }
 
   const errors = form.formState.errors;
+  const getPayload = () => {
+    const values = form.getValues();
+    return values.model_id ? toPayload(values, data?.payload ?? null) : null;
+  };
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -495,6 +500,11 @@ export default function TeamEditPage() {
               )}
             />
           </form>
+          {canWrite && (
+            <div className="border-border mx-auto mt-5 max-w-3xl border-t pt-4">
+              <LintPanel getPayload={getPayload} />
+            </div>
+          )}
         </div>
 
         <aside className="border-border bg-background w-full flex-none border-t lg:sticky lg:top-11 lg:max-h-[calc(100vh-2.75rem)] lg:w-[400px] lg:overflow-y-auto lg:border-t-0 lg:border-l">

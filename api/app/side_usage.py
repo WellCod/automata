@@ -14,6 +14,7 @@ from app.db import get_engine
 from app.evals.judge import JudgeUsage
 from app.pricing import cost_or_estimate
 from app.repositories.usage import UsageRepository
+from app.spend_scope import attribution
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ def record_side_cost(caller: Caller, model_id: str, cost: float, *, provider: st
             billing_costs={provider: [cost]},
             run_id=caller.run_id,
             eval_run_id=evaluation.eval_run_id if evaluation else None,
+            **attribution(),
         )
         session.commit()
 
@@ -70,5 +72,6 @@ def record_side_usage(caller: Caller, model_id: str, usage: JudgeUsage) -> None:
             billing_costs={usage.billing_source: [cost]},
             run_id=caller.run_id,
             eval_run_id=evaluation.eval_run_id if evaluation else None,
+            **attribution(),
         )
         session.commit()

@@ -3,7 +3,7 @@
 import { useWorkspaceTab } from "@/lib/workspace-url";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Activity, ArrowLeft, FlaskConical, History, ListChecks } from "lucide-react";
+import { Activity, ArrowLeft, FlaskConical, History, ListChecks, TrendingUp } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useId } from "react";
@@ -11,6 +11,7 @@ import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
 import { ConfigLoadError, ConfigLoading } from "@/components/config-load-state";
 import { EvalSuitePanel } from "@/components/eval-suite-panel";
+import { MetricsPanel } from "@/components/metrics-panel";
 import { RunsPanel } from "@/components/runs-panel";
 import { VersionsPanel } from "@/components/versions-panel";
 import { WorkflowEditor } from "@/components/workflow-editor";
@@ -37,6 +38,7 @@ const PANEL_TABS = [
   { id: "teste" as const, label: "Teste", icon: FlaskConical },
   { id: "versoes" as const, label: "Versões", icon: History },
   { id: "runs" as const, label: "Execuções", icon: Activity },
+  { id: "metricas" as const, label: "Métricas", icon: TrendingUp },
   { id: "suite" as const, label: "Suíte", icon: ListChecks },
 ];
 
@@ -269,6 +271,7 @@ export default function WorkflowEditPage() {
               />
             )}
             {activePanel === "runs" && <RunsPanel agentId={id} />}
+            {activePanel === "metricas" && <MetricsPanel agentId={id} kind="workflow" />}
             {activePanel === "suite" && (
               <EvalSuitePanel
                 configId={id}

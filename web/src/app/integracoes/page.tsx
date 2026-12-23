@@ -9,6 +9,8 @@ import { apiErrorMessage } from "@/lib/api/errors";
 import { mcpSnippet } from "@/lib/mcp-snippet";
 import type { components } from "@/lib/api/schema.d.ts";
 import { CallerBudgetEditor } from "@/components/caller-budget";
+import { PersonLimitField, PersonLimitText } from "@/components/person-limit";
+import { parseUsd } from "@/lib/usd-input";
 import {
   AccessForm,
   CredentialList,
@@ -124,6 +126,7 @@ function NewIntegration({ onIssued }: { onIssued: (issued: Issued) => void }) {
   const [workflowIds, setWorkflowIds] = useState<string[]>([]);
   const [evalIds, setEvalIds] = useState<string[]>([]);
   const [dataSubjects, setDataSubjects] = useState(false);
+  const [personLimit, setPersonLimit] = useState("");
   const { data: testableAgents } = useTestable("agent");
   const { data: testableTeams } = useTestable("team");
   const { data: testableWorkflows } = useTestable("workflow");
@@ -143,6 +146,7 @@ function NewIntegration({ onIssued }: { onIssued: (issued: Issued) => void }) {
           workflow_ids: workflowIds,
           eval_ids: evalIds,
           data_subjects: dataSubjects,
+          person_monthly_usd: parseUsd(personLimit),
           expires_in_days: days,
         },
       });
@@ -156,6 +160,7 @@ function NewIntegration({ onIssued }: { onIssued: (issued: Issued) => void }) {
       setWorkflowIds([]);
       setEvalIds([]);
       setDataSubjects(false);
+      setPersonLimit("");
       void queryClient.invalidateQueries({ queryKey: ["integrations"] });
       onIssued(issued);
     },
@@ -300,6 +305,13 @@ function NewIntegration({ onIssued }: { onIssued: (issued: Issued) => void }) {
         )}
       </fieldset>
 
+      <PersonLimitField
+        audience="integration"
+        value={personLimit}
+        onChange={setPersonLimit}
+        className={inputCls}
+      />
+
       {issue.isError && (
         <p className="text-destructive text-[13px]" role="alert">
           {issue.error.message}
@@ -395,6 +407,7 @@ function IntegrationRow({ item, names }: { item: Integration; names: Record<stri
             Pede dados de titulares
           </span>
         )}
+        <PersonLimitText value={item.person_monthly_usd} />
         {item.webhook && (
           <span className="text-muted-foreground text-[13px]">Avisa: {item.webhook.host}</span>
         )}

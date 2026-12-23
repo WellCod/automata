@@ -31,6 +31,7 @@ from app.models.config import AgentConfig
 from app.privacy import EXECUTION_ERROR, redact_text
 from app.secrets import decrypt_json
 from app.settings import get_settings
+from app.spend_scope import current_person, person_in
 
 logger = logging.getLogger(__name__)
 
@@ -746,13 +747,17 @@ async def _answer(
         if not await asyncio.to_thread(_admit_model, message_ids, subjects):
             await asyncio.to_thread(_mark_turn, message_ids, "cancelled")
             return True
+        # o remetente vem do webhook assinado: é dele o gasto deste turno (ADR-0065)
+        current_person.set(person_in("channel", channel.id, user_id))
         timeout_s = WORKFLOW_TIMEOUT_S if is_workflow else RUN_TIMEOUT_S
         run = await _run_message(target, saved, text, session_id, user_id, timeout_s)
         if run is None or await asyncio.to_thread(_message_status, saved.message_id) != PROCESSING:
             await asyncio.to_thread(_mark_turn, message_ids, "cancelled")
             return True
-        if is_workflow and run.status == RunStatus.error:
-            # o texto do run com erro é interno; o cliente recebe o aviso de falha
+        over_budget = is_workflow and target.automata_budget and target.automata_budget.block
+        if is_workflow and run.status == RunStatus.error and not over_budget:
+            # o texto do run com erro é interno; o cliente recebe o aviso de falha. O do
+            # orçamento é escrito para quem lê e sai como resposta, igual ao do agente
             raise RuntimeError("workflow terminou com erro")
     except Exception as exc:
         if await asyncio.to_thread(_message_status, saved.message_id) != PROCESSING:

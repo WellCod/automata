@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -413,3 +414,79 @@ def test_aviso_nao_sai_para_quem_renovou_nem_para_validade_curta(
     _expire_in(revoked["id"], timedelta(days=3))
     client.delete(f"/api/v1/integrations/{revoked['id']}", headers=_owner()).raise_for_status()
     assert _notices(revoked["id"]) == []
+
+
+def _spend_as(agent_id: str, integration_id: str, end_user: str | None, cost: float) -> None:
+    from app.db import get_engine
+    from app.repositories.usage import UsageRepository
+    from app.spend_scope import person_key
+
+    with Session(get_engine()) as session:
+        UsageRepository(session).record_event(
+            agent_config_id=UUID(agent_id),
+            user_id=f"integration:{integration_id}",
+            model_id="claude-haiku-4-5",
+            input_tokens=1,
+            output_tokens=1,
+            total_tokens=2,
+            cost=cost,
+            person_key=person_key("integration", integration_id, end_user),
+        )
+        session.commit()
+
+
+def test_teto_por_pessoa_vale_em_rest_mcp_e_fila(client: TestClient) -> None:
+    """O teto é da pessoa em cada caminho; o /mcp não informa `end_user` e cai no balde único."""
+    from app.db import get_engine
+    from app.models.run import AgentRun
+    from app.person_budget import PERSON_BUDGET_MESSAGE
+
+    agent_id = _publish(client, "teto em todo caminho")
+    issued = _create(client, agent_id, person_monthly_usd=1)
+    assert issued["person_monthly_usd"] == 1
+    token = issued["token"]
+    _spend_as(agent_id, issued["id"], "ana", 1)
+    ana = {"factory_input": json.dumps({"end_user": "ana"})}
+    bruno = {"factory_input": json.dumps({"end_user": "bruno"})}
+    assert _run(client, agent_id, token, **ana).json()["content"] == PERSON_BUDGET_MESSAGE
+    assert _run(client, agent_id, token, **bruno).json()["content"] != PERSON_BUDGET_MESSAGE
+
+    assert PERSON_BUDGET_MESSAGE not in _mcp_run(client, agent_id, token)
+    _spend_as(agent_id, issued["id"], None, 1)
+    assert PERSON_BUDGET_MESSAGE in _mcp_run(client, agent_id, token)
+
+    statuses = {}
+    for person, form in (("ana", ana), ("bruno", bruno)):
+        queued = _run(client, agent_id, token, background="true", **form)
+        assert queued.status_code == 202, queued.text
+        statuses[person] = queued.json()["run_id"]
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        with Session(get_engine()) as session:
+            found = dict(
+                session.execute(
+                    select(AgentRun.run_id, AgentRun.status).where(
+                        AgentRun.run_id.in_(statuses.values())
+                    )
+                )
+                .tuples()
+                .all()
+            )
+        if len(found) == 2:
+            break
+        time.sleep(0.5)
+    assert found == {statuses["ana"]: "blocked", statuses["bruno"]: "success"}
+
+
+def test_put_sem_o_teto_mantem_e_null_remove(client: TestClient) -> None:
+    agent_id = _publish(client, "teto no cadastro")
+    issued = _create(client, agent_id, person_monthly_usd=2.5)
+    path = f"/api/v1/integrations/{issued['id']}"
+    body = {"name": "loja fictícia", "agent_ids": [agent_id]}
+    kept = client.put(path, json=body, headers=_owner()).json()
+    assert kept["person_monthly_usd"] == 2.5
+    removed = client.put(path, json={**body, "person_monthly_usd": None}, headers=_owner()).json()
+    assert removed["person_monthly_usd"] is None
+    # arredondado para centavos viraria zero e barraria todo mundo
+    refused = client.put(path, json={**body, "person_monthly_usd": 0.001}, headers=_owner())
+    assert refused.status_code == 422

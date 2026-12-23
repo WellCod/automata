@@ -7,6 +7,7 @@ from sqlalchemy import Date, bindparam, cast, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
+from app.member_shares import merge_shares
 from app.models.feedback import RunFeedback
 from app.models.run import AgentRun
 from app.models.usage import UsageEvent
@@ -81,6 +82,7 @@ class RunRepository:
         observed_detail: list[dict[str, Any]] | None = None,
         stop_reason: str | None = None,
         version_id: UUID | None = None,
+        member_usage: list[dict[str, Any]] | None = None,
     ) -> AgentRun:
         run = AgentRun(
             agent_config_id=agent_config_id,
@@ -103,6 +105,7 @@ class RunRepository:
             observed_detail=observed_detail,
             stop_reason=stop_reason,
             version_id=version_id,
+            member_usage=member_usage,
         )
         self._session.add(run)
         self._session.flush()
@@ -190,6 +193,7 @@ class RunRepository:
         observed_detail: list[dict[str, Any]] | None = None,
         stop_reason: str | None = None,
         version_id: UUID | None = None,
+        member_usage: list[dict[str, Any]] | None = None,
     ) -> AgentRun:
         """Atualiza o run de mesmo run_id (pausado e retomado) ou cria um novo."""
         existing = None
@@ -221,6 +225,7 @@ class RunRepository:
                 observed_detail=observed_detail,
                 stop_reason=stop_reason,
                 version_id=version_id,
+                member_usage=member_usage,
             )
         existing.status = status
         existing.error = error
@@ -231,6 +236,9 @@ class RunRepository:
         existing.stop_reason = stop_reason
         if version_id is not None:
             existing.version_id = version_id
+        if member_usage:
+            # o continue traz só o que os membros gastaram depois da pausa
+            existing.member_usage = merge_shares(existing.member_usage, member_usage)
         if screened_tools:
             # o continue do run pausado traz só as retiradas da rodada nova
             existing.screened_tools = [*(existing.screened_tools or []), *screened_tools]

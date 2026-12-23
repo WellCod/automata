@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { PersonLimitField, PersonLimitText } from "@/components/person-limit";
 import { Button } from "@/components/ui/button";
 import { PasswordInput } from "@/components/ui/password-input";
 import { Badge } from "@/components/ui/status-badge";
@@ -17,6 +18,7 @@ import {
   useSaveChannel,
 } from "@/lib/api/channels";
 import { apiErrorMessage } from "@/lib/api/errors";
+import { parseUsd, usdText } from "@/lib/usd-input";
 
 const inputCls =
   "w-full rounded border border-border bg-[var(--input)] px-3 py-1.5 text-[13px] text-foreground placeholder:text-muted-foreground focus:border-accent focus:outline-none";
@@ -80,7 +82,18 @@ function ChannelForm({ channel, onDone }: FormProps) {
     (channel?.exit_keywords ?? ["sair", "apagar meus dados"]).join(", "),
   );
 
+  const [personLimit, setPersonLimit] = useState(usdText(channel?.person_monthly_usd));
+  const [limitError, setLimitError] = useState<string | null>(null);
+
   function submit() {
+    let personMonthlyUsd: number | null;
+    try {
+      personMonthlyUsd = parseUsd(personLimit);
+    } catch (error) {
+      setLimitError((error as Error).message);
+      return;
+    }
+    setLimitError(null);
     const handoffKeywords = keywords
       .split(",")
       .map((word) => word.trim())
@@ -94,6 +107,7 @@ function ChannelForm({ channel, onDone }: FormProps) {
       handoff_message: message,
       welcome_message: welcome,
       exit_keywords: words(exitWords),
+      person_monthly_usd: personMonthlyUsd,
     };
     const args =
       channel === null
@@ -249,6 +263,18 @@ function ChannelForm({ channel, onDone }: FormProps) {
         </label>
       </fieldset>
 
+      <PersonLimitField
+        audience="channel"
+        value={personLimit}
+        onChange={setPersonLimit}
+        className={inputCls}
+      />
+
+      {limitError && (
+        <p className="text-destructive text-[12px]" role="alert">
+          {limitError}
+        </p>
+      )}
       {save.error && <p className="text-destructive text-[12px]">{save.error.message}</p>}
       <div className="flex justify-end gap-2">
         <Button size="sm" type="button" onClick={onDone}>
@@ -321,6 +347,7 @@ function ChannelRow({ channel, onEdit }: { channel: Channel; onEdit: () => void 
       <p className="text-muted-foreground text-[12px] break-all">
         Webhook: <code className="text-foreground">{webhookUrl(channel)}</code>
       </p>
+      <PersonLimitText value={channel.person_monthly_usd} />
       <div className="flex flex-wrap gap-2">
         <Button size="xs" onClick={() => test.mutate()} disabled={test.isPending}>
           {test.isPending ? "Testando…" : "Testar credencial"}

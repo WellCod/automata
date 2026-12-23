@@ -37,6 +37,8 @@ from app.agents.factory import (
 )
 from app.agents.paused_version import is_continue, paused_versions
 from app.agents.tracking import RunTracking, TrackedWorkflow
+from app.budget import RULE_BUDGET, budget_model_ids
+from app.schemas.config import ConfigPayload
 from app.schemas.workflow import (
     STEP_REF,
     ConditionNode,
@@ -48,6 +50,8 @@ from app.schemas.workflow import (
     WorkflowNode,
     WorkflowRule,
 )
+from app.settings import demo_replay
+from app.workflow_budget import WorkflowBudget, current_workflow_budget
 
 
 def _text(value: Any) -> str:
@@ -111,6 +115,14 @@ class ResolvedStep:
     agent: ResolvedVersion | None = None
     team: ResolvedTeam | None = None
 
+    def payloads(self) -> list[ConfigPayload]:
+        """Versões que podem chamar modelo nesta etapa: o agente, ou o líder e os membros."""
+        if self.agent is not None:
+            return [self.agent.payload]
+        if self.team is None:
+            return []
+        return [self.team.leader.payload, *(member.payload for _, member in self.team.members)]
+
 
 @dataclass
 class ResolvedWorkflow:
@@ -123,6 +135,9 @@ class ResolvedWorkflow:
     executors: dict[str, ResolvedStep]
     history_runs: int = 0
     version_id: UUID | None = None
+    # teto do mês e os modelos que as etapas podem chamar (ADR-0065)
+    budget_limit_usd: float | None = None
+    model_ids: tuple[str, ...] = ()
 
 
 def history_kwargs(resolved: ResolvedWorkflow) -> dict[str, Any]:
@@ -160,7 +175,25 @@ def load_workflow(
         executors,
         workflow.history_runs,
         version_id=resolved.version_id,
+        budget_limit_usd=resolved.budget_limit_usd,
+        model_ids=budget_model_ids(*(p for step in executors.values() for p in step.payloads())),
     )
+
+
+def track_workflow(
+    workflow: TrackedWorkflow, config_id: UUID, resolved: ResolvedWorkflow
+) -> TrackedWorkflow:
+    """Liga o registro do run e o orçamento ao workflow montado."""
+    workflow.automata_config_id = config_id
+    workflow.automata_version_id = resolved.version_id
+    if resolved.budget_limit_usd is not None:
+        workflow.automata_budget = WorkflowBudget(
+            # no replay da demo nenhum modelo é chamado, então não há preço a exigir
+            config_id,
+            resolved.budget_limit_usd,
+            () if demo_replay() else resolved.model_ids,
+        )
+    return workflow
 
 
 def _find(outputs: dict[str, StepOutput] | None, name: str) -> StepOutput | None:
@@ -245,7 +278,18 @@ class FlowStep(Step):
             raise StepStopsWorkflow(str(error)) from error
         raise error
 
+    async def _check_budget(self) -> None:
+        """Para o fluxo antes da etapa quando o gasto do mês chegou ao teto (ADR-0065).
+
+        Toda etapa passa por aqui, em laço, ramo paralelo e retomada. O erro é o que todos os
+        contêineres repassam: "se falhar, segue" não vale para orçamento.
+        """
+        budget = current_workflow_budget.get()
+        if budget is not None and await budget.blocks(self.name):
+            raise StepStopsWorkflow(RULE_BUDGET)
+
     async def aexecute(self, step_input: StepInput, *args: Any, **kwargs: Any) -> StepOutput:
+        await self._check_budget()
         try:
             return await super().aexecute(step_input, *args, **kwargs)
         except RunCancelledException, UnresolvableCallableError:
@@ -256,6 +300,7 @@ class FlowStep(Step):
     async def aexecute_stream(
         self, step_input: StepInput, *args: Any, **kwargs: Any
     ) -> AsyncIterator[Any]:
+        await self._check_budget()
         try:
             async for event in super().aexecute_stream(step_input, *args, **kwargs):
                 yield event
@@ -471,9 +516,7 @@ def workflow_from(
         user_id=user_id,
         **history_kwargs(resolved),
     )
-    workflow.automata_config_id = config_id
-    workflow.automata_version_id = resolved.version_id
-    return workflow
+    return track_workflow(workflow, config_id, resolved)
 
 
 def make_workflow_factory(config_id: UUID, db: BaseDb | AsyncBaseDb) -> WorkflowFactory:

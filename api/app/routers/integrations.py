@@ -32,6 +32,7 @@ from app.models.caller_budget import CallerBudget
 from app.models.config import AgentConfig, AgentConfigVersion
 from app.models.integration import Integration, IntegrationToken
 from app.repositories.config import ConfigRepository
+from app.schemas.budget import PersonLimit, person_limit
 from app.schemas.config import ConfigKind
 from app.schemas.names import ResourceName
 from app.services.config import confirmation_in_steps
@@ -61,6 +62,8 @@ class IntegrationUpdate(BaseModel):
     eval_ids: list[UUID] = Field(default_factory=list)
     # pedidos de exportação e exclusão do próprio titular, integration:<id> (ADR-0036)
     data_subjects: bool = False
+    # teto mensal em dólar de cada usuário final; ausente no PUT mantém o atual, null remove
+    person_monthly_usd: PersonLimit = None
 
 
 class IntegrationInput(IntegrationUpdate):
@@ -105,6 +108,7 @@ class IntegrationResponse(BaseModel):
     workflow_ids: list[UUID]
     eval_ids: list[UUID]
     data_subjects: bool = False
+    person_monthly_usd: float | None = None
     created_by: str
     created_at: datetime
     # da credencial mais nova
@@ -191,6 +195,7 @@ def _response_fields(
         workflow_ids=[UUID(i) for i in integration.workflow_ids],
         eval_ids=[UUID(i) for i in integration.eval_ids],
         data_subjects=_DATA_SUBJECTS_SCOPE in integration.scopes,
+        person_monthly_usd=_person_limit_usd(integration),
         created_by=integration.created_by,
         created_at=integration.created_at,
         expires_at=items[0].expires_at,
@@ -289,8 +294,16 @@ def _refuse_empty_access(body: IntegrationUpdate) -> None:
         )
 
 
+def _person_limit_usd(integration: Integration) -> float | None:
+    limit_usd = integration.person_monthly_usd
+    return float(limit_usd) if limit_usd is not None else None
+
+
 def _apply_access(integration: Integration, body: IntegrationUpdate) -> None:
     integration.name = body.name
+    if "person_monthly_usd" in body.model_fields_set:
+        # script que ainda não conhece o campo não apaga o teto sem querer
+        integration.person_monthly_usd = person_limit(body.person_monthly_usd)
     integration.agent_ids = [str(i) for i in body.agent_ids]
     integration.team_ids = [str(i) for i in body.team_ids]
     integration.workflow_ids = [str(i) for i in body.workflow_ids]
@@ -317,6 +330,7 @@ def _access_snapshot(integration: Integration) -> dict[str, object]:
         "workflow_ids": integration.workflow_ids,
         "eval_ids": integration.eval_ids,
         "data_subjects": _DATA_SUBJECTS_SCOPE in integration.scopes,
+        "person_monthly_usd": _person_limit_usd(integration),
     }
 
 

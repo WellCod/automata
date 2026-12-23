@@ -49,7 +49,7 @@ def lint_payload(payload: ConfigPayload) -> list[LintWarning]:
     return warnings
 
 
-def _instruction_sections(payload: ConfigPayload) -> dict[str, str]:
+def instruction_sections(payload: ConfigPayload) -> dict[str, str]:
     instructions = payload.instructions
     return {
         "persona": instructions.persona,
@@ -61,7 +61,7 @@ def _instruction_sections(payload: ConfigPayload) -> dict[str, str]:
 
 
 def _check_provider_coupling(payload: ConfigPayload, out: list[LintWarning]) -> None:
-    for section_name, text in _instruction_sections(payload).items():
+    for section_name, text in instruction_sections(payload).items():
         if not text:
             continue
         lowered_text = text.lower()
@@ -84,7 +84,7 @@ def _check_tool_citations(payload: ConfigPayload, out: list[LintWarning]) -> Non
     if any(binding.tools is None for binding in payload.mcp_servers):
         return
     enabled = {tool for binding in payload.mcp_servers for tool in binding.tools or []}
-    all_text = " ".join(_instruction_sections(payload).values()).lower()
+    all_text = " ".join(instruction_sections(payload).values()).lower()
     for tool in KNOWN_TOOLS:
         if tool in all_text and tool not in enabled:
             out.append(

@@ -10,6 +10,8 @@ export const EVENT_LABELS: Record<AlertEvent, string> = {
   "caller_budget.warning": "Orçamento de quem chama perto do limite",
   "caller_budget.exceeded": "Orçamento de quem chama estourado",
   "errors.spike": "Pico de erro",
+  // limites escolhidos na página Alertas (ADR-0065)
+  "latency.high": "Respostas lentas",
   // canal que parou de conseguir enviar (ADR-0051)
   "channel.failing": "Canal não consegue enviar",
   "suite.regressed": "Suíte regrediu",
@@ -27,6 +29,10 @@ export const EVENT_LABELS: Record<AlertEvent, string> = {
   "conversation.waiting": "Conversa esperando atendente",
   // credencial sem substituta a 14, 7 e 1 dia do vencimento (ADR-0052)
   "integration.expiring": "Credencial de integração perto de vencer",
+  // base e servidor MCP (ADR-0065)
+  "knowledge.stale": "Base com conteúdo desatualizado",
+  "knowledge.sync_failing": "Base sem conseguir sincronizar",
+  "mcp.changed": "Servidor MCP mudou uma ferramenta",
 };
 
 export const ALERT_EVENTS = Object.keys(EVENT_LABELS) as AlertEvent[];

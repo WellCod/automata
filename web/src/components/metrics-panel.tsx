@@ -4,10 +4,12 @@ import dynamic from "next/dynamic";
 import { formatDuration } from "@/lib/format";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { AgentAlertLimitsSection } from "@/components/alert-limits";
 import { BudgetSection } from "@/components/budget-section";
 import { Button } from "@/components/ui/button";
 import { InfoHint } from "@/components/ui/info-hint";
 import client from "@/lib/api/client";
+import { useCan } from "@/lib/api/users";
 import { blockedHint, observedHint } from "@/lib/guardrail-labels";
 import { LATENCY_HINTS } from "@/lib/metric-hints";
 import type { components } from "@/lib/api/schema.d.ts";
@@ -24,6 +26,7 @@ type AgentMetricsResponse = components["schemas"]["AgentMetricsResponse"];
 
 interface Props {
   agentId: string;
+  kind?: "agent" | "workflow";
 }
 
 const PERIODS = [
@@ -61,8 +64,10 @@ function MetricCard({
   );
 }
 
-export function MetricsPanel({ agentId }: Props) {
+export function MetricsPanel({ agentId, kind = "agent" }: Props) {
   const [period, setPeriod] = useState<Period>("30d");
+  // os limites de aviso são do owner, como os destinos
+  const canSetAlerts = useCan("integrations:write");
 
   const { data, isPending, isError } = useQuery<AgentMetricsResponse>({
     queryKey: ["metrics", agentId, period],
@@ -77,7 +82,8 @@ export function MetricsPanel({ agentId }: Props) {
 
   return (
     <div className="flex flex-col gap-3">
-      <BudgetSection configId={agentId} />
+      <BudgetSection configId={agentId} kind={kind} />
+      {canSetAlerts && <AgentAlertLimitsSection configId={agentId} />}
       <div className="flex gap-1">
         {PERIODS.map((option) => (
           <Button

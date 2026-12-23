@@ -87,6 +87,7 @@ describe("integrações", () => {
         eval_ids: [],
         data_subjects: false,
         expires_in_days: 30,
+        person_monthly_usd: null,
       },
     });
     const dialog = await screen.findByRole("alertdialog", { name: /token emitido/i });

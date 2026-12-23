@@ -17,6 +17,7 @@ from typing import Any
 from agno.run.agent import RunOutput
 
 from app.billing_source import BillingCosts, merge_billing_costs
+from app.member_shares import TOKEN_FIELDS, add_costs, empty_share
 from app.pricing import billing_costs, run_cost
 
 
@@ -43,14 +44,19 @@ class MemberUsage:
 
     # id do run do membro → (métricas do run, modelo configurado do membro)
     member_runs: dict[str, tuple[Any, str]] = field(default_factory=dict)
+    # id do run do membro → (id do config, nome), para mostrar o gasto de cada um
+    member_names: dict[str, tuple[str, str]] = field(default_factory=dict)
 
-    def hook(self, member_model_id: str) -> Callable[[RunOutput], Awaitable[None]]:
+    def hook(
+        self, member_model_id: str, member_id: str = "", member_name: str = ""
+    ) -> Callable[[RunOutput], Awaitable[None]]:
         """Gancho de saída para o membro; precisa vir antes dos que podem barrar a saída."""
 
         # o Agno passa ao gancho os argumentos pelo nome: o parâmetro tem que ser `run_output`
         async def record_member_usage(run_output: RunOutput) -> None:
             if run_output.metrics is not None and run_output.run_id:
                 self.member_runs[run_output.run_id] = (run_output.metrics, member_model_id)
+                self.member_names[run_output.run_id] = (member_id, member_name)
 
         return record_member_usage
 
@@ -69,12 +75,18 @@ class MemberUsage:
                 cost = (cost or 0.0) + member_cost
         return MemberTotals(input_tokens, output_tokens, total_tokens, cost, by_source)
 
+    def by_member(self) -> list[dict[str, Any]]:
+        """Consumo de cada membro, na ordem em que entrou; o membro chamado duas vezes soma."""
+        shares: dict[str, dict[str, Any]] = {}
+        for run_id, (metrics, member_model_id) in self.member_runs.items():
+            member_id, member_name = self.member_names.get(run_id, ("", ""))
+            share = shares.setdefault(member_id, empty_share(member_id, member_name))
+            share["runs"] += 1
+            for name in TOKEN_FIELDS:
+                share[name] += int(getattr(metrics, name, 0) or 0)
+            share["cost"] = add_costs(share["cost"], run_cost(metrics, member_model_id))
+        return list(shares.values())
+
     def clear(self) -> None:
         self.member_runs.clear()
-
-
-def add_costs(leader_cost: float | None, members_cost: float | None) -> float | None:
-    """Soma os custos conhecidos; vazio só quando nenhum dos dois tem preço."""
-    if leader_cost is None and members_cost is None:
-        return None
-    return (leader_cost or 0.0) + (members_cost or 0.0)
+        self.member_names.clear()

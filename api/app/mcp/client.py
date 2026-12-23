@@ -17,7 +17,7 @@ from fastmcp.client.transports import StreamableHttpTransport
 from app.mcp.contracts import changed_contract, model_tool_schema, tool_catalog
 from app.mcp.demo import demo_server
 from app.mcp.egress import check_mcp_url, guarded_mcp_client
-from app.mcp.observed import record_observed
+from app.mcp.observed import record_missing, record_observed
 from app.models.mcp_server import McpServer
 from app.schemas.mcp_server import McpToolInfo
 from app.secrets import decrypt_json
@@ -48,6 +48,9 @@ class _GuardedMCPTools(MCPTools):
     # último catálogo gravado: evita ir ao banco em todo run quando nada mudou
     observed_contracts: dict[str, McpToolInfo] | None = None
     on_observed: Callable[[list[McpToolInfo]], None] | None = None
+    # liberadas no agente que o servidor deixou de listar: o Agno recusa a conexão inteira
+    missing_tools: list[str] | None = None
+    on_missing: Callable[[list[str]], None] | None = None
     # resposta fixa por ferramenta, só no run da suíte (ADR-0064)
     simulated: Mapping[str, str] | None = None
     # nenhuma ferramenta precisa do servidor: o run não abre conexão
@@ -90,6 +93,20 @@ class _GuardedMCPTools(MCPTools):
             return
         observed.update({tool.name: tool for tool in different})
         await asyncio.to_thread(self.on_observed, different)
+
+    def _check_tools_filters(
+        self,
+        available_tools: list[str],
+        include_tools: list[str] | None = None,
+        exclude_tools: list[str] | None = None,
+    ) -> None:
+        """Anota o que sumiu antes de o Agno recusar a conexão com um erro que ele engole.
+
+        Lista vazia não conta: costuma ser o servidor subindo, e não uma mudança.
+        """
+        if available_tools:
+            self.missing_tools = sorted(set(include_tools or []) - set(available_tools))
+        super()._check_tools_filters(available_tools, include_tools, exclude_tools)
 
     def _block_until_review(self, name: str, function: Function) -> None:
         """Troca a chamada pelo aviso, só com o que já estava aprovado à vista do modelo."""
@@ -168,6 +185,8 @@ class _GuardedMCPTools(MCPTools):
         self.session = await client.__aenter__()
         self._active_contexts.append(client)
         await self.initialize()
+        if self.missing_tools and self.on_missing is not None:
+            await asyncio.to_thread(self.on_missing, self.missing_tools)
         if self.initialized and self.approved_contracts is not None:
             prefix = f"{self.tool_name_prefix}_"
             seen: list[McpToolInfo] = []
@@ -244,6 +263,7 @@ def build_mcp_tools(
             server.observed_tools if server.observed_tools is not None else server.tools_snapshot
         )
         tools.on_observed = partial(record_observed, server.id, server.url)
+        tools.on_missing = partial(record_missing, server.id, server.url)
         tools.simulated = simulated
         tools.offline = offline
     return tools

@@ -16,7 +16,7 @@ from uuid import UUID
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.db import get_engine
+from app.db import get_engine, one_of
 from app.knowledge.ingest import ingest, remove_content
 from app.knowledge.path_filter import allowed
 from app.knowledge.schedule import next_at
@@ -146,6 +146,7 @@ def _finish(connector_id: UUID, status: str, message: str | None, summary: SyncS
         connector.last_message = message
         connector.last_summary = asdict(summary)
         connector.last_sync_at = now
+        connector.sync_failures = connector.sync_failures + 1 if status == "failed" else 0
         run_again = connector.next_sync_at is not None and connector.next_sync_at <= now
         if run_again:
             connector.last_status = "running"
@@ -162,6 +163,26 @@ def _beat(connector_id: UUID) -> None:
             update(KnowledgeConnector)
             .where(KnowledgeConnector.id == connector_id)
             .values(sync_heartbeat_at=datetime.now(UTC))
+        )
+        session.commit()
+
+
+def _mark_checked(known: Known, files: list[RemoteFile], fetched: set[UUID | None]) -> None:
+    """O arquivo que a origem listou na mesma versão foi conferido: não está desatualizado."""
+    listed = {file.path for file in files}
+    checked = [
+        content_id
+        for path, (content_id, _, _) in known.items()
+        if path in listed and content_id not in fetched
+    ]
+    if not checked:
+        return
+    with Session(get_engine()) as session:
+        session.execute(
+            update(KnowledgeContent)
+            .where(one_of(KnowledgeContent.id, checked))
+            # o onupdate diria que o documento mudou
+            .values(last_ok_at=datetime.now(UTC), updated_at=KnowledgeContent.updated_at)
         )
         session.commit()
 
@@ -244,6 +265,7 @@ def _sync_once(connector_id: UUID) -> tuple[SyncSummary, bool]:
         observed_paths = None if source.truncated else {file.path for file in observed}
         sync_plan = plan(known, files, observed_paths=observed_paths)
         summary.unchanged = sync_plan.unchanged
+        _mark_checked(known, files, {existing for _, existing in sync_plan.fetch})
         for file, existing in sync_plan.fetch:
             try:
                 file_bytes = source.download(file)

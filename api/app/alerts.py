@@ -14,14 +14,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app import budget, mailer
 from app.db import get_engine
 from app.evals import webhook
-from app.models.alert import AlertDestination, AlertSent
+from app.models.alert import AlertDestination, AlertSent, AlertThreshold
 from app.models.config import AgentConfig
 from app.models.run import AgentRun
 from app.secrets import SecretsKeyMissing
@@ -33,11 +33,15 @@ BUDGET_EXCEEDED = "budget.exceeded"
 ERRORS_SPIKE = "errors.spike"
 SUITE_EVENTS = ("suite.regressed", "suite.failing", "suite.recovered")
 CHANNEL_FAILING = "channel.failing"
-EVENTS = (BUDGET_WARNING, BUDGET_EXCEEDED, ERRORS_SPIKE, CHANNEL_FAILING, *SUITE_EVENTS)
-
-SPIKE_WINDOW = timedelta(minutes=15)
-SPIKE_MIN_RUNS = 5
-SPIKE_ERROR_RATE = 0.5
+LATENCY_HIGH = "latency.high"
+EVENTS = (
+    BUDGET_WARNING,
+    BUDGET_EXCEEDED,
+    ERRORS_SPIKE,
+    LATENCY_HIGH,
+    CHANNEL_FAILING,
+    *SUITE_EVENTS,
+)
 # envios recusados seguidos, sem nenhum aceito depois, que indicam canal parado
 CHANNEL_MIN_FAILURES = 3
 
@@ -128,7 +132,8 @@ def _budget_text(event: str, config: AgentConfig, state: budget.BudgetState) -> 
     stop = (
         "Os próximos runs ficam barrados até o mês virar ou o limite subir."
         if state.hard_stop
-        else "O bloqueio está desligado: o agente continua atendendo."
+        else "O bloqueio está desligado: "
+        f"{'o fluxo' if config.kind == 'workflow' else 'o agente'} continua atendendo."
     )
     return (
         f"Orçamento de {config.name} estourou: {_usd(state.spent_usd)} de "
@@ -177,66 +182,168 @@ def check_budgets(session: Session, now: datetime) -> list[tuple[UUID, str]]:
     return sent
 
 
-def is_spike(runs: int, errors: int) -> bool:
-    """Pico: ao menos SPIKE_MIN_RUNS runs na janela e SPIKE_ERROR_RATE deles com erro."""
-    return runs >= SPIKE_MIN_RUNS and errors / runs >= SPIKE_ERROR_RATE
+@dataclass(frozen=True)
+class Limits:
+    """Quando avisar de erro e de latência (ADR-0065); os padrões valem sem nada gravado."""
+
+    # vazio desliga o aviso
+    error_rate_percent: int | None = 50
+    p95_ms: int | None = None
+    min_runs: int = 5
+    window_minutes: int = 15
+
+
+DEFAULT_LIMITS = Limits()
+
+
+def limits_in_use(session: Session) -> tuple[Limits, dict[UUID, Limits]]:
+    """Limites da instância e as exceções por config, que substituem todos os valores."""
+    instance = DEFAULT_LIMITS
+    exceptions: dict[UUID, Limits] = {}
+    for row in session.scalars(select(AlertThreshold)):
+        limits = Limits(row.error_rate_percent, row.p95_ms, row.min_runs, row.window_minutes)
+        if row.agent_config_id is None:
+            instance = limits
+        else:
+            exceptions[row.agent_config_id] = limits
+    return instance, exceptions
+
+
+def is_spike(runs: int, errors: int, limits: Limits = DEFAULT_LIMITS) -> bool:
+    """Pico: o mínimo de runs na janela e a taxa de erro no limite ou acima."""
+    if limits.error_rate_percent is None or runs < limits.min_runs:
+        return False
+    return errors * 100 >= limits.error_rate_percent * runs
+
+
+def is_slow(answered: int, p95_ms: float | None, limits: Limits) -> bool:
+    """Latência alta: o mínimo de respostas na janela e o p95 acima do limite."""
+    if limits.p95_ms is None or p95_ms is None or answered < limits.min_runs:
+        return False
+    return p95_ms > limits.p95_ms
 
 
 @dataclass(frozen=True)
-class ErrorRate:
+class RecentRuns:
     config_id: UUID
     runs: int
     errors: int
+    p95_ms: float | None
+
+    @property
+    def answered(self) -> int:
+        return self.runs - self.errors
 
 
-def error_rates(session: Session, now: datetime) -> list[ErrorRate]:
-    """Taxa de erro recente por config, só de conversa: bloqueio não é erro e teste fica fora."""
-    error_count = func.sum(case((AgentRun.status == "error", 1), else_=0))
+def recent_runs(session: Session, now: datetime, window_minutes: int) -> list[RecentRuns]:
+    """Erros e p95 recentes por config, só de conversa: bloqueio não é erro e teste fica fora.
+
+    O p95 é só das respostas: o erro costuma voltar rápido e esconderia a lentidão.
+    """
+    is_error = AgentRun.status == "error"
+    p95 = func.percentile_cont(0.95).within_group(AgentRun.duration_ms)
     rows = session.execute(
-        select(AgentRun.agent_config_id, func.count(AgentRun.id), error_count)
+        select(
+            AgentRun.agent_config_id,
+            func.count(AgentRun.id),
+            func.count(AgentRun.id).filter(is_error),
+            p95.filter(~is_error),
+        )
         .where(
-            AgentRun.created_at >= now - SPIKE_WINDOW,
+            AgentRun.created_at >= now - timedelta(minutes=window_minutes),
             AgentRun.status.in_(("success", "error")),
             AgentRun.eval_run_id.is_(None),
         )
         .group_by(AgentRun.agent_config_id)
     )
     return [
-        ErrorRate(config_id=config_id, runs=int(run_count), errors=int(errors or 0))
-        for config_id, run_count, errors in rows
+        RecentRuns(config_id, int(runs), int(errors), float(p95) if p95 is not None else None)
+        for config_id, runs, errors, p95 in rows
     ]
 
 
-def check_errors(session: Session, now: datetime) -> list[UUID]:
-    """Rodada do poller: aviso de pico de erro, no máximo um por config por hora."""
-    if not destinations_for(session, ERRORS_SPIKE):
+def _notice_window(now: datetime, window_minutes: int) -> str:
+    """Período em que o mesmo aviso sai uma vez só: uma hora ou a janela, a que for maior.
+
+    Com janela de um dia, os mesmos erros seguem contando por um dia: avisar de hora em hora
+    seria repetir a notícia.
+    """
+    hours = -(-window_minutes // 60)
+    if hours <= 1:
+        return now.strftime("%Y%m%d%H")
+    return f"{hours}h{int(now.timestamp()) // (hours * 3600)}"
+
+
+def _span(window_minutes: int) -> str:
+    """Tamanho da janela no texto do aviso, em horas quando é hora cheia."""
+    if window_minutes % 60:
+        return f"nos últimos {window_minutes} minutos"
+    hours = window_minutes // 60
+    return "na última hora" if hours == 1 else f"nas últimas {hours} horas"
+
+
+def _seconds(milliseconds: float) -> str:
+    return f"{milliseconds / 1000:.1f} s".replace(".", ",")
+
+
+def check_performance(session: Session, now: datetime) -> list[tuple[UUID, str]]:
+    """Rodada do poller: aviso de pico de erro e de latência alta, um por período e config."""
+    wanted = {event for event in (ERRORS_SPIKE, LATENCY_HIGH) if destinations_for(session, event)}
+    if not wanted:
         return []
-    sent: list[UUID] = []
-    # janela de uma hora: no máximo um aviso de pico por config por hora
-    window = now.strftime("%Y%m%d%H")
-    for rate in error_rates(session, now):
-        if not is_spike(rate.runs, rate.errors):
-            continue
-        if not claim(session, rate.config_id, ERRORS_SPIKE, window):
-            continue
-        config = session.get(AgentConfig, rate.config_id)
-        name = config.name if config is not None else str(rate.config_id)
-        percent = rate.errors / rate.runs * 100
-        broadcast(
-            session,
-            ERRORS_SPIKE,
-            {
-                "config_id": str(rate.config_id),
-                "config_name": name,
-                "window_minutes": int(SPIKE_WINDOW.total_seconds() // 60),
-                "runs": rate.runs,
-                "errors": rate.errors,
-            },
-            f"Taxa de erro de {name} em {percent:.0f}% nos últimos 15 minutos "
-            f"({rate.errors} de {rate.runs} runs).",
-        )
-        sent.append(rate.config_id)
+    instance, exceptions = limits_in_use(session)
+    sent: list[tuple[UUID, str]] = []
+    # uma leitura por janela diferente; cada config é olhado só na janela dele
+    for window_minutes in sorted(
+        {limits.window_minutes for limits in (instance, *exceptions.values())}
+    ):
+        for recent in recent_runs(session, now, window_minutes):
+            limits = exceptions.get(recent.config_id, instance)
+            if limits.window_minutes != window_minutes:
+                continue
+            for event in _broken_limits(recent, limits) & wanted:
+                if _warn_performance(session, now, event, recent, limits):
+                    sent.append((recent.config_id, event))
     return sent
+
+
+def _broken_limits(recent: RecentRuns, limits: Limits) -> set[str]:
+    broken = set()
+    if is_spike(recent.runs, recent.errors, limits):
+        broken.add(ERRORS_SPIKE)
+    if is_slow(recent.answered, recent.p95_ms, limits):
+        broken.add(LATENCY_HIGH)
+    return broken
+
+
+def _warn_performance(
+    session: Session, now: datetime, event: str, recent: RecentRuns, limits: Limits
+) -> bool:
+    config = session.get(AgentConfig, recent.config_id)
+    name = config.name if config is not None else str(recent.config_id)
+    span = _span(limits.window_minutes)
+    data: dict[str, Any] = {
+        "config_id": str(recent.config_id),
+        "config_name": name,
+        "window_minutes": limits.window_minutes,
+        "runs": recent.runs,
+        "errors": recent.errors,
+    }
+    if event == ERRORS_SPIKE:
+        percent = recent.errors / recent.runs * 100
+        text = (
+            f"Taxa de erro de {name} em {percent:.0f}% {span} "
+            f"({recent.errors} de {recent.runs} runs)."
+        )
+    else:
+        assert recent.p95_ms is not None and limits.p95_ms is not None
+        data |= {"p95_ms": round(recent.p95_ms), "limit_ms": limits.p95_ms}
+        text = (
+            f"{name} está lento: 95% das respostas saíram em até {_seconds(recent.p95_ms)} {span}, "
+            f"acima do limite de {_seconds(limits.p95_ms)}."
+        )
+    window = _notice_window(now, limits.window_minutes)
+    return deliver_once(session, recent.config_id, event, window, now, data, text)
 
 
 def check_channels(session: Session, now: datetime) -> list[UUID]:
@@ -343,6 +450,7 @@ def poll_once(now: datetime | None = None) -> None:
     from app.instance_budget import check_instance_budget
     from app.integration_expiry import check_expiring_credentials
     from app.job_queue import check_jobs
+    from app.problem_alerts import check_knowledge, check_mcp_contracts
     from app.reconciliation import check_divergence
     from app.retention import check_retention
     from app.user_sessions import purge_sessions_daily
@@ -357,7 +465,9 @@ def poll_once(now: datetime | None = None) -> None:
         check_budgets,
         check_caller_budgets,
         check_instance_budget,
-        check_errors,
+        check_performance,
+        check_knowledge,
+        check_mcp_contracts,
         check_channels,
         check_expiring_credentials,
         check_requests,

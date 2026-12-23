@@ -57,6 +57,7 @@ def release_stuck(now: datetime | None = None) -> int:
             .values(
                 last_status="failed",
                 last_message="sincronização interrompida; sincronize de novo",
+                sync_failures=KnowledgeConnector.sync_failures + 1,
             )
         )
         session.commit()
@@ -135,16 +136,20 @@ def refresh_url(content_id: UUID) -> bool:
             "reindexação falhou", extra={"content_id": str(content_id), "error": str(exc)}
         )
         record_failure(content_id, str(exc))
+        _set_content(content_id, refresh_failures=KnowledgeContent.refresh_failures + 1)
         return False
     # mesmo hash da última ingestão boa: nada mudou na página, não paga embedding de novo
     digest = hashlib.sha256(fetched.data).hexdigest()
     if content.status == "completed" and digest == content.content_hash:
-        # a página respondeu: o aviso de uma tentativa anterior que falhou não vale mais
-        if content.status_message is not None:
-            _set_content(content_id, status_message=None)
+        # a página respondeu: o aviso de uma tentativa anterior que falhou não vale mais, e o
+        # conteúdo foi conferido, mesmo sem reindexar
+        _set_content(
+            content_id, status_message=None, refresh_failures=0, last_ok_at=datetime.now(UTC)
+        )
         return False
     _set_content(content_id, status="processing", status_message=None)
     if not ingest(content_id, fetched.data, extension=extension):
+        _set_content(content_id, refresh_failures=KnowledgeContent.refresh_failures + 1)
         return False
     logger.info("URL reindexada", extra={"content_id": str(content_id)})
     return True

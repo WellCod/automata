@@ -4,6 +4,7 @@ import { InstanceBudgetSection } from "@/components/instance-budget";
 import { InstanceHealth } from "@/components/instance-health";
 import { InstanceSetup } from "@/components/instance-setup";
 import { CatalogHeader } from "@/components/layout/catalog-header";
+import { PriceTableSection } from "@/components/price-table";
 
 export default function InstancePage() {
   return (
@@ -15,6 +16,7 @@ export default function InstancePage() {
       <div className="space-y-4">
         <InstanceHealth />
         <InstanceBudgetSection />
+        <PriceTableSection />
         <InstanceSetup />
       </div>
     </main>

@@ -443,3 +443,79 @@ def test_passagem_para_atendente_avisa_a_integracao(
     client.post(f"/api/v1/conversations/{conversation}/release").raise_for_status()
     client.post(f"/api/v1/conversations/{conversation}/take").raise_for_status()
     assert len(rows()) == 2
+
+
+# --- orçamento (ADR-0065) ---
+
+
+def _spend(workflow: str, cost: float) -> None:
+    """Consumo de etapa já gravado no mês, em nome do fluxo."""
+    from app.db import get_engine
+    from app.repositories.usage import UsageRepository
+
+    with Session(get_engine()) as session:
+        UsageRepository(session).record_event(
+            agent_config_id=UUID(workflow),
+            user_id="consumo-ficticio",
+            model_id="claude-haiku-4-5",
+            input_tokens=1,
+            output_tokens=1,
+            total_tokens=2,
+            cost=cost,
+        )
+        session.commit()
+
+
+def _limit(client: TestClient, workflow: str) -> None:
+    client.put(
+        f"/api/v1/configs/{workflow}/budget", json={"monthly_usd": 1, "hard_stop": True}
+    ).raise_for_status()
+
+
+def test_fluxo_sem_orcamento_diz_o_motivo(client: TestClient, fake: FakeProviders) -> None:
+    from app.channels.service import FAILED
+    from app.workflow_budget import WORKFLOW_BUDGET_MESSAGE
+
+    workflow = _workflow(client, "canal sem saldo")
+    channel = _channel(client, "whatsapp", workflow, WA)
+    _spend(workflow, 2)
+    _limit(client, workflow)
+    _wa_post(client, channel, _wa_body("5511900000901", "oi"))
+    assert WORKFLOW_BUDGET_MESSAGE in _texts(fake)
+    assert FAILED not in _texts(fake) and _inbound(channel)[-1].status == "answered"
+
+
+def test_orcamento_estourado_depois_da_revisao(
+    client: TestClient, fake: FakeProviders, elsewhere: None
+) -> None:
+    from app.workflow_budget import WORKFLOW_BUDGET_MESSAGE
+
+    workflow = _workflow(client, "canal estoura na revisão", {"when": "before"})
+    channel = _channel(client, "whatsapp", workflow, WA)
+    _wa_post(client, channel, _wa_body("5511900000902", "oi"))
+    message = _inbound(channel)[-1]
+    assert message.status == "review"
+    _spend(workflow, 2)
+    _limit(client, workflow)
+    _decide(client, workflow, message, confirmed=True)
+    assert _deliver() == 1
+    assert _texts(fake)[-1] == WORKFLOW_BUDGET_MESSAGE
+
+
+def test_gasto_depois_da_decisao_e_de_quem_escreveu(
+    client: TestClient, fake: FakeProviders
+) -> None:
+    from app.db import get_engine
+    from app.models.usage import UsageEvent
+    from app.spend_scope import person_key
+
+    workflow = _workflow(client, "canal com teto", {"when": "before"})
+    channel = _channel(client, "whatsapp", workflow, WA)
+    sender = "5511900000903"
+    _wa_post(client, channel, _wa_body(sender, "oi"))
+    # quem retoma o run é o revisor, mas o gasto da etapa é do cliente
+    _decide(client, workflow, _inbound(channel)[-1], confirmed=True)
+    key = person_key("channel", channel, f"whatsapp:{sender}")
+    with Session(get_engine()) as session:
+        events = session.scalars(select(UsageEvent).where(UsageEvent.person_key == key)).all()
+    assert [str(event.workflow_config_id) for event in events] == [workflow]

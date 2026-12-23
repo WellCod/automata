@@ -51,6 +51,8 @@ No editor do agente ou do líder do time, escolha a base e quantos trechos ela d
 | **Cross-encoder** (Cohere ou Bedrock) | Quando a ordem importa muito: reordena os candidatos lendo pergunta e trecho juntos, com custo por busca. |
 | **Filtros pelo modelo** | Documentos com campos: o agente filtra quando a conversa já diz o que procura (o plano do cliente, o ano). |
 
+**Avisar de conteúdo parado** pede o prazo em dias e manda um aviso quando algum documento passa dele.
+
 A **prévia** mostra como um texto colado seria cortado, sem gravar nem cobrar. **Reprocessar** reindexa a base inteira com o corte salvo e avisa o que precisa ser reenviado.
 
 ### Busca de teste
@@ -127,6 +129,12 @@ Erro da busca não conta: o Agno devolve lista vazia quando o banco falha, e lis
 
 Cada documento que a busca entrega ao modelo é gravado em `run_source` com o `content_hash` daquele momento, lido na mesma consulta do trecho. A linha não tem chave estrangeira: depois de o documento mudar ou sair, ela continua dizendo qual versão embasou a resposta. O nome do documento só aparece para quem vê a conversa.
 
+### Conteúdo parado e sincronização falhando
+
+- **Prazo na base** (`stale_after_days`, vazio desliga). Um conteúdo conta como parado quando passou desse prazo desde `last_ok_at`: a última vez que entrou na base ou foi conferido na origem. Página que respondeu igual e arquivo listado na mesma versão contam como conferidos, então documento que não muda não vira aviso falso. O que nunca entrou conta desde o envio.
+- **Falhas seguidas** (`sync_failures` no conector, `refresh_failures` na página agendada). A primeira costuma ser instabilidade da origem; a segunda avisa. O primeiro sucesso zera.
+- Os eventos `knowledge.stale` e `knowledge.sync_failing` saem em **Alertas**, com o nome da base e a contagem, sem nome de documento ([módulo 10](../10-custo-e-orcamento/README.md#avisos)).
+
 ### Conectores, agendamento e webhook
 
 - **Sincronização:** lista a origem (até 5 mil itens), aplica o filtro por nome, as extensões aceitas e o tamanho, e processa até 500 arquivos. Compara pela versão remota de cada arquivo (sha do GitHub, ETag do S3, eTag do SharePoint, md5 do Drive, generation do Cloud Storage). Um inventário parcial preserva os documentos já indexados. O limite de download também preserva arquivos que continuam na origem. A versão remota só é gravada quando a indexação termina: arquivo que falhou é tentado de novo na próxima. O token do SharePoint fica restrito ao Microsoft Graph durante a paginação.
@@ -141,6 +149,7 @@ Cada documento que a busca entrega ao modelo é gravado em `run_source` com o `c
 
 | O quê | Arquivo (em `api/app/knowledge/` salvo indicação) |
 |---|---|
+| Conteúdo parado e falhas seguidas | `api/app/problem_alerts.py`, `schedule.py`, `connector_sync.py`; migration `0088` |
 | Tabela vetorial por base | `runtime.py` |
 | Candidatos da busca híbrida e índice de texto | `hybrid.py` |
 | Embedders, preço e medição | `embedders.py` |
@@ -311,6 +320,7 @@ Medido em 2026-12-22 num Postgres 17 de teste, em máquina dividida com outros p
 - **Custo de embedding fora do orçamento.** Fica em `embedding_usage`, separado do consumo dos agentes, e não entra no orçamento mensal. Na busca de teste, HyDE e cross-encoder são mostrados mas não gravados.
 - **A varredura de injeção só marca.** Usa termos fixos e deixa imagens de fora (risco aceito no ADR-0030).
 - **Agendamento depende do laço da API** (`EVAL_SCHEDULER_ENABLED=true`, fora do modo replay), com até 10 conectores e 10 URLs por minuto.
+- **Arquivo e texto enviados à mão** só voltam a contar como atualizados com novo envio ou reprocessamento. Com prazo na base, eles vencem.
 - **Limites por sincronização:** 500 arquivos, 5 mil itens listados, 5 níveis de pasta no SharePoint e no Drive.
 - **Upload aceita menos tipos que os conectores:** o upload não aceita HTML.
 - **Worker fora do ar** para a ingestão, e o `/health` da API não sabe dele.

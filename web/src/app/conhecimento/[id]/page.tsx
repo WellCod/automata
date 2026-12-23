@@ -593,6 +593,8 @@ function Settings({ base }: { base: KnowledgeBase }) {
   });
   const savedChunking: ChunkingSettings = { ...DEFAULT_CHUNKING, ...base.chunking };
   const [chunking, setChunking] = useState<ChunkingSettings>(savedChunking);
+  // vazio não avisa de conteúdo parado (ADR-0065)
+  const [staleAfterDays, setStaleAfterDays] = useState(base.stale_after_days?.toString() ?? "");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const chunkingDirty =
     chunkSize !== base.chunk_size || JSON.stringify(chunking) !== JSON.stringify(savedChunking);
@@ -602,7 +604,14 @@ function Settings({ base }: { base: KnowledgeBase }) {
     mutationFn: async () => {
       const result = await client.PUT("/api/v1/knowledge-bases/{base_id}", {
         params: { path: { base_id: base.id } },
-        body: { name, description, chunk_size: chunkSize, retrieval, chunking },
+        body: {
+          name,
+          description,
+          chunk_size: chunkSize,
+          retrieval,
+          chunking,
+          stale_after_days: staleAfterDays ? Number(staleAfterDays) : null,
+        },
       });
       if (result.error) throw new Error(apiErrorMessage(result.error, "Falha ao salvar"));
     },
@@ -687,6 +696,25 @@ function Settings({ base }: { base: KnowledgeBase }) {
           <FieldDescription>
             Vale para todos os agentes que usam esta base, já na próxima busca. Compare na aba Busca
             de teste antes de salvar.
+          </FieldDescription>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="kb-edit-stale">
+            Avisar de conteúdo parado há mais de (dias)
+          </FieldLabel>
+          <input
+            id="kb-edit-stale"
+            type="number"
+            min={1}
+            max={3650}
+            value={staleAfterDays}
+            onChange={(e) => setStaleAfterDays(e.target.value)}
+            placeholder="não avisa"
+            className={inputCls}
+          />
+          <FieldDescription>
+            Conta desde a última vez que o documento entrou na base ou foi conferido na origem. O
+            aviso sai nos destinos da página Alertas.
           </FieldDescription>
         </Field>
       </FieldGroup>

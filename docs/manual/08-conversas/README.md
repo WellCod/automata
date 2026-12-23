@@ -152,6 +152,10 @@ A reação é lida à parte das mensagens (`whatsapp_reactions`, `slack_reaction
 - **Slack:** as reações convivem. Vale a última entre 👍 e 👎; os outros emojis não contam, e tirar um polegar só desfaz a nota que ele deu.
 - **Repetição e ordem:** a hora do evento na origem decide. O evento repetido ou atrasado não troca um mais novo; a reação retirada fica gravada sem nota para o reenvio da antiga não a trazer de volta.
 
+### Limite por remetente
+
+O canal pode ter um limite de gasto por pessoa no mês. Quem passa dele recebe uma frase sem valores, e o resto do canal segue atendendo ([módulo 10](../10-custo-e-orcamento/README.md#limite-por-pessoa)).
+
 ### Atendente
 
 `/api/v1/conversations` exige `conversations:handle` (owner e editor). A fila "Com atendente" começa por quem espera há mais tempo. A conversa tem um dono: quem responde primeiro fica com ela, e outra pessoa recebe 409 até usar **Assumir no lugar**. Assumir põe a conversa em `human`; a resposta vai para o destino da última mensagem do cliente e é gravada como `attendant:<id>`. Cada ação entra na trilha de auditoria.

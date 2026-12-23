@@ -5,7 +5,9 @@ import { useId, useState } from "react";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
 import type { components } from "@/lib/api/schema.d.ts";
+import { PersonLimitField } from "@/components/person-limit";
 import { Button } from "@/components/ui/button";
+import { parseUsd, usdText } from "@/lib/usd-input";
 
 type Integration = components["schemas"]["IntegrationResponse"];
 type Credential = components["schemas"]["CredentialResponse"];
@@ -332,6 +334,7 @@ export function AccessForm({
   const [workflowIds, setWorkflowIds] = useState(integration.workflow_ids);
   const [evalIds, setEvalIds] = useState(integration.eval_ids);
   const [dataSubjects, setDataSubjects] = useState(integration.data_subjects);
+  const [personLimit, setPersonLimit] = useState(usdText(integration.person_monthly_usd));
   const save = useMutation({
     mutationFn: async () => {
       const result = await client.PUT("/api/v1/integrations/{integration_id}", {
@@ -343,6 +346,7 @@ export function AccessForm({
           workflow_ids: workflowIds,
           eval_ids: evalIds,
           data_subjects: dataSubjects,
+          person_monthly_usd: parseUsd(personLimit),
         },
       });
       if (result.error) throw new Error(apiErrorMessage(result.error, "Falha ao salvar o acesso"));
@@ -413,6 +417,12 @@ export function AccessForm({
         />
         <span className="text-foreground">Pedidos de titular pela integração</span>
       </label>
+      <PersonLimitField
+        audience="integration"
+        value={personLimit}
+        onChange={setPersonLimit}
+        className={inputCls}
+      />
       {save.isError && (
         <p className="text-destructive text-[13px]" role="alert">
           {save.error.message}
