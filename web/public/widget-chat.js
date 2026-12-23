@@ -159,11 +159,26 @@
   // --- mensagens -------------------------------------------------------------------------
 
   /**
-   * Texto com os endereços http(s) clicáveis; qualquer outra coisa fica como texto.
+   * Resposta do modelo com o **negrito** aplicado; o resto da marcação fica como texto.
    * @param {HTMLElement} target
    * @param {string} text
    */
   function writeText(target, text) {
+    // o grupo capturado cai nas posições ímpares do split
+    text.split(/\*\*([^*\n]+)\*\*/).forEach((part, index) => {
+      if (index % 2 === 0) return writeLinks(target, part);
+      const strong = document.createElement("strong");
+      writeLinks(strong, part);
+      target.append(strong);
+    });
+  }
+
+  /**
+   * Texto com os endereços http(s) clicáveis; qualquer outra coisa fica como texto.
+   * @param {HTMLElement} target
+   * @param {string} text
+   */
+  function writeLinks(target, text) {
     let position = 0;
     for (const found of text.matchAll(/https?:\/\/[^\s<>"'`]+/gi)) {
       // a pontuação do fim é da frase, não do endereço

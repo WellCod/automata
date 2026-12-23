@@ -75,6 +75,22 @@ const LABELS: [RegExp, string][] = [
   [/^DELETE \/api\/v1\/audit\/destination$/, "Removeu destino da trilha"],
   [/^DELETE \/api\/v1\/alert-thresholds/, "Tirou limite próprio de aviso"],
   [/\/runs\/\{[a-z_]+\}\/continue$/, "Decidiu aprovação"],
+  [/^POST \/api\/v1\/auth\/login$/, "Entrou no painel"],
+  [/^GET \/api\/v1\/approvals\/?$/, "Viu as aprovações pendentes"],
+  [/^GET \/api\/v1\/me\/data\/requests$/, "Viu os próprios pedidos de dados"],
+  [/^GET \/api\/v1\/data-subject/, "Viu dados ou pedidos de titular"],
+  [/^GET \/api\/v1\/conversations\//, "Leu conversa de canal"],
+  [/^GET \/sessions\//, "Leu uma conversa"],
+  [/^GET (\/api\/v1)?\/memories/, "Viu memórias"],
+  [/^GET (\/api\/v1)?\/traces/, "Viu traces"],
+  [/^GET \/api\/v1\/runs\/\{run_id\}\/trace$/, "Viu a árvore de uma execução"],
+  [/^GET \/api\/v1\/runs\/\{run_id\}\/reviews$/, "Viu as decisões de uma execução"],
+  [/^GET \/api\/v1\/audit\/export$/, "Exportou a trilha"],
+  [/^POST \/api\/v1\/channels$/, "Criou canal"],
+  [/^DELETE \/api\/v1\/channels\/\{channel_id\}$/, "Apagou canal"],
+  [/^(POST|PUT|PATCH|DELETE) \/api\/v1\/channels\//, "Mexeu em canal"],
+  [/^POST \/api\/v1\/conversations\/\{[a-z_]+\}\/reply$/, "Respondeu como atendente"],
+  [/^POST \/api\/v1\/conversations\//, "Mudou a situação de uma conversa"],
 ];
 
 const VERBS: Record<string, string> = {

@@ -116,12 +116,18 @@ describe("página do link de teste", () => {
   });
 
   it("recarregada, mostra a conversa e para no limite", async () => {
-    const turn = { run_id: "r1", status: "answered", text: "Oi!", message: "Olá", feedback: null };
+    const turn = {
+      run_id: "r1",
+      status: "answered",
+      text: "Oi!\n**Troca** aqui",
+      message: "Olá",
+      feedback: null,
+    };
     answers = {
       conversation: [{ status: 200, body: { ...conversation, messages_left: 0, turns: [turn] } }],
     };
     show();
-    expect(await screen.findByText("Oi!")).toBeInTheDocument();
+    expect((await screen.findByText("Troca")).tagName).toBe("STRONG");
     expect(screen.getByText(/O limite deste teste acabou/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Mensagem")).toBeNull();
     expect(screen.getByRole("button", { name: "Boa resposta" })).toBeInTheDocument();

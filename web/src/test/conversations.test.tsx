@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import ChannelsPage from "@/app/canais/page";
 import ConversationsPage from "@/app/conversas/page";
+import { personLabel } from "@/lib/api/channels";
 
 vi.mock("@/lib/api/client", () => ({
   default: { GET: vi.fn(), POST: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() },
@@ -423,5 +424,15 @@ describe("Conversa do chat do site", () => {
     wrap(<ConversationsPage />);
     await userEvent.click(await screen.findByRole("button", { name: /whatsapp:5511999990000/ }));
     expect(await screen.findByText(/sessão do visitante no site terminou/)).toBeInTheDocument();
+  });
+});
+
+describe("personLabel", () => {
+  it("encurta o visitante do site e mostra o id que o site informou", () => {
+    expect(personLabel("web:aaaa:v:4ec45722-a010-405a-8d0c-8ac65963c04d")).toBe(
+      "Visitante 4ec45722",
+    );
+    expect(personLabel("web:aaaa:u:cliente:42")).toBe("cliente:42");
+    expect(personLabel("whatsapp:5511999990000")).toBe("whatsapp:5511999990000");
   });
 });

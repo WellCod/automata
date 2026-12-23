@@ -173,7 +173,10 @@ export default function OperationsPage() {
           count={approvals.data?.length ?? 0}
           empty="Nenhuma aprovação pendente."
           action={
-            <Link href="/aprovacoes" className="text-accent rounded text-sm hover:underline">
+            <Link
+              href="/aprovacoes"
+              className="text-accent inline-flex min-h-6 items-center rounded text-sm hover:underline"
+            >
               Ver todas{approvals.data?.length ? ` (${approvals.data.length})` : ""}
             </Link>
           }

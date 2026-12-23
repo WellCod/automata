@@ -268,6 +268,13 @@ Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso
 
 ## 7. Problemas e bugs que resolvemos
 
+### Visitante do site com id enorme e resposta com asteriscos
+
+- **Sintoma:** em Conversas, o atendente via `web:<canal>:v:<código>` no lugar do nome, e o visitante lia `**Troca e devolução**` com os asteriscos.
+- **Causa:** a tela mostrava o id cru, e o chat do site e o link de teste tratavam a resposta do modelo só como texto.
+- **Solução:** a lista mostra "Visitante" e o começo do código (ou o id que o site informou), com o id inteiro na conversa aberta, que é o que a página Titulares pede. As duas páginas públicas aplicam só o negrito; o resto da marcação e qualquer HTML continuam como texto.
+- **Onde:** `personLabel` em `web/src/lib/api/channels.ts`, `web/public/widget-chat.js` e `web/src/components/share-chat.tsx`.
+
 ### Erro interno do modelo enviado como resposta
 
 - **Sintoma:** com o provedor do modelo fora do ar, a pessoa recebia no WhatsApp ou no Slack o texto do erro, e não o aviso para tentar de novo.

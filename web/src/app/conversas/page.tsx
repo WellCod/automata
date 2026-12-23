@@ -13,6 +13,7 @@ import {
   KIND_LABEL,
   MAX_CONVERSATIONS,
   MAX_MESSAGES,
+  personLabel,
   useConversation,
   useConversationAction,
   useConversationActionPending,
@@ -79,7 +80,9 @@ function Conversation({
   return (
     <section aria-label="Conversa" className="flex min-w-0 flex-1 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-foreground text-[14px] font-medium">{conversation.user_id}</span>
+        <span className="text-foreground text-[14px] font-medium">
+          {personLabel(conversation.user_id)}
+        </span>
         <Badge tone="neutral">
           {KIND_LABEL[conversation.channel_kind] ?? conversation.channel_kind} ·{" "}
           {conversation.channel_name}
@@ -95,6 +98,10 @@ function Conversation({
           </Link>
         )}
       </div>
+      {/* o id inteiro é o que a página Titulares pede */}
+      {personLabel(conversation.user_id) !== conversation.user_id && (
+        <p className="text-muted-foreground text-[11px] break-all">Id: {conversation.user_id}</p>
+      )}
       {conversation.handoff_reason && (
         <p className="text-muted-foreground text-[12px]">
           Motivo da passagem: {conversation.handoff_reason}
@@ -286,7 +293,7 @@ export default function ConversationsPage() {
                     )}
                   >
                     <span className="text-foreground font-medium">
-                      {conversation.user_id}
+                      {personLabel(conversation.user_id)}
                       {drafts[conversation.id]?.trim() && (
                         <span className="text-accent ml-2 text-[11px]">Rascunho</span>
                       )}

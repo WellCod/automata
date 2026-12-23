@@ -59,6 +59,11 @@ describe("auditLabel e describeDetail", () => {
   it("traduz as ações conhecidas e cai num texto genérico nas outras", () => {
     expect(auditLabel("POST /api/v1/configs/{config_id}/canary/promote")).toBe("Promoveu canário");
     expect(auditLabel("POST /agents/{agent_id}/runs/{run_id}/continue")).toBe("Decidiu aprovação");
+    expect(auditLabel("POST /api/v1/auth/login")).toBe("Entrou no painel");
+    expect(auditLabel("GET /api/v1/approvals")).toBe("Viu as aprovações pendentes");
+    expect(auditLabel("GET /api/v1/data-subject-requests/{request_id}/download")).toBe(
+      "Baixou exportação de titular",
+    );
     expect(auditLabel("DELETE /api/v1/coisa/{id}")).toBe("Removeu coisa/{id}");
   });
 

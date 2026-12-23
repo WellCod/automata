@@ -172,6 +172,18 @@ describe("página do chat do site", () => {
     }
   });
 
+  it("aplica o negrito da resposta sem aceitar HTML dentro dele", async () => {
+    const text = "Fonte: **Troca <img src=x>**, 2 * 3 * 4";
+    open(opening(conversation({ messages: [message("assistant", text)] })));
+    identify(null);
+    await settled();
+    expect(document.querySelector("#messages strong")!.textContent).toBe("Troca <img src=x>");
+    expect(document.querySelector("#messages p")!.textContent).toBe(
+      "Fonte: Troca <img src=x>, 2 * 3 * 4",
+    );
+    expect(document.querySelector("#messages img")).toBeNull();
+  });
+
   it("recarregada, a página volta à mesma conversa anônima sem abrir outra", async () => {
     sessionStorage.setItem(STORAGE, JSON.stringify({ credential: "a.b", code: ANONYMOUS }));
     open(opening(conversation({ messages: [message("visitor", "já perguntei")] })));

@@ -186,3 +186,13 @@ export function useConversationAction(id: string) {
     },
   });
 }
+
+/**
+ * Nome curto de quem fala. No chat do site o id leva o canal e um código sorteado
+ * (`web:<canal>:v:<visitante>`) ou o id que o site informou (`web:<canal>:u:<id>`).
+ */
+export function personLabel(userId: string): string {
+  const parts = /^web:[^:]+:([vu]):(.+)$/.exec(userId);
+  if (!parts) return userId;
+  return parts[1] === "u" ? parts[2] : `Visitante ${parts[2].slice(0, 8)}`;
+}
