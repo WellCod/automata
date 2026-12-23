@@ -446,11 +446,15 @@ class ModerationGuardrail(_Guardrail):
         self._inner = OpenAIModerationGuardrail()
 
     def _violation(self, exc: InputCheckError) -> InputCheckError:
+        categories = (exc.additional_data or {}).get("categories")
+        if isinstance(categories, dict):
+            # o provedor devolve todas as categorias; só as que dispararam explicam o bloqueio
+            categories = [name for name, flagged in categories.items() if flagged]
         return _block(
             self.blocked_message,
             CheckTrigger.INPUT_NOT_ALLOWED,
             RULE_MODERATION,
-            categories=(exc.additional_data or {}).get("categories"),
+            categories=categories,
         )
 
     def _unavailable(self, exc: Exception) -> None:
