@@ -66,6 +66,8 @@ class Settings(BaseSettings):
     default_integration_budget_usd: float = Field(default=50.0, ge=0)
     # mensagens por dia por pessoa num canal, além das 20 por minuto
     channel_daily_limit_per_sender: int = Field(default=200, ge=0)
+    # respostas de canal ao mesmo tempo em cada processo; o resto espera na fila (ADR-0051)
+    channel_max_concurrent: int = Field(default=8, ge=1, le=64)
     # endereço do painel, o mesmo PUBLIC_URL do web: link de recuperação de senha
     public_url: str = ""
     # conversas, runs, traces e mensagens de canal (ADR-0045); 0 desliga
@@ -90,6 +92,8 @@ class Settings(BaseSettings):
     # true manda o texto da conversa e o id do usuário final ao fornecedor
     otel_export_content: bool = False
     otel_service_name: str = "automata-api"
+    # minutos até avisar de aprovação ou conversa esperando uma pessoa (ADR-0049); 0 desliga
+    pending_alert_minutes: int = Field(default=15, ge=0)
     # Laço que roda as suítes agendadas (ADR-0016); no modo demo fica desligado de qualquer jeito
     eval_scheduler_enabled: bool = True
     # runs com background=true na fila durável do Agno, no Postgres (ADR-0020);

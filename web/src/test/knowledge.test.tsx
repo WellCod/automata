@@ -150,9 +150,12 @@ describe("KnowledgeBasePage", () => {
         status: "failed",
         status_message: "nenhum texto extraído",
       }),
+      content({ id: "c5", name: "tabela", status_message: "atualização falhou" }),
     ]);
     render(<KnowledgeBasePage />, { wrapper });
-    expect(await screen.findByText("3 trechos")).toBeInTheDocument();
+    expect(await screen.findAllByText("3 trechos")).toHaveLength(2);
+    // a versão anterior segue valendo, e a tela diz que a nova não entrou
+    expect(screen.getByText("atualização falhou")).toBeInTheDocument();
     expect(screen.getByText("processando…")).toBeInTheDocument();
     expect(screen.getByText("na fila…")).toBeInTheDocument();
     expect(screen.getByText("nenhum texto extraído")).toBeInTheDocument();

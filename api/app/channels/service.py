@@ -1,16 +1,19 @@
 """Mensagem recebida num canal até a resposta do agente (ADR-0044).
 
-A rota pública só confere a assinatura e agenda este processamento: o provedor reenvia
-o que não recebe 200 a tempo. Aqui a mensagem é gravada (o id externo único descarta o
-reenvio), a conversa é achada ou criada e, com a conversa no bot, o agente responde.
+A rota pública confere a assinatura e grava a mensagem (`accept`) antes do 200: o id
+externo único descarta o reenvio do provedor. O resto roda em segundo plano (`process`).
+A tabela de mensagens é a fila (ADR-0051): uma conversa tem uma resposta por vez, e o que
+chegou enquanto o agente pensava vira um turno só.
 """
 
 import asyncio
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
+from weakref import WeakKeyDictionary
 
 from agno.run.cancel import acancel_run
 from fastapi import HTTPException
@@ -48,6 +51,20 @@ CANCEL_REQUESTED = "cancel_requested"
 RUN_TIMEOUT_S = 90
 PROCESSING_EXPIRES = timedelta(seconds=RUN_TIMEOUT_S + 30)
 ERASE_MESSAGE = "Os seus dados serão apagados."
+UNDELIVERED = "failed"
+# pedidos tratados na entrada, na frente do limite e da fila
+EXIT = "exit"
+HUMAN = "human"
+# mensagens seguidas da mesma pessoa que viram um turno só
+MAX_BATCH = 20
+# falas do atendente que o agente recebe ao retomar a conversa
+MAX_ATTENDANT_MESSAGES = 20
+MAX_ATTENDANT_CHARS = 4000
+ATTENDANT_NOTE = (
+    "Nesta conversa, uma pessoa da equipe já falou com o cliente. O que ela disse vale: "
+    "não contradiga nem peça de novo o que já foi combinado. Mensagens dela, da mais "
+    "antiga para a mais nova:"
+)
 
 
 @dataclass(frozen=True)
@@ -58,12 +75,35 @@ class Saved:
     user_id: str
     status: str
     message_id: UUID
-    # o aviso de primeiro contato ainda não saiu nesta conversa
-    first: bool = False
 
 
-def _save_inbound(channel_id: UUID, kind: str, inbound: providers.Inbound) -> Saved | None:
-    """Grava a mensagem recebida quando o titular pode continuar no canal."""
+@dataclass(frozen=True)
+class Accepted:
+    """Mensagem gravada antes do 200 ao provedor, com o pedido que ela faz (saída, atendente)."""
+
+    saved: Saved
+    inbound: providers.Inbound
+    command: str | None
+
+
+@dataclass(frozen=True)
+class Turn:
+    """Mensagens seguidas de uma pessoa respondidas juntas; a primeira dá o id do run."""
+
+    saved: Saved
+    others: tuple[UUID, ...]
+    text: str
+    reply_to: dict[str, str]
+    sender: str
+
+
+def _save_inbound(
+    channel_id: UUID, kind: str, inbound: providers.Inbound, command: str | None = None
+) -> Saved | None:
+    """Grava a mensagem recebida quando o titular pode continuar no canal.
+
+    `command` fica gravado para a retomada cumprir o pedido se o processo cair antes.
+    """
     sender = providers.user_id(kind, inbound.sender)
     with Session(get_engine()) as session:
         if erase_in_progress(session, sender):
@@ -110,6 +150,7 @@ def _save_inbound(channel_id: UUID, kind: str, inbound: providers.Inbound) -> Sa
                 meta={
                     "reply_to": inbound.reply_to,
                     "sender": sender,
+                    **({"command": command} if command else {}),
                 },
             )
             .on_conflict_do_nothing(
@@ -126,13 +167,9 @@ def _save_inbound(channel_id: UUID, kind: str, inbound: providers.Inbound) -> Sa
             conversation.status = "bot"
             conversation.assigned_to = None
             conversation.handoff_reason = None
-        now = datetime.now(UTC)
-        conversation.last_message_at = now
-        first = conversation.welcomed_at is None
-        if first:
-            conversation.welcomed_at = now
+        conversation.last_message_at = datetime.now(UTC)
         session.commit()
-        return Saved(conversation.id, conversation.user_id, conversation.status, inserted, first)
+        return Saved(conversation.id, conversation.user_id, conversation.status, inserted)
 
 
 def record_outbound(
@@ -217,6 +254,55 @@ def deliver(
         sender_id=sender_id,
     )
     return True, None
+
+
+def _claim_welcome(conversation_id: UUID) -> bool:
+    """Reserva o aviso de primeiro contato; False quando ele já saiu nesta conversa."""
+    with Session(get_engine()) as session:
+        conversation = session.get(ChannelConversation, conversation_id, with_for_update=True)
+        if conversation is None or conversation.welcomed_at is not None:
+            return False
+        conversation.welcomed_at = datetime.now(UTC)
+        session.commit()
+        return True
+
+
+def _forget_welcome(conversation_id: UUID) -> None:
+    with Session(get_engine()) as session:
+        conversation = session.get(ChannelConversation, conversation_id)
+        if conversation is not None:
+            conversation.welcomed_at = None
+            session.commit()
+
+
+def _welcome(channel: Channel, conversation_id: UUID, reply_to: dict[str, str]) -> None:
+    """Avisa que é um assistente automático antes da primeira resposta, seja ela qual for.
+
+    Antes o aviso contava como dado na gravação da mensagem: se a primeira fosse um áudio
+    ou batesse no limite, ele nunca saía. Envio recusado libera o aviso para a próxima.
+    """
+    text = channel.welcome_message.strip()
+    if not text or not _claim_welcome(conversation_id):
+        return
+    delivered, _ = deliver(channel, conversation_id, reply_to, text, "system")
+    if not delivered:
+        _forget_welcome(conversation_id)
+
+
+def mark_undelivered(channel_id: UUID, failures: dict[str, str]) -> None:
+    """Troca para falha a mensagem que o provedor aceitou e depois não entregou."""
+    with Session(get_engine()) as session:
+        for external_id, reason in failures.items():
+            message = session.scalar(
+                select(ChannelMessage).where(
+                    ChannelMessage.channel_id == channel_id,
+                    ChannelMessage.external_id == f"out:{external_id}",
+                )
+            )
+            if message is not None:
+                message.status = UNDELIVERED
+                message.error = reason
+        session.commit()
 
 
 def _status(conversation_id: UUID) -> str | None:
@@ -345,15 +431,22 @@ def _begin_message(message_id: UUID, user_id: str) -> bool:
         return True
 
 
-def _admit_model(message_id: UUID, subjects: tuple[str, ...]) -> bool:
-    """Registra a admissão antes de chamar o modelo, mesmo se o worker cair depois."""
+def _admit_model(message_ids: tuple[UUID, ...], subjects: tuple[str, ...]) -> bool:
+    """Registra a admissão antes de chamar o modelo, mesmo se o worker cair depois.
+
+    Vale para o turno inteiro: sem a marca nas mensagens juntadas, a retomada responderia
+    de novo o que a resposta interrompida já podia ter coberto.
+    """
     with Session(get_engine()) as session:
         if any(erase_in_progress(session, subject) for subject in subjects):
             return False
-        message = session.get(ChannelMessage, message_id, with_for_update=True)
-        if message is None or message.status != PROCESSING:
+        first = session.get(ChannelMessage, message_ids[0], with_for_update=True)
+        if first is None or first.status != PROCESSING:
             return False
-        message.meta = {**(message.meta or {}), "model_started": True}
+        for message_id in message_ids:
+            message = session.get(ChannelMessage, message_id, with_for_update=True)
+            if message is not None:
+                message.meta = {**(message.meta or {}), "model_started": True}
         session.commit()
         return True
 
@@ -413,6 +506,17 @@ def request_cancellation(user_id: str) -> None:
         session.commit()
 
 
+_slots: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
+
+
+def _slot() -> asyncio.Semaphore:
+    """Vaga de resposta deste processo: cada uma usa uma conexão extra e chama o modelo."""
+    loop = asyncio.get_running_loop()
+    if loop not in _slots:
+        _slots[loop] = asyncio.Semaphore(get_settings().channel_max_concurrent)
+    return _slots[loop]
+
+
 async def answer(
     channel: Channel,
     config: AgentConfig,
@@ -420,24 +524,75 @@ async def answer(
     text: str,
     reply: dict[str, str],
     sender: str | None = None,
-) -> None:
-    """Roda o agente na sessão da conversa e manda a resposta, ou passa para atendente."""
+    others: tuple[UUID, ...] = (),
+) -> bool:
+    """Roda o agente na sessão da conversa e manda a resposta, ou passa para atendente.
+
+    `others` são as mensagens seguintes já juntadas em `text`. False quando a conversa
+    está com outro worker ou o titular está sendo apagado: a mensagem segue na fila.
+    """
     user_id = sender or saved.user_id
+    message_ids = (saved.message_id, *others)
     # A exclusão de quem abriu a thread também alcança a conversa compartilhada.
     subjects = tuple(sorted({user_id, saved.user_id}))
 
-    async def process() -> None:
-        async with locks.claim(saved.message_id, subjects) as owned:
-            if owned:
-                await _answer(channel, config, saved, text, reply, user_id, subjects)
+    async def process() -> bool:
+        async with (
+            _slot(),
+            locks.claim(saved.conversation_id, message_ids, subjects) as owned,
+        ):
+            if not owned:
+                return False
+            return await _answer(channel, config, saved, text, reply, user_id, subjects, others)
 
     # Uma tarefa de gravação em outra thread pode continuar após cancelar quem aguarda.
     worker = asyncio.create_task(process())
     try:
-        await asyncio.shield(worker)
+        return await asyncio.shield(worker)
     except asyncio.CancelledError:
         await asyncio.shield(worker)
         raise
+
+
+def _begin_turn(message_ids: tuple[UUID, ...], user_id: str) -> bool:
+    """Admite a primeira mensagem e as juntadas a ela; a primeira decide o turno."""
+    if not _begin_message(message_ids[0], user_id):
+        return False
+    for message_id in message_ids[1:]:
+        _begin_message(message_id, user_id)
+    return True
+
+
+def _mark_turn(message_ids: tuple[UUID, ...], status: str, error: str | None = None) -> None:
+    for message_id in message_ids:
+        _mark(message_id, status, error)
+
+
+def _attendant_context(conversation_id: UUID) -> str | None:
+    """O que a equipe disse ao cliente, para o agente continuar de onde ela parou.
+
+    Entra no contexto do sistema, com dado pessoal mascarado: não passa pelo guardrail de
+    entrada, que examina a mensagem do cliente. As falas do cliente ficam de fora, porque
+    texto de terceiro não deve ganhar o peso das instruções.
+    """
+    from app.evals.suggest import masked
+
+    with Session(get_engine()) as session:
+        texts = session.scalars(
+            select(ChannelMessage.text)
+            .where(
+                ChannelMessage.conversation_id == conversation_id,
+                ChannelMessage.author.startswith("attendant:"),
+                ChannelMessage.status == "sent",
+            )
+            .order_by(ChannelMessage.created_at.desc())
+            .limit(MAX_ATTENDANT_MESSAGES)
+        ).all()
+    if not texts:
+        return None
+    lines = "\n".join(f"- {masked(text)}" for text in reversed(texts))
+    # o fim é o mais recente: é ele que fica quando passa do teto
+    return f"{ATTENDANT_NOTE}\n{lines[-MAX_ATTENDANT_CHARS:]}"
 
 
 async def _answer(
@@ -448,35 +603,52 @@ async def _answer(
     reply: dict[str, str],
     user_id: str,
     subjects: tuple[str, ...],
-) -> None:
-    """Processa a mensagem enquanto o worker mantém a reserva no PostgreSQL."""
+    others: tuple[UUID, ...] = (),
+) -> bool:
+    """Processa o turno enquanto o worker mantém a reserva no PostgreSQL.
+
+    False quando nada foi admitido; qualquer outro desfecho deixa as mensagens marcadas.
+    """
     session_id = str(saved.conversation_id)
-    if not await asyncio.to_thread(_begin_message, saved.message_id, user_id):
-        return
+    message_ids = (saved.message_id, *others)
+    # a espera por vaga pode ter sido longa: uma pessoa pode ter assumido nesse meio tempo
+    if await asyncio.to_thread(_status, saved.conversation_id) != "bot":
+        return False
+    if not await asyncio.to_thread(_begin_turn, message_ids, user_id):
+        return False
     asked: list[str] = []
     try:
+        await asyncio.to_thread(_welcome, channel, saved.conversation_id, reply)
         target = await asyncio.to_thread(_responder, config, session_id, user_id)
+        attendant_context = await asyncio.to_thread(_attendant_context, saved.conversation_id)
+        if attendant_context:
+            parts = [getattr(target, "additional_context", None), attendant_context]
+            target.additional_context = "\n\n".join(part for part in parts if part)
         if channel.handoff_enabled:
             # a tool só existe no run do canal, onde há para quem passar (ADR-0044)
             target.tools = [*(target.tools or []), _handoff_tool(asked)]
-        if not await asyncio.to_thread(_admit_model, saved.message_id, subjects):
-            await asyncio.to_thread(_mark, saved.message_id, "cancelled")
-            return
+        if not await asyncio.to_thread(_admit_model, message_ids, subjects):
+            await asyncio.to_thread(_mark_turn, message_ids, "cancelled")
+            return True
         run = await _run_message(target, saved, text, session_id, user_id)
         if run is None or await asyncio.to_thread(_message_status, saved.message_id) != PROCESSING:
-            await asyncio.to_thread(_mark, saved.message_id, "cancelled")
-            return
+            await asyncio.to_thread(_mark_turn, message_ids, "cancelled")
+            return True
     except Exception as exc:
         if await asyncio.to_thread(_message_status, saved.message_id) != PROCESSING:
-            await asyncio.to_thread(_mark, saved.message_id, "cancelled")
-            return
+            await asyncio.to_thread(_mark_turn, message_ids, "cancelled")
+            return True
         logger.warning(
             "canal: agente falhou",
             extra={"channel_id": str(channel.id), "error_type": type(exc).__name__},
         )
-        await asyncio.to_thread(_mark, saved.message_id, "failed", EXECUTION_ERROR)
-        await asyncio.to_thread(deliver, channel, saved.conversation_id, reply, FAILED, "system")
-        return
+        await asyncio.to_thread(_mark_turn, message_ids, "failed", EXECUTION_ERROR)
+        # quem já fala com uma pessoa não recebe um pedido para tentar de novo
+        if await asyncio.to_thread(_status, saved.conversation_id) == "bot":
+            await asyncio.to_thread(
+                deliver, channel, saved.conversation_id, reply, FAILED, "system"
+            )
+        return True
     content = redact_text(_text(run)).strip()
     paused = bool(getattr(run, "is_paused", False))
     run_id = getattr(run, "run_id", None)
@@ -513,7 +685,8 @@ async def _answer(
             deliver, channel, saved.conversation_id, reply, channel.handoff_message, "system"
         )
     # sem isto a mensagem ficava `received` e a retomada respondia de novo depois de 2 minutos
-    await asyncio.to_thread(_mark, saved.message_id, ANSWERED)
+    await asyncio.to_thread(_mark_turn, message_ids, ANSWERED)
+    return True
 
 
 def _load(channel_id: UUID) -> tuple[Channel, AgentConfig] | None:
@@ -547,78 +720,180 @@ def _over_limit(limiter: Any, channel_id: UUID, sender: str) -> str | None:
     return None
 
 
-async def handle(channel_id: UUID, messages: list[providers.Inbound], limiter: Any = None) -> None:
-    """Processa as mensagens de um webhook, uma de cada vez, na ordem em que chegaram."""
+def _ignore_over_limit(message_id: UUID, reason: str) -> None:
+    """Descarta a mensagem acima do limite, se nenhum turno já a levou.
+
+    Trocar o status de uma mensagem em processamento cancelaria a resposta do turno todo.
+    """
+    with Session(get_engine()) as session:
+        message = session.get(ChannelMessage, message_id, with_for_update=True)
+        if message is not None and message.status == "received":
+            message.status = "ignored"
+            message.error = reason
+            session.commit()
+
+
+def accept(channel_id: UUID, messages: Sequence[providers.Inbound]) -> list[Accepted]:
+    """Grava as mensagens antes do 200 ao provedor; a repetida e a de titular em exclusão saem."""
+    loaded = _load(channel_id)
+    if loaded is None:
+        return []
+    channel, _ = loaded
+    accepted: list[Accepted] = []
+    for inbound in messages:
+        command = _command(channel, inbound.text)
+        saved = _save_inbound(channel.id, channel.kind, inbound, command)
+        if saved is not None:
+            accepted.append(Accepted(saved, inbound, command))
+    return accepted
+
+
+def _command(channel: Channel, text: str | None) -> str | None:
+    """Pedido de saída ou de atendente, reconhecido pelas palavras do canal."""
+    if text is None:
+        return None
+    if wants_out(channel, text):
+        return EXIT
+    return HUMAN if wants_human(channel, text) else None
+
+
+async def handle(
+    channel_id: UUID, messages: Sequence[providers.Inbound], limiter: Any = None
+) -> None:
+    """Grava e processa as mensagens de um webhook."""
+    accepted = await asyncio.to_thread(accept, channel_id, messages)
+    await process(channel_id, accepted, limiter)
+
+
+async def process(channel_id: UUID, accepted: Sequence[Accepted], limiter: Any = None) -> None:
+    """Trata as mensagens já gravadas: pedidos na hora, o resto pela fila da conversa."""
     loaded = await asyncio.to_thread(_load, channel_id)
     if loaded is None:
         return
     channel, config = loaded
-    for inbound in messages:
-        saved = await asyncio.to_thread(_save_inbound, channel.id, channel.kind, inbound)
-        if saved is None:
+    # um webhook pode trazer várias mensagens: o pedido não espera as respostas às outras
+    for item in sorted(accepted, key=lambda entry: entry.command is None):
+        saved, inbound = item.saved, item.inbound
+        sender = providers.user_id(channel.kind, inbound.sender)
+        # saída e pedido de atendente valem mesmo acima do limite e com o agente ocupado
+        if item.command == EXIT:
+            await _exit(channel, saved, inbound.reply_to, sender)
+            continue
+        if item.command == HUMAN:
+            await _to_human(channel, saved, inbound.reply_to)
+            continue
+        if await asyncio.to_thread(_message_status, saved.message_id) is None:
+            # apagada pela saída da mesma pessoa, tratada antes
             continue
         if limiter is not None:
-            limit_reason = _over_limit(limiter, channel.id, inbound.sender)
+            # o limitador fala com o Redis de forma síncrona: fora do event loop
+            limit_reason = await asyncio.to_thread(_over_limit, limiter, channel.id, inbound.sender)
             if limit_reason is not None:
-                await asyncio.to_thread(_mark, saved.message_id, "ignored", limit_reason)
+                await asyncio.to_thread(_ignore_over_limit, saved.message_id, limit_reason)
                 continue
         if inbound.text is None:
             await asyncio.to_thread(_mark, saved.message_id, "ignored", "não é texto")
+            await asyncio.to_thread(_welcome, channel, saved.conversation_id, inbound.reply_to)
             await asyncio.to_thread(
                 deliver, channel, saved.conversation_id, inbound.reply_to, ONLY_TEXT, "system"
             )
             continue
-        if wants_out(channel, inbound.text):
-            # a saída vale também com uma pessoa atendendo (ADR-0045)
-            await asyncio.to_thread(_mark, saved.message_id, ANSWERED)
-            sender = providers.user_id(channel.kind, inbound.sender)
-            request_id = await asyncio.to_thread(_erase_request, channel.id, sender)
-            try:
-                await asyncio.to_thread(
-                    deliver,
-                    channel,
-                    saved.conversation_id,
-                    inbound.reply_to,
-                    EXIT_MESSAGE if sender == saved.user_id else ERASE_MESSAGE,
-                    "system",
-                )
-            finally:
-                await asyncio.to_thread(_close_and_erase, request_id, saved.conversation_id, sender)
-            continue
-        if saved.status != "bot":
-            # com uma pessoa atendendo, a mensagem espera na fila de conversas; marcada à
-            # parte para o agente não respondê-la quando a conversa voltar ao bot
-            await asyncio.to_thread(_mark, saved.message_id, WAITING_ATTENDANT)
-            continue
-        if saved.first and channel.welcome_message.strip():
-            await asyncio.to_thread(
-                deliver,
-                channel,
-                saved.conversation_id,
-                inbound.reply_to,
-                channel.welcome_message.strip(),
-                "system",
-            )
-        if wants_human(channel, inbound.text):
-            if await asyncio.to_thread(handoff, saved.conversation_id, REASON_KEYWORD):
-                await asyncio.to_thread(
-                    deliver,
-                    channel,
-                    saved.conversation_id,
-                    inbound.reply_to,
-                    channel.handoff_message,
-                    "system",
-                )
-            await asyncio.to_thread(_mark, saved.message_id, WAITING_ATTENDANT)
-            continue
-        await answer(
+        await drain(channel, config, saved.conversation_id)
+
+
+async def _exit(channel: Channel, saved: Saved, reply_to: dict[str, str], sender: str) -> None:
+    """Encerra e apaga; vale também com uma pessoa atendendo (ADR-0045)."""
+    request_id = await asyncio.to_thread(_erase_request, channel.id, sender)
+    # só depois de o pedido existir: numa queda antes disso, a retomada o cumpre
+    await asyncio.to_thread(_mark, saved.message_id, ANSWERED)
+    try:
+        await asyncio.to_thread(
+            deliver,
             channel,
-            config,
-            saved,
-            inbound.text,
-            inbound.reply_to,
-            sender=providers.user_id(channel.kind, inbound.sender),
+            saved.conversation_id,
+            reply_to,
+            EXIT_MESSAGE if sender == saved.user_id else ERASE_MESSAGE,
+            "system",
         )
+    finally:
+        await asyncio.to_thread(_close_and_erase, request_id, saved.conversation_id, sender)
+
+
+async def _to_human(channel: Channel, saved: Saved, reply_to: dict[str, str]) -> None:
+    """Passa a conversa a uma pessoa; quem já está sendo atendido não recebe o aviso de novo."""
+    if await asyncio.to_thread(handoff, saved.conversation_id, REASON_KEYWORD):
+        await asyncio.to_thread(_welcome, channel, saved.conversation_id, reply_to)
+        await asyncio.to_thread(
+            deliver, channel, saved.conversation_id, reply_to, channel.handoff_message, "system"
+        )
+    await asyncio.to_thread(_mark, saved.message_id, WAITING_ATTENDANT)
+
+
+def _next_turn(conversation_id: UUID) -> Turn | None:
+    """Mensagens na fila da conversa, as seguidas da mesma pessoa juntas num turno.
+
+    Com uma pessoa atendendo, a fila vai para ela: marcada à parte, a mensagem não é
+    respondida pelo agente quando a conversa voltar a ele.
+    """
+    with Session(get_engine()) as session:
+        conversation = session.get(ChannelConversation, conversation_id)
+        if conversation is None:
+            return None
+        waiting = session.scalars(
+            select(ChannelMessage)
+            .where(
+                ChannelMessage.conversation_id == conversation_id,
+                ChannelMessage.direction == "in",
+                ChannelMessage.status.in_(["received", RETRYING]),
+                ChannelMessage.meta["command"].astext.is_(None),
+                ChannelMessage.text != "",
+            )
+            .order_by(ChannelMessage.created_at, ChannelMessage.id)
+            .limit(MAX_BATCH)
+        ).all()
+        if not waiting:
+            return None
+        if conversation.status != "bot":
+            for message in waiting:
+                message.status = WAITING_ATTENDANT
+            session.commit()
+            return None
+
+        def sender_of(message: ChannelMessage) -> str:
+            return str((message.meta or {}).get("sender") or conversation.user_id)
+
+        first = waiting[0]
+        together = []
+        for message in waiting:
+            # na thread do Slack, cada pessoa roda com a própria identidade
+            if sender_of(message) != sender_of(first):
+                break
+            together.append(message)
+        return Turn(
+            saved=Saved(conversation.id, conversation.user_id, conversation.status, first.id),
+            others=tuple(message.id for message in together[1:]),
+            text="\n".join(message.text for message in together),
+            reply_to=dict((together[-1].meta or {}).get("reply_to") or {}),
+            sender=sender_of(first),
+        )
+
+
+async def drain(channel: Channel, config: AgentConfig, conversation_id: UUID) -> None:
+    """Responde a fila da conversa até esvaziar.
+
+    Se outro worker já está na conversa, sai: ele confere a fila de novo depois de soltar
+    a reserva, e a mensagem já estava gravada antes desta tentativa. Só sai quando a fila
+    continua no mesmo ponto: o turno pode ter sido respondido por outro durante a espera por
+    vaga, e a mensagem seguinte ficaria sem ninguém até a retomada.
+    """
+    refused: UUID | None = None
+    while (turn := await asyncio.to_thread(_next_turn, conversation_id)) is not None:
+        if turn.saved.message_id == refused:
+            return
+        progressed = await answer(
+            channel, config, turn.saved, turn.text, turn.reply_to, turn.sender, turn.others
+        )
+        refused = None if progressed else turn.saved.message_id
 
 
 # mensagem recebida e não respondida: o processo caiu entre o 200 ao provedor e a resposta
@@ -647,7 +922,6 @@ def _claim_stuck(now: datetime) -> list[UUID]:
                         < (now - PROCESSING_EXPIRES).timestamp()
                     ),
                 ),
-                ChannelConversation.status == "bot",
             )
             .with_for_update(of=ChannelMessage, skip_locked=True)
             # lote por rodada do poller: o resto fica para a próxima
@@ -662,9 +936,12 @@ def _claim_stuck(now: datetime) -> list[UUID]:
             message = session.get(ChannelMessage, message_id)
             if message is None:
                 continue
+            meta = message.meta or {}
+            # pedido de saída ou de atendente não caduca: repetir não custa nem duplica
+            expired = created_at < now - STUCK_GIVE_UP and not meta.get("command")
             # Depois da admissão, uma queda deixa o resultado desconhecido. A retomada
             # automática poderia cobrar o modelo ou enviar a resposta duas vezes.
-            if (message.meta or {}).get("model_started") or created_at < now - STUCK_GIVE_UP:
+            if meta.get("model_started") or expired:
                 message.status = "failed"
                 message.error = "interrompida antes da resposta"
             else:
@@ -675,12 +952,8 @@ def _claim_stuck(now: datetime) -> list[UUID]:
         return retry_ids
 
 
-# canal, config, mensagem gravada, texto, destino da resposta e remetente
-_Stuck = tuple[Channel, AgentConfig, Saved, str, dict[str, str], str]
-
-
-def _stuck_context(message_id: UUID) -> _Stuck | None:
-    """Remonta o que o `answer` precisa a partir da mensagem gravada."""
+def _stuck_context(message_id: UUID) -> tuple[Channel, AgentConfig, Accepted] | None:
+    """Remonta a mensagem gravada como se tivesse acabado de chegar."""
     with Session(get_engine()) as session:
         message = session.get(ChannelMessage, message_id)
         if message is None:
@@ -688,28 +961,43 @@ def _stuck_context(message_id: UUID) -> _Stuck | None:
         conversation = session.get(ChannelConversation, message.conversation_id)
         if conversation is None:
             return None
-        message_meta = message.meta or {}
-        sender = str(message_meta.get("sender") or conversation.user_id)
-        reply = dict(message_meta.get("reply_to") or {})
+        meta = message.meta or {}
+        inbound = providers.Inbound(
+            external_id=message.external_id or "",
+            conversation_key=conversation.external_id,
+            sender=str(meta.get("sender") or conversation.user_id),
+            text=message.text,
+            reply_to=dict(meta.get("reply_to") or {}),
+        )
         saved = Saved(conversation.id, conversation.user_id, conversation.status, message.id)
         channel_id = conversation.channel_id
-        text = message.text
     loaded = _load(channel_id)
     if loaded is None:
         return None
-    channel, config = loaded
-    return channel, config, saved, text, reply, sender
+    return *loaded, Accepted(saved, inbound, meta.get("command"))
 
 
 async def retry_stuck(now: datetime | None = None) -> int:
     """Rodada do poller: responde de novo a mensagem que ficou sem resposta (OPS-07)."""
     claimed = await asyncio.to_thread(_claim_stuck, now or datetime.now(UTC))
-    for message_id in claimed:
+
+    async def resume(message_id: UUID) -> None:
         context = await asyncio.to_thread(_stuck_context, message_id)
         if context is None:
             await asyncio.to_thread(_mark, message_id, "failed", "canal ou conversa sumiu")
-            continue
-        channel, config, saved, text, reply, sender = context
-        # o answer marca a mensagem como respondida, ou como falha se o agente falhar
-        await answer(channel, config, saved, text, reply, sender=sender)
+            return
+        channel, config, item = context
+        if item.command == EXIT:
+            await _exit(channel, item.saved, item.inbound.reply_to, item.inbound.sender)
+        elif item.command == HUMAN:
+            await _to_human(channel, item.saved, item.inbound.reply_to)
+        elif not item.inbound.text:
+            await asyncio.to_thread(_mark, message_id, "ignored", "não é texto")
+        else:
+            await drain(channel, config, item.saved.conversation_id)
+
+    results = await asyncio.gather(*map(resume, claimed), return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            logger.warning("canal: retomada falhou", extra={"error_type": type(result).__name__})
     return len(claimed)

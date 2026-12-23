@@ -114,6 +114,7 @@ export const DEFAULT_GUARDRAILS: Guardrails = {
   blocked_topics: [],
   max_input_chars: null,
   moderation: false,
+  moderation_on_failure: "allow",
   classifier: null,
   tool_results: null,
   output: DEFAULT_OUTPUT,
@@ -605,6 +606,24 @@ export function GuardrailsEditor({
           </span>
         </span>
       </label>
+      {current.moderation && (
+        <div className="ml-6 flex flex-col gap-1">
+          <label htmlFor={`${id}-moderation-failure`} className="text-foreground text-[13px]">
+            Se a moderação falhar ou passar de 10 s
+          </label>
+          <select
+            id={`${id}-moderation-failure`}
+            value={current.moderation_on_failure ?? "allow"}
+            onChange={(e) =>
+              setGuardrails({ moderation_on_failure: e.target.value as "allow" | "block" })
+            }
+            className={inputCls}
+          >
+            <option value="allow">Deixar a mensagem seguir</option>
+            <option value="block">Bloquear a mensagem</option>
+          </select>
+        </div>
+      )}
 
       <label className="text-foreground flex items-start gap-2 text-[13px]">
         <input

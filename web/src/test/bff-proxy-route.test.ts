@@ -51,4 +51,17 @@ describe("proxy genérico do BFF", () => {
     expect(url).toBe("http://localhost:8000/api/v1/configs");
     expect(init.headers.get("authorization")).toBe(`Bearer ${t}`);
   });
+
+  it("troca o IP que o navegador mandou pelo que a borda apurou", async () => {
+    vi.stubEnv("CLIENT_IP_HEADER", "x-forwarded-for");
+    const fetchMock = vi.fn().mockResolvedValue(new Response("[]", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const request = req("v1/configs", await token());
+    request.headers.set("x-forwarded-for", "1.2.3.4, 203.0.113.9");
+    request.headers.set("x-real-ip", "1.2.3.4");
+    await GET(request, ctx(["v1", "configs"]));
+    const { headers } = fetchMock.mock.calls[0][1];
+    expect(headers.get("x-forwarded-for")).toBe("203.0.113.9");
+    expect(headers.get("x-real-ip")).toBeNull();
+  });
 });

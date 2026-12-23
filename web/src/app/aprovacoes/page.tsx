@@ -3,8 +3,15 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ShieldCheck } from "lucide-react";
 import Link from "next/link";
-import { decideWorkflowStep, type StepDecision, usePendingApprovals } from "@/lib/api/approvals";
+import {
+  appendToolDecisions,
+  decideWorkflowStep,
+  type StepDecision,
+  usePendingApprovals,
+} from "@/lib/api/approvals";
+import { fetchWithSession } from "@/lib/session";
 import { resourceLink, setWorkspaceParam, useWorkspaceParam } from "@/lib/workspace-url";
+import { failureText } from "@/lib/run-failure";
 import type { components } from "@/lib/api/schema.d.ts";
 import { ReviewHistory } from "@/components/review-history";
 import { StepReviewActions } from "@/components/step-review-actions";
@@ -26,6 +33,22 @@ const WHEN_TEXT: Record<"before" | "after" | "loop", string> = {
   after: " terminou e espera aprovação da saída",
   loop: " terminou uma volta e espera a decisão de seguir ou pedir outra",
 };
+
+/** Prazo da decisão; vencido, avisa que o run vai ser cancelado. */
+function Deadline({ at, what }: { at: string | null | undefined; what: string }) {
+  if (!at) return null;
+  if (expired(at))
+    return (
+      <p className="text-[12px] text-amber-600 dark:text-amber-400" role="status">
+        Prazo vencido em {when(at)}: {what} sem decisão.
+      </p>
+    );
+  return (
+    <p className="text-muted-foreground text-[12px]">
+      Sem decisão até {when(at)}, {what}.
+    </p>
+  );
+}
 
 /** Etapa de workflow pausada para revisão: aprovar ou recusar. */
 function WorkflowApprovalCard({ item }: { item: ApprovalItem }) {
@@ -70,17 +93,7 @@ function WorkflowApprovalCard({ item }: { item: ApprovalItem }) {
               {step.output}
             </pre>
           )}
-          {step.timeout_at && expired(step.timeout_at) ? (
-            <p className="text-[12px] text-amber-600 dark:text-amber-400" role="status">
-              Prazo vencido em {when(step.timeout_at)}: o workflow é cancelado sem decisão.
-            </p>
-          ) : (
-            step.timeout_at && (
-              <p className="text-muted-foreground text-[12px]">
-                Sem decisão até {when(step.timeout_at)}, o workflow é cancelado.
-              </p>
-            )
-          )}
+          <Deadline at={step.timeout_at} what="o workflow é cancelado" />
         </div>
       ))}
       {decide.isError && (
@@ -94,6 +107,7 @@ function WorkflowApprovalCard({ item }: { item: ApprovalItem }) {
           key={`${active.step_id}-${active.retry_count}`}
           when={active.when}
           output={active.output}
+          truncated={active.output_truncated}
           busy={decide.isPending}
           onDecide={(decision) => decide.mutate(decision)}
         />
@@ -106,26 +120,37 @@ function WorkflowApprovalCard({ item }: { item: ApprovalItem }) {
 /** Tools de um agente que pedem confirmação humana; a decisão vale para todas de uma vez. */
 function ApprovalCard({ item }: { item: ApprovalItem }) {
   const queryClient = useQueryClient();
+  // as tools de uma pausa nascem juntas, com o mesmo prazo
+  const deadline = item.tools[0]?.timeout_at;
   const decide = useMutation({
     mutationFn: async (approve: boolean) => {
       // a decisão é o continue do próprio AgentOS, com `confirmed` em cada tool
       const form = new FormData();
-      form.append(
-        "tools",
-        JSON.stringify(item.tools.map((tool) => ({ ...tool.tool_execution, confirmed: approve }))),
+      appendToolDecisions(
+        form,
+        item.kind,
+        item.tools.map((tool) => ({
+          execution: tool.tool_execution,
+          requirement: tool.requirement,
+        })),
+        approve,
       );
       form.append("session_id", item.session_id ?? "");
       form.append("stream", "false");
       // time pausa pela rota de times do AgentOS; mandar para /agents dava 404
       const component = item.kind === "team" ? "teams" : "agents";
-      const response = await fetch(
+      const response = await fetchWithSession(
         `/api/${component}/${item.agent_id}/runs/${item.run_id}/continue`,
         {
           method: "POST",
           body: form,
         },
       );
-      if (!response.ok) throw new Error(`Falha ao registrar a decisão (HTTP ${response.status})`);
+      if (!response.ok) throw new Error(await failureText(response));
+      const run = (await response.json()) as { status?: string };
+      // a decisão valeu, mas o run quebrou depois dela: sem o aviso, o cartão só sumiria
+      if (run.status === "ERROR")
+        throw new Error("A decisão foi registrada, mas a execução terminou com erro.");
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["approvals"] });
@@ -153,8 +178,14 @@ function ApprovalCard({ item }: { item: ApprovalItem }) {
 
       <ul className="flex flex-col gap-2">
         {item.tools.map((tool) => (
-          <li key={tool.tool_call_id ?? tool.tool_name ?? ""}>
+          <li key={`${tool.requirement?.id ?? ""}|${tool.tool_call_id ?? tool.tool_name ?? ""}`}>
             <code className="text-foreground text-[13px]">{tool.tool_name}</code>
+            {tool.member_name && (
+              <span className="text-muted-foreground text-[13px]">
+                {" "}
+                · pedida pelo membro {tool.member_name}
+              </span>
+            )}
             <pre className="border-border bg-muted text-muted-foreground mt-1 overflow-x-auto rounded border p-2 text-[12px]">
               {JSON.stringify(tool.tool_args ?? {}, null, 2)}
             </pre>
@@ -162,24 +193,34 @@ function ApprovalCard({ item }: { item: ApprovalItem }) {
         ))}
       </ul>
 
+      <Deadline at={deadline} what="a execução é cancelada" />
+
       {decide.isError && (
         <p className="text-destructive text-[13px]" role="alert">
           {decide.error.message}
         </p>
       )}
 
-      <div className="flex gap-2">
-        <Button disabled={decide.isPending} onClick={() => decide.mutate(true)} variant="strong">
-          Aprovar
-        </Button>
-        <Button
-          disabled={decide.isPending}
-          onClick={() => decide.mutate(false)}
-          variant="subtleDestructive"
-        >
-          Rejeitar
-        </Button>
-      </div>
+      {/* vencida, a API recusa a decisão e o poller cancela o run (ADR-0049) */}
+      {!item.can_decide && (
+        <p className="text-muted-foreground text-[13px]">
+          A decisão é da pessoa designada para aprovar as ferramentas deste agente.
+        </p>
+      )}
+      {item.can_decide && !(deadline && expired(deadline)) && (
+        <div className="flex gap-2">
+          <Button disabled={decide.isPending} onClick={() => decide.mutate(true)} variant="strong">
+            Aprovar
+          </Button>
+          <Button
+            disabled={decide.isPending}
+            onClick={() => decide.mutate(false)}
+            variant="subtleDestructive"
+          >
+            Rejeitar
+          </Button>
+        </div>
+      )}
     </li>
   );
 }
@@ -198,7 +239,8 @@ export default function ApprovalsPage() {
         <p className="text-muted-foreground text-[13px]">
           Execuções pausadas esperando alguém. Agente com ferramenta marcada para confirmação:
           aprovar executa a ação, rejeitar segue sem ela. Etapa de workflow com revisão humana:
-          aprovar segue o fluxo, recusar faz o que a etapa define (encerra, pula ou refaz).
+          aprovar segue o fluxo, recusar faz o que a etapa define (encerra, pula ou refaz). Aqui
+          aparecem as suas e as que você foi designado para decidir.
         </p>
         {isPending && <p className="text-muted-foreground text-[13px]">Carregando…</p>}
         {isError && (

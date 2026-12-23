@@ -189,3 +189,15 @@ async def test_run_parado_pelo_teto_responde_e_registra_o_motivo(client: TestCli
     # parada pelo teto não é erro
     metrics = client.get(f"/api/v1/configs/{config_id}/metrics").json()
     assert metrics["error_rate"] == 0
+
+
+def test_historico_da_conversa_nao_conta_no_teto_do_run() -> None:
+    from agno.models.message import Message
+
+    def assistant(tokens: int, from_history: bool) -> Message:
+        message = Message(role="assistant", content="x", from_history=from_history)
+        message.metrics = MessageMetrics(input_tokens=tokens, output_tokens=100)
+        return message
+
+    messages = [assistant(50_000, True), assistant(50_000, True), assistant(1000, False)]
+    assert spent(messages, MODEL) == pytest.approx(estimate_cost(MODEL, 1000, 100))

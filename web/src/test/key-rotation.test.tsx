@@ -80,7 +80,7 @@ describe("estado da rotação de chaves", () => {
 describe("integrações na chave anterior", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("marca só o token ativo fora da chave atual", async () => {
+  it("marca só a integração ativa fora da chave atual", async () => {
     const base = {
       agent_ids: [],
       team_ids: [],
@@ -89,6 +89,17 @@ describe("integrações na chave anterior", () => {
       created_at: "2026-10-01T10:00:00Z",
       expires_at: "2099-01-01T00:00:00Z",
       revoked_at: null,
+      credentials: [
+        {
+          id: "c1",
+          status: "active",
+          created_by: "owner",
+          created_at: "2026-10-01T10:00:00Z",
+          expires_at: "2099-01-01T00:00:00Z",
+          revoked_at: null,
+          on_current_key: true,
+        },
+      ],
     };
     vi.mocked(client.GET).mockImplementation(async (path: string) => {
       if (path === "/api/v1/integrations")
@@ -110,7 +121,7 @@ describe("integrações na chave anterior", () => {
     });
     render(<IntegrationsPage />, { wrapper });
     const list = await screen.findByRole("list", { name: "Integrações" });
-    const rows = within(list).getAllByRole("listitem");
+    const rows = Array.from(list.children);
     expect(rows[0]).toHaveTextContent("chave anterior");
     expect(rows[1]).not.toHaveTextContent("chave anterior");
     expect(rows[2]).not.toHaveTextContent("chave anterior");

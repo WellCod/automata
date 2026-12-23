@@ -32,7 +32,7 @@ from app.schemas.config import (
     RollbackInput,
 )
 from app.schemas.dependencies import AgentDependencies
-from app.services.config import ConfigService, PlanLimitError
+from app.services.config import ConfigService, DraftConflictError, PlanLimitError
 from app.services.dependencies import agent_dependencies, publication_impact
 
 router = APIRouter(
@@ -249,20 +249,32 @@ def require_mcp_confirmation_policy(
     *,
     draft_input: bool = False,
 ) -> None:
+    """Dispensar a confirmação de uma tool, ou mudar quem a aprova, é decisão do owner."""
     if not scopes_enforced(request):
         return
     exemptions = ConfigService.mcp_confirmation_exemptions(payload, draft_input=draft_input)
-    if not exemptions:
+    if not exemptions and payload.run.approvers is None and config.current_version_id is None:
         return
-    current = (
+    current_version = (
         session.get(AgentConfigVersion, config.current_version_id)
         if config.current_version_id is not None
         else None
     )
+    current = (
+        ConfigPayload.model_validate(current_version.payload)
+        if current_version is not None
+        else None
+    )
+    if payload.run.approvers != (current.run.approvers if current is not None else None):
+        # quem é barrado pela política não pode ser quem a tira (ADR-0050)
+        try:
+            require_scopes(Scope.MCP_SERVERS_WRITE)(request)
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=403, detail="Só o proprietário pode mudar quem aprova ferramentas."
+            ) from exc
     if current is not None:
-        exemptions -= ConfigService.mcp_confirmation_exemptions(
-            ConfigPayload.model_validate(current.payload)
-        )
+        exemptions -= ConfigService.mcp_confirmation_exemptions(current)
     if exemptions:
         try:
             require_scopes(Scope.MCP_SERVERS_WRITE)(request)
@@ -417,7 +429,10 @@ def _activate_rollback(
 def save_draft(
     config_id: UUID, body: DraftInput, session: SessionDep, request: Request
 ) -> AgentConfigVersionSummary:
-    """Grava o rascunho; o payload é validado contra modelo, tools e bases na escrita."""
+    """Grava o rascunho; o payload é validado contra modelo, tools e bases na escrita.
+
+    Com `base_version_id`, responde 409 se outra pessoa salvou depois da versão carregada.
+    """
     config_repo = ConfigRepository(session)
     service = ConfigService(
         config_repo, McpServerRepository(session), KnowledgeBaseRepository(session)
@@ -426,6 +441,8 @@ def save_draft(
     if config is not None:
         require_mcp_confirmation_policy(request, config, body.payload, session, draft_input=True)
     try:
+        if "base_version_id" in body.model_fields_set:
+            service.check_draft_base(config_id, body.base_version_id)
         version = service.update_draft(
             config_id=config_id,
             name=body.name,
@@ -433,6 +450,8 @@ def save_draft(
             payload=body.payload,
             author="panel",
         )
+    except DraftConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     draft_summary = AgentConfigVersionSummary(

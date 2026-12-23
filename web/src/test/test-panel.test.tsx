@@ -194,6 +194,93 @@ describe("TestPanel", () => {
     expect(JSON.parse(form.get("tools") as string)).toEqual([{ ...tool, confirmed: true }]);
   });
 
+  it("servidor MCP fora do ar mantém a confirmação na tela", async () => {
+    const tool = { tool_call_id: "c1", tool_name: "crm_cancelar", requires_confirmation: true };
+    const started = { session_id: "sess-9", run_id: "run-9" };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        body: makeStream([
+          sseChunk("RunStarted", started),
+          sseChunk("RunPaused", { ...started, tools: [tool] }),
+        ]),
+      } as unknown as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        body: makeStream([
+          sseChunk("RunError", {
+            content: "a aprovação continua pendente",
+            error_type: "mcp_unavailable",
+          }),
+        ]),
+      } as unknown as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<TestPanel agentId="agent-1" defaultOpen />);
+    await userEvent.type(screen.getByLabelText("Mensagem para o agente"), "cancela o 7");
+    await userEvent.click(screen.getByRole("button", { name: /enviar/i }));
+    await userEvent.click(await screen.findByRole("button", { name: "Aprovar" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("continua pendente");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("crm_cancelar");
+  });
+
+  it("no time, mostra a tool do membro e devolve a decisão em requirements", async () => {
+    const requirement = {
+      id: "req-1",
+      member_agent_id: "membro-1",
+      member_agent_name: "Cancelamentos",
+      member_run_id: "run-membro",
+      tool_execution: {
+        tool_call_id: "c1",
+        tool_name: "crm_cancelar_assinatura",
+        tool_args: { cliente_id: "7" },
+        requires_confirmation: true,
+      },
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        body: makeStream([
+          sseChunk("TeamRunStarted", { session_id: "sess-9", run_id: "run-9" }),
+          sseChunk("TeamRunPaused", {
+            run_id: "run-9",
+            session_id: "sess-9",
+            tools: [],
+            requirements: [requirement],
+          }),
+        ]),
+      } as unknown as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        body: makeStream([sseChunk("TeamRunContent", { content: "Assinatura cancelada." })]),
+      } as unknown as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<TestPanel agentId="time-1" kind="team" defaultOpen />);
+    await userEvent.type(screen.getByLabelText("Mensagem para o agente"), "cancela o 7");
+    await userEvent.click(screen.getByRole("button", { name: /enviar/i }));
+
+    const dialog = await screen.findByRole("alertdialog", { name: /confirmação de ferramenta/i });
+    expect(dialog).toHaveTextContent("crm_cancelar_assinatura · pedida pelo membro Cancelamentos");
+    await userEvent.click(screen.getByRole("button", { name: "Aprovar" }));
+    await waitFor(() => expect(screen.getByText("Assinatura cancelada.")).toBeInTheDocument());
+
+    const [url, opts] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe("/api/teams/time-1/runs/run-9/continue");
+    const form = opts.body as FormData;
+    expect(form.get("tools")).toBeNull();
+    expect(JSON.parse(form.get("requirements") as string)).toEqual([
+      {
+        ...requirement,
+        confirmation: true,
+        tool_execution: { ...requirement.tool_execution, confirmed: true },
+      },
+    ]);
+  });
+
   it("mostra a mensagem de RunError", async () => {
     vi.stubGlobal(
       "fetch",

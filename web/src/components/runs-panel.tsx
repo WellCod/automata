@@ -281,7 +281,7 @@ export function RunsPanel({ agentId, onMakeCase }: Props) {
     <div className="flex flex-col gap-3">
       {filters}
       <p className="text-muted-foreground text-[11px]">
-        {data.total} execução{data.total !== 1 ? "ões" : ""} · atualiza a cada 5s
+        {data.total} {data.total === 1 ? "execução" : "execuções"} · atualiza a cada 5s
       </p>
       <ul className="flex flex-col gap-1">
         {data.items.map((run) => (

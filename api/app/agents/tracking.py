@@ -17,13 +17,14 @@ import logging
 import re
 from collections.abc import AsyncIterator
 from contextvars import ContextVar
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import Any
 from uuid import UUID, uuid4
 
 from agno.agent import Agent
+from agno.run import RunContext
 from agno.run.agent import RunContentEvent, RunErrorEvent, RunOutput
 from agno.run.base import RunStatus
 from agno.run.team import RunContentEvent as TeamRunContentEvent
@@ -38,8 +39,15 @@ from sqlalchemy.orm import Session
 
 from app.agents.member_usage import MemberTotals, MemberUsage, add_costs
 from app.agents.run_cost import COST_LIMIT_MESSAGE, STOP_RUN_COST
+from app.agents.run_usage import InterruptedUsage, metrics_dict, metrics_since
 from app.billing_source import BillingCosts, merge_billing_costs
-from app.continue_guard import MISMATCH, claim_approvals
+from app.continue_guard import (
+    APPROVAL_KEPT,
+    MISMATCH,
+    claim_approvals,
+    refuse_undecided,
+    requirement_origin,
+)
 from app.db import get_engine
 from app.guardrails.input import BlockLog
 from app.logging_config import request_id_var
@@ -180,16 +188,63 @@ def persist(record: RunRecord) -> None:
         session.commit()
 
 
-def _pending_tools(output: AnyOutput | None) -> list[dict[str, Any]] | None:
-    """Tools que pausaram o run aguardando confirmação humana."""
+@dataclass(frozen=True)
+class ApprovalPolicies:
+    """Políticas de aprovação do run, já em JSON: a do componente e, em time, as dos membros."""
+
+    own: dict[str, Any] | None
+    members: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def for_member(self, member_id: str | None) -> dict[str, Any] | None:
+        """A do líder vale para o time todo; sem ela, a do membro não se perde no time."""
+        return self.own or self.members.get(member_id or "")
+
+
+def _pending_tools(
+    output: AnyOutput | None,
+    member_versions: dict[str, str] | None = None,
+    timeout_hours: int | None = None,
+    approvers: ApprovalPolicies | None = None,
+) -> list[dict[str, Any]] | None:
+    """Tools que pausaram o run aguardando confirmação humana, inclusive as de membro.
+
+    A tool do membro não está em `output.tools`: o time só traz o requisito dela, com o
+    membro e o run em que parou. Esses dados vão junto em `requirement`, porque o Agno
+    precisa deles para devolver a decisão ao membro certo. `member_versions` acompanha a
+    pendência de um time para a retomada montar os membros como estavam, e `timeout_hours`
+    vira o prazo da decisão (ADR-0049). `approvers` diz quem decide (ADR-0050): fica gravado
+    aqui para a pendência seguir a política de quando pausou.
+    """
     if output is None or output.status != RunStatus.paused:
         return None
-    pending = [
+    pending: list[dict[str, Any]] = []
+    own_calls: set[str | None] = set()
+    for requirement in output.requirements or []:
+        tool = requirement.tool_execution
+        if requirement.member_run_id is None and tool is not None:
+            own_calls.add(tool.tool_call_id)
+        if tool is None or not tool.requires_confirmation or tool.confirmed is not None:
+            continue
+        pending.append({**tool.to_dict(), "requirement": requirement_origin(requirement)})
+    pending += [
         tool.to_dict()
         for tool in output.tools or []
-        if tool.requires_confirmation and tool.confirmed is None
+        if tool.requires_confirmation
+        and tool.confirmed is None
+        and tool.tool_call_id not in own_calls
     ]
-    return pending or None
+    now = datetime.now(UTC)
+    stamps: dict[str, Any] = {"paused_at": now.isoformat()}
+    if timeout_hours is not None:
+        stamps["timeout_at"] = (now + timedelta(hours=timeout_hours)).isoformat()
+    if member_versions:
+        stamps["member_versions"] = member_versions
+    stamped: list[dict[str, Any]] = []
+    for call in pending:
+        member_id = (call.get("requirement") or {}).get("member_agent_id")
+        policy = approvers.for_member(member_id) if approvers is not None else None
+        stamped.append({**call, **stamps, **({"approvers": policy} if policy else {})})
+    return stamped or None
 
 
 def _status_of(output: AnyOutput | None, last_event: str | None) -> str:
@@ -218,11 +273,22 @@ class RunTracking:
     automata_config_id: UUID | None = None
     # versão que respondeu (ADR-0040)
     automata_version_id: UUID | None = None
+    # versão de cada membro neste run, por id do config; só o time tem
+    automata_member_versions: dict[str, str] | None = None
+    # prazo da aprovação de tool; em time, o do líder vale também para as dos membros
+    automata_approval_timeout_hours: int | None = None
+    automata_approvers: ApprovalPolicies | None = None
     automata_model_id: str = ""
     # preenchido pelos guardrails de entrada da factory
     automata_blocks: BlockLog | None = None
     # só no time: consumo anotado pelos membros, somado ao do líder ao gravar o run
     automata_member_usage: MemberUsage | None = None
+    # consumo do run que não chega ao fim; a factory liga o gancho que o alimenta
+    automata_interrupted: InterruptedUsage | None = None
+    # métricas do run retomado no momento da pausa: já foram gravadas
+    automata_resumed_from: dict[str, Any] | None = None
+    # só no agente: saída do run retomado, com as métricas que o Agno segue somando
+    automata_resumed_run: RunOutput | None = None
     # em etapa de workflow: erro ou bloqueio vira exceção, para o on_error do Agno valer
     automata_raise_on_error: bool = False
     tools: Any
@@ -231,18 +297,33 @@ class RunTracking:
     _mcp_tools_initialized_on_run: Any
 
     def arun(self, *args: Any, **kwargs: Any) -> Any:
+        if self.automata_config_id is not None:
+            # id definido aqui: cancelado sem stream, o run não devolve o que o Agno geraria
+            kwargs["run_id"] = kwargs.get("run_id") or str(uuid4())
+        if self.automata_blocks is not None:
+            # a etapa de workflow roda com a mesma instância em cada volta e tentativa
+            self.automata_blocks.clear()
         result = super().arun(*args, **kwargs)  # type: ignore[misc]
         return self._track(result, kwargs)
 
     def acontinue_run(self, *args: Any, **kwargs: Any) -> Any:
+        """Retoma o run; com decisão humana, só depois de conferi-la e consumi-la.
+
+        A ordem importa: primeiro conecta os servidores MCP, depois consome a aprovação e
+        só então chama o Agno. Servidor fora do ar não gasta a decisão, porque nada rodou.
+        Depois de consumida ela não volta, mesmo com falha: a tool pode ter executado.
+        """
         resume = super().acontinue_run  # type: ignore[misc]
         config_id = self.automata_config_id
-        if config_id is None or not kwargs.get("requirements"):
+        given = kwargs.get("run_response") or (args[0] if args else None)
+        if config_id is None or (given is not None and not kwargs.get("requirements")):
+            self.automata_resumed_from = metrics_dict(getattr(given, "metrics", None))
             return self._track(resume(*args, **kwargs), kwargs)
+        run_id = kwargs.get("run_id") or getattr(given, "run_id", None)
 
-        async def validated() -> Any:
-            paused = kwargs.get("run_response") or (args[0] if args else None)
-            run_id = kwargs.get("run_id") or getattr(paused, "run_id", None)
+        async def decided() -> Any:
+            """Consome a decisão e devolve o run retomado pelo Agno, ainda sem rodar."""
+            paused = given
             if not run_id:
                 raise HTTPException(status_code=409, detail=MISMATCH)
             if paused is None:
@@ -260,13 +341,43 @@ class RunTracking:
                 kwargs["requirements"],
                 paused.requirements or [],
             )
+            self.automata_resumed_from = metrics_dict(getattr(paused, "metrics", None))
             return resume(*args, **kwargs)
 
+        async def resumed() -> Any:
+            """Saída ou stream já registrado, pronto para ser aguardado ou iterado."""
+            if not kwargs.get("requirements"):
+                if run_id and not (kwargs.get("fork") or kwargs.get("regenerate")):
+                    await asyncio.to_thread(refuse_undecided, run_id, config_id)
+                return self._track(resume(*args, **kwargs), kwargs)
+            if kwargs.get("background"):
+                # o Agno roda em outra task e conecta lá: a conexão daqui não serviria
+                return self._track(await decided(), kwargs)
+            members = await self._connect_mcp()
+            try:
+                result = await decided()
+            except BaseException:
+                # o Agno não chegou a rodar, então ninguém fecharia estas conexões
+                await _close_all([*self._mcp_tools(), *members])
+                self._mcp_tools_initialized_on_run.clear()
+                raise
+            return self._track(result, kwargs, members)
+
         async def finish() -> Any:
-            return await self._track(await validated(), kwargs)
+            try:
+                tracked = await resumed()
+            except McpUnavailable as exc:
+                raise HTTPException(status_code=424, detail=APPROVAL_KEPT) from exc
+            return await tracked
 
         async def stream() -> AsyncIterator[Any]:
-            async for event in self._track(await validated(), kwargs):
+            try:
+                tracked = await resumed()
+            except McpUnavailable:
+                # sem registro: o run segue pausado, com a mesma pendência
+                yield self._error_event(self._error_output(kwargs, APPROVAL_KEPT), APPROVAL_KEPT)
+                return
+            async for event in tracked:
                 yield event
 
         streaming = kwargs.get("stream")
@@ -274,17 +385,20 @@ class RunTracking:
             streaming = getattr(self, "stream", False)
         return stream() if streaming else finish()
 
-    def _track(self, result: Any, kwargs: dict[str, Any]) -> Any:
+    def _track(
+        self, result: Any, kwargs: dict[str, Any], members: list[MCPTools] | None = None
+    ) -> Any:
         """Envolve a corrotina ou o stream devolvido pelo Agno com o registro do run.
 
         Componente montado fora da factory (sem config) e run em background, que o Agno
-        devolve na hora e a fila executa depois, passam sem registro aqui.
+        devolve na hora e a fila executa depois, passam sem registro aqui. `members` vem
+        preenchido quando quem chamou já conectou os servidores MCP.
         """
         if self.automata_config_id is None or kwargs.get("background"):
             return result
         if asyncio.iscoroutine(result):
-            return self._track_output(result, kwargs)
-        return self._track_stream(result, kwargs)
+            return self._track_output(result, kwargs, members)
+        return self._track_stream(result, kwargs, members)
 
     def _mcp_tools(self) -> list[MCPTools]:
         """Tools MCP do próprio componente."""
@@ -331,11 +445,14 @@ class RunTracking:
         """Evento de erro equivalente a `_error_output`, para o stream."""
         raise NotImplementedError
 
-    async def _track_output(self, coro: Any, kwargs: dict[str, Any]) -> Any:
+    async def _track_output(
+        self, coro: Any, kwargs: dict[str, Any], members: list[MCPTools] | None = None
+    ) -> Any:
         """Run sem stream: aguarda a saída e grava o desfecho, inclusive erro e cancelamento."""
         start = monotonic()
         try:
-            members = await self._connect_mcp()
+            if members is None:
+                members = await self._connect_mcp()
         except McpUnavailable as exc:
             coro.close()
             output = self._error_output(kwargs, EXECUTION_ERROR)
@@ -354,7 +471,9 @@ class RunTracking:
         try:
             output = await coro
         except asyncio.CancelledError:
-            self._schedule(self._record(kwargs, start, None, None, "cancelled", None))
+            self._schedule(
+                self._record(kwargs, start, None, kwargs.get("run_id"), "cancelled", None)
+            )
             raise
         except Exception as exc:
             await self._save(
@@ -362,7 +481,7 @@ class RunTracking:
                     kwargs,
                     start,
                     None,
-                    None,
+                    kwargs.get("run_id"),
                     "error",
                     EXECUTION_ERROR,
                     error_type=type(exc).__name__,
@@ -388,7 +507,12 @@ class RunTracking:
             self._fail_step(record)
         return output
 
-    async def _track_stream(self, stream: AsyncIterator[Any], kwargs: dict[str, Any]) -> Any:
+    async def _track_stream(
+        self,
+        stream: AsyncIterator[Any],
+        kwargs: dict[str, Any],
+        members: list[MCPTools] | None = None,
+    ) -> Any:
         """Run em stream: repassa cada evento e grava o desfecho quando o stream acaba."""
         start = monotonic()
         run_id: str | None = kwargs.get("run_id")
@@ -397,7 +521,8 @@ class RunTracking:
         error_type: str | None = None
         output: AnyOutput | None = None
         try:
-            members = await self._connect_mcp()
+            if members is None:
+                members = await self._connect_mcp()
         except McpUnavailable as exc:
             await stream.aclose()  # type: ignore[attr-defined]
             failed = self._error_output(kwargs, EXECUTION_ERROR)
@@ -416,15 +541,17 @@ class RunTracking:
             return
         try:
             async for event in stream:
-                run_id = getattr(event, "run_id", None) or run_id
-                session_id = getattr(event, "session_id", None) or session_id
-                # eventos de membro chegam no mesmo stream; o desfecho é o do componente
+                # eventos de membro chegam no mesmo stream; o id e o desfecho são os do componente
                 if self._is_own_event(event):
+                    run_id = getattr(event, "run_id", None) or run_id
+                    session_id = getattr(event, "session_id", None) or session_id
                     last_event = getattr(event, "event", None) or last_event
                     if last_event in _ERROR_EVENTS:
                         error_type = getattr(event, "error_type", None)
                 if isinstance(event, _OUTPUT_TYPES):
                     output = event
+                elif self.automata_interrupted is not None:
+                    self.automata_interrupted.saw(event)
                 yield event
         except asyncio.CancelledError, GeneratorExit:
             self._schedule(self._record(kwargs, start, output, run_id, "cancelled", None))
@@ -494,14 +621,30 @@ class RunTracking:
             final_status, error = "blocked", block.message
         if final_status == "error":
             error = EXECUTION_ERROR
-        metrics = output.metrics if output is not None else None
-        duration = getattr(metrics, "duration", None)
+        metrics = metrics_dict(output.metrics) if output is not None else {}
+        before = self.automata_resumed_from
+        self.automata_resumed_from = None
+        if before:
+            metrics = metrics_since(metrics, before)
+        duration = metrics.get("duration")
         evaluation = current_eval_run.get()
         # no time, as métricas do run são só do líder: os membros entram pelo que anotaram
         members = MemberTotals()
         if self.automata_member_usage is not None:
             members = self.automata_member_usage.totals()
             self.automata_member_usage.clear()
+        if self.automata_interrupted is not None:
+            if final_status == "cancelled" or output is None:
+                counted = self.automata_interrupted.metrics(
+                    estimate_pending=final_status == "cancelled",
+                    resumed_run=self.automata_resumed_run,
+                    before=before,
+                )
+                known = int(metrics.get("total_tokens") or 0) + members.total_tokens
+                if int(counted.get("total_tokens") or 0) > known:
+                    # já soma líder e membros
+                    metrics, members = counted, MemberTotals()
+            self.automata_interrupted.clear()
         leader_cost = run_cost(metrics, self.automata_model_id)
         by_source = billing_costs(metrics, self.automata_model_id, leader_cost)
         merge_billing_costs(by_source, members.billing_costs)
@@ -518,15 +661,20 @@ class RunTracking:
             duration_ms=int((duration if duration is not None else monotonic() - start) * 1000),
             error=error,
             error_type=error_type,
-            input_tokens=int(getattr(metrics, "input_tokens", 0) or 0) + members.input_tokens,
-            output_tokens=int(getattr(metrics, "output_tokens", 0) or 0) + members.output_tokens,
-            total_tokens=int(getattr(metrics, "total_tokens", 0) or 0) + members.total_tokens,
+            input_tokens=int(metrics.get("input_tokens") or 0) + members.input_tokens,
+            output_tokens=int(metrics.get("output_tokens") or 0) + members.output_tokens,
+            total_tokens=int(metrics.get("total_tokens") or 0) + members.total_tokens,
             # Anthropic e OpenAI não informam custo: tabela por modelo (ADR-0021, ADR-0027);
             # cada membro é precificado pelo próprio modelo
             cost=add_costs(leader_cost, members.cost),
             billing_costs=by_source,
             session_id=kwargs.get("session_id") or (output.session_id if output else None),
-            pending_tools=_pending_tools(output),
+            pending_tools=_pending_tools(
+                output,
+                self.automata_member_versions,
+                self.automata_approval_timeout_hours,
+                self.automata_approvers,
+            ),
             parent_run_id=current_workflow_run.get(),
             eval_run_id=evaluation.eval_run_id if evaluation else None,
             blocked_by=block.rule if final_status == "blocked" and block else None,
@@ -566,6 +714,21 @@ async def _close_all(tools: list[MCPTools]) -> None:
 class TrackedAgent(RunTracking, Agent):
     """Agent que registra o desfecho de cada run em agent_run e usage_event."""
 
+    async def aget_tools(
+        self, run_response: RunOutput, run_context: RunContext, *args: Any, **kwargs: Any
+    ) -> Any:
+        """Guarda a saída do run retomado antes de o Agno voltar a somar as métricas nela.
+
+        Na retomada não há pre hook nem mensagens no `RunContext`: sem isto, o teto de
+        custo e o consumo do run interrompido partiam de zero. E o run com erro retomado
+        só pelo id gravava de novo o que já tinha sido gravado.
+        """
+        # run novo chega aqui sem mensagens; a etapa de workflow reusa a instância
+        self.automata_resumed_run = run_response if run_response.messages else None
+        if self.automata_resumed_run is not None:
+            self.automata_resumed_from = metrics_dict(run_response.metrics)
+        return await super().aget_tools(run_response, run_context, *args, **kwargs)
+
     def _error_output(self, kwargs: dict[str, Any], message: str) -> AnyOutput:
         return RunOutput(
             run_id=kwargs.get("run_id") or str(uuid4()),
@@ -594,6 +757,22 @@ class TrackedAgent(RunTracking, Agent):
 
 class TrackedTeam(RunTracking, Team):
     """Team que registra o run do time; conecta também o MCP dos membros."""
+
+    def acontinue_run(self, *args: Any, **kwargs: Any) -> Any:
+        """Guarda o contexto do líder na retomada, em que o Agno não chama o pre hook."""
+        paused = kwargs.get("run_response") or (args[0] if args else None)
+        run_id = kwargs.get("run_id") or getattr(paused, "run_id", None)
+        if self.automata_interrupted is not None and kwargs.get("requirements") and run_id:
+            context = kwargs.get("run_context") or RunContext(
+                run_id=run_id,
+                session_id=kwargs.get("session_id") or getattr(paused, "session_id", ""),
+                user_id=kwargs.get("user_id"),
+                session_state={},
+            )
+            kwargs["run_context"] = context
+            self.automata_interrupted.resumed_context = context
+            self.automata_interrupted.runs.append((context, self.model))
+        return super().acontinue_run(*args, **kwargs)
 
     def _member_mcp_tools(self) -> list[MCPTools]:
         members = self.members if isinstance(self.members, list) else []
@@ -633,8 +812,9 @@ class TrackedTeam(RunTracking, Team):
         )
 
 
-# saída da etapa mostrada na página Aprovações; o resto fica no run do Agno
-PENDING_OUTPUT_CHARS = 4000
+# saída da etapa mostrada na página Aprovações; o resto fica no run do Agno. Mesmo teto da
+# edição no painel: com o texto cortado, editar trocaria a saída inteira pelo pedaço
+PENDING_OUTPUT_CHARS = 20_000
 
 
 def pending_steps(requirements: list[Any] | None) -> list[dict[str, Any]] | None:
@@ -668,11 +848,20 @@ def pending_steps(requirements: list[Any] | None) -> list[dict[str, Any]] | None
                 "output": str(content)[:PENDING_OUTPUT_CHARS]
                 if reviews_output and content
                 else None,
+                "output_truncated": bool(
+                    reviews_output and content and len(str(content)) > PENDING_OUTPUT_CHARS
+                ),
                 "timeout_at": timeout_at.isoformat() if timeout_at else None,
                 "retry_count": getattr(requirement, "retry_count", 0),
+                "paused_at": datetime.now(UTC).isoformat(),
             }
         )
     return summaries
+
+
+# resposta quando nenhum desvio casou com a mensagem; o Agno devolveria vazio ou o texto dele
+NO_STEP_RAN = "Nenhuma etapa deste fluxo se aplica à sua mensagem."
+_AGNO_NO_STEP = "No steps executed"
 
 
 class TrackedWorkflow(Workflow):
@@ -800,6 +989,8 @@ class TrackedWorkflow(Workflow):
         error = EXECUTION_ERROR if status == "error" else None
         if error:
             output.content = error
+        elif status == "success" and output.content in (None, "", _AGNO_NO_STEP):
+            output.content = NO_STEP_RAN
         pending = pending_steps(output.step_requirements) if status == "paused" else None
         await RunTracking._save(
             self._record(kwargs, start, output, output.run_id, status, error, pending)
@@ -821,6 +1012,12 @@ class TrackedWorkflow(Workflow):
                 event_name = getattr(event, "event", None)
                 if event_name in _WORKFLOW_END_EVENTS:
                     last_event = event_name
+                    if event_name == "WorkflowCompleted" and getattr(event, "content", None) in (
+                        None,
+                        "",
+                        _AGNO_NO_STEP,
+                    ):
+                        event.content = NO_STEP_RAN
                     error = getattr(event, "error", None) or error
                 elif (
                     event_name == "StepStarted"

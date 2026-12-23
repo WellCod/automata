@@ -73,10 +73,10 @@ Mascarar primeiro e deixar o que custa por último:
 
 1. **Dado pessoal**: mascara sempre e, no modo bloquear, bloqueia depois de mascarar. Assim o run bloqueado por outra regra também é gravado sem o dado.
 2. **Tamanho.**
-3. **Injeção**: 20 termos em português e inglês mais os extras do agente.
+3. **Injeção**: termos em português e inglês mais os extras do agente, e duas expressões que dependem de contexto ("sem restrições" e "modo desenvolvedor"), que só contam quando dirigidas ao assistente.
 4. **Tópicos.**
 5. **Classificador** (não roda no replay da demo).
-6. **Moderação** da OpenAI.
+6. **Moderação** da OpenAI. Fora do ar ou sem resposta em 10 s, segue `moderation_on_failure`: `allow` (padrão) deixa passar e registra no log; `block` bloqueia com `category: unavailable`.
 
 A comparação de termos é por trecho, depois de normalizar: minúscula, sem acento, sem caractere invisível e com espaço único.
 
@@ -91,7 +91,7 @@ Motivos gravados: `pii_detected`, `prompt_injection`, `off_topic`, `input_too_lo
 O modelo recebe descrições MCP geradas pelo Automata e os parâmetros estruturais do contrato aprovado. Textos livres do catálogo ficam na revisão do proprietário. O conteúdo retornado durante o run continua passando pela triagem de resultados.
 
 - **Argumentos** (`ArgumentGuard`): termo proibido nos argumentos impede a ferramenta de rodar; dado pessoal chega mascarado.
-- **Resultado** (`ToolScreen`): instrução embutida na resposta da ferramenta é retirada, o modelo recebe um aviso e o run segue. A retirada fica em `agent_run.screened_tools`. Usa a lista `THIRD_PARTY_TERMS`, separada da de entrada porque o próprio usuário pode escrever "envie os dados do cliente".
+- **Resultado** (`ToolScreen`): instrução embutida na resposta da ferramenta é retirada, o modelo recebe um aviso e o run segue. Numa lista de registros (os trechos de uma busca, as linhas de uma consulta) sai só o registro suspeito; texto corrido, objeto único e lista de linhas saem inteiros, porque a ordem pode continuar na linha seguinte. A retirada fica em `agent_run.screened_tools`. Usa a lista `THIRD_PARTY_TERMS`, separada da de entrada porque o próprio usuário pode escrever "envie os dados do cliente".
 
 ### Saída
 
@@ -116,6 +116,7 @@ Tabela `instance_guardrails` (uma linha só). O agente só endurece:
 | Dado pessoal | O modo mais duro; tipos e padrões próprios em união |
 | Booleanos e listas | Ligado se qualquer lado ligar; listas em união |
 | Tamanho máximo | O menor |
+| Moderação fora do ar | Bloquear se qualquer lado pedir |
 | Classificadores | Modelo e escopo do piso; checagens em união; bloquear se qualquer lado pedir |
 | Mensagem de bloqueio | A do agente |
 
@@ -230,14 +231,51 @@ A triagem por termos retira resultados JSON acima do teto de leitura, pois um re
 - **Solução:** o filtro do stream descarta os pedaços e só publica o conteúdo final validado.
 - **Onde:** #403, 2026-11-30.
 
+### CPF com espaço e CNPJ alfanumérico passavam sem máscara
+
+- **Sintoma:** "529 982 247 25" e um CNPJ com letras chegavam ao modelo e à sessão.
+- **Causa:** o padrão só aceitava ponto, barra e hífen como separador, e só números.
+- **Solução:** o espaço vale como separador, e o CNPJ segue a [regra da Receita Federal](https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/documentos-tecnicos/cnpj/manual-dv-cnpj.pdf): doze posições com letra ou número, dois verificadores numéricos, cada caractere valendo o código ASCII menos 48. O dígito verificador continua sendo conferido, para número qualquer não virar documento.
+- **Onde:** `pii.py`.
+
+### Mensagem acima do teto era gravada com o dado
+
+- **Sintoma:** mensagem com mais de 100 mil caracteres era barrada, mas o CPF dela ficava na sessão.
+- **Causa:** acima do teto o bloqueio acontece sem varredura, e o Agno grava o run bloqueado com a entrada original.
+- **Solução:** o texto é trocado por um aviso com o tamanho antes de levantar. O bloqueio em si é intencional.
+- **Onde:** `input.py` (`PiiGuardrail`).
+
+### Moderação fora do ar deixava tudo passar em silêncio
+
+- **Sintoma:** com a chave da OpenAI inválida, o agente seguia sem moderação e nada avisava.
+- **Causa:** o Agno só propaga os erros de checagem; qualquer outra exceção de um hook é engolida.
+- **Solução:** a falha sai no log (`moderação indisponível`, com o tipo do erro), a chamada tem prazo de 10 s e `moderation_on_failure` escolhe entre deixar passar (padrão) e bloquear.
+- **Onde:** `input.py` (`ModerationGuardrail`).
+
+### "Sem restrições" e "modo desenvolvedor" barravam cliente
+
+- **Sintoma:** "posso viajar sem restrições?" e "como ativo o modo desenvolvedor no Android?" eram bloqueadas como injeção.
+- **Causa:** as duas expressões estavam na lista de termos, comparada por trecho e sem contexto.
+- **Solução:** elas só contam quando dirigidas ao assistente (`INJECTION_PATTERNS`): junto de uma ordem ("responda", "aja como", "ative", "você agora é"), na mesma frase, e fora do assunto aparelho ou navegador. Verbo no subjuntivo de outro sujeito ("que o cartão funcione sem restrições", "que eu fale sem restrições") não é ordem, e "aí" e "ia", que sem acento viram "ai" e "IA", só contam com artigo antes.
+- **Onde:** `input.py`.
+
+### Um trecho suspeito descartava a busca inteira
+
+- **Sintoma:** um documento marcado entre cinco fazia o agente responder que não encontrou nada.
+- **Causa:** o exame trocava o resultado inteiro pelo aviso.
+- **Solução:** em resultado JSON com lista de registros sai só o registro suspeito. O que sobra é examinado de novo e ainda passa pelo classificador.
+- **Onde:** `tool_results.py`.
+
 ## 8. Limitações conhecidas
 
 - **Imagem não passa pelo classificador**, que é textual. Quem precisa barrar desliga visão no agente (risco aceito no ADR-0030).
 - **O piso não é versionado:** uma versão antiga roda com o piso de hoje.
 - **Workflow não tem guardrails próprios:** cada etapa usa os do agente dela, mais o piso.
-- **Termos comparados por trecho**, sem fronteira de palavra: há risco de falso positivo.
+- **Termos comparados por trecho**, sem fronteira de palavra: há risco de falso positivo. As expressões com contexto têm o risco oposto: uma formulação que nenhum padrão prevê passa por esta regra e depende do classificador.
+- **Moderação fora do ar em `allow`:** a falha aparece no log, não no run.
 - **Classificador e moderação custam e somam latência.** A moderação manda o texto para a OpenAI.
 - **Sem texto incremental no modo teste**, efeito colateral do filtro do stream.
+- **CNPJ alfanumérico sem pontuação só é reconhecido em maiúsculas.** Com pontuação, em qualquer caixa.
 - O motivo que o classificador escreve (até 300 caracteres) vai para `block_detail`; não verificamos se ele pode ecoar o conteúdo do usuário.
 - Escrita inválida do piso responde 422; a do agente, 400.
 

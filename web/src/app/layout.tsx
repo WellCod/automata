@@ -17,7 +17,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Automata",
+  // sem title: o PageTitle põe a página e a marca da instância, que só o cliente conhece
   description: "Painel de gestão de agentes de IA",
 };
 

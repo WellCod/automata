@@ -2,7 +2,7 @@
 
 import os
 from collections.abc import Generator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -59,21 +59,13 @@ def _agent(client: TestClient, nome: str) -> str:
 
 def _token(name: str) -> str:
     from app.db import get_engine
-    from app.models.integration import IntegrationToken
+    from app.models.integration import Integration
 
-    token_id = uuid4()
+    integration_id = uuid4()
     with Session(get_engine()) as session:
-        session.add(
-            IntegrationToken(
-                id=token_id,
-                name=name,
-                jti=uuid4().hex,
-                created_by="owner",
-                expires_at=datetime.now(UTC) + timedelta(days=30),
-            )
-        )
+        session.add(Integration(id=integration_id, name=name, created_by="owner"))
         session.commit()
-    return f"integration:{token_id}"
+    return f"integration:{integration_id}"
 
 
 def _spend(config_id: str, subject: str, cost: float) -> None:
@@ -196,6 +188,42 @@ def test_aviso_sai_uma_vez_por_mes(client: TestClient, monkeypatch: pytest.Monke
     with Session(get_engine()) as session:
         check_caller_budgets(session, now)
     assert [e for e, d in sent if d["subject"] == subject] == [CALLER_WARNING, CALLER_EXCEEDED]
+
+
+def test_aviso_que_ninguem_recebeu_volta_na_hora_seguinte(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import timedelta
+
+    import app.alerts as alerts
+    from app.caller_budget import check_caller_budgets
+    from app.db import get_engine
+
+    subject = _token("aviso perdido")
+    client.put(f"/api/v1/caller-budgets/{subject}", json={"monthly_usd": 10.0, "warn_percent": 80})
+    _spend(_agent(client, "aviso perdido"), subject, 8.5)
+    attempts: list[str] = []
+    delivered = 0
+
+    def broadcast(_session: Session, event: str, data: dict[str, Any], _text: str) -> int:
+        if data["subject"] == subject:
+            attempts.append(event)
+        return delivered
+
+    monkeypatch.setattr(alerts, "destinations_for", lambda *_args: ["destino"])
+    monkeypatch.setattr(alerts, "broadcast", broadcast)
+    now = datetime.now(UTC)
+
+    def check(moment: datetime) -> int:
+        before = len(attempts)
+        with Session(get_engine()) as session:
+            check_caller_budgets(session, moment)
+        return len(attempts) - before
+
+    assert [check(now), check(now + timedelta(minutes=1))] == [1, 0]
+    delivered = 1
+    assert check(now + timedelta(minutes=61)) == 1
+    assert check(now + timedelta(minutes=125)) == 0
 
 
 def test_exclusao_do_titular_nao_libera_o_orcamento(client: TestClient) -> None:

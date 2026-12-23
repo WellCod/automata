@@ -114,6 +114,16 @@ describe("decisão na pausa", () => {
     expect(decisions).toEqual([{ approve: true, edited: "reembolso de R$ 210" }]);
   });
 
+  it("saída cortada pela tela não pode ser editada, só aprovada ou recusada", () => {
+    // a edição substitui a saída inteira: editar o pedaço apagaria o resto
+    render(
+      <StepReviewActions when="after" output="começo" truncated busy={false} onDecide={() => {}} />,
+    );
+    expect(screen.queryByRole("button", { name: "Editar saída" })).toBeNull();
+    expect(screen.getByText(/longa demais para editar/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Aprovar" })).toBeEnabled();
+  });
+
   it("confirmação antes de rodar não oferece edição", () => {
     render(<StepReviewActions when="before" busy={false} onDecide={() => {}} />);
     expect(screen.queryByRole("button", { name: "Editar saída" })).toBeNull();

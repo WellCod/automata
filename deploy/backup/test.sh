@@ -1,11 +1,14 @@
 #!/bin/sh
 # Rode na imagem de backup, como postgres, com --network none.
+# o ash do Alpine tem pipefail; a regra só vale para o sh mínimo do POSIX
+# shellcheck disable=SC3040
 set -eu -o pipefail
 
 scripts="$(cd "$(dirname "$0")" && pwd)"
 test_dir=$(mktemp -d)
 export TMPDIR="$test_dir/scratch" LC_ALL=C
-export PGHOST="$test_dir/socket" PGUSER="$(id -un)"
+PGUSER=$(id -un)
+export PGUSER PGHOST="$test_dir/socket"
 BACKUP_PASSPHRASE=$(openssl rand -hex 16)
 export BACKUP_BUCKET="s3://fixture" BACKUP_PASSPHRASE
 export FIXTURE_BUCKET="$test_dir/bucket" FIXTURE_CALLS="$test_dir/calls"
@@ -58,6 +61,8 @@ case "$2" in
         exit 1
       fi
     done
+    # o AWS CLI sai com 1, sem mensagem, quando o prefixo não tem objeto
+    [ "$listed" -gt 0 ] || exit 1
     ;;
   rm) rm "$FIXTURE_BUCKET/${3#s3://fixture/}" ;;
   *) exit 1 ;;
@@ -329,6 +334,17 @@ else
 fi
 EOF
 chmod +x "$test_dir/bin/date"
+
+# Instância nova: o prefixo semanal ainda não tem nenhum objeto.
+full_bucket="$FIXTURE_BUCKET"
+export FIXTURE_BUCKET="$test_dir/bucket-novo"
+mkdir -p "$FIXTURE_BUCKET/daily" "$FIXTURE_BUCKET/weekly"
+FIXTURE_WEEKDAY=2 sh "$scripts/backup.sh" once
+sh "$scripts/backup.sh" list >"$test_dir/output"
+grep -q 'automata-' "$test_dir/output"
+[ -z "$(ls -A "$FIXTURE_BUCKET/weekly")" ]
+export FIXTURE_BUCKET="$full_bucket"
+echo "Primeiro backup de uma instância nova terminou com sucesso"
 
 # A listagem diária devolve entradas, mas termina com erro após receber o backup.
 : >"$FIXTURE_CALLS"

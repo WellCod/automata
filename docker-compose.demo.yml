@@ -4,6 +4,8 @@
 # Variáveis obrigatórias (.env ou ambiente):
 #   POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD
 #   DATABASE_URL, JWT_PRIVATE_KEY, JWT_PUBLIC_KEY
+#   DOMAIN, com `--profile tls`, para o acesso pela internet: o cookie de sessão é secure
+#   e o login não funciona em http fora de localhost
 #   AUTOMATA_API_URL=http://api:8000  (interno ao compose; a porta 8000 não é publicada)
 #
 # JWT_PRIVATE_KEY vai SOMENTE para a API, que emite os tokens.
@@ -136,9 +138,9 @@ services:
       AUTOMATA_API_URL: ${AUTOMATA_API_URL:-http://api:8000}
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       JWT_PREVIOUS_PUBLIC_KEY: ${JWT_PREVIOUS_PUBLIC_KEY:-}
-      CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-}
+      CLIENT_IP_HEADER: ${CLIENT_IP_HEADER-x-forwarded-for}
     ports:
-      - "3000:3000"
+      - "${WEB_BIND:-127.0.0.1}:3000:3000"
     healthcheck:
       # 127.0.0.1: no Alpine, localhost resolve para ::1 e o Next standalone só escuta em IPv4
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/ || exit 1"]
@@ -155,5 +157,15 @@ services:
           cpus: "0.5"
           memory: 384M
 
+  caddy:
+    extends:
+      file: docker-compose.yml
+      service: caddy
+    depends_on:
+      web:
+        condition: service_healthy
+
 volumes:
   demo_pg_data:
+  caddy_data:
+  caddy_config:

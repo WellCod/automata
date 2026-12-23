@@ -69,7 +69,7 @@ O mesmo time é montado também pela suíte de testes, pelos canais (WhatsApp e 
 
 - **Schema (422):** de 1 a 20 membros, sem repetição; máximo de iterações de 1 a 50; modo entre os quatro.
 - **Serviço (400):** membro que não existe; membro que é outro time (time dentro de time não é suportado); membro sem versão publicada; versão fixada que não é publicada ou não é daquele agente; compactação de conversa no time.
-- **Ao publicar:** time com membro que tem ferramenta de confirmação humana não pode ser etapa sem versão fixa de um workflow publicado.
+- **Ao publicar, voltar versão, ligar canário e promover:** os membros e as ferramentas MCP deles são conferidos de novo, porque podem ter mudado desde o rascunho. E um time com membro que tem ferramenta de confirmação humana não pode ser etapa sem versão fixa de um workflow publicado, nem o membro pode ganhar a confirmação depois.
 
 ## 5. Onde está o código
 
@@ -128,6 +128,13 @@ O teto bloqueante valida os modelos do líder e dos membros antes do run. A chec
 - **Solução:** cada membro anota o próprio consumo num coletor do run, por um gancho de saída que roda com stream e sem, e o tracking do time soma tokens e custo, este pelo preço do modelo de cada membro. O gancho é o primeiro da lista, antes do guardrail de saída que pode barrar.
 - **Onde:** #437, achado ao escrever este manual.
 
+### Run interrompido gravado com o id do membro
+
+- **Sintoma:** quem fechava a conversa durante a vez de um membro deixava o run do time com um id que não existe na sessão dele.
+- **Causa:** o tracking guardava o `run_id` do último evento do stream, e os eventos dos membros chegam no mesmo stream.
+- **Solução:** só evento do próprio time define o id e a sessão do run.
+- **Onde:** 2026-12-22.
+
 ### Sessão e desfecho trocados pelos eventos dos membros
 
 - **Sintoma:** no modo teste, a conversa seguinte ia para a sessão de um membro; o run do time podia terminar com o status de um membro.
@@ -142,10 +149,9 @@ O teto bloqueante valida os modelos do líder e dos membros antes do run. A chec
 - **Compactação:** o líder mantém a janela de 5 turnos. A configuração de compactação de um agente vale nas conversas diretas dele. Dentro de um time, o membro segue sem compactar a sessão compartilhada.
 - **Membros não têm orçamento, canário, memória nem run próprio** dentro do time.
 - **Configurações do membro valem dentro do time:** limite de ferramentas, teto, reservas e saída estruturada da versão do membro são aplicados quando ele roda no time.
-- **Rollback e canário do time** revalidam as ferramentas MCP do líder, não as dos membros.
 - **Máximo de iterações** só tem efeito no modo tarefas, mas o painel mostra o campo em todos os modos.
 - **Editor do time** não tem linter, estimativa de custo nem editor de schema de saída (só pela API).
-- **Confirmação humana em ferramenta de membro** nunca foi testada dentro do time.
+- **Confirmação humana em ferramenta de membro:** o time inteiro pausa, e a decisão sai em Aprovações ou no modo teste, com o nome do membro. Ver [Ferramentas MCP e aprovações](../06-ferramentas-mcp-e-aprovacoes/README.md#confirmação-e-continue).
 - **Não há time de exemplo** no seed nem nos modelos prontos.
 
 ## 9. Como testar

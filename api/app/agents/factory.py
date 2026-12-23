@@ -24,9 +24,11 @@ from app.agents.canary import in_canary
 from app.agents.member_usage import MemberUsage
 from app.agents.memory import memory_kwargs
 from app.agents.models_map import demo_replay, resolve_model
+from app.agents.paused_version import paused_versions
 from app.agents.replay import ReplayModel
 from app.agents.run_cost import CostCap
-from app.agents.tracking import TrackedAgent, TrackedTeam
+from app.agents.run_usage import InterruptedUsage
+from app.agents.tracking import ApprovalPolicies, TrackedAgent, TrackedTeam
 from app.budget import BudgetGuardrail, budget_model_ids, hard_limit
 from app.caller_budget import CallerBudgetGuardrail
 from app.db import get_engine
@@ -130,6 +132,14 @@ def load_version(
         payload = ConfigPayload.model_validate(version.payload)
         # piso da instância (ADR-0034): vale no próximo run, sem publicar de novo
         payload.guardrails = for_payload(instance_floor(), payload)
+        if version_id is not None and version_id != config.current_version_id:
+            # rodar uma versão antiga no modo teste não contorna quem aprova hoje (ADR-0050)
+            current = (
+                repo.get_version(config.current_version_id) if config.current_version_id else None
+            )
+            in_force = ConfigPayload.model_validate(current.payload) if current else None
+            if in_force is not None and in_force.run.approvers is not None:
+                payload.run.approvers = in_force.run.approvers
         bases_with_limits = _bases_for(session, payload)
         return ResolvedVersion(
             name=version.name,
@@ -344,17 +354,21 @@ def agent_from(
     memory_user: str | None = None,
     blocks: BlockLog | None = None,
     member_usage: MemberUsage | None = None,
+    interrupted: InterruptedUsage | None = None,
 ) -> Agent:
     """`memory_user` liga a memória do usuário (ADR-0025); sem ele, o agente não lembra.
 
     `blocks` é o registro do run: o membro de time grava os bloqueios no do líder (LLM-09).
     `member_usage` é o coletor do time: o membro anota nele o próprio consumo.
+    `interrupted` também é o do time: guarda o contexto de cada run para contar o que foi
+    gasto quando ele não chega ao fim.
     """
     payload = resolved.payload
     # membro de time não grava run próprio: o consumo dele entra no run do time pelo
     # `member_usage`, porque o Agno não o soma nas métricas do run do time
     agent_class = TrackedAgent if tracked else Agent
     blocks = blocks if blocks is not None else BlockLog()
+    interrupted = interrupted if interrupted is not None else InterruptedUsage()
     post_hooks = _post_hooks(output_guardrail(payload.guardrails, blocks, config_id))
     if member_usage is not None:
         # primeiro da lista: o guardrail de saída pode barrar e interromper os ganchos
@@ -372,7 +386,10 @@ def agent_from(
         instructions=build_instructions(payload, resolved.bases),
         tools=[*resolved.mcp_tools, *resolved.knowledge_tools],
         # membro de time não tem orçamento próprio: o consumo dele conta no time
-        pre_hooks=pre_hooks_for(config_id, resolved, blocks, budget=tracked),
+        pre_hooks=[
+            interrupted.hook(),
+            *(pre_hooks_for(config_id, resolved, blocks, budget=tracked) or []),
+        ],
         post_hooks=post_hooks,
         # o histórico sai do banco da sessão, que o AgentFactory injeta no agente
         add_history_to_context=True,
@@ -394,9 +411,18 @@ def agent_from(
     if isinstance(agent, TrackedAgent):
         agent.automata_config_id = config_id
         agent.automata_version_id = resolved.version_id
+        agent.automata_approvers = ApprovalPolicies(_approver_policy(payload))
+        agent.automata_approval_timeout_hours = payload.run.approval_timeout_hours
         agent.automata_blocks = blocks
+        agent.automata_interrupted = interrupted
         agent.automata_model_id = required_model(payload)
     return agent
+
+
+def _approver_policy(payload: ConfigPayload) -> dict[str, Any] | None:
+    """Política de aprovação do payload no formato que a pendência guarda."""
+    policy = payload.run.approvers
+    return policy.model_dump(mode="json") if policy is not None else None
 
 
 def memory_owner(ctx: RequestContext) -> str | None:
@@ -445,7 +471,9 @@ def make_agent_factory(config_id: UUID, db: BaseDb | AsyncBaseDb) -> AgentFactor
 
     async def build(ctx: RequestContext) -> Agent:
         """Monta o agente da request; chamado pelo AgentFactory do Agno a cada run."""
-        version_id = requested_version(ctx)
+        paused = await paused_versions(ctx, config_id)
+        # a aprovação vale para a versão que pausou, rascunho inclusive, e não para a vigente
+        version_id = (paused and paused.version_id) or requested_version(ctx)
         await _bind_session(ctx)
         # leitura síncrona do banco fora do event loop
         resolved = await asyncio.to_thread(
@@ -475,15 +503,25 @@ def load_team(
     session_id: str | None = None,
     *,
     canary: bool = False,
+    member_versions: dict[UUID, UUID] | None = None,
 ) -> ResolvedTeam:
-    """Versões do líder e dos membros do time, como `load_version` faz para o agente."""
+    """Versões do líder e dos membros do time, como `load_version` faz para o agente.
+
+    `member_versions` fixa os membros na versão em que um run pausado estava.
+    """
     # o líder segue o canário do time; os membros, a vigente deles (ADR-0040)
     leader = load_version(config_id, version_id, session_id, canary=canary)
     team = leader.payload.team
     if team is None:
         raise FactoryValidationError(f"Config {config_id} não é um time")
     members = [
-        (member.agent_id, load_version(member.agent_id, member.version_id))
+        (
+            member.agent_id,
+            load_version(
+                member.agent_id,
+                (member_versions or {}).get(member.agent_id) or member.version_id,
+            ),
+        )
         for member in team.members
     ]
     return ResolvedTeam(leader=leader, members=members)
@@ -497,10 +535,17 @@ def make_team_factory(config_id: UUID, db: BaseDb | AsyncBaseDb) -> TeamFactory:
 
     async def build(ctx: RequestContext) -> Team:
         """Monta o time da request; chamado pelo TeamFactory do Agno a cada run."""
-        version_id = requested_version(ctx)
+        paused = await paused_versions(ctx, config_id)
+        # como no agente; os membros também voltam na versão em que estavam
+        version_id = (paused and paused.version_id) or requested_version(ctx)
         await _bind_session(ctx)
         resolved = await asyncio.to_thread(
-            load_team, config_id, version_id, ctx.session_id, canary=True
+            load_team,
+            config_id,
+            version_id,
+            ctx.session_id,
+            canary=True,
+            member_versions=paused.members if paused else None,
         )
         return team_from(config_id, resolved, memory_user=memory_owner(ctx))
 
@@ -523,6 +568,7 @@ def team_from(
     blocks = BlockLog()
     # e um coletor só: cada membro anota o consumo, que o run do time soma ao do líder
     member_usage = MemberUsage()
+    interrupted = InterruptedUsage()
 
     model = model_for(required_model(leader.payload), leader.payload)
     team = TrackedTeam(
@@ -533,13 +579,19 @@ def team_from(
         fallback_config=fallback_for(leader.payload),
         instructions=build_instructions(leader.payload, leader.bases),
         tools=[*leader.mcp_tools, *leader.knowledge_tools],
-        pre_hooks=pre_hooks_for(
-            config_id,
-            leader,
-            blocks,
-            budget=True,
-            member_payloads=tuple(version.payload for _, version in resolved.members),
-        ),
+        pre_hooks=[
+            interrupted.hook(),
+            *(
+                pre_hooks_for(
+                    config_id,
+                    leader,
+                    blocks,
+                    budget=True,
+                    member_payloads=tuple(version.payload for _, version in resolved.members),
+                )
+                or []
+            ),
+        ],
         post_hooks=_post_hooks(output_guardrail(leader.payload.guardrails, blocks, config_id)),
         members=[
             agent_from(
@@ -548,6 +600,7 @@ def team_from(
                 tracked=False,
                 blocks=blocks,
                 member_usage=member_usage,
+                interrupted=interrupted,
             )
             for member_id, member_version in resolved.members
         ],
@@ -570,7 +623,21 @@ def team_from(
     )
     team.automata_config_id = config_id
     team.automata_version_id = leader.version_id
+    team.automata_member_versions = {
+        str(member_id): str(member_version.version_id)
+        for member_id, member_version in resolved.members
+    }
+    team.automata_approvers = ApprovalPolicies(
+        _approver_policy(leader.payload),
+        {
+            str(member_id): policy
+            for member_id, member_version in resolved.members
+            if (policy := _approver_policy(member_version.payload)) is not None
+        },
+    )
+    team.automata_approval_timeout_hours = leader.payload.run.approval_timeout_hours
     team.automata_blocks = blocks
     team.automata_member_usage = member_usage
+    team.automata_interrupted = interrupted
     team.automata_model_id = required_model(leader.payload)
     return team

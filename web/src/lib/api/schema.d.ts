@@ -514,6 +514,8 @@ export interface paths {
     /**
      * Save Draft
      * @description Grava o rascunho; o payload é validado contra modelo, tools e bases na escrita.
+     *
+     *     Com `base_version_id`, responde 409 se outra pessoa salvou depois da versão carregada.
      */
     put: operations["save_draft_api_v1_configs__config_id__draft_put"];
     post?: never;
@@ -532,7 +534,9 @@ export interface paths {
     };
     /**
      * List Conversations
-     * @description Conversas mais recentes primeiro, com filtro por status e canal.
+     * @description Conversas por status e canal: as com atendente, da que espera há mais tempo à mais nova.
+     *
+     *     As outras vêm da mais recente à mais antiga.
      */
     get: operations["list_conversations_api_v1_conversations_get"];
     put?: never;
@@ -1205,7 +1209,7 @@ export interface paths {
     put?: never;
     /**
      * Issue
-     * @description Emite o token com os scopes dos agentes, times e suítes escolhidos; mostrado uma vez.
+     * @description Cria a integração com o acesso escolhido e a primeira credencial, mostrada uma vez.
      */
     post: operations["issue_api_v1_integrations_post"];
     delete?: never;
@@ -1222,13 +1226,57 @@ export interface paths {
       cookie?: never;
     };
     get?: never;
-    put?: never;
+    /**
+     * Update Access
+     * @description Muda nome e acesso da integração; vale para as credenciais já emitidas.
+     */
+    put: operations["update_access_api_v1_integrations__integration_id__put"];
     post?: never;
     /**
      * Revoke
-     * @description Revoga o token pelo jti; revogar de novo não muda nada.
+     * @description Revoga a integração e todas as credenciais; revogar de novo não muda nada.
      */
     delete: operations["revoke_api_v1_integrations__integration_id__delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/integrations/{integration_id}/credentials": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Renew
+     * @description Emite outra credencial da mesma integração; a anterior vale até o fim da sobreposição.
+     */
+    post: operations["renew_api_v1_integrations__integration_id__credentials_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/integrations/{integration_id}/credentials/{credential_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Revoke Credential
+     * @description Revoga uma credencial só; a integração continua e pode ser renovada.
+     */
+    delete: operations["revoke_credential_api_v1_integrations__integration_id__credentials__credential_id__delete"];
     options?: never;
     head?: never;
     patch?: never;
@@ -1303,7 +1351,7 @@ export interface paths {
     };
     /**
      * Get Field Values
-     * @description Campos e valores dos documentos prontos da base: o que o modelo vê na tool.
+     * @description Campos e todos os valores dos documentos prontos da base, os que o filtro aceita.
      */
     get: operations["get_field_values_api_v1_knowledge_bases__base_id__fields_get"];
     put?: never;
@@ -2178,6 +2226,8 @@ export interface paths {
     /**
      * Failed Runs
      * @description Erros recentes de execuções reais. Quem não é owner vê somente as próprias.
+     *
+     *     A etapa que derrubou o workflow fica de fora: a falha do workflow já está na lista.
      */
     get: operations["failed_runs_api_v1_operations_failed_runs_get"];
     put?: never;
@@ -2200,6 +2250,26 @@ export interface paths {
      * @description Conectores cuja sincronização mais recente falhou.
      */
     get: operations["failed_syncs_api_v1_operations_failed_syncs_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/operations/failed-channels": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Failed Channels
+     * @description Canais com envios recusados nas últimas 24 horas e nenhum aceito depois.
+     */
+    get: operations["failed_channels_api_v1_operations_failed_channels_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -2441,7 +2511,7 @@ export interface paths {
     post?: never;
     /**
      * Delete User
-     * @description Remove uma conta desativada, respeitando as restrições de owner.
+     * @description Remove uma conta desativada; de quem já pediu a exclusão, o id sai da trilha.
      */
     delete: operations["delete_user_api_v1_users__user_id__delete"];
     options?: never;
@@ -2544,7 +2614,7 @@ export interface paths {
     put?: never;
     /**
      * Forgot Password
-     * @description Manda o link de redefinição. Responde igual exista ou não a conta.
+     * @description Manda o link de redefinição. Responde igual, e no mesmo tempo, exista ou não a conta.
      */
     post: operations["forgot_password_api_v1_auth_password_forgot_post"];
     delete?: never;
@@ -2968,6 +3038,7 @@ export interface components {
         | "caller_budget.warning"
         | "caller_budget.exceeded"
         | "errors.spike"
+        | "channel.failing"
         | "suite.regressed"
         | "suite.failing"
         | "suite.recovered"
@@ -2976,6 +3047,9 @@ export interface components {
         | "job.failed"
         | "cost.divergence"
         | "otlp.rejected"
+        | "approval.waiting"
+        | "conversation.waiting"
+        | "integration.expiring"
       )[];
     };
     /** AlertDestinationIssued */
@@ -3006,6 +3080,7 @@ export interface components {
         | "caller_budget.warning"
         | "caller_budget.exceeded"
         | "errors.spike"
+        | "channel.failing"
         | "suite.regressed"
         | "suite.failing"
         | "suite.recovered"
@@ -3014,6 +3089,9 @@ export interface components {
         | "job.failed"
         | "cost.divergence"
         | "otlp.rejected"
+        | "approval.waiting"
+        | "conversation.waiting"
+        | "integration.expiring"
       )[];
       /** Created By */
       created_by: string;
@@ -3057,6 +3135,7 @@ export interface components {
         | "caller_budget.warning"
         | "caller_budget.exceeded"
         | "errors.spike"
+        | "channel.failing"
         | "suite.regressed"
         | "suite.failing"
         | "suite.recovered"
@@ -3065,6 +3144,9 @@ export interface components {
         | "job.failed"
         | "cost.divergence"
         | "otlp.rejected"
+        | "approval.waiting"
+        | "conversation.waiting"
+        | "integration.expiring"
       )[];
       /** Created By */
       created_by: string;
@@ -3089,6 +3171,7 @@ export interface components {
         | "caller_budget.warning"
         | "caller_budget.exceeded"
         | "errors.spike"
+        | "channel.failing"
         | "suite.regressed"
         | "suite.failing"
         | "suite.recovered"
@@ -3097,6 +3180,9 @@ export interface components {
         | "job.failed"
         | "cost.divergence"
         | "otlp.rejected"
+        | "approval.waiting"
+        | "conversation.waiting"
+        | "integration.expiring"
       )[];
     };
     /** AlertTestResult */
@@ -3179,10 +3265,30 @@ export interface components {
        * Format: date-time
        */
       created_at: string;
+      /**
+       * Can Decide
+       * @default true
+       */
+      can_decide: boolean;
       /** Tools */
       tools: components["schemas"]["PendingTool"][];
       /** Steps */
       steps: components["schemas"]["PendingStep"][];
+    };
+    /**
+     * ApproverPolicy
+     * @description Quem decide a aprovação de ferramenta (ADR-0050). O owner decide sempre.
+     */
+    ApproverPolicy: {
+      /** Roles */
+      roles?: ("owner" | "editor")[];
+      /** User Ids */
+      user_ids?: string[];
+      /**
+       * Block Requester
+       * @default false
+       */
+      block_requester: boolean;
     };
     /** AuditConfig */
     AuditConfig: {
@@ -3948,6 +4054,48 @@ export interface components {
        */
       id: string;
     };
+    /** CredentialRenewal */
+    CredentialRenewal: {
+      /**
+       * Expires In Days
+       * @default 30
+       */
+      expires_in_days: number;
+      /**
+       * Overlap Days
+       * @default 7
+       */
+      overlap_days: number;
+    };
+    /** CredentialResponse */
+    CredentialResponse: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "active" | "overlap" | "expired" | "revoked";
+      /** Created By */
+      created_by: string;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Expires At
+       * Format: date-time
+       */
+      expires_at: string;
+      /** Revoked At */
+      revoked_at: string | null;
+      /** On Current Key */
+      on_current_key: boolean;
+    };
     /** CrossEncoderInfo */
     CrossEncoderInfo: {
       /**
@@ -4131,6 +4279,11 @@ export interface components {
       /** Description */
       description: string;
       payload: components["schemas"]["ConfigPayload"];
+      /**
+       * Base Version Id
+       * @description Versão que o editor carregou: `draft_version.id` ou, sem rascunho, `current_version.id`; `null` se não havia nenhuma. Se outra pessoa salvou depois dela, a API responde 409. Fora do corpo, salva sem conferir.
+       */
+      base_version_id?: string | null;
     };
     /**
      * EffectiveGuardrails
@@ -4544,6 +4697,25 @@ export interface components {
       /** Regressions */
       regressions: number;
     };
+    /** FailedChannel */
+    FailedChannel: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Name */
+      name: string;
+      /** Failures */
+      failures: number;
+      /** Last Error */
+      last_error: string | null;
+      /**
+       * Last Failure At
+       * Format: date-time
+       */
+      last_failure_at: string;
+    };
     /** FailedRun */
     FailedRun: {
       /**
@@ -4697,6 +4869,12 @@ export interface components {
        * @default false
        */
       moderation: boolean;
+      /**
+       * Moderation On Failure
+       * @default allow
+       * @enum {string}
+       */
+      moderation_on_failure: "allow" | "block";
       classifier?: components["schemas"]["ClassifierRule"] | null;
       tool_results?: components["schemas"]["ToolResultScreening"] | null;
       output?: components["schemas"]["OutputRule"];
@@ -4835,8 +5013,29 @@ export interface components {
       revoked_at: string | null;
       /** On Current Key */
       on_current_key: boolean;
+      /** Credentials */
+      credentials: components["schemas"]["CredentialResponse"][];
     };
-    /** IssuedIntegration */
+    /** IntegrationUpdate */
+    IntegrationUpdate: {
+      /** Name */
+      name: string;
+      /** Agent Ids */
+      agent_ids?: string[];
+      /** Team Ids */
+      team_ids?: string[];
+      /** Eval Ids */
+      eval_ids?: string[];
+      /**
+       * Data Subjects
+       * @default false
+       */
+      data_subjects: boolean;
+    };
+    /**
+     * IssuedIntegration
+     * @description Integração com o token da credencial recém-emitida.
+     */
     IssuedIntegration: {
       /**
        * Id
@@ -4872,6 +5071,8 @@ export interface components {
       revoked_at: string | null;
       /** On Current Key */
       on_current_key: boolean;
+      /** Credentials */
+      credentials: components["schemas"]["CredentialResponse"][];
       /** Token */
       token: string;
       /** Mcp Url */
@@ -5531,6 +5732,11 @@ export interface components {
       message: string | null;
       /** Output */
       output: string | null;
+      /**
+       * Output Truncated
+       * @default false
+       */
+      output_truncated: boolean;
       /** Timeout At */
       timeout_at: string | null;
       /**
@@ -5549,10 +5755,21 @@ export interface components {
       tool_args: {
         [key: string]: unknown;
       } | null;
+      /** Member Name */
+      member_name?: string | null;
       /** Tool Execution */
       tool_execution: {
         [key: string]: unknown;
       };
+      /**
+       * Requirement
+       * @default {}
+       */
+      requirement: {
+        [key: string]: unknown;
+      };
+      /** Timeout At */
+      timeout_at?: string | null;
     };
     /** PeriodComparison */
     PeriodComparison: {
@@ -5821,7 +6038,7 @@ export interface components {
     };
     /**
      * RunControls
-     * @description Controle do run (ADR-0027). Padrão vazio: nenhum agente publicado muda sem versão nova.
+     * @description Controle do run (ADR-0027). Só o prazo da aprovação vem ligado por padrão.
      */
     RunControls: {
       /** Tool Call Limit */
@@ -5841,6 +6058,12 @@ export interface components {
        * @default 0
        */
       background_retries: number;
+      /**
+       * Approval Timeout Hours
+       * @default 72
+       */
+      approval_timeout_hours: number | null;
+      approvers?: components["schemas"]["ApproverPolicy"] | null;
     };
     /** RunTrace */
     RunTrace: {
@@ -8845,12 +9068,114 @@ export interface operations {
       };
     };
   };
+  update_access_api_v1_integrations__integration_id__put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        integration_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["IntegrationUpdate"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["IntegrationResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   revoke_api_v1_integrations__integration_id__delete: {
     parameters: {
       query?: never;
       header?: never;
       path: {
         integration_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["IntegrationResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  renew_api_v1_integrations__integration_id__credentials_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        integration_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CredentialRenewal"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["IssuedIntegration"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  revoke_credential_api_v1_integrations__integration_id__credentials__credential_id__delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        integration_id: string;
+        credential_id: string;
       };
       cookie?: never;
     };
@@ -10762,6 +11087,26 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["FailedSync"][];
+        };
+      };
+    };
+  };
+  failed_channels_api_v1_operations_failed_channels_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FailedChannel"][];
         };
       };
     };

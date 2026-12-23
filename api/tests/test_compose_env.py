@@ -36,3 +36,10 @@ def test_servicos_com_log_limitado_e_painel_local() -> None:
             continue
         assert service["logging"]["options"]["max-size"], name
     assert compose["services"]["web"]["ports"] == ["${WEB_BIND:-127.0.0.1}:3000:3000"]
+
+
+def test_demo_sem_painel_em_http_aberto() -> None:
+    """O cookie de sessão é secure: em http fora de localhost o login não funciona."""
+    demo = yaml.safe_load((ROOT / "docker-compose.demo.yml").read_text(encoding="utf-8"))
+    assert demo["services"]["web"]["ports"] == ["${WEB_BIND:-127.0.0.1}:3000:3000"]
+    assert demo["services"]["caddy"]["extends"]["service"] == "caddy"

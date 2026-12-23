@@ -10,6 +10,8 @@ export const EVENT_LABELS: Record<AlertEvent, string> = {
   "caller_budget.warning": "Orçamento de quem chama perto do limite",
   "caller_budget.exceeded": "Orçamento de quem chama estourado",
   "errors.spike": "Pico de erro",
+  // canal que parou de conseguir enviar (ADR-0051)
+  "channel.failing": "Canal não consegue enviar",
   "suite.regressed": "Suíte regrediu",
   "suite.failing": "Suíte falhando",
   "suite.recovered": "Suíte voltou a passar",
@@ -20,6 +22,11 @@ export const EVENT_LABELS: Record<AlertEvent, string> = {
   "job.failed": "Run em background falhou",
   "cost.divergence": "Custo diferente do informado pelo provedor",
   "otlp.rejected": "Coletor OTLP recusou o envio",
+  // alguém esperando uma pessoa (ADR-0049)
+  "approval.waiting": "Aprovação esperando decisão",
+  "conversation.waiting": "Conversa esperando atendente",
+  // credencial sem substituta a 14, 7 e 1 dia do vencimento (ADR-0052)
+  "integration.expiring": "Credencial de integração perto de vencer",
 };
 
 export const ALERT_EVENTS = Object.keys(EVENT_LABELS) as AlertEvent[];

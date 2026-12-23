@@ -196,3 +196,14 @@ def test_escrita_recusa_o_que_nao_roda(client: TestClient) -> None:
         client, "workflow", "revisao no roteador", {"workflow": {"steps": [router]}}
     )
     assert revisado.status_code == 422
+
+
+def test_etapa_citada_depois_de_repeticao_traz_a_ultima_volta() -> None:
+    """O laço guarda todas as voltas em `steps`: `{etapa:Nome}` é a mais recente."""
+    from agno.workflow import StepOutput
+
+    from app.agents.workflow_factory import render_input
+
+    rounds = [StepOutput(step_name="rascunho", content=f"volta {n}") for n in (1, 2, 3)]
+    outputs = {"laço": StepOutput(step_name="laço", content="resumo", steps=rounds)}
+    assert render_input("template", "{etapa:rascunho}", "oi", outputs) == "volta 3"

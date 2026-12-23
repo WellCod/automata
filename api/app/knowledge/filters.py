@@ -26,7 +26,11 @@ _cache: dict[UUID, tuple[float, dict[str, list[str]]]] = {}
 
 
 def field_values(base_id: UUID) -> dict[str, list[str]]:
-    """Campos e até 20 valores de cada um, dos documentos prontos da base, com cache curto."""
+    """Campos e todos os valores deles nos documentos prontos da base, com cache curto.
+
+    A lista vem inteira porque é por ela que o filtro pedido é conferido; quem encurta para
+    o modelo é o `describe`.
+    """
     cached = _cache.get(base_id)
     if cached and time.monotonic() - cached[0] < _TTL:
         return cached[1]
@@ -44,12 +48,9 @@ def field_values(base_id: UUID) -> dict[str, list[str]]:
             .distinct()
             .order_by(pairs.c.key, pairs.c.value)
         ).all()
-    # as linhas vêm ordenadas por campo e valor, então ficam os primeiros em ordem alfabética
     values: dict[str, list[str]] = {}
     for key, value in rows:
-        bucket = values.setdefault(str(key), [])
-        if len(bucket) < MAX_VALUES:
-            bucket.append(str(value))
+        values.setdefault(str(key), []).append(str(value))
     _cache[base_id] = (time.monotonic(), values)
     return values
 
@@ -95,13 +96,20 @@ def clean_filters(
 
 
 def describe(values: dict[str, list[str]]) -> str:
-    """Trecho da descrição da tool que ensina o modelo a usar os filtros da base."""
+    """Trecho da descrição da tool que ensina o modelo a usar os filtros da base.
+
+    Cita até `MAX_VALUES` valores por campo, em ordem alfabética, e diz quantos ficaram de
+    fora: sem isso o modelo não usaria um valor que a conversa já trouxe.
+    """
     if not values:
         return ""
-    parts = [
-        f"{field_name}: " + ", ".join(json.dumps(option, ensure_ascii=False) for option in options)
-        for field_name, options in values.items()
-    ]
+    parts = []
+    for field_name, options in values.items():
+        listed = ", ".join(
+            json.dumps(option, ensure_ascii=False) for option in options[:MAX_VALUES]
+        )
+        hidden = len(options) - MAX_VALUES
+        parts.append(f"{field_name}: {listed}" + (f" e mais {hidden}" if hidden > 0 else ""))
     return (
         " Para restringir a busca, passe `filtros` com campo e valor exatos, só quando a conversa"
         " já disser qual é. Campos e valores: " + "; ".join(parts) + "."

@@ -9,7 +9,7 @@ antes de chamar o modelo; o aviso sai pelos destinos de alerta da instância.
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from time import monotonic
 
 from agno.exceptions import CheckTrigger, InputCheckError
@@ -176,6 +176,18 @@ def _claim(session: Session, subject: str, column: str, period: str) -> bool:
     return bool(getattr(updated, "rowcount", 0))
 
 
+# aviso que nenhum destino recebeu: quando tentar de novo, por pessoa e tipo de aviso
+_retry_after: dict[tuple[str, str], datetime] = {}
+RETRY_ALERT = timedelta(hours=1)
+
+
+def _release(session: Session, subject: str, column: str) -> None:
+    session.execute(
+        update(CallerBudget).where(CallerBudget.subject == subject).values({column: None})
+    )
+    session.commit()
+
+
 def check_caller_budgets(session: Session, now: datetime) -> list[tuple[str, str]]:
     """Rodada do poller de avisos (ADR-0021): um aviso e um estouro por mês."""
     from app.alerts import broadcast, destinations_for
@@ -194,10 +206,11 @@ def check_caller_budgets(session: Session, now: datetime) -> list[tuple[str, str
         if event is None or not destinations_for(session, event):
             continue
         column = "warned_period" if event == CALLER_WARNING else "exceeded_period"
-        if not _claim(session, budget.subject, column, period):
+        key = (budget.subject, column)
+        if now < _retry_after.get(key, now) or not _claim(session, budget.subject, column, period):
             continue
         verb = "passou do" if event == CALLER_EXCEEDED else "chegou a"
-        broadcast(
+        delivered = broadcast(
             session,
             event,
             {
@@ -211,5 +224,11 @@ def check_caller_budgets(session: Session, now: datetime) -> list[tuple[str, str
             f"O gasto de {budget.subject} {verb} {round(state.percent)}% do orçamento do mês "
             f"(US$ {state.spent_usd:.2f} de US$ {state.limit_usd:.2f}).",
         )
+        if delivered == 0:
+            # sem isto, uma falha de rede calava o aviso até o mês virar
+            _release(session, budget.subject, column)
+            _retry_after[key] = now + RETRY_ALERT
+            continue
+        _retry_after.pop(key, None)
         sent.append((budget.subject, event))
     return sent

@@ -1,5 +1,6 @@
 """Execução da suíte com o runner do Agno, resultado por caso e runs fora das conversas."""
 
+import asyncio
 import os
 import uuid
 from collections.abc import Generator
@@ -405,6 +406,44 @@ def test_gate_exige_suite_verde_no_rascunho_atual(client: TestClient) -> None:
     first = next(v for v in versions if v["version_number"] == 2)
     resp = client.post(f"/api/v1/configs/{agent}/rollback", json={"version_id": first["id"]})
     assert resp.status_code == 200, resp.text
+
+
+def test_gate_nao_aceita_suite_verde_de_antes_de_os_casos_mudarem(client: TestClient) -> None:
+    agent = _agent(client, "casos mudaram")
+    _case(client, agent, "prazo", PRAZO)
+    settings = f"/api/v1/configs/{agent}/eval-settings"
+    client.put(settings, json={"require_passing_evals": True}).raise_for_status()
+    _draft(client, agent, "claude-haiku-4-5")
+    _start(client, agent).raise_for_status()
+    assert client.get(settings).json()["can_publish"] is True
+
+    # o caso novo reprovaria, mas não estava na execução verde
+    _case(client, agent, "novo", [{"type": "text", "kind": "contains", "value": "ausente"}])
+    status = client.get(settings).json()
+    assert status["can_publish"] is False and "mudaram" in status["reason"]
+    assert client.post(f"/api/v1/configs/{agent}/publish").status_code == 409
+
+
+def test_suite_dada_como_interrompida_nao_volta_a_concluida(client: TestClient) -> None:
+    from app.db import get_engine
+    from app.evals import runner
+    from app.models.eval import EvalRun
+
+    agent = _agent(client, "interrompida")
+    _case(client, agent, "prazo", PRAZO)
+    run_id = uuid.UUID(_start(client, agent).json()["id"])
+    runner._set(run_id, status="failed", error=runner.SUITE_INTERRUPTED_MESSAGE)
+    # a réplica lenta termina depois que o poller já deu a execução como interrompida
+    runner._finish(run_id, status="completed", passed=1)
+    with Session(get_engine()) as session:
+        run = session.get(EvalRun, run_id)
+        assert run is not None and run.status == "failed"
+    # nem quando ela ainda ia começar: outra execução já pode estar na vez dela
+    asyncio.run(runner.execute(run_id))
+    with Session(get_engine()) as session:
+        run = session.get(EvalRun, run_id)
+        assert run is not None and run.status == "failed"
+        assert run.error == runner.SUITE_INTERRUPTED_MESSAGE
 
 
 def test_comparacao_aponta_regressao(client: TestClient) -> None:

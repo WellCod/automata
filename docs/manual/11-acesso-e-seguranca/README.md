@@ -121,7 +121,9 @@ O `AuditMiddleware` (`api/app/audit.py`) grava depois da resposta, sem o corpo d
 - leituras sensíveis (titulares, memórias, conversas, traces), no máximo uma linha por pessoa e rota a cada 10 minutos;
 - login e SSO, pela própria rota.
 
-Nas ações de produção (publicar, rollback, canário, usuários, piso), a rota acrescenta o antes e o depois. A retenção é de 365 dias (`AUDIT_RETENTION_DAYS`), e só o owner lê.
+Nas ações de produção (publicar, rollback, canário, usuários, piso), a rota acrescenta o antes e o depois. A retenção é de 365 dias (`AUDIT_RETENTION_DAYS`; zero guarda sem limite), e só o owner lê.
+
+O IP é o da pessoa, repassado pelo painel. Quando a API só conhece o endereço do proxy, a coluna fica vazia. O login por SSO recusado entra com o motivo em código (`provider`, `role`, `domain` ou `account`). Quem tem conta no painel continua como autor mesmo depois de apagar os próprios dados; o pseudônimo entra quando a conta é removida ([ADR-0056](../../adr/0056-trilha-do-proprio-titular.md)).
 
 ### Troca de chaves
 
@@ -166,6 +168,22 @@ Do mais externo para o mais interno: bloqueio de WebSocket → request-id → he
 - O limite por IP continua quando o IP é conhecido. A partir de 30 falhas consecutivas, o login aplica espera crescente por e-mail. Após um login bem-sucedido ou um minuto sem falhas, a espera volta ao início.
 - A recuperação limita pedidos por conta e e-mail a três por hora. O link anterior continua válido se o novo e-mail não foi enviado.
 - O Compose confia por padrão na sua própria sub-rede para receber o IP do proxy. O painel limita os corpos do BFF a 1 MB, com até 25 MB nos uploads de arquivo. O webhook de canais limita a leitura a 256 KB.
+
+### Trilha com o IP do contêiner do painel
+
+- **Sintoma:** todas as ações feitas pelo painel tinham o mesmo IP, da rede interna.
+- **Causa:** o proxy do painel apagava os cabeçalhos de IP e não punha no lugar o que a borda apurou, como o login já fazia.
+- **Solução:** toda chamada do painel leva o IP apurado, e a trilha não grava mais o endereço do proxy.
+
+### "Esqueci a senha" revelava a conta pela demora
+
+- **Causa:** a resposta era igual, mas o envio pelo SMTP acontecia antes dela, só para conta existente.
+- **Solução:** a consulta e o envio rodam depois da resposta, sem transação aberta enquanto o SMTP responde.
+
+### `AUDIT_RETENTION_DAYS=0` apagava a trilha
+
+- **Causa:** zero virava "apagar o que é mais velho que agora", o contrário das outras retenções.
+- **Solução:** zero guarda sem limite.
 
 ### Leitura de execuções e recuperação de senha
 

@@ -13,6 +13,7 @@ import {
   Trash2,
 } from "lucide-react";
 import client from "@/lib/api/client";
+import { fetchAllConfigs } from "@/lib/api/configs";
 import {
   MAX_BRANCHES,
   type LoopNode,
@@ -59,17 +60,17 @@ const INPUT_LABELS: Record<NonNullable<StepNode["input"]>, string> = {
 // `key` é "agent:<id>" ou "team:<id>", o valor do select de quem executa a etapa
 type Executor = { key: string; name: string; kind: "agent" | "team" };
 
-/** Agentes e times publicados que podem executar uma etapa (até 100 de cada). */
+/** Agentes e times publicados que podem executar uma etapa. */
 export function usePublishedExecutors() {
   return useQuery({
     queryKey: ["configs", "published-executors"],
     queryFn: async (): Promise<Executor[]> => {
       const load = async (kind: "agent" | "team") => {
-        const result = await client.GET("/api/v1/configs", {
-          params: { query: { kind, status: "published", page_size: 100 } },
-        });
-        if (result.error) throw new Error("Falha ao carregar agentes e times");
-        return result.data!.items.map((config) => ({
+        const configs = await fetchAllConfigs(
+          { kind, status: "published" },
+          "Falha ao carregar agentes e times",
+        );
+        return configs.map((config) => ({
           key: `${kind}:${config.id}`,
           name: config.name,
           kind,

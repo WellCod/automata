@@ -42,6 +42,7 @@ class FakeProviders:
     def __init__(self) -> None:
         self.sent: list[tuple[str, dict[str, Any]]] = []
         self.fail_status: int | None = None
+        self.fail_code = 131047
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content or b"{}")
@@ -49,7 +50,7 @@ class FakeProviders:
         if self.fail_status:
             return httpx.Response(
                 self.fail_status,
-                json={"error": {"code": 131047, "message": "detalhe privado do provedor"}},
+                json={"error": {"code": self.fail_code, "message": "detalhe privado do provedor"}},
             )
         if "graph.facebook.com" in str(request.url):
             return httpx.Response(200, json={"messages": [{"id": f"wamid.{uuid.uuid4().hex}"}]})

@@ -40,6 +40,7 @@ export function screenedText(items: { tool: string }[]): string {
 export const STOP_LABELS: Record<string, string> = {
   run_cost_limit: "Parado pelo teto de custo",
   review_timeout: "Cancelado: a revisão venceu sem decisão",
+  approval_timeout: "Cancelado: a aprovação da ferramenta venceu sem decisão",
 };
 
 export function stopLabel(reason: string): string {

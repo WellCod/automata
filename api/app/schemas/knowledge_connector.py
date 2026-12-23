@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.names import ResourceName
+
 ConnectorKind = Literal["github", "s3", "sharepoint", "gdrive", "gcs"]
 
 _Path = Annotated[str, Field(default="", max_length=512)]
@@ -96,7 +98,7 @@ SECRET_REQUIRED: dict[str, bool] = {
 
 class ConnectorInput(BaseModel):
     kind: ConnectorKind
-    name: str = Field(min_length=1, max_length=255)
+    name: ResourceName = Field(min_length=1)
     settings: dict[str, Any]
     # None mantém o segredo salvo; {} apaga
     secret: dict[str, Annotated[str, Field(max_length=8000)]] | None = None

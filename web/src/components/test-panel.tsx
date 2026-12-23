@@ -1,11 +1,17 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { fetchWithSession } from "@/lib/session";
 import { type KnowledgeSource, mergeSources, sourcesFromTool } from "@/lib/knowledge-sources";
 import { blockLabel, CHECK_ERROR_TYPES } from "@/lib/guardrail-labels";
 import { readSse } from "@/lib/sse";
 import { Button } from "@/components/ui/button";
-import { failureText } from "@/lib/run-failure";
+import { failureText, MCP_UNAVAILABLE } from "@/lib/run-failure";
+import {
+  appendToolDecisions,
+  type PendingToolCall,
+  type PendingToolExecution,
+} from "@/lib/api/approvals";
 import { CompareRuns, type ComparisonVersions } from "@/components/compare-runs";
 
 interface ChatMessage {
@@ -18,19 +24,9 @@ interface ChatMessage {
   blockedBy?: string;
 }
 
-// ToolExecution do Agno, como chega no evento RunPaused e volta no continue
-export interface PendingToolExecution {
-  tool_call_id?: string | null;
-  tool_name?: string | null;
-  tool_args?: Record<string, unknown> | null;
-  requires_confirmation?: boolean | null;
-  confirmed?: boolean | null;
-  [key: string]: unknown;
-}
-
 interface PausedRun {
   runId: string;
-  tools: PendingToolExecution[];
+  calls: PendingToolCall[];
 }
 
 interface Props {
@@ -66,6 +62,23 @@ function describeTool(tool: ToolEventData | undefined, names: Record<string, str
     return `Delegou a todos: ${String(args.task ?? "")}`;
   }
   return `Chamou ${tool?.tool_name ?? "tool"}`;
+}
+
+/** Chamadas do evento de pausa que ainda esperam decisão, do componente ou de um membro. */
+function pendingCalls(data: Record<string, unknown>, kind: "agent" | "team"): PendingToolCall[] {
+  // no time, `tools` só traz as do líder: a do membro vem no requisito dele
+  const calls: PendingToolCall[] =
+    kind === "team"
+      ? ((data.requirements as Record<string, unknown>[] | undefined) ?? []).map((requirement) => ({
+          execution: (requirement.tool_execution ?? {}) as PendingToolExecution,
+          requirement,
+        }))
+      : ((data.tools as PendingToolExecution[] | undefined) ?? []).map((execution) => ({
+          execution,
+        }));
+  return calls.filter(
+    ({ execution }) => execution.requires_confirmation && execution.confirmed == null,
+  );
 }
 
 export function TestPanel({
@@ -161,12 +174,9 @@ export function TestPanel({
       } else if (event === `${prefix}RunContent` && typeof data.content === "string") {
         appendToLast(data.content);
       } else if (event === `${prefix}RunPaused`) {
-        // só as tools que ainda esperam decisão humana vão para a caixa de confirmação
-        const tools = ((data.tools as PendingToolExecution[] | undefined) ?? []).filter(
-          (tool) => tool.requires_confirmation && tool.confirmed == null,
-        );
-        if (typeof data.run_id === "string" && tools.length > 0) {
-          setPaused({ runId: data.run_id, tools });
+        const calls = pendingCalls(data, kind);
+        if (typeof data.run_id === "string" && calls.length > 0) {
+          setPaused({ runId: data.run_id, calls });
         }
       } else if (
         event === `${prefix}RunError` &&
@@ -179,6 +189,9 @@ export function TestPanel({
           typeof data.content === "string" ? data.content : "",
           typeof extra.rule === "string" ? extra.rule : String(data.error_id ?? ""),
         );
+      } else if (event === `${prefix}RunError` && data.error_type === MCP_UNAVAILABLE) {
+        // nada rodou: como falha da requisição, uma decisão em curso volta para a tela
+        throw new Error(typeof data.content === "string" ? data.content : undefined);
       } else if (event === `${prefix}RunError`) {
         setError(typeof data.content === "string" ? data.content : "Erro ao executar agente.");
       }
@@ -189,8 +202,11 @@ export function TestPanel({
     setTrace((prev) => [...prev, { id: nextId.current++, text }]);
   }
 
-  /** Roda uma requisição de stream (mensagem nova ou continue) com o estado de execução e a parada. */
-  async function run(request: (signal: AbortSignal) => Promise<Response>) {
+  /**
+   * Roda uma requisição de stream (mensagem nova ou continue) com o estado de execução e a
+   * parada. Devolve false quando ela falhou sem o run ter andado.
+   */
+  async function run(request: (signal: AbortSignal) => Promise<Response>): Promise<boolean> {
     setIsRunning(true);
     setError(null);
     const controller = new AbortController();
@@ -198,12 +214,14 @@ export function TestPanel({
     runIdRef.current = null;
     try {
       await consume(await request(controller.signal));
+      return true;
     } catch (e) {
       if (controller.signal.aborted) {
         setError("Execução interrompida.");
-      } else {
-        setError(e instanceof Error && e.message ? e.message : "Erro ao executar agente.");
+        return true;
       }
+      setError(e instanceof Error && e.message ? e.message : "Erro ao executar agente.");
+      return false;
     } finally {
       abortRef.current = null;
       setIsRunning(false);
@@ -238,26 +256,28 @@ export function TestPanel({
       form.append("factory_input", JSON.stringify({ version_id: draftVersionId }));
     }
     await run((signal) =>
-      fetch(`/api/${base}/${agentId}/runs`, { method: "POST", body: form, signal }),
+      fetchWithSession(`/api/${base}/${agentId}/runs`, { method: "POST", body: form, signal }),
     );
   }
 
   // aprova ou recusa todas as tools pendentes de uma vez e retoma o run pausado
   async function decide(approve: boolean) {
     if (!paused || !sessionIdRef.current) return;
-    const { runId, tools } = paused;
+    const { runId, calls } = paused;
     setPaused(null);
     const form = new FormData();
-    form.append("tools", JSON.stringify(tools.map((tool) => ({ ...tool, confirmed: approve }))));
+    appendToolDecisions(form, kind, calls, approve);
     form.append("session_id", sessionIdRef.current);
     form.append("stream", "true");
-    await run((signal) =>
-      fetch(`/api/${base}/${agentId}/runs/${runId}/continue`, {
+    const resumed = await run((signal) =>
+      fetchWithSession(`/api/${base}/${agentId}/runs/${runId}/continue`, {
         method: "POST",
         body: form,
         signal,
       }),
     );
+    // servidor MCP fora do ar ou decisão recusada: a pendência continua valendo
+    if (!resumed) setPaused(paused);
   }
 
   function clearSession() {
@@ -368,9 +388,18 @@ export function TestPanel({
                 O agente quer executar uma ação que exige confirmação
               </p>
               <ul className="flex flex-col gap-1.5">
-                {paused.tools.map((tool) => (
-                  <li key={tool.tool_call_id ?? tool.tool_name ?? ""} className="text-[13px]">
+                {paused.calls.map(({ execution: tool, requirement }) => (
+                  <li
+                    key={`${String(requirement?.id ?? "")}|${tool.tool_call_id ?? tool.tool_name ?? ""}`}
+                    className="text-[13px]"
+                  >
                     <code className="text-foreground">{tool.tool_name}</code>
+                    {typeof requirement?.member_agent_name === "string" && (
+                      <span className="text-muted-foreground">
+                        {" "}
+                        · pedida pelo membro {requirement.member_agent_name}
+                      </span>
+                    )}
                     <pre className="text-muted-foreground mt-1 overflow-x-auto text-[12px]">
                       {JSON.stringify(tool.tool_args ?? {}, null, 2)}
                     </pre>

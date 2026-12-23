@@ -152,7 +152,25 @@ def test_resumo_so_do_pendente_com_a_saida_cortada() -> None:
     )  # type: ignore[list-item]
     assert summary["step_id"] == "s1" and summary["when"] == "after"
     assert len(summary["output"]) == PENDING_OUTPUT_CHARS
+    assert summary["output_truncated"] is True
     assert summary["message"] == "confere o valor"
+    [whole] = pending_steps([_req()])  # type: ignore[misc]
+    assert whole["output_truncated"] is False
+
+
+def test_pendencia_antiga_cortada_nao_vira_editavel() -> None:
+    from app.routers.approvals import _pending_step
+
+    old: dict[str, object] = {
+        "step_id": "s1",
+        "step_name": "rascunho",
+        "when": "after",
+        "message": None,
+        "output": "x" * 4000,
+        "timeout_at": None,
+    }
+    assert _pending_step(old).output_truncated is True
+    assert _pending_step({**old, "output": "curta"}).output_truncated is False
 
 
 def test_confirmacao_antes_nao_mostra_saida() -> None:

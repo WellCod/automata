@@ -17,8 +17,8 @@ from agno.knowledge.reader.base import Reader
 from agno.knowledge.reader.reader_factory import ReaderFactory
 from agno.vectordb.pgvector import PgVector
 from bs4 import BeautifulSoup
-from sqlalchemy import func, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, scoped_session, sessionmaker
 
 from app.db import get_engine
 from app.guardrails.tool_results import suspect_count
@@ -35,6 +35,8 @@ logger = logging.getLogger(__name__)
 STALE_AFTER = timedelta(minutes=30)
 # tamanho máximo da mensagem de erro gravada no conteúdo
 _MAX_MESSAGE = 500
+# trechos por lote de escrita
+_INSERT_BATCH = 100
 
 # content-type da resposta HTTP para a extensão do leitor
 CONTENT_TYPES = {
@@ -109,41 +111,23 @@ def read_documents(
     return docs
 
 
-def _finish(
-    content_id: UUID,
-    *,
-    status: str,
-    message: str | None,
-    chunks: int = 0,
-    digest: str | None = None,
-    suspects: int = 0,
-) -> None:
-    """Grava o estado final da ingestão no conteúdo."""
-    values: dict[str, object] = {
-        "status": status,
-        "status_message": message,
-        "chunk_count": chunks,
-        "suspect_chunks": suspects,
-    }
-    if digest is not None:
-        values["content_hash"] = digest
-    with Session(get_engine()) as session:
-        session.execute(
-            update(KnowledgeContent).where(KnowledgeContent.id == content_id).values(**values)
-        )
-        session.commit()
+def record_failure(content_id: UUID, error: str) -> bool:
+    """Grava a falha da última tentativa; devolve se os trechos anteriores seguem valendo.
 
-
-def keep_previous(content_id: UUID, error: str) -> None:
-    """Reprocessamento que falhou antes de trocar os trechos: o documento segue como estava."""
-    message = f"reprocessamento falhou, seguem os trechos anteriores: {error}"
+    Documento que já tinha trechos continua `completed`, com o motivo em `status_message`:
+    ele ainda responde com o conteúdo antigo. Sem trecho nenhum, vira `failed`.
+    """
     with Session(get_engine()) as session:
-        session.execute(
-            update(KnowledgeContent)
-            .where(KnowledgeContent.id == content_id)
-            .values(status="completed", status_message=message[:_MAX_MESSAGE])
-        )
+        content = session.get(KnowledgeContent, content_id, with_for_update=True)
+        if content is None:
+            return False
+        kept_previous = content.chunk_count > 0
+        if kept_previous:
+            error = f"atualização falhou, seguem os trechos anteriores: {error}"
+        content.status = "completed" if kept_previous else "failed"
+        content.status_message = error[:_MAX_MESSAGE]
         session.commit()
+        return kept_previous
 
 
 def count_chunks(base: KnowledgeBase, content_id: UUID) -> int:
@@ -166,31 +150,95 @@ def remove_chunks(base: KnowledgeBase, content_id: UUID) -> None:
         vector_db.delete_by_content_id(str(content_id))
 
 
-def ingest(content_id: UUID, data: bytes, *, replace: bool = False) -> None:
-    """Processa o conteúdo já registrado como processing. Nunca levanta: grava a falha.
+def remove_content(base: KnowledgeBase, content_id: UUID) -> None:
+    """Tira o documento da base, com os trechos.
 
-    `replace` troca os trechos antigos só depois de o embedder responder: reprocessar
-    com a chave errada não deixa o documento sem trecho nenhum.
+    O registro fica travado do começo ao fim: outra ingestão do mesmo documento espera, e
+    depois não acha mais o registro. Sem a trava ela gravava trechos que ninguém apagaria.
+    """
+    with Session(get_engine()) as session:
+        content = session.get(KnowledgeContent, content_id, with_for_update=True)
+        if content is None:
+            return
+        remove_chunks(base, content_id)
+        session.delete(content)
+        session.commit()
+
+
+def _remove_leftovers(base: KnowledgeBase, content_id: UUID) -> None:
+    """Tira os trechos de documento que falhou sem ter nada indexado.
+
+    São sobras de uma versão anterior da ingestão, que gravava por lote. A contagem é
+    conferida com o registro travado: outra ingestão pode ter terminado nesse meio tempo.
+    """
+    with Session(get_engine()) as session:
+        content = session.get(KnowledgeContent, content_id, with_for_update=True)
+        if content is None or content.chunk_count == 0:
+            remove_chunks(base, content_id)
+
+
+def _replace_chunks(
+    session: Session, vector_db: PgVector, content_id: UUID, docs: list[Document], digest: str
+) -> int:
+    """Troca os trechos do conteúdo dentro da transação de `session`; devolve quantos ficaram.
+
+    O `PgVector.insert` do Agno abre a própria sessão e confirma a cada lote. Presa à
+    conexão de quem chama, com savepoint, a confirmação dele só vale no commit de fora:
+    a busca vê os trechos antigos ou os novos, nunca uma parte.
+    """
+    vector_db.Session = scoped_session(
+        sessionmaker(bind=session.connection(), join_transaction_mode="create_savepoint")
+    )
+    chunk_table = vector_db.table
+    # também tira o que uma tentativa interrompida deixou: repetir o job não duplica
+    session.execute(chunk_table.delete().where(chunk_table.c.content_id == str(content_id)))
+    for start in range(0, len(docs), _INSERT_BATCH):
+        batch = docs[start : start + _INSERT_BATCH]
+        vector_db.insert(content_hash=digest, documents=batch)
+        # o Agno deixa em cada trecho o vetor em lista, dezenas de vezes maior que o guardado
+        for doc in batch:
+            doc.embedding = None
+    count_query = (
+        select(func.count())
+        .select_from(chunk_table)
+        .where(chunk_table.c.content_id == str(content_id))
+    )
+    return int(session.execute(count_query).scalar_one())
+
+
+def ingest(
+    content_id: UUID,
+    data: bytes,
+    *,
+    extension: str | None = None,
+    external_version: str | None = None,
+) -> bool:
+    """Indexa o conteúdo já registrado como processing; devolve se indexou.
+
+    Nunca levanta: grava a falha. Os trechos anteriores só são trocados depois de o
+    embedder responder por todos os novos, numa transação só. `extension` e
+    `external_version` são gravados junto com a troca: numa falha, o cadastro segue
+    descrevendo o que está de fato indexado.
     """
     base: KnowledgeBase | None = None
     vector_db: PgVector | None = None
-    removed = False
     try:
         with Session(get_engine()) as session:
             content = session.get(KnowledgeContent, content_id)
             base = session.get(KnowledgeBase, content.base_id) if content else None
             if content is None or base is None:
-                return
+                return False
             session.expunge_all()
         chunking = ChunkingSettings.model_validate(base.chunking or {})
         name = public_reference(content.name) if content.source_type == "url" else content.name
-        docs = read_documents(name, content.extension, data, base.chunk_size, chunking)
+        docs = read_documents(name, extension or content.extension, data, base.chunk_size, chunking)
         vector_db = vector_db_for(base)
         vector_db.create()
-        # o insert do PgVector loga e pula trecho cujo embedding falha; embedar o
-        # primeiro aqui faz o erro real (chave inválida, cota) virar a mensagem.
-        # O MeteredEmbedder guarda esse vetor: o insert não paga de novo
-        docs[0].embed(vector_db.embedder)
+        # todos os vetores antes de tocar na tabela: chave inválida ou cota que acaba no
+        # meio vira a mensagem de erro, sem apagar nem deixar trecho pela metade
+        embedder = metered(vector_db)
+        for doc in docs:
+            embedder.embed_ahead(doc.content)
         for doc in docs:
             doc.content_id = str(content_id)
             doc.meta_data = {
@@ -203,38 +251,40 @@ def ingest(content_id: UUID, data: bytes, *, replace: bool = False) -> None:
                 "fields": content.fields or {},
             }
         digest = hashlib.sha256(data).hexdigest()
-        with Session(get_engine()) as session:
-            if session.get(KnowledgeContent, content_id, with_for_update=True) is None:
-                return
-            if replace:
-                remove_chunks(base, content_id)
-                removed = True
-            vector_db.insert(content_hash=digest, documents=docs)
-        stored = count_chunks(base, content_id)
-        # o insert pula em silêncio o trecho que falha: indexação parcial vira falha inteira
-        if stored < len(docs):
-            vector_db.delete_by_content_id(str(content_id))
-            raise IngestError(f"{len(docs) - stored} de {len(docs)} trechos não foram indexados")
         # o trecho segue indexado: quem decide no run é o exame do resultado de tool
         suspects = suspect_count([doc.content for doc in docs])
-        _finish(
-            content_id,
-            status="completed",
-            message=None,
-            chunks=stored,
-            digest=digest,
-            suspects=suspects,
-        )
+        with Session(get_engine()) as session:
+            row = session.get(KnowledgeContent, content_id, with_for_update=True)
+            # removido enquanto o embedder trabalhava: não deixa trecho órfão
+            if row is None:
+                return False
+            stored = _replace_chunks(session, vector_db, content_id, docs, digest)
+            # o insert pula em silêncio o trecho que falha: indexação parcial é falha inteira
+            if stored < len(docs):
+                raise IngestError(
+                    f"{len(docs) - stored} de {len(docs)} trechos não foram indexados"
+                )
+            row.status = "completed"
+            row.status_message = None
+            row.chunk_count = stored
+            row.suspect_chunks = suspects
+            row.content_hash = digest
+            row.size_bytes = len(data)
+            if extension is not None:
+                row.extension = extension
+            if external_version is not None:
+                row.external_version = external_version
+            session.commit()
         logger.info(
             "conteúdo indexado",
             extra={"content_id": str(content_id), "base_id": str(base.id), "chunks": stored},
         )
+        return True
     except Exception as exc:
         logger.warning("ingestão falhou", extra={"content_id": str(content_id), "error": str(exc)})
-        if replace and not removed:
-            keep_previous(content_id, str(exc))
-        else:
-            _finish(content_id, status="failed", message=str(exc)[:_MAX_MESSAGE])
+        if not record_failure(content_id, str(exc)) and base is not None:
+            _remove_leftovers(base, content_id)
+        return False
     finally:
         # cobra também o que foi gasto antes de uma falha no meio
         if base is not None and vector_db is not None:
@@ -251,13 +301,17 @@ def ingest(content_id: UUID, data: bytes, *, replace: bool = False) -> None:
 
 
 def fail_stale(now: datetime | None = None) -> int:
-    """Conteúdo preso em processing (restart no meio da ingestão) vira falha."""
+    """Libera o conteúdo preso em processing (restart no meio da ingestão).
+
+    Com trechos anteriores ele volta a `completed` com o aviso; sem nenhum, vira falha.
+    """
     limit = (now or datetime.now(UTC)) - STALE_AFTER
     with Session(get_engine()) as session:
-        result = session.execute(
-            update(KnowledgeContent)
-            .where(KnowledgeContent.status == "processing", KnowledgeContent.updated_at < limit)
-            .values(status="failed", status_message="interrompido por reinício da API; reenvie")
-        )
-        session.commit()
-        return int(getattr(result, "rowcount", 0) or 0)
+        stale_ids = session.scalars(
+            select(KnowledgeContent.id).where(
+                KnowledgeContent.status == "processing", KnowledgeContent.updated_at < limit
+            )
+        ).all()
+    for content_id in stale_ids:
+        record_failure(content_id, "interrompido por reinício da API; reenvie")
+    return len(stale_ids)

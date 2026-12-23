@@ -7,8 +7,10 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 from sqlalchemy import func, select
+from sqlalchemy.orm import aliased
 
 from app.authz import Scope, require_scopes, sees_everyone
+from app.channels.health import failing_channels
 from app.db import SessionDep
 from app.models.config import AgentConfig
 from app.models.knowledge_base import KnowledgeBase
@@ -44,7 +46,14 @@ class FailedSync(BaseModel):
     dependencies=[Depends(require_scopes(Scope.METRICS_READ, Scope.CONFIGS_READ))],
 )
 def failed_runs(request: Request, session: SessionDep) -> list[FailedRun]:
-    """Erros recentes de execuções reais. Quem não é owner vê somente as próprias."""
+    """Erros recentes de execuções reais. Quem não é owner vê somente as próprias.
+
+    A etapa que derrubou o workflow fica de fora: a falha do workflow já está na lista.
+    """
+    parent = aliased(AgentRun)
+    failed_parent = (
+        select(1).where(parent.run_id == AgentRun.parent_run_id, parent.status == "error").exists()
+    )
     query = (
         select(
             AgentRun.id,
@@ -57,6 +66,7 @@ def failed_runs(request: Request, session: SessionDep) -> list[FailedRun]:
         .where(
             AgentRun.status == "error",
             AgentRun.eval_run_id.is_(None),
+            ~failed_parent,
             AgentRun.created_at >= datetime.now(UTC) - timedelta(days=7),
         )
     )
@@ -90,6 +100,34 @@ def failed_syncs(session: SessionDep) -> list[FailedSync]:
         .limit(_LIMIT)
     )
     return [FailedSync.model_validate(row) for row in session.execute(query).mappings()]
+
+
+class FailedChannel(BaseModel):
+    id: UUID
+    name: str
+    failures: int
+    last_error: str | None
+    last_failure_at: datetime
+
+
+@router.get(
+    "/failed-channels",
+    response_model=list[FailedChannel],
+    dependencies=[Depends(require_scopes(Scope.METRICS_READ))],
+)
+def failed_channels(session: SessionDep) -> list[FailedChannel]:
+    """Canais com envios recusados nas últimas 24 horas e nenhum aceito depois."""
+    since = datetime.now(UTC) - timedelta(days=1)
+    return [
+        FailedChannel(
+            id=failing.channel_id,
+            name=failing.name,
+            failures=failing.failures,
+            last_error=failing.last_error,
+            last_failure_at=failing.last_failure_at,
+        )
+        for failing in failing_channels(session, since)[:_LIMIT]
+    ]
 
 
 class OtlpQueueHealth(BaseModel):

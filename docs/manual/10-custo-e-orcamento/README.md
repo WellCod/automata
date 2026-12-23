@@ -32,7 +32,7 @@ Os avisos (orçamento, pico de erro, custo divergente) saem por webhook ou e-mai
 ## 3. Como usar
 
 1. **Orçamento do agente ou time:** aba **Desempenho** → **Orçamento**. Valor em dólares por mês, percentual do aviso e bloqueio.
-2. **Orçamento de uma pessoa ou de um token:** páginas **Usuários** e **Integrações** (owner). Token de integração novo já nasce com US$ 50 por mês e bloqueio ligado (`DEFAULT_INTEGRATION_BUDGET_USD`).
+2. **Orçamento de uma pessoa ou de uma integração:** páginas **Usuários** e **Integrações** (owner). Integração nova já nasce com US$ 50 por mês e bloqueio ligado (`DEFAULT_INTEGRATION_BUDGET_USD`).
 3. **Teto por run:** **Controle do run** → custo máximo por execução, de US$ 0,01 a US$ 100.
 4. **Avisos:** página **Alertas**. Cadastre um webhook (o segredo aparece uma vez) ou e-mail (exige `SMTP_*`) e escolha os eventos.
 5. **Consumo.** Na aba **Uso** do agente, veja o consumo do recurso. No **Analytics**, abra **Detalhamento de custos**, selecione **Origem do custo** e clique em **Filtrar custos**. **Exportar recorte (CSV)** baixa todas as linhas filtradas, incluindo as que aparecem nas outras páginas da tabela. O CSV mensal continua disponível pela API em `GET /api/v1/usage/export`.
@@ -59,20 +59,23 @@ flowchart LR
 - **Custos laterais:** chamadas fora do run do Agno (HyDE, cross-encoder, classificadores, exame de ferramenta, juiz da suíte) gravam um `usage_event` do agente com o mesmo `run_id` (`api/app/side_usage.py`). O cross-encoder custa por busca, não por token.
 - **Embedding** vai para uma tabela própria e fica fora do orçamento ([módulo 04](../04-conhecimento/README.md)).
 
+- **Run interrompido** (cancelado ou com a conexão fechada): o consumo sai das mensagens do run. A chamada que estava em andamento entra por estimativa, de 4 caracteres por token, porque o provedor só informa o uso no fim.
+- **Run retomado** depois de uma aprovação: grava só o que gastou depois da pausa, e a espera fica fora da duração.
+
 ### Orçamento
 
 - O agente e o líder do time recebem, antes dos guardrails de entrada, o `BudgetGuardrail` (orçamento do config) e o `CallerBudgetGuardrail` (orçamento de quem chama).
 - A conta é o gasto do mês (soma de `usage_event`), com cache de 30 segundos por processo. Gasto ≥ limite com bloqueio ligado barra o run com `budget_exceeded`, sem chamar o modelo ([módulo 05](../05-guardrails/README.md)).
 - Mudar o limite vale no próximo run, sem publicar: o orçamento fica fora da versão, para o rollback não levá-lo junto.
-- O orçamento de quem chama usa o id do usuário ou `integration:<id>`.
+- O orçamento de quem chama usa o id do usuário ou `integration:<id>`. Renovar a credencial não zera o gasto nem cria outro orçamento.
 
 ### Teto por run
 
-O `CostCap` é o primeiro gancho de ferramenta. Antes de cada ferramenta, soma os tokens das respostas do modelo até ali e precifica pelo modelo principal. Passou do teto: a ferramenta não roda, o run para com `stop_reason = run_cost_limit` e a resposta vazia ganha uma mensagem fixa.
+O `CostCap` é o primeiro gancho de ferramenta. Antes de cada ferramenta, soma os tokens das respostas do modelo até ali (o histórico da conversa não conta: já foi cobrado nos runs dele) e precifica pelo modelo principal. Passou do teto: a ferramenta não roda, o run para com `stop_reason = run_cost_limit` e a resposta vazia ganha uma mensagem fixa.
 
 ### Avisos
 
-O poller roda a cada minuto e checa orçamentos, orçamentos de quem chama, pico de erro (15 minutos com pelo menos 5 runs e metade com erro), jobs falhos e divergência de custo. Cada aviso sai **uma vez por janela** (mês no orçamento, hora no pico), travado em `alert_sent`. Sem destino que assine o evento, nada é calculado.
+O poller roda a cada minuto e checa orçamentos, orçamentos de quem chama, pico de erro (15 minutos com pelo menos 5 runs e metade com erro), jobs falhos, divergência de custo e pendência esperando uma pessoa ([aprovações](../06-ferramentas-mcp-e-aprovacoes/README.md#prazo-e-aviso) e [conversas](../08-conversas/README.md)). Cada aviso sai **uma vez por janela** (mês no orçamento, hora no pico), travado em `alert_sent`. Sem destino que assine o evento, nada é calculado.
 
 ### Origem e cobertura do custo
 
@@ -114,9 +117,15 @@ Se o dia tem consumo de origem desconhecida ou a origem comparada tem eventos se
 | [0027](../../adr/0027-controle-do-run.md) | Custo somado por modelo, com o modelo que respondeu | — |
 | [0031](../../adr/0031-controle-de-custo-no-run.md) | Teto por gancho de ferramenta; orçamento de quem chama em tabela própria | Cancelar no meio da chamada ao modelo (descartaria a resposta); orçamento por par usuário × agente |
 | [0037](../../adr/0037-operacao-fila-conciliacao-e-avisos.md) | Conciliação diária para conferir, sem corrigir o estimado; aviso por e-mail | Atribuir o custo informado aos agentes (o relatório é da organização inteira) |
-| [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | Orçamento padrão em token novo | Só avisar (o aviso chega depois do gasto) |
+| [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | Orçamento padrão em integração nova | Só avisar (o aviso chega depois do gasto) |
 
 ## 7. Problemas e bugs que resolvemos
+
+### Aviso de orçamento perdido no mês
+
+- **Causa:** o aviso era marcado como mandado antes do envio. Se o destino estivesse fora do ar naquele minuto, ele não saía mais até o mês virar.
+- **Solução:** a marca do mês só entra quando algum destino recebe. Sem entrega, tenta de novo na hora seguinte.
+- **Onde:** Fase 60.
 
 ### Modelo sem preço
 
@@ -138,6 +147,27 @@ Ver [módulo 02](../02-times/README.md#o-run-do-time-contava-só-o-líder) (#437
 - **Causa:** depois de parar num gancho de ferramenta, o Agno não chama o modelo de novo.
 - **Solução:** o tracking põe a mensagem do teto.
 - **Onde:** #234, Fase 34.
+
+### Consumo em dobro na retomada e perdido no cancelamento
+
+- **Sintoma:** aprovar uma ferramenta gravava de novo os tokens gastos antes da pausa. Fechar a conexão antes do fim não gravava nada, então o orçamento podia ser contornado.
+- **Causa:** o Agno segue somando as métricas na retomada, e no cancelamento a saída com as métricas nunca chega ao tracking.
+- **Solução:** a retomada grava a diferença; o run interrompido é contado pelas mensagens guardadas no `RunContext` (`app/agents/run_usage.py`).
+- **Onde:** Fase 60.
+
+### Retomada interrompida saía de graça e sem teto
+
+- **Sintoma:** aprovar uma ferramenta e fechar a conexão gravava consumo zero, o teto por run não parava mais o agente, e retomar pelo id um agente que terminou em erro gravava de novo o que já tinha sido gravado.
+- **Causa:** na retomada o Agno não chama o pre hook nem põe as mensagens no `RunContext` do agente, de onde saíam o consumo do run interrompido e o gasto do teto.
+- **Solução:** `TrackedAgent.aget_tools` guarda a saída retomada, em que o Agno segue somando as métricas; no time, `TrackedTeam.acontinue_run` guarda o contexto do líder.
+- **Onde:** Fase 60.
+
+### O teto por run somava a conversa inteira
+
+- **Sintoma:** em conversa longa, o agente parava cedo com a mensagem do teto.
+- **Causa:** as mensagens do histórico trazem as métricas dos runs antigos.
+- **Solução:** mensagem com `from_history` fica fora da conta.
+- **Onde:** Fase 60.
 
 ### Relatórios em unidades diferentes
 
@@ -169,9 +199,17 @@ Ver [módulo 02](../02-times/README.md#o-run-do-time-contava-só-o-líder) (#437
 - **Solução:** contexto TLS padrão.
 - **Onde:** #286, Fase 43.
 
+### "Execuções" contava eventos de consumo
+
+- **Sintoma:** o painel de custo do agente mostrava mais execuções do que as que aconteceram.
+- **Causa:** classificador, HyDE e cross-encoder gravam um `usage_event` cada um, com o mesmo `run_id`, e a contagem era de eventos.
+- **Solução:** o rollup conta `run_id` distintos, como o CSV mensal já fazia. O juiz da suíte entra nos tokens e no custo, mas não é uma execução do agente.
+
 ## 8. Limitações conhecidas
 
 - **Estimativa do teto por run:** usa o preço do modelo principal. A estimativa é checada antes de chamadas de ferramentas e fica sem preço para modelos fora da tabela. Reserva, compressão, classificador, HyDE e membros ficam fora dessa estimativa. A checagem de preço do orçamento mensal vale também quando o run não chama ferramentas.
+- **Run interrompido depois de uma retomada:** no agente, a chamada em andamento só entra na estimativa depois de entregar mais texto do que as chamadas terminadas informaram. No time, o membro que retomava e foi interrompido fica de fora.
+- **Time que terminou em erro e é retomado só pelo id:** o que o líder gastou antes do erro é gravado de novo.
 - **Orçamento checado antes do run:** um run longo passa do limite. O cache de 30 segundos é por réplica.
 - **Cobertura de preço.** O valor parcial do detalhamento representa a soma disponível. Confira os eventos sem preço antes de usar o valor como total do recorte.
 - **Workflow sem orçamento próprio:** a API recusa com 422 e o consumo cai no orçamento do agente de cada etapa.

@@ -3,7 +3,6 @@
 import { setWorkspaceParam, useWorkspaceParam, useWorkspaceTab } from "@/lib/workspace-url";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Brain,
   Activity,
@@ -24,6 +23,7 @@ import { Controller, useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 import { AgentPromptEditor } from "@/components/agent-prompt-editor";
+import { ConfigLoadError, ConfigLoading } from "@/components/config-load-state";
 import { CostPanel } from "@/components/cost-panel";
 import { DependenciesPanel } from "@/components/dependencies-panel";
 import { EvalSuitePanel } from "@/components/eval-suite-panel";
@@ -67,13 +67,8 @@ import { Badge } from "@/components/ui/status-badge";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { VersionsPanel } from "@/components/versions-panel";
-import client from "@/lib/api/client";
-import { apiErrorMessage } from "@/lib/api/errors";
-import { useUnsavedChangesWarning } from "@/lib/use-unsaved-changes";
-import type { components } from "@/lib/api/schema.d.ts";
+import { type ConfigDetail, type ConfigPayload, useConfigEditor } from "@/lib/use-config-editor";
 import { useCan } from "@/lib/api/users";
-
-type AgentConfigDetail = components["schemas"]["AgentConfigDetail"];
 
 const instructionSchema = z.object({
   persona: z.string(),
@@ -143,8 +138,57 @@ const inputCls =
   "w-full rounded border border-border bg-[var(--input)] px-3 py-1.5 text-[13px] text-foreground placeholder:text-muted-foreground transition-colors focus:border-accent focus:outline-none";
 const textareaCls = `${inputCls} min-h-18 resize-y`;
 
+function toFormValues(detail: ConfigDetail): FormValues {
+  // nunca salvo: o formulário abre com as defesas do ADR-0045 ligadas
+  const fresh = !detail.current_version && !detail.draft_version;
+  return {
+    name: detail.name,
+    description: detail.description ?? "",
+    model_id: detail.payload?.model_id ?? "",
+    capabilities: detail.payload?.capabilities ?? EMPTY_CAPS,
+    instructions: {
+      persona: detail.payload?.instructions?.persona ?? "",
+      situation: detail.payload?.instructions?.situation ?? "",
+      tone: detail.payload?.instructions?.tone ?? "",
+      objective: detail.payload?.instructions?.objective ?? "",
+      guardrails: detail.payload?.instructions?.guardrails ?? "",
+    },
+    mcp_servers: (detail.payload?.mcp_servers ?? []).map((binding) => ({
+      server_id: binding.server_id,
+      tools: binding.tools ?? null,
+      require_confirmation: binding.require_confirmation ?? [],
+    })),
+    knowledge: (detail.payload?.knowledge ?? []).map((source) => ({
+      base_id: source.base_id,
+      max_results: source.max_results ?? 5,
+    })),
+    guardrails: fresh ? SAFE_NEW_GUARDRAILS : withDefaults(detail.payload?.guardrails),
+    conversation: withConversationDefaults(detail.payload?.conversation),
+    memory: withMemoryDefaults(detail.payload?.memory),
+    run: fresh ? SAFE_NEW_RUN : withRunDefaults(detail.payload?.run),
+    output_schema: (detail.payload?.output_schema as OutputSchema | null | undefined) ?? null,
+  };
+}
+
+function toPayload(values: FormValues, savedPayload: ConfigDetail["payload"]): ConfigPayload {
+  return {
+    schema_version: 2,
+    model_id: values.model_id,
+    instructions: values.instructions,
+    mcp_servers: values.mcp_servers,
+    capabilities: values.capabilities,
+    knowledge: values.knowledge,
+    guardrails: values.guardrails,
+    conversation: values.conversation,
+    memory: values.memory,
+    run: values.run,
+    output_schema: values.output_schema,
+    metadata: savedPayload?.metadata ?? {},
+  };
+}
+
 // publicada com rascunho por cima, só publicada, só rascunho ou nunca salva
-function StatusBadge({ data }: { data: AgentConfigDetail | undefined }) {
+function StatusBadge({ data }: { data: ConfigDetail | undefined }) {
   if (!data) return null;
   if (data.current_version && data.draft_version) {
     return <Badge tone="pending">Rascunho pendente</Badge>;
@@ -177,39 +221,6 @@ export default function AgentEditPage() {
   // a aba de memórias lê dado pessoal de usuário final: só o owner (memories:admin)
   const canSeeMemories = useCan("memories:admin");
   const testSection = useRef<HTMLElement>(null);
-  const queryClient = useQueryClient();
-
-  const {
-    data,
-    isPending: isLoading,
-    isError,
-    refetch,
-  } = useQuery({
-    queryKey: ["config", id],
-    queryFn: async () => {
-      const result = await client.GET("/api/v1/configs/{config_id}", {
-        params: { path: { config_id: id } },
-      });
-      if (result.error) throw new Error("Falha ao carregar agente");
-      return result.data!;
-    },
-  });
-
-  const agentReady = Boolean(data);
-  useEffect(() => {
-    if (agentReady && tab === "config" && sectionParam === "prompt") {
-      document.getElementById("agent-prompt-heading")?.scrollIntoView?.({ block: "start" });
-    }
-  }, [agentReady, sectionParam, tab]);
-
-  useEffect(() => {
-    if (!agentReady || !canRun) return;
-    const { hash, search } = window.location;
-    if (hash === "#testar" || new URLSearchParams(search).get("tab") === "test") {
-      testSection.current?.focus({ preventScroll: true });
-      testSection.current?.scrollIntoView?.({ block: "start" });
-    }
-  }, [id, agentReady, canRun]);
 
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -233,136 +244,58 @@ export default function AgentEditPage() {
     control: form.control,
     name: ["capabilities", "model_id", "instructions", "mcp_servers", "knowledge"],
   });
-  const { reset, setFocus } = form;
+  const { setFocus } = form;
   useEffect(() => {
     if (tab === "config" && section === "basico" && invalidField.current) {
       setFocus(invalidField.current);
       invalidField.current = null;
     }
   }, [tab, section, setFocus]);
-  const isDirty = form.formState.isDirty;
-  useUnsavedChangesWarning(isDirty);
-
-  // refetch (foco na janela, invalidação) não pode apagar o que ainda não foi salvo
-  const dirtyRef = useRef(isDirty);
-  useEffect(() => {
-    dirtyRef.current = isDirty;
-  }, [isDirty]);
-
-  useEffect(() => {
-    if (!data || dirtyRef.current) return;
-    // nunca salvo: o formulário abre com as defesas do ADR-0045 ligadas
-    const fresh = !data.current_version && !data.draft_version;
-    reset({
-      name: data.name,
-      description: data.description ?? "",
-      model_id: data.payload?.model_id ?? "",
-      capabilities: data.payload?.capabilities ?? EMPTY_CAPS,
-      instructions: {
-        persona: data.payload?.instructions?.persona ?? "",
-        situation: data.payload?.instructions?.situation ?? "",
-        tone: data.payload?.instructions?.tone ?? "",
-        objective: data.payload?.instructions?.objective ?? "",
-        guardrails: data.payload?.instructions?.guardrails ?? "",
-      },
-      mcp_servers: (data.payload?.mcp_servers ?? []).map((binding) => ({
-        server_id: binding.server_id,
-        tools: binding.tools ?? null,
-        require_confirmation: binding.require_confirmation ?? [],
-      })),
-      knowledge: (data.payload?.knowledge ?? []).map((source) => ({
-        base_id: source.base_id,
-        max_results: source.max_results ?? 5,
-      })),
-      guardrails: fresh ? SAFE_NEW_GUARDRAILS : withDefaults(data.payload?.guardrails),
-      conversation: withConversationDefaults(data.payload?.conversation),
-      memory: withMemoryDefaults(data.payload?.memory),
-      run: fresh ? SAFE_NEW_RUN : withRunDefaults(data.payload?.run),
-      output_schema: (data.payload?.output_schema as OutputSchema | null | undefined) ?? null,
-    });
-  }, [data, reset]);
-
-  // salvar grava o rascunho; publicar é outra ação, na aba de versões
-  const mutation = useMutation({
-    mutationFn: async (values: FormValues) => {
-      const result = await client.PUT("/api/v1/configs/{config_id}/draft", {
-        params: { path: { config_id: id } },
-        body: {
-          name: values.name,
-          description: values.description ?? "",
-          payload: {
-            schema_version: 2,
-            model_id: values.model_id,
-            instructions: values.instructions,
-            mcp_servers: values.mcp_servers,
-            capabilities: values.capabilities,
-            knowledge: values.knowledge,
-            guardrails: values.guardrails,
-            conversation: values.conversation,
-            memory: values.memory,
-            run: values.run,
-            output_schema: values.output_schema,
-            metadata: data?.payload?.metadata ?? {},
-          },
-        },
-      });
-      // a validação das seções avançadas é da API: a mensagem dela diz o que corrigir (UX-04)
-      if (result.error) throw new Error(apiErrorMessage(result.error, "Falha ao salvar rascunho"));
-      return result.data!;
-    },
-    onSuccess: (_, values) => {
-      // limpo antes do reset, para o refetch da invalidação abaixo poder repor o formulário
-      dirtyRef.current = false;
-      reset(values);
-      void queryClient.invalidateQueries({ queryKey: ["configs"] });
-      void queryClient.invalidateQueries({ queryKey: ["config", id] });
-      toast.success("Rascunho salvo");
-    },
+  const {
+    data,
+    isPending,
+    loadFailed,
+    refetch,
+    isDirty,
+    save: mutation,
+  } = useConfigEditor({
+    configId: id,
+    form,
+    toFormValues,
+    toPayload,
+    onSaved: () => toast.success("Rascunho salvo"),
   });
 
-  if (isLoading) {
-    return (
-      <div className="border-border bg-background flex h-11 items-center border-b px-6">
-        <span className="sr-only">Carregando…</span>
-        <div className="bg-muted h-3.5 w-48 animate-pulse rounded" />
-      </div>
-    );
-  }
+  const agentReady = Boolean(data);
+  useEffect(() => {
+    if (agentReady && tab === "config" && sectionParam === "prompt") {
+      document.getElementById("agent-prompt-heading")?.scrollIntoView?.({ block: "start" });
+    }
+  }, [agentReady, sectionParam, tab]);
 
-  if (isError) {
+  useEffect(() => {
+    if (!agentReady || !canRun) return;
+    const { hash, search } = window.location;
+    if (hash === "#testar" || new URLSearchParams(search).get("tab") === "test") {
+      testSection.current?.focus({ preventScroll: true });
+      testSection.current?.scrollIntoView?.({ block: "start" });
+    }
+  }, [id, agentReady, canRun]);
+
+  if (isPending) return <ConfigLoading />;
+  if (loadFailed) {
     return (
-      <div className="flex flex-col items-start gap-3 px-6 py-6">
-        <p className="text-destructive text-[13px]">Erro ao carregar o agente.</p>
-        <div className="flex gap-2">
-          <Button onClick={() => void refetch()}>Tentar de novo</Button>
-          <Link
-            href="/"
-            className="border-border text-muted-foreground hover:text-foreground inline-flex h-7 items-center rounded border px-3 text-[11px] font-medium transition-colors"
-          >
-            Voltar
-          </Link>
-        </div>
-      </div>
+      <ConfigLoadError
+        message="Erro ao carregar o agente."
+        backHref="/"
+        onRetry={() => void refetch()}
+      />
     );
   }
 
   const getPayload = () => {
     const values = form.getValues();
-    if (!values.model_id) return null;
-    return {
-      schema_version: 2 as const,
-      model_id: values.model_id,
-      instructions: values.instructions,
-      mcp_servers: values.mcp_servers,
-      capabilities: values.capabilities,
-      knowledge: values.knowledge,
-      guardrails: values.guardrails,
-      conversation: values.conversation,
-      memory: values.memory,
-      run: values.run,
-      output_schema: values.output_schema,
-      metadata: data?.payload?.metadata ?? {},
-    };
+    return values.model_id ? toPayload(values, data?.payload ?? null) : null;
   };
 
   return (

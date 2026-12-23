@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.data_subjects import agno_table, erase_in_progress, subject_hash
-from app.db import get_engine
+from app.db import get_engine, one_of
 from app.integrations import current_actor
 from app.models.integration import IntegrationSession
 
@@ -30,11 +30,11 @@ def _owner_hash(session_id: str, actor: str, end_user: str | None) -> str:
 
 
 def split_integration_subject(user_id: str) -> tuple[str, str] | None:
-    """Separa o token e o usuário final sem alterar identificadores que contêm dois-pontos."""
+    """Separa a integração e o usuário final sem alterar identificadores que contêm dois-pontos."""
     if user_id.startswith("integration:"):
-        token_id, _, end_user = user_id.removeprefix("integration:").partition(":")
-        if token_id and end_user:
-            return f"integration:{token_id}", end_user
+        integration_id, _, end_user = user_id.removeprefix("integration:").partition(":")
+        if integration_id and end_user:
+            return f"integration:{integration_id}", end_user
     return None
 
 
@@ -106,6 +106,9 @@ def forget_integration_sessions(conn: Connection, session_ids: list[str]) -> Non
     if session_ids:
         conn.execute(
             delete(IntegrationSession).where(
-                IntegrationSession.session_hash.in_([subject_hash(value) for value in session_ids])
+                one_of(
+                    IntegrationSession.session_hash,
+                    [subject_hash(value) for value in session_ids],
+                )
             )
         )

@@ -14,7 +14,7 @@ from app import audit
 from app.authz import Scope, require_scopes
 from app.db import SessionDep
 from app.models.config import AgentConfig, AgentConfigVersion
-from app.models.integration import IntegrationToken
+from app.models.integration import Integration
 from app.repositories.user import emails_by_id
 
 router = APIRouter(
@@ -112,17 +112,19 @@ def list_events(
     rows = rows[:limit]
     actors = {event.actor for event in rows if event.actor}
     labels: dict[str, str] = dict(emails_by_id(session, actors))
-    # token de integração aparece como `integration:<id>`; o rótulo é o nome do token
-    token_ids: list[UUID] = []
+    # token de integração aparece como `integration:<id>`; o rótulo é o nome da integração
+    integration_ids: list[UUID] = []
     for actor_id in actors:
         if actor_id.startswith(_INTEGRATION):
             try:
-                token_ids.append(UUID(actor_id.removeprefix(_INTEGRATION)))
+                integration_ids.append(UUID(actor_id.removeprefix(_INTEGRATION)))
             except ValueError:
                 continue
-    if token_ids:
-        for token in session.query(IntegrationToken).filter(IntegrationToken.id.in_(token_ids)):
-            labels[f"{_INTEGRATION}{token.id}"] = token.name
+    if integration_ids:
+        for integration in session.scalars(
+            select(Integration).where(Integration.id.in_(integration_ids))
+        ):
+            labels[f"{_INTEGRATION}{integration.id}"] = integration.name
     config_ids = {event.config_id for event in rows if event.config_id}
     configs = (
         {

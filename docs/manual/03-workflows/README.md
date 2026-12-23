@@ -95,6 +95,8 @@ flowchart TB
 
 ### Etapa com erro para o fluxo
 
+Dentro de condição, roteador e paralelo vale a mesma regra (`FlowStep`): o Agno engoliria a exceção e o run terminaria como sucesso. Etapa marcada para seguir repassa a resposta anterior, e um desvio em que nada roda (condição falsa sem "senão", roteador sem caminho) também: a resposta é a mesma com e sem stream. Se nenhuma etapa se aplicar à mensagem, a resposta é um aviso fixo.
+
 No Agno, uma etapa que termina com erro **não** interrompe nada: a próxima recebe a mensagem de erro como se fosse resposta. Aqui, o agente da etapa levanta `StepFailed` quando termina em erro ou bloqueio, e aí `on_error` e `max_retries` passam a valer. Quando o fluxo para, o `TrackedWorkflow` transforma a falha num run com status de erro, em vez do 500 que a rota do AgentOS devolveria.
 
 ### Revisão humana
@@ -152,12 +154,44 @@ sequenceDiagram
 
 ## 7. Problemas e bugs que resolvemos
 
+### Workflow publicado em outra réplica dava 404
+
+- **Causa:** a sincronização das factories entre réplicas olhava `/agents` e `/teams`, não `/workflows`.
+- **Onde:** Fase 60.
+
 ### O Agno segue depois de uma etapa com erro
 
 - **Sintoma:** a etapa seguinte recebia o texto do erro como se fosse a resposta, e o fluxo terminava "com sucesso".
 - **Causa:** no Agno, `on_error` só age quando há exceção, e uma etapa com erro termina normalmente.
 - **Solução:** a etapa levanta `StepFailed`; o `TrackedWorkflow` transforma a falha num run com erro em vez de deixar a rota devolver 500.
 - **Onde:** #110, Fase 15, [ADR-0014](../../adr/0014-workflows-por-etapas.md).
+
+### Texto interno do Agno virava a resposta
+
+- **Sintoma:** com condição falsa sem "senão", quem chamava sem stream recebia `Condition X not met - skipped N steps`. Numa etapa com falha, `Step X failed`, e o run ficava como sucesso.
+- **Causa:** condição e roteador do Agno devolvem um texto próprio quando nada roda, só sem stream; e condição, roteador e paralelo engolem a exceção da etapa.
+- **Solução:** `FlowCondition` e `FlowRouter` repassam a resposta anterior; `FlowStep` cumpre o `on_error` em qualquer nível, com a única exceção que os contêineres repassam. Um teste compara a resposta com e sem stream.
+- **Onde:** Fase 60.
+
+### Stream terminava sem resposta
+
+- **Sintoma:** no fluxo em que a única etapa falha e está marcada para seguir, a resposta vinha com o aviso fixo sem stream e vazia com stream.
+- **Causa:** o stream só trocava o texto do Agno, e não o conteúdo vazio.
+- **Solução:** a mesma condição nos dois caminhos do `TrackedWorkflow`.
+- **Onde:** Fase 60.
+
+### Editar a saída cortava o texto
+
+- **Sintoma:** aprovar com edição uma saída longa mandava para a próxima etapa só os primeiros 4.000 caracteres.
+- **Causa:** a edição substitui a saída inteira, e a tela só recebia o começo.
+- **Solução:** a tela recebe até 20 mil caracteres; acima disso, dá para aprovar ou recusar, não editar.
+- **Onde:** Fase 60.
+
+### `{etapa:Nome}` depois de um laço trazia a primeira volta
+
+- **Causa:** a busca parava na primeira saída com o nome, e o laço guarda todas as voltas.
+- **Solução:** a busca vem de trás para a frente. Citar uma etapa que ainda não rodou é recusado ao salvar.
+- **Onde:** Fase 60.
 
 ### Etapas rodando sem usuário
 
@@ -216,7 +250,7 @@ sequenceDiagram
 ## 8. Limitações conhecidas
 
 - **Revisão humana:** só no nível principal; laço com revisão só com uma etapa; nada dentro de paralelo, condição ou roteador.
-- **Ferramenta com confirmação humana** não roda em workflow.
+- **Ferramenta com confirmação humana** não roda em workflow. A trava vale ao salvar e ao publicar o workflow, e também quando um agente, time ou membro que ele usa sem versão fixa publica, volta versão, liga canário ou promove.
 - **O prazo só vence com o laço da API ligado** (`EVAL_SCHEDULER_ENABLED=true` e fora do modo replay). Sem ele, só o `continue` aplica o prazo.
 - **Saída editada** de uma etapa com saída estruturada segue como texto, sem revalidação.
 - **Regras por texto puro:** "não quero reembolso" casa com "contém reembolso", e "reembolsado" depende da grafia.

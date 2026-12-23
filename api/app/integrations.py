@@ -3,32 +3,48 @@
 O middleware do AgentOS só valida assinatura e expiração; não conhece
 revogação. RevokedTokens consulta os jti revogados ainda não expirados,
 com cache curto, e o middleware recusa o token antes de chegar ao Agno.
+
+O mesmo cache traz os scopes atuais das integrações (ADR-0052): eles valem no lugar
+dos gravados no JWT, então mudar o acesso não exige emitir outra credencial.
 """
 
 import logging
 import threading
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from time import monotonic
+from time import monotonic, time
+from typing import Any
 from uuid import UUID
 
 import jwt
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, or_, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import MutableHeaders
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from app.auth import decode_token
+from app.auth import decode_token, with_scopes
 from app.db import get_engine
-from app.models.integration import IntegrationToken
+from app.models.integration import Integration, IntegrationToken
 from app.models.revoked_token import RevokedToken
 from app.models.user import User
 
 logger = logging.getLogger(__name__)
 
 MAX_DAYS = 90
+INTEGRATION_PREFIX = "integration:"
+
+
+def active_credentials(now: datetime) -> ColumnElement[bool]:
+    """Credencial que ainda abre a API: não revogada, não vencida e dentro da sobreposição."""
+    return (
+        IntegrationToken.revoked_at.is_(None)
+        & (IntegrationToken.expires_at > now)
+        & or_(IntegrationToken.overlap_ends_at.is_(None), IntegrationToken.overlap_ends_at > now)
+    )
 
 
 def integration_scopes(
@@ -97,12 +113,40 @@ def _load_revoked() -> set[str]:
         return set(session.scalars(revoked_integrations)) | set(session.scalars(revoked_sessions))
 
 
+@dataclass
+class IntegrationAccess:
+    """O que as integrações podem hoje e até quando valem as credenciais já renovadas."""
+
+    # sub da integração -> scopes atuais
+    scopes: dict[str, list[str]] = field(default_factory=dict)
+    # jti -> fim da sobreposição, em segundos desde a época
+    overlap_ends: dict[str, float] = field(default_factory=dict)
+
+
+def _load_integration_access() -> IntegrationAccess:
+    """Lê o fim da sobreposição junto com o resto: a credencial cai na hora, não na recarga."""
+    now = datetime.now(UTC)
+    with Session(get_engine()) as session:
+        integrations = session.execute(
+            select(Integration.id, Integration.scopes).where(Integration.revoked_at.is_(None))
+        )
+        overlaps = session.execute(
+            select(IntegrationToken.jti, IntegrationToken.overlap_ends_at).where(
+                IntegrationToken.overlap_ends_at.is_not(None), IntegrationToken.expires_at > now
+            )
+        )
+        return IntegrationAccess(
+            scopes={f"{INTEGRATION_PREFIX}{row.id}": list(row.scopes) for row in integrations},
+            overlap_ends={row.jti: row.overlap_ends_at.timestamp() for row in overlaps},
+        )
+
+
 class RevocationUnavailable(Exception):
     """O banco ainda não confirmou se o token continua válido."""
 
 
 class RevokedTokens:
-    """Cache dos jti revogados, dos cortes de sessão e dos usuários, relido a cada TTL."""
+    """Cache dos jti revogados, dos cortes de sessão, dos usuários e do acesso das integrações."""
 
     def __init__(self, ttl_seconds: float = 30.0) -> None:
         self._ttl = ttl_seconds
@@ -111,6 +155,7 @@ class RevokedTokens:
         self._cutoffs: dict[str, float] = {}
         self._users: set[str] = set()
         self._missing: set[str] = set()
+        self._integrations = IntegrationAccess()
         self._checked_at: float | None = None
         self._available = False
 
@@ -120,6 +165,9 @@ class RevokedTokens:
             if self._checked_at is None or monotonic() - self._checked_at >= self._ttl:
                 self._refresh()
             if jti is not None and jti in self._revoked:
+                return True
+            overlap_end = self._integrations.overlap_ends.get(jti) if jti else None
+            if overlap_end is not None and time() >= overlap_end:
                 return True
             cutoff = self._cutoffs.get(sub) if sub else None
             if cutoff is not None and iat is not None and iat <= cutoff:
@@ -154,6 +202,7 @@ class RevokedTokens:
             revoked = _load_revoked()
             cutoffs = _load_cutoffs()
             users = _load_users()
+            integration_access = _load_integration_access()
         except Exception as exc:
             # Preserva bloqueios conhecidos. Aguarda o TTL antes de insistir no banco.
             logger.warning(
@@ -164,6 +213,7 @@ class RevokedTokens:
             self._revoked = revoked
             self._cutoffs = cutoffs
             self._users = users
+            self._integrations = integration_access
             self._missing.clear()
             self._available = True
         self._checked_at = monotonic()
@@ -172,6 +222,21 @@ class RevokedTokens:
         """Vale já neste processo, sem esperar a próxima recarga; as outras réplicas, no TTL."""
         with self._lock:
             self._revoked.add(jti)
+
+    def retire_at(self, jti: str, ends_at: float) -> None:
+        """Fim da sobreposição da credencial renovada, conhecido já neste processo."""
+        with self._lock:
+            self._integrations.overlap_ends[jti] = ends_at
+
+    def current_scopes(self, sub: str) -> list[str] | None:
+        """Scopes atuais da integração; None quando ela ainda não chegou a este processo."""
+        with self._lock:
+            return self._integrations.scopes.get(sub)
+
+    def set_scopes(self, sub: str, scopes: list[str]) -> None:
+        """Acesso novo da integração valendo já neste processo; nas outras réplicas, no TTL."""
+        with self._lock:
+            self._integrations.scopes[sub] = list(scopes)
 
     def cut_now(self, sub: str, at: float) -> None:
         """Corte de sessão do usuário valendo já neste processo, como em `revoke_now`."""
@@ -226,6 +291,8 @@ class RevocationMiddleware(BaseHTTPMiddleware):
             if revoked:
                 return JSONResponse({"detail": "Token revogado"}, status_code=401)
             if isinstance(sub, str):
+                if sub.startswith(INTEGRATION_PREFIX):
+                    self._apply_current_scopes(request, claims, sub)
                 actor_token = current_actor.set(sub)
                 try:
                     response: Response = await call_next(request)  # type: ignore[operator]
@@ -234,3 +301,16 @@ class RevocationMiddleware(BaseHTTPMiddleware):
                 return response
         anonymous_response: Response = await call_next(request)  # type: ignore[operator]
         return anonymous_response
+
+    def _apply_current_scopes(self, request: Request, claims: dict[str, Any], sub: str) -> None:
+        """Troca o token da requisição por um com os scopes atuais da integração.
+
+        O AgentOS, o `/mcp` e as rotas próprias leem os scopes do JWT, cada um por um caminho.
+        Trocar o cabeçalho aqui, depois de verificar o token, cobre todos num ponto só.
+        """
+        scopes = self._revoked.current_scopes(sub)
+        if scopes is None or set(scopes) == set(claims.get("scopes") or []):
+            return
+        MutableHeaders(scope=request.scope)["authorization"] = (
+            f"Bearer {with_scopes(claims, scopes)}"
+        )

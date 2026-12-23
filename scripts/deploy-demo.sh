@@ -45,21 +45,22 @@ if [ -f "$KEYS_FILE" ]; then
   warn "Arquivo $KEYS_FILE já existe — reaproveitando chaves existentes"
   # shellcheck source=/dev/null
   source "$KEYS_FILE"
+  # arquivos gerados antes da Fase 60 guardavam o PEM numa linha, com "\n" escrito
+  JWT_PRIVATE_KEY_API="${JWT_PRIVATE_KEY_API//\\n/$'\n'}"
+  JWT_PUBLIC_KEY="${JWT_PUBLIC_KEY//\\n/$'\n'}"
 else
   echo "  Gerando par RSA 2048..."
   _PRIV_RSA=$(openssl genrsa 2048 2>/dev/null)
   _PUB_PEM=$(echo "$_PRIV_RSA" | openssl rsa -pubout 2>/dev/null)
 
-  # Privada só para a API; o painel recebe a pública — em uma linha com \n literal
-  inline() { printf '%s' "$1" | awk 'NF {sub(/\r/, ""); printf "%s\\n", $0}'; }
-  JWT_PRIVATE_KEY_API=$(inline "$_PRIV_RSA")
-  JWT_PUBLIC_KEY=$(inline "$_PUB_PEM")
+  # Privada só para a API; o painel recebe a pública. O PEM vai com as quebras de linha:
+  # a API e o painel não convertem o texto "\n"
+  JWT_PRIVATE_KEY_API="$_PRIV_RSA"
+  JWT_PUBLIC_KEY="$_PUB_PEM"
 
   # Salva para não regenerar se o script for reexecutado
-  cat > "$KEYS_FILE" <<EOF
-JWT_PRIVATE_KEY_API="${JWT_PRIVATE_KEY_API}"
-JWT_PUBLIC_KEY="${JWT_PUBLIC_KEY}"
-EOF
+  printf 'JWT_PRIVATE_KEY_API=%q\nJWT_PUBLIC_KEY=%q\n' \
+    "$JWT_PRIVATE_KEY_API" "$JWT_PUBLIC_KEY" > "$KEYS_FILE"
   chmod 600 "$KEYS_FILE"
   ok "Chaves geradas e salvas em $KEYS_FILE"
 fi
@@ -123,8 +124,10 @@ if [ -z "$DATABASE_URL" ] || [ -z "$REDIS_URL" ]; then
   printf '\n'
 fi
 
-ok "DATABASE_URL: ${DATABASE_URL:0:40}..."
-ok "REDIS_URL:    ${REDIS_URL:0:40}..."
+# o Railway entrega postgresql://, que o SQLAlchemy abre com o psycopg2; a API usa o psycopg 3
+DATABASE_URL="$(printf '%s' "$DATABASE_URL" | sed -E 's#^postgres(ql)?://#postgresql+psycopg://#')"
+ok "DATABASE_URL lida"
+ok "REDIS_URL lida"
 
 # ─────────────────────────────────────────────────────────────────────────────
 step "6/7 · Deploy da API no Railway"

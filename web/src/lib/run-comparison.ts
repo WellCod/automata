@@ -1,6 +1,7 @@
 import client from "@/lib/api/client";
 import { blockLabel, CHECK_ERROR_TYPES } from "@/lib/guardrail-labels";
 import { failureText } from "@/lib/run-failure";
+import { reportSessionExpired } from "@/lib/session";
 import { readSse } from "@/lib/sse";
 
 export type ComparisonKind = "agents" | "teams" | "workflows";
@@ -61,6 +62,8 @@ export async function compareVersion({
       body: form,
       signal,
     });
+    // sem refazer depois do login: a espera entraria no tempo medido da comparação
+    if (response.status === 401) reportSessionExpired();
     if (!response.ok) throw new Error(await failureText(response));
     if (!response.body) throw new Error("A execução não enviou dados.");
     for await (const { event, data } of readSse(response.body)) {

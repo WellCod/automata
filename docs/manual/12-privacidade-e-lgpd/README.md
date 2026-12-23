@@ -33,7 +33,7 @@ Por fora dos pedidos, a instância pode apagar sozinha as conversas antigas (**r
 
 ### Owner, pela página Titulares
 
-1. Digite o id do titular. Para quem usa o painel é o id do usuário (UUID); no WhatsApp, `whatsapp:<número>`; no Slack, `slack:<usuário>`; para um token de integração, `integration:<id>`.
+1. Digite o id do titular. Para quem usa o painel é o id do usuário (UUID); no WhatsApp, `whatsapp:<número>`; no Slack, `slack:<usuário>`; para uma integração, `integration:<id>`, que não muda quando a credencial é renovada.
 2. **Consultar** mostra quantos registros existem, por tabela.
 3. **Exportar** gera o arquivo em segundo plano; baixe na lista de pedidos em até 7 dias.
 4. **Apagar** exige digitar o id de novo. A página espera o pedido terminar e reconta.
@@ -90,7 +90,7 @@ O pedido é gravado **sem** o id em claro; ele só existe no argumento da tarefa
 Enquanto uma exclusão está pendente ou em execução, novos pedidos de exportação da integração inteira retornam HTTP 409. As exportações individuais dos outros titulares continuam disponíveis. Se uma exclusão já estava pendente ou em execução na migração 0076, a exportação agregada fica suspensa em todas as integrações até esse pedido sair do estado ativo, porque a versão anterior não guardava o vínculo.
 
 1. Numa transação, por SQL no schema `ai`: transcrições, compactações e runs pelas sessões, na ordem do `delete_session` do Agno; traces marcados para a fila OTLP não reenviar; spans e todas as tabelas com `user_id`.
-2. Na mesma transação, em `agent_run`, o id vira pseudônimo e o conteúdo (erro, pendências, revisões, bloqueio) é limpo; em `usage_event`, o id vira pseudônimo; casos de teste perdem o vínculo com a conversa; a trilha troca o id pelo pseudônimo; as conversas de canal são apagadas; o orçamento de quem chama passa para o pseudônimo.
+2. Na mesma transação, em `agent_run`, o id vira pseudônimo e o conteúdo (erro, pendências, revisões, bloqueio) é limpo; em `usage_event`, o id vira pseudônimo; casos de teste perdem o vínculo com a conversa; a trilha troca o id pelo pseudônimo, menos para quem ainda tem conta no painel ([ADR-0056](../../adr/0056-trilha-do-proprio-titular.md)); as conversas de canal são apagadas; o orçamento de quem chama passa para o pseudônimo.
 
 Ao pedir os dados de um usuário final de integração, a exportação e a exclusão usam apenas as sessões vinculadas a ele. A exclusão remove o vínculo junto com o histórico, e os traces dessas sessões saem também da fila OTLP. O consumo faturado no token continua associado ao orçamento da integração.
 
@@ -100,7 +100,7 @@ O pseudônimo é `apagado:<16 primeiros caracteres do sha256 do id>`.
 
 ### Prazo e avisos
 
-O poller marca como `failed` o pedido parado há mais de 1 hora (a exclusão não guarda o id, então não dá para repetir sozinha) e manda `data_subject.failed` e `data_subject.due` (2 dias antes do prazo) uma vez por pedido. O texto do aviso leva só o começo do hash.
+O poller marca como `failed` o pedido parado há mais de 1 hora (a exclusão não guarda o id, então não dá para repetir sozinha) e manda `data_subject.failed` e `data_subject.due` (2 dias antes do prazo) uma vez por pedido. O aviso de prazo vale também para o pedido que falhou e ninguém refez. O poller expira ainda os arquivos com mais de 7 dias. O texto do aviso leva só o começo do hash.
 
 ### Retenção
 
@@ -198,6 +198,27 @@ Ver [módulo 10](../10-custo-e-orcamento/README.md#exclusão-do-titular-liberava
 
 - **Solução:** sanitização também no download, para os arquivos antigos (#404), e `screened_tools` reduzido (#417).
 
+### Retenção parava acima de 65 mil conversas
+
+- **Sintoma:** com muito volume, a limpeza falhava a cada rodada e nada era apagado. A consulta, a exportação e a exclusão de um titular com muitas sessões tinham o mesmo limite.
+- **Causa:** o `in_` do SQLAlchemy gasta um parâmetro por id, e o Postgres aceita 65535 por comando.
+- **Solução:** `one_of` (`api/app/db.py`) manda a lista como um array só. Lista sem teto usa `one_of`, nunca `in_`.
+
+### Aviso de prazo que nunca saía
+
+- **Causa:** o pedido parado vira falha em 1 hora, e a busca do aviso de prazo só olhava pedido pendente ou em andamento.
+- **Solução:** pedido que falhou e não foi refeito também conta.
+
+### Arquivo e id que ficavam além do prazo
+
+- **Causa:** o arquivo vencido só saía quando alguém abria a página, e a exportação interrompida mantinha o id em claro.
+- **Solução:** o poller faz as duas limpezas.
+
+### Quem apagava os próprios dados sumia da trilha
+
+- **Causa:** a exclusão trocava o autor pelo pseudônimo mesmo com a conta ativa e em uso.
+- **Solução:** o autor fica enquanto a conta existe. Quem já pediu a exclusão não repete o pedido: a remoção da conta tira o id da trilha e dos pedidos que a pessoa fez.
+
 ### Datas em dois formatos no Agno
 
 - **Pegadinha:** o Agno grava época em segundos nas sessões e ISO 8601 nos traces. A retenção escolhe o formato pelo tipo da coluna.
@@ -207,7 +228,7 @@ Ver [módulo 10](../10-custo-e-orcamento/README.md#exclusão-do-titular-liberava
 
 - **Backups e cópias do integrador** não são alcançados pela exclusão.
 - **Uma pessoa com vários ids** (painel, WhatsApp, Slack) precisa de um pedido por id.
-- **Clientes finais de uma integração:** apagar `integration:<id>` apaga as conversas de todos os clientes daquele token; a memória `integration:<id>:<end_user>` só sai pelo owner.
+- **Clientes finais de uma integração:** apagar `integration:<id>` apaga as conversas de todos os clientes daquela integração; a memória `integration:<id>:<end_user>` só sai pelo owner.
 - **Pseudônimo e hash** são sha256 sem sal; um telefone é reversível por força bruta, e o hash fica para sempre no histórico de pedidos.
 - **A exportação não é cópia integral:** diagnósticos saem mascarados e a trilha de ações da pessoa não entra.
 - **Arquivo exportado** fica 7 dias no banco, só comprimido.
@@ -224,6 +245,7 @@ Com `CONVERSATION_RETENTION_DAYS` configurado, a retenção também expira os de
 | `api/tests/test_data_subjects.py` | Consulta só do titular, exportação sem dado de outro, arquivo vencido some, exclusão mantém as métricas, prazo, avisos uma vez, exportação não grava depois da exclusão, pedido interrompido |
 | `api/tests/test_evals_titular.py` | Exclusão completa e isolada sem mudar números; id com aspas e ponto e vírgula; compactações na exportação |
 | `api/tests/test_titular_por_token.py`, `test_evals_titular_por_token.py` | Token sem a opção não pede; só os próprios pedidos; usuário pede os próprios dados |
+| `api/tests/test_titular_e_trilha.py` | Volume acima do limite do Postgres, autor da conta ativa, prazo de pedido que falhou, arquivo e id limpos pelo poller |
 | `api/tests/test_retencao.py` | Apaga o vencido e mantém as métricas; desligada por padrão; lote OTLP não volta |
 | `api/tests/test_runtime_privacy.py`, `test_viewer_sem_conteudo.py` | Logs, OTLP, Postgres e SSE filtrados; leitor sem conteúdo |
 | `web/src/test/data-subjects.test.tsx`, `titular-token.test.tsx` | Exclusão só com o id digitado; origem e prazo; Meus dados com o e-mail |

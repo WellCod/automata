@@ -248,6 +248,18 @@ test.describe("Formulário de edição", () => {
     await expect(page.locator('input[name="name"]')).toHaveValue("Agente Teste");
   });
 
+  test("a aba do navegador mostra o agente, a página e o endereço que não existe", async ({
+    page,
+  }) => {
+    await page.goto(`/agents/${AGENT_ID}`);
+    await expect(page).toHaveTitle("Agente Teste · automata");
+    await page.goto("/times");
+    await expect(page).toHaveTitle("Times · automata");
+    await page.goto("/nao-existe");
+    await expect(page).toHaveTitle("Página não encontrada · automata");
+    await expect(page.getByRole("heading", { name: "Página não encontrada" })).toBeVisible();
+  });
+
   test("popula campos com dados do agente", async ({ page }) => {
     await page.goto(`/agents/${AGENT_ID}`);
     await expect(page.locator('input[name="name"]')).toHaveValue("Agente Teste");

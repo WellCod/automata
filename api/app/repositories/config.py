@@ -4,6 +4,7 @@ from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.config import AgentConfig, AgentConfigVersion
+from app.models.user import User, UserRole
 from app.schemas.config import ConfigKind, ConfigPayload, ConfigPayloadStatus
 
 
@@ -20,6 +21,10 @@ class ConfigRepository:
     def count_configs(self) -> int:
         return int(self._session.scalar(select(func.count()).select_from(AgentConfig)) or 0)
 
+    def lock_config(self, config_id: UUID) -> None:
+        """Prende a linha do config até o fim da transação e relê o que outra gravou."""
+        self._session.get(AgentConfig, config_id, with_for_update=True, populate_existing=True)
+
     def get_config(self, config_id: UUID) -> AgentConfig | None:
         return self._session.get(AgentConfig, config_id)
 
@@ -30,6 +35,18 @@ class ConfigRepository:
             select(AgentConfig.id, AgentConfig.name).where(AgentConfig.id.in_(config_ids))
         ).all()
         return {row.id: row.name for row in rows}
+
+    def users_able_to_decide(self, user_ids: list[UUID]) -> set[UUID]:
+        """Dos usuários pedidos, os ativos que rodam agentes e por isso podem aprovar."""
+        return set(
+            self._session.scalars(
+                select(User.id).where(
+                    User.id.in_(user_ids),
+                    User.is_active.is_(True),
+                    User.role.in_((UserRole.owner, UserRole.editor)),
+                )
+            )
+        )
 
     def teams_using(self, agent_id: UUID) -> list[AgentConfig]:
         """Times cuja versão vigente ou rascunho tem o agente como membro."""

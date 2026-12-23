@@ -192,6 +192,15 @@ def _published_payload(session: Session, config_id: UUID, version_id: UUID) -> C
     return ConfigPayload.model_validate(version.payload)
 
 
+def _check_activation(session: Session, config: AgentConfig, version: AgentConfigVersion) -> None:
+    """Mesmas regras da publicação sobre times e workflows que usam este config."""
+    service = ConfigService(ConfigRepository(session), McpServerRepository(session))
+    try:
+        service.check_activation(config, ConfigPayload.model_validate(version.payload))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 async def _require_compatible_mcp(session: Session, payload: ConfigPayload) -> None:
     service = ConfigService(ConfigRepository(session), McpServerRepository(session))
     issues = await service.version_mcp_issues(payload)
@@ -235,6 +244,7 @@ def _activate_canary(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     else:
         version = _published_candidate(config, config_repo, body.version_id)
+        _check_activation(session, config, version)
     config.canary_version_id = version.id
     config.canary_percent = body.percent
     config.canary_started_at = datetime.now(UTC)
@@ -351,6 +361,10 @@ def _promote_canary(
     config = _config_or_404(session, config_id, lock=True)
     _ensure_same_canary(config, promoted, started_at)
     require_mcp_version_policy(request, config, promoted, session)
+    # um workflow pode ter passado a usar este config depois de o canário ligar
+    _check_activation(
+        session, config, _published_candidate(config, ConfigRepository(session), promoted)
+    )
     note(request, current_before=config.current_version_id, current_after=promoted)
     ConfigRepository(session).set_current_version(config, promoted)
     stop_canary(config)

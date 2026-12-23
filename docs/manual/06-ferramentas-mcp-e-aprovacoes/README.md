@@ -1,6 +1,6 @@
 ---
 tags: [módulo, mcp, aprovações]
-adrs: [0010, 0011, 0014, 0026, 0027, 0030, 0044, 0045]
+adrs: [0010, 0011, 0014, 0026, 0027, 0030, 0044, 0045, 0049, 0050]
 ---
 
 # 06 · Ferramentas MCP e aprovações
@@ -15,7 +15,7 @@ No Automata, o owner **cadastra os servidores MCP** da empresa, com a credencial
 
 Uma ferramenta com confirmação pausa a conversa antes de agir. Alguém aprova ou recusa na página **Aprovações** ou no modo teste, e só então a conversa segue.
 
-Se o servidor cair, ou se uma ferramenta mudar de formato sem o owner revisar, o run falha com o motivo em vez de seguir sem a ferramenta ou com uma diferente.
+Se o servidor cair, o run falha com o motivo em vez de seguir sem a ferramenta. Se uma ferramenta mudar de formato, só ela fica bloqueada até o owner revisar: o agente recebe o motivo ao tentar usá-la, e as outras continuam.
 
 ## 2. Que problema resolve
 
@@ -44,13 +44,16 @@ Se o servidor cair, ou se uma ferramenta mudar de formato sem o owner revisar, o
 2. No modo teste, o cartão de aprovação aparece na própria conversa. Fora dele, em **Aprovações** no menu.
 3. Aprovada, a ferramenta roda; recusada, o modelo recebe a recusa e responde de acordo. Nos dois casos o mesmo run termina como `success`.
 
-O owner vê todas as pendências; os demais, só as dos próprios runs.
+O owner vê e decide todas as pendências; os demais, as dos próprios runs e as que foram designados para decidir.
+
+Para exigir outra pessoa, o owner escolhe **Pessoas designadas** em **Controle do run**: qualquer editor ou nomes específicos, e se quem pediu fica impedido de aprovar. Quem pediu continua vendo o cartão, sem os botões.
 
 ### Revisar ferramentas novas ou alteradas
 
-1. Ao testar a conexão, ferramentas novas e contratos alterados aparecem como **aguardando revisão**. Uma ferramenta com contrato alterado fica bloqueada no runtime.
-2. O owner abre a revisão: vê o contrato aprovado e o novo, o diff campo a campo e quais agentes, times e workflows são afetados.
-3. Aprova a mudança, ou deixa como está até o servidor voltar ao contrato antigo.
+1. Ao testar a conexão, ferramentas novas e contratos alterados aparecem como **aguardando revisão**, e o resultado diz quantas foram encontradas e quantas estão aprovadas. Uma ferramenta com contrato alterado fica bloqueada no runtime.
+2. A mudança também aparece sem teste nenhum, assim que um agente usa o servidor: em **MCP**, na **Caixa de entrada** e ao lado da ferramenta na configuração do agente.
+3. O owner abre a revisão: vê o contrato aprovado e o novo, o diff campo a campo e quais agentes, times e workflows são afetados.
+4. Aprova a mudança, ou deixa como está até o servidor voltar ao contrato antigo.
 
 ## 4. Como funciona por dentro
 
@@ -90,17 +93,27 @@ Ter MCP liga no agente as defesas de conteúdo de terceiros do [módulo de Guard
 1. `RunTracking._connect_mcp` conecta todos os servidores do agente (e, no time, dos membros) **antes** do run.
 2. `connect_strict` transforma qualquer falha em `McpUnavailable`, e o run termina em erro com `error_type="mcp_unavailable"`. O cliente vê só o nome do servidor; o detalhe vai para o log.
 3. O cliente HTTP (`guarded_mcp_client`) conecta no IP já conferido e valida o TLS pelo nome, o que fecha o DNS rebinding.
-4. Depois do handshake, cada função é comparada com o contrato aprovado. O modelo recebe uma descrição gerada pelo Automata e a estrutura dos parâmetros. As anotações externas ficam disponíveis na revisão. Em cada chamada, `_guard_entrypoint` lista as ferramentas de novo e confere outra vez, porque o servidor pode mudar no meio do run ou durante uma aprovação.
+4. Depois do handshake, cada função é comparada com o contrato aprovado. A que mudou continua na lista do modelo, com o schema aprovado, mas chamá-la devolve só o aviso de revisão: nada vai ao servidor e nenhuma confirmação é pedida. O contrato encontrado é gravado em `observed_tools` (`app/mcp/observed.py`), sem aprovar nada. O modelo recebe uma descrição gerada pelo Automata e a estrutura dos parâmetros. As anotações externas ficam disponíveis na revisão. Em cada chamada, `_guard_entrypoint` lista as ferramentas de novo e confere outra vez, porque o servidor pode mudar no meio do run ou durante uma aprovação.
 
 ### Confirmação e continue
 
 O Agno pausa antes de executar. O tracking grava em `pending_tools` as ferramentas com confirmação pendente e o run fica `paused`.
 
-A decisão vai para a rota nativa do AgentOS `POST /agents|teams/{id}/runs/{run_id}/continue`. O `ContinueGuardMiddleware` recusa com 409 uma decisão REST que não corresponda a `pending_tools`. No runtime compartilhado com o MCP, a decisão precisa corresponder à pendência do run, e o Automata reconstrói a chamada com os dados gravados. A retomada reserva e consome a pendência em uma única transação, inclusive entre réplicas. Outra decisão para a mesma pendência é recusada. Antes de executar, os argumentos ainda passam pelos termos bloqueados e pela máscara de dado pessoal.
+Em time, a ferramenta pode ser de um **membro**. O Agno não a lista em `tools`: ela vem no requisito (`requirements`), com o membro e o run dele. A pendência guarda essa origem em `requirement`, o cartão diz qual membro pediu, e a rota de times recebe a decisão no campo `requirements` (a de agentes recebe em `tools`).
+
+A decisão vai para a rota nativa do AgentOS `POST /agents|teams/{id}/runs/{run_id}/continue`. O `ContinueGuardMiddleware` recusa com 409 uma decisão REST que não corresponda a `pending_tools`. No runtime compartilhado com o MCP, a decisão precisa corresponder à pendência do run, e o Automata reconstrói a chamada com os dados gravados. A retomada conecta os servidores MCP e só então consome a pendência, em uma única transação, inclusive entre réplicas. Servidor fora do ar responde 424 (no stream, `mcp_unavailable`), nada roda e a pendência continua. Depois de consumida ela não volta, mesmo se o run quebrar: a ferramenta pode ter executado. Continue de run pausado sem nenhuma decisão é recusado com 409. A retomada usa a versão em que o run pausou, mesmo que outra tenha sido publicada depois. Outra decisão para a mesma pendência é recusada. Antes de executar, os argumentos ainda passam pelos termos bloqueados e pela máscara de dado pessoal.
+
+### Prazo e aviso
+
+**Quem decide** ([ADR-0050](../../adr/0050-aprovador-designado.md)). Sem `run.approvers`, decide quem pediu ou o owner. Com ele, os designados e o owner; `block_requester` tira quem pediu. A política é gravada na pendência, e só o owner a muda. O `ApproverMiddleware` confere, responde 403 a quem não pode e apresenta o dono do run ao AgentOS quando a decisão é de outra pessoa. O designado recebe só o desfecho, nunca a conversa. Em time, vale a política do líder e, sem ela, a do membro dono da ferramenta. A revisão de etapa de workflow não tem designado.
+
+A aprovação vence em 72 horas por padrão (`run.approval_timeout_hours`, em **Controle do run**; de 1 a 720 horas, ou desligada). O prazo é gravado na pendência no momento da pausa e aparece no cartão. Vencida, o poller cancela o run com `stop_reason=approval_timeout`, a ferramenta não roda e o registro de decisões guarda o vencimento. Em time, vale o prazo do líder.
+
+Quem quer ser avisado assina `approval.waiting` em **Alertas**: sai um aviso por pendência que passa de `PENDING_ALERT_MINUTES` (15 por padrão), com o nome do agente e o tempo de espera, sem dado da conversa.
 
 ### Revalidação ao ativar uma versão
 
-Rollback e canário de versão já publicada fazem uma descoberta ao vivo (`version_mcp_issues`) e recusam com 409 se faltar servidor, ferramenta, catálogo ou se houver ferramenta aguardando revisão. Reduzir ou desligar o canário fica livre. O painel avisa antes, por `GET /configs/{id}/versions/{vid}/mcp-check`.
+Rollback e canário de versão já publicada fazem uma descoberta ao vivo (`version_mcp_issues`) e recusam com 409 se faltar servidor, ferramenta, catálogo ou se houver ferramenta aguardando revisão. Em time, as ferramentas dos membros entram na conferência, e publicar o time confere as deles pelo catálogo gravado. Reduzir ou desligar o canário fica livre. O painel avisa antes, por `GET /configs/{id}/versions/{vid}/mcp-check`.
 
 ### Regras na escrita
 
@@ -108,7 +121,7 @@ Rollback e canário de versão já publicada fazem uma descoberta ao vivo (`vers
 - Só streamable-http; sem stdio nem SSE.
 - Confirmação só dentro das ferramentas liberadas; servidor repetido no payload é recusado (422).
 - Servidor inexistente, ferramenta fora do catálogo ou pedida antes da descoberta: 400.
-- Agente com confirmação não entra como etapa de workflow, porque o fluxo não pausa no meio. Publicar um agente com confirmação que já é etapa sem versão fixa é recusado.
+- Agente com confirmação não entra como etapa de workflow, porque o fluxo não pausa no meio. Pôr no ar (publicar, voltar versão, ligar ou promover canário) uma versão com confirmação que já é etapa sem versão fixa, direto ou como membro de um time, é recusado.
 - Num canal (WhatsApp, Slack), ferramenta com confirmação passa a conversa ao atendente.
 
 ## 5. Onde está o código
@@ -117,11 +130,13 @@ Rollback e canário de versão já publicada fazem uma descoberta ao vivo (`vers
 |---|---|
 | Cliente, conexão estrita, descoberta | `api/app/mcp/client.py` |
 | Contrato e comparação | `api/app/mcp/contracts.py` |
+| Contrato visto no run, gravado para o painel | `api/app/mcp/observed.py` |
 | Saída para a internet (SSRF) | `api/app/mcp/egress.py` (também usado por conectores, webhooks e canais) |
 | Cadastro, revisão, impacto e histórico | `api/app/routers/mcp_servers.py`, `models/mcp_server.py`, `schemas/mcp_server.py` |
 | Vínculo e validação | `api/app/schemas/config.py` (`McpServerBinding`), `services/config.py` (`_mcp_errors`, `version_mcp_issues`) |
 | Montagem e run | `api/app/agents/factory.py` (`_mcp_tools_for`), `agents/tracking.py` (`_connect_mcp`, `_pending_tools`) |
-| Aprovações e continue | `api/app/routers/approvals.py`, `api/app/continue_guard.py` |
+| Aprovações e continue | `api/app/routers/approvals.py`, `api/app/continue_guard.py`, `api/app/approvers.py`, `api/app/agents/paused_version.py` |
+| Prazo e aviso de pendência | `api/app/agents/review_timeout.py`, `api/app/waiting_alerts.py` |
 | Migrations | `0008` (servidor), `0009` (`pending_tools`), `0066` (catálogo observado), `0067` (histórico de revisões) |
 | Painel | `web/src/app/mcp/`, `mcp-server-form.tsx`, `mcp-tools-selector.tsx`, `mcp-tool-review.tsx`, `mcp-contract-diff.tsx`, `web/src/app/aprovacoes/`, `test-panel.tsx` |
 
@@ -138,6 +153,8 @@ O `/mcp` do próprio Automata, que expõe os agentes a outros sistemas, é do m�
 | [0030](../../adr/0030-guardrails-por-modelo.md), [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | Resultado de ferramenta examinado e delimitado; defesas ligadas por padrão | — |
 | [0044](../../adr/0044-canais-de-conversa-e-atendente.md) | Run pausado num canal passa a conversa ao atendente | — |
 | [0026](../../adr/0026-rotacao-de-chaves.md) | Chave anterior e comando que recifra os headers | Recadastrar os servidores |
+| [0049](../../adr/0049-prazo-e-aviso-de-pendencia.md) | Aprovação vence em 72 h, também em versão já publicada; aviso único por pendência | Prazo só em agente novo; vencer como recusa; repetir o aviso |
+| [0050](../../adr/0050-aprovador-designado.md) | Aprovador designado por agente, gravado na pendência; o owner decide sempre | Rota própria de decisão; acesso de administrador ao designado |
 
 A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm ADR próprio.
 
@@ -202,17 +219,83 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 - **Solução:** o cartão escolhe `/teams` ou `/agents` pelo tipo da pendência, e o link vai para a página certa.
 - **Onde:** achado ao escrever este manual (2026-12-06).
 
+### Ferramenta de membro pausava o time sem ninguém poder decidir
+
+- **Sintoma:** o time ficava `paused` e nada aparecia em Aprovações nem no modo teste. Aprovar a ferramenta do próprio líder respondia 200 e pausava de novo.
+- **Causa:** a pendência era lida só de `output.tools`, que não traz a chamada do membro. E o painel mandava a decisão em `tools`, campo que a rota de times do AgentOS ignora.
+- **Solução:** a pendência sai de `output.requirements`, com o membro e o run de origem; o painel manda `requirements` no time; decisão de time em `tools` é recusada com 422 em vez de sumir.
+- **Onde:** 2026-12-22.
+
+### Aprovação que nunca vencia
+
+- **Sintoma:** aprovação esquecida ficava em Aprovações para sempre, e aprovar semanas depois executava a ação fora de contexto.
+- **Causa:** só a revisão de etapa de workflow tinha prazo; o Agno não tem prazo de confirmação de ferramenta.
+- **Solução:** prazo na seção `run`, 72 horas por padrão, vencido pelo mesmo poller das etapas. Entre o vencimento e a rodada, o guard recusa a decisão.
+- **Onde:** [ADR-0049](../../adr/0049-prazo-e-aviso-de-pendencia.md).
+
+### Run em background parado para aprovação não podia ser decidido
+
+- **Sintoma:** decidir em Aprovações respondia 409. Com aprovador designado, ninguém conseguia, e o run só saía pelo prazo.
+- **Causa:** o job pausado continua dono do run, e o Agno só aceita o continue também em background. Por esse caminho o run voltava na versão vigente e sem o nome de quem decidiu.
+- **Solução:** o `ApproverMiddleware` encerra o job pausado (`settle_paused_job`, do Agno) quando quem decide pode decidir, e o continue segue o caminho comum. A aprovação continua sendo consumida uma vez só, em `claim_approvals`.
+- **Onde:** `release_paused` em `api/app/job_queue.py`.
+
+### Aprovação vencida voltava com prazo novo
+
+- **Sintoma:** chamar o continue sem decisão num run já vencido devolvia a pendência do time a Aprovações, com outro prazo inteiro, e ela podia ser aprovada. No agente, o run cancelado virava sucesso.
+- **Causa:** o vencimento muda só o `agent_run`; na sessão do Agno o run segue pausado, e o guard só barrava o continue sem decisão de run `paused`.
+- **Solução:** `refuse_undecided` recusa também o run cancelado por `approval_timeout`.
+- **Onde:** [ADR-0049](../../adr/0049-prazo-e-aviso-de-pendencia.md).
+
+### Owner via a pendência e não conseguia decidir
+
+- **Sintoma:** o owner aprovava em Aprovações a ferramenta pedida por outra pessoa e recebia 409; em etapa de workflow, 404.
+- **Causa:** o AgentOS lê a sessão com o usuário do token, e a sessão é de quem pediu.
+- **Solução:** o `ApproverMiddleware` confere o direito e apresenta o dono do run à rota, só para a decisão. A trilha fica com quem decidiu.
+- **Onde:** [ADR-0050](../../adr/0050-aprovador-designado.md).
+
+### Aprovar retomava o agente em outra versão
+
+- **Sintoma:** publicar uma versão nova enquanto uma aprovação esperava fazia o agente retomar com outro prompt e outras ferramentas. Se a ferramenta tinha saído, a aprovação não tinha efeito.
+- **Causa:** a factory do agente e a do time montavam a versão vigente também no `continue`. Só o workflow voltava na versão que pausou.
+- **Solução:** `app/agents/paused_version.py` lê a versão gravada no run pausado, rascunho do modo teste inclusive. No time, a pendência guarda também a versão de cada membro.
+- **Onde:** 2026-12-22.
+
+### Servidor fora do ar gastava a aprovação
+
+- **Sintoma:** aprovar com o servidor MCP fora do ar fazia o cartão sumir como se tivesse dado certo, sem a ferramenta rodar.
+- **Causa:** a pendência era consumida antes da conexão, e a falha virava run com erro e HTTP 200.
+- **Solução:** conectar antes de consumir; a tela mostra o motivo e mantém o cartão. De quebra, o continue sem decisão deixou de passar: num time ele pausava de novo e trazia de volta uma aprovação já consumida, que rodaria a mesma ferramenta outra vez.
+- **Onde:** 2026-12-22.
+
 ### Ferramenta com o mesmo nome e outro comportamento
 
 - **Sintoma:** o servidor mudava o schema de uma ferramenta e o agente seguia chamando sem revisão.
 - **Solução:** contrato por hash, conferido na conexão e a cada chamada, com revisão do owner.
 - **Onde:** #422–#427.
 
+### Contrato alterado derrubava todos os runs, e o painel não mostrava
+
+- **Sintoma:** o servidor mudava uma ferramenta, e todo agente ligado a ele passava a falhar, mesmo sem usá-la. O painel continuava dizendo que estava tudo certo até alguém clicar em **Testar conexão**.
+- **Causa:** a conferência recusava a conexão inteira, e só a descoberta gravava o que o servidor mostrava.
+- **Solução:** só a ferramenta alterada fica bloqueada, com o motivo devolvido ao modelo, e o run grava o contrato observado. A regra de segurança não mudou: contrato não aprovado nunca executa nem chega ao modelo.
+- **O que não pode voltar:** tirar a ferramenta da lista em silêncio, porque o agente responderia como se ela nunca tivesse existido.
+
+### Primeiro teste dizia "0 tools encontradas"
+
+- **Causa:** a mensagem contava só as ferramentas aprovadas, e no primeiro teste nenhuma está.
+- **Solução:** encontradas e aprovadas em separado (`web/src/lib/mcp-tool-status.ts`).
+
 ## 8. Limitações conhecidas
 
 - **Uma conexão por run**, sem pool; cada chamada de ferramenta faz uma listagem a mais para conferir o contrato (latência não medida).
 - **Ferramenta nova** entra aprovada no retrato sem revisão, mas só chega a um agente se alguém liberar.
 - **Publicar** e canário a partir do rascunho validam pelo catálogo gravado, sem descoberta ao vivo; o runtime barra depois.
+- **Designado por agente, não por ferramenta:** outro agente com a mesma ferramenta e sem a política segue o padrão, e um time que fixa uma versão antiga do membro usa a política dela.
+- **Ferramenta removida do servidor** ainda derruba o run inteiro, porque o Agno recusa a conexão quando falta uma ferramenta liberada.
+- **Contrato que muda durante a pausa:** a decisão é consumida e a ferramenta responde com o aviso de revisão, sem executar. É preciso pedir de novo depois da revisão.
+- **Mudança sem uso não aparece:** o painel só sabe dela quando um agente roda ou alguém testa a conexão.
+- **Run iniciado com `background=true`:** depois da decisão ele termina na própria request, fora da fila. Se a API cair nesse meio tempo, não há nova tentativa automática, como em qualquer run aprovado.
 - **Aprovação em bloco:** na página Aprovações, a decisão vale para todas as ferramentas pendentes do run.
 - **Viewer** vê as próprias pendências, mas não pode decidir.
 - **Excluir um servidor** é bloqueado quando há recursos vinculados e a interface mostra quais são.
@@ -223,7 +306,8 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 |---|---|
 | `api/tests/test_mcp_servers.py` | SSRF na escrita, cifra dos headers, CRUD sem segredo, só owner cadastra, descoberta, histórico de revisões |
 | `api/tests/test_egress.py` | Só endereço global; rebinding barrado; conexão no IP conferido |
-| `api/tests/test_factory_runtime.py` | Ferramenta chamada e ferramenta fora da lista; servidor fora do ar vira erro; pausa e retomada; continue com argumento trocado recusado; contrato alterado bloqueia até a revisão; rollback e canário barram ferramenta removida |
+| `api/tests/test_factory_runtime.py` | Ferramenta chamada e ferramenta fora da lista; servidor fora do ar vira erro; pausa e retomada; continue com argumento trocado recusado; contrato alterado bloqueia só a ferramenta que mudou e aparece no painel sem teste; rollback e canário barram ferramenta removida |
+| `api/tests/test_aprovacoes_e_times.py` | Com login, time e servidor MCP de verdade: ferramenta de membro aparece, é decidida e só roda se aprovada; servidor fora do ar não gasta a aprovação; retomada na versão que pausou; prazo; quem pode decidir |
 | `api/tests/test_padroes_seguros.py` | Vínculo legado não conecta; aviso nas instruções só com MCP |
 | `api/tests/test_argumentos_de_tool.py`, `test_approvals_owner.py` | Argumentos conferidos; viewer vê só as suas pendências |
 | `api/tests/test_contrato_agno.py` | Os métodos internos do Agno que usamos continuam existindo |

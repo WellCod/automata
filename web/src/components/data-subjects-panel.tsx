@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
+import { LimitNotice } from "@/components/ui/limit-notice";
 import { Button } from "@/components/ui/button";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
@@ -163,10 +164,11 @@ export function SubjectActions({
         <div className="border-destructive/40 flex flex-col gap-2 rounded border px-4 py-3">
           <p className="text-foreground text-[13px]">
             Apaga as conversas, memórias, aprovações, traces e mensagens de canal desta pessoa. No
-            consumo e nos runs registrados, o id vira um pseudônimo. Não tem volta. Não alcança:
-            documentos das bases de conhecimento, logs do servidor, backups (saem no prazo de
-            retenção deles), e-mails e mensagens já entregues e o que os provedores de modelo
-            guardam.
+            consumo e nos runs registrados, o id vira um pseudônimo. Se for alguém com conta no
+            painel, a trilha de auditoria mantém o autor até a conta ser removida. Não tem volta.
+            Não alcança: documentos das bases de conhecimento, logs do servidor, backups (saem no
+            prazo de retenção deles), e-mails e mensagens já entregues e o que os provedores de
+            modelo guardam.
           </p>
           <label htmlFor={`${id}-confirm`} className="text-muted-foreground text-[12px]">
             Digite {userId} para confirmar
@@ -201,6 +203,9 @@ export function SubjectActions({
     </div>
   );
 }
+
+// teto da API para a lista de pedidos
+const MAX_REQUESTS = 100;
 
 function requestTotal(r: DataSubjectRequest): number {
   return Object.values(r.counts ?? {}).reduce<number>(
@@ -297,6 +302,9 @@ export function RequestsTable({
           ))}
         </tbody>
       </table>
+      <LimitNotice count={requests.length} limit={MAX_REQUESTS}>
+        Só os {MAX_REQUESTS} pedidos mais recentes aparecem aqui.
+      </LimitNotice>
     </div>
   );
 }

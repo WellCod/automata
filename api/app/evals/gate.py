@@ -2,7 +2,8 @@
 
 Cada rascunho salvo é uma versão nova, então o resultado vale para o
 `draft_version_id` atual e nenhum outro: editar o rascunho invalida a execução
-anterior sem precisar comparar payload.
+anterior sem precisar comparar payload. Os casos ficam fora da versão, então o
+resultado também precisa ser da suíte como ela está agora.
 """
 
 from dataclasses import dataclass
@@ -10,8 +11,10 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.evals.service import snapshot
 from app.models.config import AgentConfig
 from app.models.eval import EvalRun
+from app.repositories.eval import EvalCaseRepository
 
 
 @dataclass
@@ -36,6 +39,12 @@ def latest_run(session: Session, config: AgentConfig) -> EvalRun | None:
     return session.scalars(stmt).first()
 
 
+def cases_changed(session: Session, config: AgentConfig, run: EvalRun) -> bool:
+    """Se algum caso entrou, saiu ou mudou depois da execução; a ordem não conta."""
+    current = snapshot(EvalCaseRepository(session).list_by_config(config.id))
+    return {case["id"]: case for case in current} != {case["id"]: case for case in run.cases}
+
+
 def draft_verdict(session: Session, config: AgentConfig) -> GateVerdict:
     """Libera a publicação só com todos os casos aprovados; não avaliado também barra."""
     if config.draft_version_id is None:
@@ -52,4 +61,9 @@ def draft_verdict(session: Session, config: AgentConfig) -> GateVerdict:
         return GateVerdict(
             False, f"{pending} de {run.total} casos não passaram no rascunho atual", run
         )
+    if run.content_expired_at is not None:
+        # a retenção apagou os casos congelados: não dá para saber se a suíte é a mesma
+        return GateVerdict(False, "o resultado da suíte expirou; rode de novo", run)
+    if cases_changed(session, config, run):
+        return GateVerdict(False, "os casos mudaram depois da última execução; rode de novo", run)
     return GateVerdict(True, None, run)

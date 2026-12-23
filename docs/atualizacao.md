@@ -17,9 +17,13 @@ Cada versão do Automata é uma tag `vX.Y.Z` com as imagens `ghcr.io/wellcod/aut
 
    ```bash
    sed -i 's/^AUTOMATA_VERSION=.*/AUTOMATA_VERSION=v1.5.0/' .env
+   git fetch --tags && git checkout v1.5.0
    docker compose pull api web
-   docker compose up -d
+   docker compose --profile backup build backup
+   docker compose --profile tls --profile backup up -d
    ```
+
+   O `git checkout` traz o compose, o Caddyfile e os scripts da mesma versão das imagens.
 
    O boot da API roda as migrations que faltam. Com duas réplicas subindo juntas, só uma migra por vez (`pg_advisory_lock`).
 

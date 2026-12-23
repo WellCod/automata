@@ -451,6 +451,64 @@ it("mostra somente as revisões da conta aprovadora selecionada", async () => {
   expect(screen.getByText(/bruno@example.com ·/)).toBeVisible();
 });
 
+const changedCrm: McpServer = {
+  ...crm,
+  tool_changes: [
+    {
+      name: "buscar_cliente",
+      approved: crm.tools![0]!,
+      observed: { name: "buscar_cliente", description: "Outra", input_schema: {} },
+      revision: "a".repeat(64),
+    },
+  ],
+};
+
+it("o primeiro teste conta as ferramentas encontradas, e não só as aprovadas", async () => {
+  const neverTested: McpServer = { ...crm, tools: null, tools_discovered_at: null };
+  const firstTest: McpServer = {
+    ...crm,
+    tools: [],
+    tool_changes: crm.tools!.map((tool) => ({
+      name: tool.name,
+      approved: null,
+      observed: tool,
+      revision: "a".repeat(64),
+    })),
+  };
+  vi.mocked(client.GET).mockImplementation((async (path: string) => {
+    if (path === "/api/v1/me") return { data: { role: "owner", scopes: ["agent_os:admin"] } };
+    if (path === "/api/v1/mcp-servers") return { data: [neverTested] };
+    return { data: [] };
+  }) as never);
+  vi.mocked(client.POST).mockResolvedValue({ data: firstTest } as never);
+  render(<McpServersPage />, { wrapper });
+  await userEvent.click(await screen.findByRole("button", { name: "Testar conexão" }));
+  expect(await screen.findByText(/2 ferramentas encontradas, 0 aprovadas/)).toBeInTheDocument();
+});
+
+it("mostra no cadastro e no agente a ferramenta bloqueada por contrato alterado", async () => {
+  vi.mocked(client.GET).mockImplementation((async (path: string) => {
+    if (path === "/api/v1/me") return { data: { role: "editor", scopes: ["mcp_servers:read"] } };
+    if (path === "/api/v1/mcp-servers") return { data: [changedCrm] };
+    return { data: [] };
+  }) as never);
+  const { unmount } = render(<McpServersPage />, { wrapper });
+  expect(
+    await screen.findByText("1 ferramenta mudou no servidor e está bloqueada até a revisão."),
+  ).toBeInTheDocument();
+  expect(screen.getByText("1 de 2")).toBeInTheDocument();
+  unmount();
+
+  render(
+    <Harness
+      onValue={vi.fn()}
+      initial={[{ server_id: "s1", tools: ["buscar_cliente"], require_confirmation: [] }]}
+    />,
+    { wrapper },
+  );
+  expect(await screen.findAllByText(/Mudou no servidor: bloqueada/)).toHaveLength(1);
+});
+
 it("leitor vê os servidores sem os botões de cadastro nem de teste de conexão", async () => {
   vi.mocked(client.GET).mockImplementation((async (path: string) => {
     if (path === "/api/v1/me")
