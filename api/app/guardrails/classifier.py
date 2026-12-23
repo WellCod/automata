@@ -197,6 +197,9 @@ class ClassifierGuardrail(_Guardrail):
     """Pre-hook do classificador. O `run_context` vem do Agno, que passa ao hook só os
     argumentos que a assinatura aceita; é dele que saem o run e o usuário do consumo."""
 
+    # aqui `rule` é a configuração do classificador; o nome gravado é sempre RULE_CLASSIFIER
+    rule: ClassifierRule
+
     def __init__(
         self,
         rule: ClassifierRule,
@@ -269,7 +272,8 @@ class ClassifierGuardrail(_Guardrail):
             self._decide(verdict, failure, bad_output)
         except InputCheckError as exc:
             self._note(exc)
-            raise
+            if not self.observe:
+                raise
 
     def check(self, run_input: AnyInput, run_context: RunContext | None = None) -> None:
         text = run_input.input_content_string()

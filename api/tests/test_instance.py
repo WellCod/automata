@@ -9,6 +9,7 @@ from uuid import UUID
 
 import pytest
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, update
 from sqlalchemy.orm import Session
@@ -109,7 +110,9 @@ def test_parte_desligada_aparece_como_desligada_e_nao_como_falha(
         "channels",
     }
     body = client.get("/api/v1/instance/health").json()
-    assert body["version"] == "dev" and body["migration"] == "0082"
+    # a ponta sai do alembic: com o número fixo, toda migration nova quebraria este teste
+    head = ScriptDirectory.from_config(Config("alembic.ini")).get_current_head()
+    assert body["version"] == "dev" and body["migration"] == head
 
 
 def test_batimento_muda_de_ainda_nao_rodou_para_em_dia_e_parado(

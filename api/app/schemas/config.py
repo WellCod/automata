@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
 from app.guardrails.pii import PII_TYPES, CustomPattern, PiiType
 from app.schemas.names import ResourceName
@@ -192,6 +192,19 @@ class ToolResultScreening(BaseModel):
     classifier: bool = False
 
 
+# regras que aceitam observação (ADR-0063), com o nome gravado em agent_run.blocked_by. Em
+# `output_not_allowed` só os termos observam: o dado pessoal na resposta continua barrando
+ObservableRule = Literal[
+    "input_too_long",
+    "prompt_injection",
+    "off_topic",
+    "classifier",
+    "moderation",
+    "output_not_allowed",
+    "output_classifier",
+]
+
+
 class GuardrailSettings(BaseModel):
     """Regras de entrada do agente (ADR-0013). Tudo desligado por padrão."""
 
@@ -209,6 +222,43 @@ class GuardrailSettings(BaseModel):
     tool_results: ToolResultScreening | None = None
     output: OutputRule = Field(default_factory=OutputRule)
     blocked_message: str = Field(default=DEFAULT_BLOCKED_MESSAGE, min_length=1, max_length=500)
+    # regras que só registram o que fariam, sem barrar (ADR-0063)
+    observe: list[ObservableRule] = Field(default_factory=list)
+    # as regras em observação, separadas ao combinar com o piso; só existe na memória do run
+    _observed: GuardrailSettings | None = PrivateAttr(default=None)
+
+    @property
+    def observed(self) -> GuardrailSettings | None:
+        return self._observed
+
+    def with_observed(
+        self, observed: GuardrailSettings, rules: list[ObservableRule]
+    ) -> GuardrailSettings:
+        """Cópia do conjunto aplicado que leva junto o que o agente deixou em observação."""
+        copy = self.model_copy(update={"observe": rules})
+        copy._observed = observed
+        return copy
+
+    @field_validator("observe", mode="before")
+    @classmethod
+    def regras_que_observam(cls, rules: Any) -> Any:
+        """Explica a recusa das regras que não podem ficar em observação; tira a repetição."""
+        if not isinstance(rules, list):
+            return rules
+        for rule in rules:
+            if isinstance(rule, str) and rule.startswith("pii"):
+                raise ValueError(
+                    "dado pessoal não aceita observação: observar seria mandar o dado ao modelo"
+                )
+            if isinstance(rule, str) and rule.startswith("tool"):
+                raise ValueError(
+                    "exame de ferramenta não aceita observação: é exigido com fonte externa"
+                )
+        try:
+            return list(dict.fromkeys(rules))
+        except TypeError:
+            # item que nem é texto: o tipo da lista dá a mensagem de erro
+            return rules
 
     @field_validator("injection_extra_terms", "blocked_topics")
     @classmethod

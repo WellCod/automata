@@ -71,6 +71,9 @@ def put_floor(
         logger.info("piso de guardrails removido", extra={"actor": actor})
         return _response(None)
     errors = guardrail_errors(body.settings)
+    if body.settings.observe:
+        # o piso é o mínimo que vale para todos: em observação ele não garantiria nada
+        errors.append("o piso da instância não aceita regra em observação (ADR-0063)")
     if errors:
         raise HTTPException(status_code=422, detail="; ".join(errors))
     floor_settings = body.settings.model_dump(mode="json")

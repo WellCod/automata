@@ -31,6 +31,7 @@ from app.guardrails.input import (
     json_texts,
     normalize,
 )
+from app.guardrails.observation import parts
 from app.guardrails.pii import PII_SCAN_MAX_CHARS
 from app.privacy import redact_text
 from app.schemas.config import ClassifierRule, GuardrailSettings
@@ -380,21 +381,29 @@ def tool_screen(
     screening = settings.tool_results
     if screening is None:
         return None
+    # a observação vale para a mensagem: aqui os termos extras e o modelo que o agente
+    # configurou continuam barrando, senão observar uma regra afrouxaria esta (ADR-0063)
+    enforced, observed = parts(settings)
+    classifier_rule = enforced.classifier or (observed.classifier if observed else None)
+    extra_terms = [
+        *enforced.injection_extra_terms,
+        *(observed.injection_extra_terms if observed else []),
+    ]
     terms: list[str] = []
     if screening.terms:
-        configured_terms = [*INJECTION_TERMS, *THIRD_PARTY_TERMS, *settings.injection_extra_terms]
+        configured_terms = [*INJECTION_TERMS, *THIRD_PARTY_TERMS, *extra_terms]
         normalized_terms = (normalize(term) for term in configured_terms)
         terms = [term for term in normalized_terms if term]
     rule = None
-    if external_model or (screening.classifier and settings.classifier is not None):
+    if external_model or (screening.classifier and classifier_rule is not None):
         from app.guardrails.classifier import classifier_enabled
 
         if classifier_enabled():
             if external_model:
-                model = settings.classifier.model_id if settings.classifier else external_model
+                model = classifier_rule.model_id if classifier_rule else external_model
                 rule = ClassifierRule(model_id=model, checks=["injection"], on_failure="block")
-            elif settings.classifier is not None:
-                rule = settings.classifier.model_copy(update={"checks": ["injection"], "scope": ""})
+            elif classifier_rule is not None:
+                rule = classifier_rule.model_copy(update={"checks": ["injection"], "scope": ""})
     if not terms and rule is None:
         return None
     return ToolScreen(terms, rule, log, config_id)
