@@ -7,6 +7,8 @@ import type { components } from "@/lib/api/schema.d.ts";
 export type UserAccount = components["schemas"]["UserResponse"];
 export type UserRole = components["schemas"]["UserRole"];
 
+export const ROLES: UserRole[] = ["owner", "editor", "viewer"];
+
 export const ROLE_LABELS: Record<UserRole, string> = {
   owner: "Owner",
   editor: "Editor",

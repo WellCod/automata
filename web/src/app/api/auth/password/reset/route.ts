@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { clientIp } from "@/lib/bff/client-ip";
+import { API_URL, forwardHeaders } from "@/lib/bff/oidc";
 import { setSessionCookie } from "@/lib/bff/session-cookie";
-
-const API_URL = process.env.AUTOMATA_API_URL ?? "http://localhost:8000";
 
 // senha nova pelo link do e-mail; com sucesso a pessoa já entra (ADR-0045)
 export async function POST(req: NextRequest) {
@@ -11,13 +9,9 @@ export async function POST(req: NextRequest) {
     token?: unknown;
     new_password?: unknown;
   };
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  const ip = clientIp(req);
-  if (ip) headers["X-Forwarded-For"] = ip;
-
   const upstream = await fetch(`${API_URL}/api/v1/auth/password/reset`, {
     method: "POST",
-    headers,
+    headers: forwardHeaders(req),
     body: JSON.stringify({ token: body.token, new_password: body.new_password }),
   });
   const passwordBody = (await upstream.json().catch(() => ({}))) as {

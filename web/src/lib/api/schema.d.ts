@@ -2688,6 +2688,114 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/users/invites": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Invites
+     * @description Convites que ainda não viraram conta, inclusive os vencidos, sem o link.
+     */
+    get: operations["list_invites_api_v1_users_invites_get"];
+    put?: never;
+    /**
+     * Create Invite
+     * @description Convida por link de uso único, válido por 72 horas; a pessoa define a própria senha.
+     */
+    post: operations["create_invite_api_v1_users_invites_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/users/invites/{invite_id}/resend": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Resend Invite
+     * @description Link novo por mais 72 horas; o anterior deixa de valer.
+     */
+    post: operations["resend_invite_api_v1_users_invites__invite_id__resend_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/users/invites/{invite_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Cancel Invite
+     * @description Cancela o convite: o link deixa de valer e o assento volta.
+     */
+    delete: operations["cancel_invite_api_v1_users_invites__invite_id__delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/users/{user_id}/sessions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List User Sessions
+     * @description Onde a conta de alguém está aberta.
+     */
+    get: operations["list_user_sessions_api_v1_users__user_id__sessions_get"];
+    put?: never;
+    post?: never;
+    /**
+     * End User Sessions
+     * @description Encerra tudo da conta, inclusive tokens de antes de existir a lista de sessões.
+     */
+    delete: operations["end_user_sessions_api_v1_users__user_id__sessions_delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/users/{user_id}/sessions/{session_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * End User Session
+     * @description Encerra uma sessão da conta de alguém.
+     */
+    delete: operations["end_user_session_api_v1_users__user_id__sessions__session_id__delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/users": {
     parameters: {
       query?: never;
@@ -2793,6 +2901,50 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/me/sessions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Own Sessions
+     * @description Onde a própria conta está aberta (ADR-0058).
+     */
+    get: operations["list_own_sessions_api_v1_me_sessions_get"];
+    put?: never;
+    post?: never;
+    /**
+     * End Other Sessions
+     * @description Encerra todas as outras sessões da pessoa e mantém a desta requisição.
+     */
+    delete: operations["end_other_sessions_api_v1_me_sessions_delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/me/sessions/{session_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * End Own Session
+     * @description Encerra uma sessão da própria pessoa.
+     */
+    delete: operations["end_own_session_api_v1_me_sessions__session_id__delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/auth/login": {
     parameters: {
       query?: never;
@@ -2853,6 +3005,49 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/auth/invite/accept": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Accept Invite
+     * @description Cria a conta do convite com a senha escolhida pela pessoa, que já sai com a sessão.
+     */
+    post: operations["accept_invite_api_v1_auth_invite_accept_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/auth/session/renew": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Renew Session
+     * @description Troca o token perto do vencimento; antes disso só marca o último uso (ADR-0058).
+     *
+     *     Fica em `/auth`, que o proxy genérico do painel recusa: o token novo nunca chega ao
+     *     JavaScript da página.
+     */
+    post: operations["renew_session_api_v1_auth_session_renew_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/auth/logout": {
     parameters: {
       query?: never;
@@ -2864,7 +3059,7 @@ export interface paths {
     put?: never;
     /**
      * Logout
-     * @description Revoga o token da sessão: o RevocationMiddleware passa a recusá-lo até expirar.
+     * @description Encerra a sessão: o RevocationMiddleware passa a recusar os tokens dela até expirarem.
      */
     post: operations["logout_api_v1_auth_logout_post"];
     delete?: never;
@@ -2977,6 +3172,13 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** AcceptInviteInput */
+    AcceptInviteInput: {
+      /** Token */
+      token: string;
+      /** New Password */
+      new_password: string;
+    };
     /** AgentBreakdownItem */
     AgentBreakdownItem: {
       /**
@@ -4592,6 +4794,11 @@ export interface components {
       /** Default */
       default: boolean;
     };
+    /** EndedSessions */
+    EndedSessions: {
+      /** Ended */
+      ended: number;
+    };
     /** EraseInput */
     EraseInput: {
       /** Confirm */
@@ -5431,6 +5638,66 @@ export interface components {
        * @default false
        */
       data_subjects: boolean;
+    };
+    /** InviteInput */
+    InviteInput: {
+      /**
+       * Email
+       * Format: email
+       */
+      email: string;
+      /** @default viewer */
+      role: components["schemas"]["UserRole"];
+    };
+    /** InviteLinkResponse */
+    InviteLinkResponse: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Email */
+      email: string;
+      role: components["schemas"]["UserRole"];
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Expires At
+       * Format: date-time
+       */
+      expires_at: string;
+      /** Expired */
+      expired: boolean;
+      /** Email Sent */
+      email_sent: boolean;
+      /** Link */
+      link: string | null;
+    };
+    /** InviteResponse */
+    InviteResponse: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Email */
+      email: string;
+      role: components["schemas"]["UserRole"];
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Expires At
+       * Format: date-time
+       */
+      expires_at: string;
+      /** Expired */
+      expired: boolean;
     };
     /**
      * IssuedIntegration
@@ -6295,6 +6562,11 @@ export interface components {
        */
       fetched_at: string;
     };
+    /** RenewResponse */
+    RenewResponse: {
+      /** Access Token */
+      access_token: string | null;
+    };
     /** ReplyInput */
     ReplyInput: {
       /** Text */
@@ -6604,6 +6876,30 @@ export interface components {
       pending: {
         [key: string]: number;
       };
+    };
+    /** SessionResponse */
+    SessionResponse: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Started At
+       * Format: date-time
+       */
+      started_at: string;
+      /**
+       * Last Used At
+       * Format: date-time
+       */
+      last_used_at: string;
+      /** Browser */
+      browser: string | null;
+      /** Ip */
+      ip: string | null;
+      /** Current */
+      current: boolean;
     };
     /** SetupStep */
     SetupStep: {
@@ -12253,6 +12549,211 @@ export interface operations {
       };
     };
   };
+  list_invites_api_v1_users_invites_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["InviteResponse"][];
+        };
+      };
+    };
+  };
+  create_invite_api_v1_users_invites_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["InviteInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["InviteLinkResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  resend_invite_api_v1_users_invites__invite_id__resend_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        invite_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["InviteLinkResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  cancel_invite_api_v1_users_invites__invite_id__delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        invite_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_user_sessions_api_v1_users__user_id__sessions_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        user_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SessionResponse"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  end_user_sessions_api_v1_users__user_id__sessions_delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        user_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["EndedSessions"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  end_user_session_api_v1_users__user_id__sessions__session_id__delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        user_id: string;
+        session_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   list_users_api_v1_users_get: {
     parameters: {
       query?: never;
@@ -12458,6 +12959,75 @@ export interface operations {
       };
     };
   };
+  list_own_sessions_api_v1_me_sessions_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SessionResponse"][];
+        };
+      };
+    };
+  };
+  end_other_sessions_api_v1_me_sessions_delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["EndedSessions"];
+        };
+      };
+    };
+  };
+  end_own_session_api_v1_me_sessions__session_id__delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        session_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   login_api_v1_auth_login_post: {
     parameters: {
       query?: never;
@@ -12544,6 +13114,70 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["TokenResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  accept_invite_api_v1_auth_invite_accept_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AcceptInviteInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TokenResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  renew_session_api_v1_auth_session_renew_post: {
+    parameters: {
+      query?: never;
+      header: {
+        authorization: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RenewResponse"];
         };
       };
       /** @description Validation Error */
