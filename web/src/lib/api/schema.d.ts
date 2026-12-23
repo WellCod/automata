@@ -338,7 +338,7 @@ export interface paths {
     post: operations["archive_config_api_v1_configs__config_id__archive_post"];
     /**
      * Unarchive Config
-     * @description Volta a circular, se o plano ainda tem lugar.
+     * @description Volta a circular, se o plano tem lugar e o que a versão vigente cita ainda serve.
      */
     delete: operations["unarchive_config_api_v1_configs__config_id__archive_delete"];
     options?: never;
