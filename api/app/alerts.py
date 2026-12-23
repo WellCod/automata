@@ -344,6 +344,7 @@ def poll_once(now: datetime | None = None) -> None:
     from app.job_queue import check_jobs
     from app.reconciliation import check_divergence
     from app.retention import check_retention
+    from app.user_sessions import purge_sessions_daily
     from app.waiting_alerts import check_waiting
 
     checks = (
@@ -363,6 +364,7 @@ def poll_once(now: datetime | None = None) -> None:
         check_otlp_rejections,
         purge_daily,
         check_retention,
+        purge_sessions_daily,
     )
     for check in checks:
         try:

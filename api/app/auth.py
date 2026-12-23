@@ -1,7 +1,6 @@
 import hashlib
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
-from math import inf, nextafter
 from typing import Any
 from uuid import uuid4
 
@@ -78,24 +77,25 @@ def issue_token(
     expires_in: int = _DEFAULT_EXPIRY,
     jti: str | None = None,
     extra: dict[str, object] | None = None,
-    issued_after: datetime | None = None,
+    issued_at: datetime | None = None,
+    expires_at: datetime | None = None,
 ) -> str:
     """Emite JWT RS256 assinado com a chave privada da instância.
 
     A chave privada nunca deve sair do servidor — chamado apenas pelo BFF do
     painel (Next.js Route Handler) e pelos testes de integração. Nunca pelo
     browser diretamente (ADR-0005).
+
+    Com `jti`, `issued_at` e `expires_at` dados, o resultado é sempre o mesmo token: é como
+    a renovação de sessão atende várias abas sem emitir um para cada.
     """
-    now = datetime.now(UTC)
-    issued_at = now.timestamp()
-    if issued_after is not None:
-        issued_at = max(issued_at, nextafter(issued_after.timestamp(), inf))
+    now = issued_at or datetime.now(UTC)
     payload: dict[str, Any] = {
         "sub": user_id,
         "scopes": scopes,
         "aud": audience,
-        "iat": issued_at,
-        "exp": now + timedelta(seconds=expires_in),
+        "iat": now.timestamp(),
+        "exp": expires_at or now + timedelta(seconds=expires_in),
         # identifica o token para revogação (logout e tokens de integração)
         "jti": jti or uuid4().hex,
         **(extra or {}),
