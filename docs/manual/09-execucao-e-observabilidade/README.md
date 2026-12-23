@@ -33,8 +33,8 @@ Pedidos em segundo plano entram numa **fila** no banco que sobrevive a reinício
 
 ## 3. Como usar
 
-1. **Execuções** (aba do agente, time ou workflow): lista paginada, com filtro por status e período, atualizada a cada 5 segundos. Abrir uma execução mostra a árvore e, no workflow, as decisões de revisão.
-2. **Desempenho** (agente e time): execuções, taxa de erro, p50, p95, bloqueios por motivo e gráficos diários.
+1. **Execuções** (aba do agente, time ou workflow): lista paginada, com filtro por status, período e **barradas só em observação** ([módulo 05](../05-guardrails/README.md)), atualizada a cada 5 segundos. Abrir uma execução mostra a árvore e, no workflow, as decisões de revisão.
+2. **Desempenho** (agente e time): execuções, taxa de erro, p50, p95, bloqueios por motivo, o que regras em observação teriam barrado (à parte) e gráficos diários.
 3. **Analytics** (menu): a instância inteira, com comparação com o período anterior, falhas por dia, custos ([módulo 10](../10-custo-e-orcamento/README.md)) e a saúde da fila OTLP.
 4. **Operação** (menu): falhas dos últimos 7 dias e sincronizações de conector com erro.
 5. **Fila** (owner): jobs em segundo plano por estado, e o botão para repetir um que falhou.
