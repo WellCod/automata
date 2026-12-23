@@ -54,7 +54,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # sem a folga, a versão anterior recusaria o token trocado na hora; com a linha futura
-    # ela o recusa do mesmo jeito, então não há o que converter em revoked_token
+    # a versão anterior ignora a folga e recusa na hora o token recém-trocado; o token novo
+    # segue válido, então ninguém perde a sessão e não há o que converter em revoked_token
     op.drop_table("user_session")
     op.drop_table("user_invite")
