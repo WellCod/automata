@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   Ban,
@@ -15,9 +15,12 @@ import { useState } from "react";
 import { ReviewHistory } from "@/components/review-history";
 import { RunTrace } from "@/components/run-trace";
 import { Button } from "@/components/ui/button";
+import { toast } from "sonner";
 import client from "@/lib/api/client";
+import { apiErrorMessage } from "@/lib/api/errors";
+import { useCan } from "@/lib/api/users";
 import { setWorkspaceParam, useWorkspaceParam } from "@/lib/workspace-url";
-import { blockLabel, screenedText, stopLabel } from "@/lib/guardrail-labels";
+import { blockLabel, observedText, screenedText, stopLabel } from "@/lib/guardrail-labels";
 import type { components } from "@/lib/api/schema.d.ts";
 
 type AgentRunResponse = components["schemas"]["AgentRunResponse"];
@@ -76,6 +79,45 @@ export function workflowUsage(run: AgentRunResponse): string {
   return parts.join(" · ");
 }
 
+const REVIEW_LABEL = { correct: "bloqueio certo", undue: "bloqueio indevido" } as const;
+type BlockVerdict = keyof typeof REVIEW_LABEL;
+
+// revisão do bloqueio (ADR-0063): o indevido pode virar caso de teste
+function BlockReview({ run }: { run: AgentRunResponse }) {
+  const queryClient = useQueryClient();
+  const review = useMutation({
+    mutationFn: async (verdict: BlockVerdict | null) => {
+      const result = await client.PUT("/api/v1/configs/{config_id}/runs/{run_id}/block-review", {
+        params: { path: { config_id: run.agent_config_id, run_id: run.run_id! } },
+        body: { verdict },
+      });
+      if (result.error) throw new Error(apiErrorMessage(result.error, "Falha ao revisar"));
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["runs", run.agent_config_id] }),
+    onError: (error) => toast.error(error.message),
+  });
+  return (
+    <div role="group" aria-label="Revisão do bloqueio" className="flex flex-wrap gap-2">
+      {(Object.keys(REVIEW_LABEL) as BlockVerdict[]).map((verdict) => {
+        const chosen = run.block_review === verdict;
+        return (
+          <Button
+            key={verdict}
+            size="xs"
+            variant={chosen ? "accent" : "muted"}
+            aria-pressed={chosen}
+            disabled={review.isPending}
+            // clicar de novo no veredito marcado desfaz a revisão
+            onClick={() => review.mutate(chosen ? null : verdict)}
+          >
+            {verdict === "correct" ? "Bloqueio certo" : "Bloqueio indevido"}
+          </Button>
+        );
+      })}
+    </div>
+  );
+}
+
 function RunItem({
   run,
   onMakeCase,
@@ -89,6 +131,10 @@ function RunItem({
     <Activity className="text-muted-foreground h-3.5 w-3.5 shrink-0" />
   );
   const [open, setOpen] = useState(initiallyOpen && Boolean(run.run_id));
+  const canReview = useCan("configs:write");
+  // bloqueio só vira caso depois de marcado como indevido; etapa de workflow, nunca
+  const canBecomeCase =
+    run.steps == null && (run.status !== "blocked" || run.block_review === "undue");
   return (
     <li className="border-border bg-card flex flex-col gap-1 rounded border px-3 py-2">
       <button
@@ -112,6 +158,11 @@ function RunItem({
           {run.status === "blocked" && (
             <span className="text-[11px] text-amber-400">{blockLabel(run.blocked_by)}</span>
           )}
+          {run.block_review && (
+            <span className="text-muted-foreground text-[11px]">
+              {REVIEW_LABEL[run.block_review]}
+            </span>
+          )}
           {run.stop_reason && (
             <span className="text-[11px] text-amber-600 dark:text-amber-400">
               {stopLabel(run.stop_reason)}
@@ -133,6 +184,9 @@ function RunItem({
         >
           {screenedText(run.screened_tools ?? [])}
         </p>
+      )}
+      {(run.observed ?? []).length > 0 && (
+        <p className="text-muted-foreground text-[11px]">{observedText(run.observed ?? [])}</p>
       )}
       {run.steps != null && (
         <p className="text-muted-foreground text-[11px]" aria-label="Consumo das etapas">
@@ -156,8 +210,11 @@ function RunItem({
       )}
       {open && run.run_id && (
         <div className="border-border mt-1 flex flex-col gap-2 border-t pt-2">
-          {/* bloqueio por guardrail e etapa de workflow não viram caso (a API recusa) */}
-          {onMakeCase && run.status !== "blocked" && run.steps == null && (
+          {run.block_reason && (
+            <p className="text-muted-foreground text-[11px]">Barrou por: {run.block_reason}</p>
+          )}
+          {run.reviewable && canReview && <BlockReview run={run} />}
+          {onMakeCase && canBecomeCase && (
             <div>
               <Button size="xs" variant="muted" onClick={() => onMakeCase(run.run_id!)}>
                 <ListChecks aria-hidden />
@@ -174,11 +231,13 @@ function RunItem({
 }
 
 const PAGE_SIZE = 25;
-type RunStatus = "" | "success" | "error" | "blocked" | "paused" | "cancelled";
+// `observed` não é status: são os runs que uma regra em observação teria barrado
+type RunStatus = "" | "success" | "error" | "blocked" | "observed" | "paused" | "cancelled";
 const FILTER_LABEL: Record<Exclude<RunStatus, "">, string> = {
   success: "Sucesso",
   error: "Erro",
   blocked: "Bloqueadas",
+  observed: "Barradas só em observação",
   paused: "Aguardando aprovação",
   cancelled: "Canceladas",
 };
@@ -205,7 +264,12 @@ export function RunsPanel({ agentId, onMakeCase }: Props) {
           path: { config_id: agentId },
           query: recordId
             ? { record_id: recordId }
-            : { page, page_size: PAGE_SIZE, status: status || undefined, since },
+            : {
+                page,
+                page_size: PAGE_SIZE,
+                since,
+                ...(status === "observed" ? { observed: true } : { status: status || undefined }),
+              },
         },
       });
       if (result.error) throw new Error("Falha ao carregar execuções");

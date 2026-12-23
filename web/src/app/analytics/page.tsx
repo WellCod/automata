@@ -19,7 +19,7 @@ import {
 } from "@/lib/analytics-format";
 import client from "@/lib/api/client";
 import { formatDuration, formatTotalUsd } from "@/lib/format";
-import { blockedHint } from "@/lib/guardrail-labels";
+import { blockedHint, observedHint } from "@/lib/guardrail-labels";
 import { resourceLink, setWorkspaceParam, useWorkspaceParam } from "@/lib/workspace-url";
 
 const PERIODS = ["7d", "30d", "90d"] as const;
@@ -340,6 +340,13 @@ export default function AnalyticsPage() {
                 </div>
               ))}
             </dl>
+            {!!data.observed_runs && (
+              <p className="text-muted-foreground mt-3 text-xs">
+                Regras em observação teriam barrado {numberLabel(data.observed_runs)}{" "}
+                {data.observed_runs === 1 ? "execução" : "execuções"}:{" "}
+                {observedHint(data.observed_by ?? {})}
+              </p>
+            )}
             {!!data.blocked_runs && (
               <p className="text-muted-foreground mt-3 text-xs">
                 {blockedHint(data.blocked_by ?? {})}

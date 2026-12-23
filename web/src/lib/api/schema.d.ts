@@ -338,7 +338,7 @@ export interface paths {
     post: operations["archive_config_api_v1_configs__config_id__archive_post"];
     /**
      * Unarchive Config
-     * @description Volta a circular, se o plano ainda tem lugar.
+     * @description Volta a circular, se o plano tem lugar e o que a versão vigente cita ainda serve.
      */
     delete: operations["unarchive_config_api_v1_configs__config_id__archive_delete"];
     options?: never;
@@ -923,6 +923,51 @@ export interface paths {
      */
     get: operations["my_download_api_v1_me_data_requests__request_id__download_get"];
     put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/configs/{config_id}/guardrails/simulate": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Simulate Guardrails
+     * @description O que cada regra faria com o texto, sem chamar o agente nem gravar o texto.
+     *
+     *     A trilha de auditoria leva só o ponto de entrada e se houve chamada de modelo.
+     */
+    post: operations["simulate_guardrails_api_v1_configs__config_id__guardrails_simulate_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/configs/{config_id}/runs/{run_id}/block-review": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Review Block
+     * @description Marca o bloqueio como certo ou indevido; o indevido pode virar caso de teste.
+     *
+     *     Quem revisa precisa poder ler a conversa: sem ela o veredito seria um palpite. Quem
+     *     decidiu e quando ficam na trilha de auditoria.
+     */
+    put: operations["review_block_api_v1_configs__config_id__runs__run_id__block_review_put"];
     post?: never;
     delete?: never;
     options?: never;
@@ -3117,6 +3162,18 @@ export interface components {
       blocked_by: {
         [key: string]: number;
       };
+      /**
+       * Observed Runs
+       * @default 0
+       */
+      observed_runs: number;
+      /**
+       * Observed By
+       * @default {}
+       */
+      observed_by: {
+        [key: string]: number;
+      };
     };
     /** AgentRunResponse */
     AgentRunResponse: {
@@ -3146,6 +3203,20 @@ export interface components {
       error_request_id?: string | null;
       /** Blocked By */
       blocked_by?: string | null;
+      /** Block Review */
+      block_review?: ("correct" | "undue") | null;
+      /**
+       * Reviewable
+       * @default false
+       */
+      reviewable: boolean;
+      /** Block Reason */
+      block_reason?: string | null;
+      /**
+       * Observed
+       * @default []
+       */
+      observed: components["schemas"]["ObservedRule"][];
       /**
        * Screened Tools
        * @default []
@@ -3515,6 +3586,18 @@ export interface components {
       versions: {
         [key: string]: number;
       };
+    };
+    /** BlockReviewInput */
+    BlockReviewInput: {
+      /** Verdict */
+      verdict: ("correct" | "undue") | null;
+    };
+    /** BlockReviewResponse */
+    BlockReviewResponse: {
+      /** Run Id */
+      run_id: string;
+      /** Verdict */
+      verdict: ("correct" | "undue") | null;
     };
     /**
      * BlockedCheck
@@ -5004,6 +5087,18 @@ export interface components {
       blocked_by: {
         [key: string]: number;
       };
+      /**
+       * Observed Runs
+       * @default 0
+       */
+      observed_runs: number;
+      /**
+       * Observed By
+       * @default {}
+       */
+      observed_by: {
+        [key: string]: number;
+      };
       /** P50 Ms */
       p50_ms: number | null;
       /** P95 Ms */
@@ -5094,6 +5189,16 @@ export interface components {
        * @default Não posso ajudar com essa mensagem por aqui.
        */
       blocked_message: string;
+      /** Observe */
+      observe?: (
+        | "input_too_long"
+        | "prompt_injection"
+        | "off_topic"
+        | "classifier"
+        | "moderation"
+        | "output_not_allowed"
+        | "output_classifier"
+      )[];
     };
     /** HTTPValidationError */
     HTTPValidationError: {
@@ -5891,6 +5996,16 @@ export interface components {
        */
       created_at: string;
     };
+    /**
+     * ObservedRule
+     * @description Regra em observação que teria barrado o run; o motivo só para quem vê a conversa.
+     */
+    ObservedRule: {
+      /** Rule */
+      rule: string;
+      /** Reason */
+      reason?: string | null;
+    };
     /** OidcCallback */
     OidcCallback: {
       /** Code */
@@ -6505,6 +6620,54 @@ export interface components {
         | "password_changed";
       /** Done */
       done: boolean;
+    };
+    /** SimulatedRuleResponse */
+    SimulatedRuleResponse: {
+      /** Rule */
+      rule: string;
+      /**
+       * Mode
+       * @enum {string}
+       */
+      mode: "enforced" | "observed" | "off";
+      /**
+       * Outcome
+       * @enum {string}
+       */
+      outcome: "passed" | "masked" | "blocked" | "removed" | "not_run" | "unavailable";
+      /** Detail */
+      detail?: string | null;
+      /** Excerpt */
+      excerpt?: string | null;
+    };
+    /** SimulationInput */
+    SimulationInput: {
+      /** Text */
+      text: string;
+      /**
+       * Stage
+       * @default input
+       * @enum {string}
+       */
+      stage: "input" | "tool_result" | "output";
+      /** Version Id */
+      version_id?: string | null;
+      guardrails?: components["schemas"]["GuardrailSettings"] | null;
+      /**
+       * External Checks
+       * @default false
+       */
+      external_checks: boolean;
+    };
+    /** SimulationResponse */
+    SimulationResponse: {
+      /**
+       * Version Id
+       * Format: uuid
+       */
+      version_id: string;
+      /** Rules */
+      rules: components["schemas"]["SimulatedRuleResponse"][];
     };
     /** StepNode */
     StepNode: {
@@ -8706,6 +8869,77 @@ export interface operations {
         content: {
           "application/json": unknown;
           "application/gzip": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  simulate_guardrails_api_v1_configs__config_id__guardrails_simulate_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        config_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SimulationInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SimulationResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  review_block_api_v1_configs__config_id__runs__run_id__block_review_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        config_id: string;
+        run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["BlockReviewInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BlockReviewResponse"];
         };
       };
       /** @description Validation Error */
@@ -11781,6 +12015,7 @@ export interface operations {
         since?: string | null;
         until?: string | null;
         record_id?: string | null;
+        observed?: boolean;
       };
       header?: never;
       path: {
