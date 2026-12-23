@@ -5,9 +5,6 @@ Tudo o que decide se alguém pode falar é lido do banco na hora, sem cache: rev
 a mensagem seguinte em qualquer réplica.
 """
 
-import hashlib
-import hmac
-import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -26,6 +23,7 @@ from app.evals.real_tools import cited_versions, exposed_tools, payloads
 from app.models.config import AgentConfig, AgentConfigVersion
 from app.models.share import ShareLink, ShareVisitor
 from app.pricing import missing_prices
+from app.public_route import PublicRefused, digest, matches, new_secret
 from app.schemas.config import ConfigPayload
 from app.schemas.workflow import LoopNode, StepNode, walk
 from app.share.budget import SHARE_LIMIT_MESSAGE, spent
@@ -41,14 +39,8 @@ RUNNING_LEASE = timedelta(seconds=RUN_TIMEOUT_S + 60)
 _hasher = PasswordHasher()
 
 
-class ShareRefused(Exception):
-    """Recusa que o visitante pode ler; `code` é o que a página usa para decidir a tela."""
-
-    def __init__(self, status: int, code: str, message: str) -> None:
-        super().__init__(message)
-        self.status = status
-        self.code = code
-        self.message = message
+# recusa que o visitante pode ler, no formato das rotas públicas
+ShareRefused = PublicRefused
 
 
 class LinkProblem(Exception):
@@ -64,14 +56,6 @@ def unavailable() -> ShareRefused:
     return ShareRefused(
         404, "unavailable", "Este link não está disponível. Peça um novo a quem o enviou."
     )
-
-
-def _digest(secret: str) -> str:
-    return hashlib.sha256(secret.encode("utf-8", "replace")).hexdigest()
-
-
-# comparado quando o link não existe, para o tempo não dizer qual id é de um link
-_NO_LINK = _digest(secrets.token_urlsafe(32))
 
 
 def _is_live(session: Session, link: ShareLink) -> bool:
@@ -187,13 +171,13 @@ def create(
         raise LinkProblem(
             "Confirme as ferramentas que alteram dados de verdade: " + ", ".join(not_accepted), 409
         )
-    secret = secrets.token_urlsafe(32)
+    secret = new_secret()
     link = ShareLink(
         config_id=config.id,
         version_id=version_id,
         pinned_versions=pinned,
         title=title,
-        secret_hash=_digest(secret),
+        secret_hash=digest(secret),
         password_hash=_hasher.hash(password) if password else None,
         max_messages=max_messages,
         messages_used=0,
@@ -217,8 +201,8 @@ def revoke(session: Session, link: ShareLink) -> None:
 def check_secret(session: Session, link_id: UUID, secret: str) -> ShareLink:
     """Link do segredo, comparado em tempo constante; senão, `unavailable`."""
     link = session.get(ShareLink, link_id)
-    matches = hmac.compare_digest(link.secret_hash if link else _NO_LINK, _digest(secret))
-    if link is None or not matches or not _is_live(session, link):
+    is_secret = matches(link.secret_hash if link else None, secret)
+    if link is None or not is_secret or not _is_live(session, link):
         raise unavailable()
     return link
 
@@ -246,8 +230,8 @@ def enter(session: Session, link_id: UUID) -> tuple[ShareVisitor, str]:
     )
     if int(visitors or 0) >= MAX_VISITORS:
         raise ShareRefused(429, "limit_reached", SHARE_LIMIT_MESSAGE)
-    token = secrets.token_urlsafe(32)
-    visitor = ShareVisitor(id=uuid4(), link_id=link_id, token_hash=_digest(token))
+    token = new_secret()
+    visitor = ShareVisitor(id=uuid4(), link_id=link_id, token_hash=digest(token))
     session.add(visitor)
     session.flush()
     return visitor, f"{visitor.id}.{token}"
@@ -260,8 +244,8 @@ def identify(session: Session, link_id: UUID, credential: str) -> tuple[ShareLin
         visitor = session.get(ShareVisitor, UUID(raw_id))
     except ValueError:
         visitor = None
-    matches = hmac.compare_digest(visitor.token_hash if visitor else _NO_LINK, _digest(token))
-    if visitor is None or not matches or visitor.link_id != link_id or visitor.erasing_at:
+    is_credential = matches(visitor.token_hash if visitor else None, token)
+    if visitor is None or not is_credential or visitor.link_id != link_id or visitor.erasing_at:
         # a página volta a apresentar o segredo do link
         raise ShareRefused(401, "open_again", "Abra o link de novo para continuar.")
     link = session.get(ShareLink, link_id)

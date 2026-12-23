@@ -4,14 +4,9 @@ Quem chama é o painel, em nome do navegador. O segredo do link e a senha chegam
 credencial do visitante, num cabeçalho: nada disso passa pela URL, que vai para o log.
 """
 
-from collections.abc import Callable, Coroutine
-from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException, Request, Response
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from fastapi.routing import APIRoute
+from fastapi import APIRouter, Header, Request, Response
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -19,6 +14,7 @@ from app.db import SessionDep
 from app.feedback import UNFINISHED, SubjectBeingErased, Verdict, save
 from app.models.share import ShareLink, ShareVisitor
 from app.proxy import known_client_ip
+from app.public_route import PublicRoute
 from app.schemas.share import (
     ShareComment,
     VisitorConversation,
@@ -31,8 +27,6 @@ from app.schemas.share import (
 )
 from app.share import chat, links
 
-# a maior mensagem aceita, em UTF-8 e com o JSON em volta
-MAX_BODY = 64 * 1024
 HISTORY_TURNS = 100
 
 # por minuto. O do link vem depois de o segredo ou a credencial conferir: quem só sabe o id
@@ -46,48 +40,7 @@ MESSAGES_PER_LINK = 30
 READS_PER_IP = 120
 
 
-async def _read_bounded(request: Request) -> None:
-    """Lê o corpo até o teto e o deixa pronto para o FastAPI, que não limita tamanho."""
-    chunks: list[bytes] = []
-    size = 0
-    async for chunk in request.stream():
-        size += len(chunk)
-        if size > MAX_BODY:
-            raise links.ShareRefused(413, "too_long", "Mensagem grande demais.")
-        chunks.append(chunk)
-    request._body = b"".join(chunks)
-
-
-class SharePublicRoute(APIRoute):
-    """Recusa no formato que a página entende, sem repetir o que foi enviado."""
-
-    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
-        handler = super().get_route_handler()
-
-        async def handle(request: Request) -> Response:
-            headers = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"}
-            try:
-                await _read_bounded(request)
-                response = await handler(request)
-            except links.ShareRefused as refused:
-                detail = {"code": refused.code, "message": refused.message}
-                return JSONResponse({"detail": detail}, refused.status, headers=headers)
-            except RequestValidationError:
-                # o 422 padrão devolveria o segredo ou a senha que veio no corpo
-                detail = {"code": "invalid", "message": "Confira o que foi enviado."}
-                return JSONResponse({"detail": detail}, 422, headers=headers)
-            except HTTPException as exc:
-                if exc.status_code != 429:
-                    raise
-                detail = {"code": "slow_down", "message": "Muitas tentativas. Aguarde um minuto."}
-                return JSONResponse({"detail": detail}, 429, headers=headers)
-            response.headers.update(headers)
-            return response
-
-        return handle
-
-
-router = APIRouter(prefix="/share/{link_id}", tags=["share"], route_class=SharePublicRoute)
+router = APIRouter(prefix="/share/{link_id}", tags=["share"], route_class=PublicRoute)
 
 
 def _limit(request: Request, action: str, *, per_ip: int, link: tuple[UUID, int] | None) -> None:
