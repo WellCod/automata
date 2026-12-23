@@ -81,14 +81,19 @@ def deliver(
     *,
     attempts: int = 3,
     delivery_id: str | None = None,
+    content_type: str = "application/json",
+    deadline_s: float | None = None,
 ) -> str:
-    """Manda e devolve o resultado legível: "HTTP 200" ou o motivo da falha."""
+    """Manda e devolve o resultado legível: "HTTP 200" ou o motivo da falha.
+
+    `TIMEOUT_S` vale para cada operação de rede; `deadline_s` limita a tentativa inteira.
+    """
     try:
         check_url(webhook.url)
     except EgressDenied as exc:
         return f"recusado: {exc}"
     headers = {
-        "Content-Type": "application/json",
+        "Content-Type": content_type,
         SIGNATURE_HEADER: sign(webhook.secret, body),
         EVENT_HEADER: event,
     }
@@ -101,8 +106,13 @@ def deliver(
             time.sleep(RETRY_WAITS_S[min(attempt - 1, len(RETRY_WAITS_S) - 1)])
         try:
             # sem seguir redirect, com o IP conferido de novo na conexão
-            with guarded_client(timeout=TIMEOUT_S) as client:
-                response = client.post(webhook.url, content=body, headers=headers)
+            # só a situação importa: o corpo da resposta não é lido, nem guardado, e um
+            # destino que responda sem fim não ocupa a memória
+            with (
+                guarded_client(timeout=TIMEOUT_S, deadline_s=deadline_s) as client,
+                client.stream("POST", webhook.url, content=body, headers=headers) as response,
+            ):
+                pass
         except EgressDenied as exc:
             # o DNS mudou desde o check: o IP conferido na conexão caiu em rede interna
             return f"recusado: {exc}"

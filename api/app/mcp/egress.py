@@ -13,6 +13,8 @@ interno à conexão (DNS rebinding).
 import asyncio
 import ipaddress
 import socket
+import ssl
+import time
 from collections.abc import Iterable
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -69,8 +71,58 @@ def resolve_public(host: str, port: int) -> str:
     return ips[0]
 
 
+class _DeadlineStream(httpcore.NetworkStream):
+    """Conexão com prazo para a requisição inteira.
+
+    O prazo do httpx é por operação: um destino que aceite ou devolva um byte de cada vez
+    seguraria a conexão sem limite.
+    """
+
+    # escrita em pedaços: o prazo só é conferido entre um e outro
+    _WRITE_CHUNK = 4096
+
+    def __init__(self, stream: httpcore.NetworkStream, expires_at: float) -> None:
+        self._stream = stream
+        self._expires_at = expires_at
+
+    def _left(self, timeout: float | None, error: type[Exception]) -> float:
+        left = self._expires_at - time.monotonic()
+        if left <= 0:
+            raise error("prazo da requisição esgotado")
+        return left if timeout is None else min(timeout, left)
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        return self._stream.read(max_bytes, self._left(timeout, httpcore.ReadTimeout))
+
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        for start in range(0, len(buffer), self._WRITE_CHUNK):
+            self._stream.write(
+                buffer[start : start + self._WRITE_CHUNK],
+                self._left(timeout, httpcore.WriteTimeout),
+            )
+
+    def close(self) -> None:
+        self._stream.close()
+
+    def start_tls(
+        self,
+        ssl_context: ssl.SSLContext,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> httpcore.NetworkStream:
+        left = self._left(timeout, httpcore.ConnectTimeout)
+        secure = self._stream.start_tls(ssl_context, server_hostname, left)
+        return _DeadlineStream(secure, self._expires_at)
+
+    def get_extra_info(self, info: str) -> Any:
+        return self._stream.get_extra_info(info)
+
+
 class _PinnedBackend(httpcore.SyncBackend):
     """Resolve e confere o host na hora de abrir o TCP e conecta no IP conferido."""
+
+    def __init__(self, deadline_s: float | None = None) -> None:
+        self._deadline_s = deadline_s
 
     def connect_tcp(
         self,
@@ -80,8 +132,12 @@ class _PinnedBackend(httpcore.SyncBackend):
         local_address: str | None = None,
         socket_options: Iterable[Any] | None = None,
     ) -> httpcore.NetworkStream:
+        started = time.monotonic()
         ip = resolve_public(host, port)
-        return super().connect_tcp(ip, port, timeout, local_address, socket_options)
+        stream = super().connect_tcp(ip, port, timeout, local_address, socket_options)
+        if self._deadline_s is None:
+            return stream
+        return _DeadlineStream(stream, started + self._deadline_s)
 
 
 class _PinnedAsyncBackend(httpcore2.AnyIOBackend):
@@ -104,9 +160,11 @@ def guarded_mcp_client(**kwargs: Any) -> httpx2.AsyncClient:
     return httpx2.AsyncClient(transport=transport, trust_env=False, **kwargs)
 
 
-def guarded_client(**kwargs: Any) -> httpx.Client:
+def guarded_client(*, deadline_s: float | None = None, **kwargs: Any) -> httpx.Client:
     """httpx.Client que confere o IP a cada conexão e não segue redirect.
 
+    `deadline_s` limita cada conexão inteira, do DNS à última leitura; sem ele só vale o
+    `timeout` do httpx, que é por operação.
     Ignora proxy das variáveis de ambiente: a conferência seria feita no proxy.
     """
     kwargs.setdefault("follow_redirects", False)
@@ -114,7 +172,7 @@ def guarded_client(**kwargs: Any) -> httpx.Client:
     transport = client._transport
     # o HTTPTransport do httpx 0.28 não recebe backend; o pool do httpcore 1.0 guarda
     # em _network_backend. test_egress confere que a troca vale
-    transport._pool._network_backend = _PinnedBackend()  # type: ignore[attr-defined]
+    transport._pool._network_backend = _PinnedBackend(deadline_s)  # type: ignore[attr-defined]
     return client
 
 
