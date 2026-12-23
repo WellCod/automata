@@ -136,7 +136,7 @@ Um token de integração emitido com a suíte de um config ganha `evals:<id>:rea
 
 ### Caso a partir de conversa
 
-A sugestão lê a conversa no Agno, mascara a entrada e o contexto com todos os tipos de dado pessoal (mais os padrões próprios do agente e do piso), pega até 5 turnos anteriores e propõe as checagens: resposta não vazia, as ferramentas que rodaram sem erro e um critério de juiz de rascunho. Nada é gravado até o usuário salvar.
+A sugestão lê a conversa no Agno, mascara a entrada e o contexto com todos os tipos de dado pessoal (mais os padrões próprios do agente e do piso), pega até 5 turnos anteriores e propõe as checagens: resposta não vazia, as ferramentas que rodaram sem erro e um critério de juiz de rascunho. Nada é gravado até o usuário salvar. Run bloqueado só vira caso depois de alguém marcar o bloqueio como indevido ([módulo 05](../05-guardrails/README.md)); o caso vem sem critério de juiz, porque não houve resposta. A checagem de bloqueio só conta regra que barrou de fato: regra em observação não a satisfaz.
 
 ### CSV
 

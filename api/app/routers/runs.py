@@ -1,12 +1,15 @@
 from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from app.analytics_range import parse_period
-from app.authz import Scope, require_scopes, sees_everyone
+from app.authz import Scope, require_scopes, sees_conversation, sees_everyone
+from app.budget import RULE_BUDGET
 from app.db import SessionDep
+from app.models.run import AgentRun
 from app.privacy import EXECUTION_ERROR, redact_text
 from app.repositories.config import ConfigRepository
 from app.repositories.run import RunMetrics, RunRepository
@@ -37,6 +40,42 @@ class ScreenedTool(BaseModel):
     term: str | None = None
 
 
+BlockVerdict = Literal["correct", "undue"]
+
+
+class ObservedRule(BaseModel):
+    """Regra em observação que teria barrado o run; o motivo só para quem vê a conversa."""
+
+    rule: str
+    reason: str | None = None
+
+
+def rule_reason(detail: dict[str, Any] | None) -> str | None:
+    """Termo, tipos ou categoria de um bloqueio, sem o motivo que o classificador escreveu."""
+    if not detail:
+        return None
+    if detail.get("types"):
+        return ", ".join(str(pii_type) for pii_type in detail["types"])
+    found = detail.get("term") or detail.get("category")
+    if found:
+        return str(found)
+    return f"{detail['size']} caracteres" if detail.get("size") else None
+
+
+def reviewable(run: AgentRun) -> bool:
+    """Só bloqueio de guardrail se revisa: orçamento barra pelo gasto, não pelo conteúdo."""
+    return run.status == "blocked" and bool(run.run_id) and run.blocked_by != RULE_BUDGET
+
+
+def _observed(run: AgentRun, *, with_reason: bool) -> list[ObservedRule]:
+    """Uma entrada por regra. O detalhe sai na retenção e na exclusão; o nome da regra fica."""
+    reasons: dict[str, str | None] = {}
+    if with_reason:
+        for entry in run.observed_detail or []:
+            reasons.setdefault(entry["rule"], rule_reason(entry.get("detail")))
+    return [ObservedRule(rule=rule, reason=reasons.get(rule)) for rule in run.observed_by or []]
+
+
 class AgentRunResponse(BaseModel):
     id: UUID
     agent_config_id: UUID
@@ -48,6 +87,13 @@ class AgentRunResponse(BaseModel):
     error_type: str | None = None
     error_request_id: str | None = None
     blocked_by: str | None = None
+    # revisão do bloqueio (ADR-0063) e se quem pede pode fazê-la: exige ver a conversa
+    block_review: BlockVerdict | None = None
+    reviewable: bool = False
+    # termo, tipo ou categoria que barrou; só para quem pode ver a conversa
+    block_reason: str | None = None
+    # regras em observação que teriam barrado (ADR-0063)
+    observed: list[ObservedRule] = []
     screened_tools: list[ScreenedTool] = []
     # run encerrado antes do fim sem ser erro, ex.: run_cost_limit (ADR-0031)
     stop_reason: str | None = None
@@ -79,6 +125,9 @@ class AgentMetricsResponse(BaseModel):
     period_days: int
     blocked_runs: int = 0
     blocked_by: dict[str, int] = {}
+    # runs que uma regra em observação teria barrado (ADR-0063); não contam como bloqueio
+    observed_runs: int = 0
+    observed_by: dict[str, int] = {}
 
 
 def _parse_period(period: str) -> int:
@@ -88,7 +137,7 @@ def _parse_period(period: str) -> int:
 
 
 def _to_metrics_response(
-    run_metrics: RunMetrics, blocked_by: dict[str, int]
+    run_metrics: RunMetrics, blocked_by: dict[str, int], observed: tuple[int, dict[str, int]]
 ) -> AgentMetricsResponse:
     return AgentMetricsResponse(
         total_runs=run_metrics.total_runs,
@@ -98,6 +147,8 @@ def _to_metrics_response(
         period_days=run_metrics.period_days,
         blocked_runs=run_metrics.blocked_runs,
         blocked_by=blocked_by,
+        observed_runs=observed[0],
+        observed_by=observed[1],
     )
 
 
@@ -118,6 +169,7 @@ def get_metrics(
     return _to_metrics_response(
         run_repo.metrics(config_id, since=since, period_days=days),
         run_repo.blocked_by_rule(since=since, config_id=config_id),
+        run_repo.observed_by_rule(since=since, config_id=config_id),
     )
 
 
@@ -136,6 +188,7 @@ def list_runs(
     since: datetime | None = Query(default=None),  # noqa: B008
     until: datetime | None = Query(default=None),  # noqa: B008
     record_id: UUID | None = Query(default=None),  # noqa: B008
+    observed: bool = Query(default=False),  # noqa: B008
 ) -> RunsPage:
     """Execuções paginadas do config; quem não é owner vê o usuário mascarado."""
     config = ConfigRepository(session).get_config(config_id)
@@ -156,6 +209,7 @@ def list_runs(
         until=until,
         record_id=record_id,
         user_id=user_id,
+        observed=observed,
     )
     # consumo do workflow é o das etapas, gravado nos agentes e times que rodaram
     # por run_id: (etapas, tokens, custo)
@@ -182,6 +236,12 @@ def list_runs(
                 error_type=run.error_type if everyone else None,
                 error_request_id=run.error_request_id if everyone else None,
                 blocked_by=run.blocked_by,
+                block_review=run.block_review,
+                reviewable=reviewable(run) and sees_conversation(request, run.user_id),
+                block_reason=rule_reason(run.block_detail)
+                if sees_conversation(request, run.user_id)
+                else None,
+                observed=_observed(run, with_reason=sees_conversation(request, run.user_id)),
                 screened_tools=[
                     ScreenedTool(
                         tool=redact_text(screened["tool"], personal=True), rule=screened["rule"]

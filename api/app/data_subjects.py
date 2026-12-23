@@ -35,6 +35,7 @@ _EXPORT_DIAGNOSTICS = frozenset(
         "pending_steps",
         "review_log",
         "screened_tools",
+        "observed_detail",
         "tools",
         "tool_calls",
         "tool_args",
@@ -248,6 +249,7 @@ def build_export(user_id: str) -> dict[str, Any]:
                 "review_log": run.review_log,
                 "screened_tools": run.screened_tools,
                 "block_detail": run.block_detail,
+                "observed_detail": run.observed_detail,
                 "pending_tools": run.pending_tools,
                 "pending_steps": run.pending_steps,
                 "error": run.error,
@@ -504,6 +506,7 @@ def erase(user_id: str) -> dict[str, int]:
                     review_log=None,
                     screened_tools=None,
                     block_detail=None,
+                    observed_detail=None,
                     # conteúdo de conversa que o run guardava (Fase 43)
                     pending_tools=None,
                     pending_steps=None,

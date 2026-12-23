@@ -10,6 +10,7 @@ import time
 from sqlalchemy.orm import Session
 
 from app.db import get_engine
+from app.guardrails.observation import split
 from app.models.instance_guardrails import InstanceGuardrails
 from app.schemas.config import (
     ClassifierRule,
@@ -109,7 +110,17 @@ def _output(base: OutputRule, own: OutputRule) -> OutputRule:
 
 
 def effective(base: GuardrailSettings | None, own: GuardrailSettings) -> GuardrailSettings:
-    """Guardrails do agente endurecidos pelo piso `base`; sem piso, os do agente."""
+    """Guardrails do agente endurecidos pelo piso `base`; sem piso, os do agente.
+
+    O que o agente deixou em observação (ADR-0063) sai antes da combinação e segue à parte.
+    """
+    enforced, observed = split(own)
+    combined = _harden(base, enforced)
+    return combined if observed is None else combined.with_observed(observed, own.observe)
+
+
+def _harden(base: GuardrailSettings | None, own: GuardrailSettings) -> GuardrailSettings:
+    """Combinação do piso com as regras que o agente aplica."""
     if base is None:
         return own
     limits = [limit for limit in (base.max_input_chars, own.max_input_chars) if limit is not None]

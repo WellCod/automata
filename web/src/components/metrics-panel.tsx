@@ -8,7 +8,7 @@ import { BudgetSection } from "@/components/budget-section";
 import { Button } from "@/components/ui/button";
 import { InfoHint } from "@/components/ui/info-hint";
 import client from "@/lib/api/client";
-import { blockedHint } from "@/lib/guardrail-labels";
+import { blockedHint, observedHint } from "@/lib/guardrail-labels";
 import { LATENCY_HINTS } from "@/lib/metric-hints";
 import type { components } from "@/lib/api/schema.d.ts";
 
@@ -118,6 +118,14 @@ export function MetricsPanel({ agentId }: Props) {
             value={String(data.blocked_runs ?? 0)}
             sub={blockedHint(data.blocked_by ?? {})}
           />
+          {!!data.observed_runs && (
+            <MetricCard
+              label="Em observação"
+              value={String(data.observed_runs)}
+              sub={observedHint(data.observed_by ?? {})}
+              hint="Execuções que uma regra em observação teria barrado. Elas seguiram e não contam como bloqueio."
+            />
+          )}
         </div>
       )}
 

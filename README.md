@@ -177,6 +177,8 @@ Agente e time novos já nascem com defesa: limite de 20 mil caracteres na mensag
 - **Na resposta:** dado pessoal ou termo proibido troca a resposta antes de ela sair. Um classificador por modelo pode julgar também a resposta: ofensa, assunto fora do escopo ou vazamento das instruções internas.
 - **Piso da instância:** o owner define o mínimo que todo agente e time segue, como mascarar CPF ou barrar injeção. O agente só pode endurecer, e o piso vale no próximo run, sem publicar de novo ([ADR-0034](docs/adr/0034-guardrails-da-instancia-e-classificador-na-saida.md)).
 
+- **Observar antes de barrar:** cada regra pode só registrar o que barraria, sem afetar o run nem afrouxar o piso. Um simulador mostra o que cada regra faria com um texto, e um bloqueio indevido vira caso de teste ([ADR-0063](docs/adr/0063-guardrails-em-observacao.md)).
+
 Execuções barradas aparecem como **bloqueadas**, com a regra, separadas de falha no analytics.
 
 ![Guardrails do agente com tratamento de dados pessoais e injeção de prompt](docs/img/guardrails.png)

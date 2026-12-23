@@ -46,6 +46,9 @@ class GlobalMetricsSummary(CostCoverage):
     # barrados por guardrail (ADR-0013), fora da taxa de erro
     blocked_runs: int = 0
     blocked_by: dict[str, int] = {}
+    # o que as regras em observação teriam barrado (ADR-0063), fora dos bloqueios
+    observed_runs: int = 0
+    observed_by: dict[str, int] = {}
     p50_ms: float | None
     p95_ms: float | None
     total_tokens: int
@@ -163,7 +166,12 @@ def summarize(
     evals = usage_repo.eval_summary(
         since=since, until=until, agent_config_id=agent_id, include_workflow_steps=include_steps
     )
+    observed_runs, observed_by = runs.observed_by_rule(
+        since=since, until=until, config_id=agent_id, top_level=agent_id is None
+    )
     return GlobalMetricsSummary(
+        observed_runs=observed_runs,
+        observed_by=observed_by,
         total_runs=metrics.total_runs,
         error_rate=metrics.error_rate,
         blocked_runs=metrics.blocked_runs,

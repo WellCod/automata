@@ -148,6 +148,11 @@ def check_hard_stop(
         )
 
 
+def check_cached_hard_stop(model_ids: tuple[str, ...] = ()) -> None:
+    """O exame do hook, para chamada de modelo fora do run (simulador, ADR-0063)."""
+    check_hard_stop(_cached_hard_stop(), model_ids)
+
+
 class InstanceBudgetGuardrail(_Guardrail):
     """Pre-hook que barra o run quando a instância chegou ao teto do mês."""
 

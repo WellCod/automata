@@ -25,6 +25,7 @@ import {
   GuardrailsEditor,
   withDefaults,
 } from "@/components/guardrails-editor";
+import { GuardrailSimulator } from "@/components/guardrail-simulator";
 import { ConfigLoadError, ConfigLoading } from "@/components/config-load-state";
 import { EvalSuitePanel } from "@/components/eval-suite-panel";
 import { MemoriesPanel } from "@/components/memories-panel";
@@ -461,12 +462,15 @@ export default function TeamEditPage() {
               name="guardrails"
               control={form.control}
               render={({ field }) => (
-                <GuardrailsEditor
-                  externalResources={mcpServers.length > 0 || knowledge.length > 0}
-                  value={field.value}
-                  onChange={field.onChange}
-                  floor={floor}
-                />
+                <>
+                  <GuardrailsEditor
+                    externalResources={mcpServers.length > 0 || knowledge.length > 0}
+                    value={field.value}
+                    onChange={field.onChange}
+                    floor={floor}
+                  />
+                  <GuardrailSimulator configId={id} guardrails={field.value} />
+                </>
               )}
             />
 

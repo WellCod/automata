@@ -930,6 +930,51 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/configs/{config_id}/guardrails/simulate": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Simulate Guardrails
+     * @description O que cada regra faria com o texto, sem chamar o agente nem gravar o texto.
+     *
+     *     A trilha de auditoria leva só o ponto de entrada e se houve chamada de modelo.
+     */
+    post: operations["simulate_guardrails_api_v1_configs__config_id__guardrails_simulate_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/configs/{config_id}/runs/{run_id}/block-review": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Review Block
+     * @description Marca o bloqueio como certo ou indevido; o indevido pode virar caso de teste.
+     *
+     *     Quem revisa precisa poder ler a conversa: sem ela o veredito seria um palpite. Quem
+     *     decidiu e quando ficam na trilha de auditoria.
+     */
+    put: operations["review_block_api_v1_configs__config_id__runs__run_id__block_review_put"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/instance-guardrails": {
     parameters: {
       query?: never;
@@ -1354,64 +1399,6 @@ export interface paths {
      * @description Estado da suíte de cada config que já rodou: para a lista de agentes e times.
      */
     get: operations["list_suite_status_api_v1_eval_status_get"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/configs/{config_id}/eval-tools": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Suite Tools
-     * @description Ferramentas que a suíte executa de verdade; sem alvo, no rascunho ou na vigente.
-     */
-    get: operations["suite_tools_api_v1_configs__config_id__eval_tools_get"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/configs/{config_id}/eval-model-comparisons": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** List Comparisons */
-    get: operations["list_comparisons_api_v1_configs__config_id__eval_model_comparisons_get"];
-    put?: never;
-    /**
-     * Start Comparison
-     * @description Roda a suíte uma vez por modelo, em background, sem mexer no rascunho (ADR-0064).
-     */
-    post: operations["start_comparison_api_v1_configs__config_id__eval_model_comparisons_post"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/configs/{config_id}/eval-model-comparisons/{comparison_id}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** Get Comparison */
-    get: operations["get_comparison_api_v1_configs__config_id__eval_model_comparisons__comparison_id__get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -2501,26 +2488,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/api/v1/operations/stopped-suites": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Stopped Suites
-     * @description Suítes agendadas paradas à espera do aceite de ferramentas reais (ADR-0064).
-     */
-    get: operations["stopped_suites_api_v1_operations_stopped_suites_get"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   "/api/v1/operations/otlp-queue": {
     parameters: {
       query?: never;
@@ -3195,6 +3162,18 @@ export interface components {
       blocked_by: {
         [key: string]: number;
       };
+      /**
+       * Observed Runs
+       * @default 0
+       */
+      observed_runs: number;
+      /**
+       * Observed By
+       * @default {}
+       */
+      observed_by: {
+        [key: string]: number;
+      };
     };
     /** AgentRunResponse */
     AgentRunResponse: {
@@ -3224,6 +3203,20 @@ export interface components {
       error_request_id?: string | null;
       /** Blocked By */
       blocked_by?: string | null;
+      /** Block Review */
+      block_review?: ("correct" | "undue") | null;
+      /**
+       * Reviewable
+       * @default false
+       */
+      reviewable: boolean;
+      /** Block Reason */
+      block_reason?: string | null;
+      /**
+       * Observed
+       * @default []
+       */
+      observed: components["schemas"]["ObservedRule"][];
       /**
        * Screened Tools
        * @default []
@@ -3593,6 +3586,18 @@ export interface components {
       versions: {
         [key: string]: number;
       };
+    };
+    /** BlockReviewInput */
+    BlockReviewInput: {
+      /** Verdict */
+      verdict: ("correct" | "undue") | null;
+    };
+    /** BlockReviewResponse */
+    BlockReviewResponse: {
+      /** Run Id */
+      run_id: string;
+      /** Verdict */
+      verdict: ("correct" | "undue") | null;
     };
     /**
      * BlockedCheck
@@ -3973,14 +3978,6 @@ export interface components {
        * @enum {string}
        */
       on_failure: "allow" | "block";
-    };
-    /** ComparedModel */
-    ComparedModel: {
-      /** Model Id */
-      model_id: string;
-      run: components["schemas"]["EvalRunSummary"];
-      /** Avg Duration Ms */
-      avg_duration_ms: number | null;
     };
     /** ConditionNode */
     ConditionNode: {
@@ -4617,10 +4614,6 @@ export interface components {
         | components["schemas"]["StepsCheck"]
         | components["schemas"]["SchemaCheck"]
       )[];
-      /** Tool Responses */
-      tool_responses?: {
-        [key: string]: string;
-      };
       /** Source Run Id */
       source_run_id?: string | null;
     };
@@ -4651,10 +4644,6 @@ export interface components {
         | components["schemas"]["StepsCheck"]
         | components["schemas"]["SchemaCheck"]
       )[];
-      /** Tool Responses */
-      tool_responses: {
-        [key: string]: string;
-      };
       /** Source Run Id */
       source_run_id: string | null;
       /** Position */
@@ -4819,8 +4808,6 @@ export interface components {
       finished_at: string | null;
       /** Content Expired At */
       content_expired_at?: string | null;
-      /** Model Id */
-      model_id?: string | null;
       /** Results */
       results: components["schemas"]["EvalResultResponse"][];
     };
@@ -4891,8 +4878,6 @@ export interface components {
       finished_at: string | null;
       /** Content Expired At */
       content_expired_at?: string | null;
-      /** Model Id */
-      model_id?: string | null;
     };
     /** EvalScheduleInput */
     EvalScheduleInput: {
@@ -4916,8 +4901,6 @@ export interface components {
        * @default true
        */
       enabled: boolean;
-      /** Accept Tools */
-      accept_tools?: string[] | null;
     };
     /** EvalScheduleResponse */
     EvalScheduleResponse: {
@@ -4947,16 +4930,6 @@ export interface components {
       last_run_id: string | null;
       /** Last Error */
       last_error: string | null;
-      /** Accepted Tools */
-      accepted_tools: string[] | null;
-      /** Accepted By */
-      accepted_by: string | null;
-      /** Accepted At */
-      accepted_at: string | null;
-      /** Pending Tools */
-      pending_tools: string[];
-      /** Blocked At */
-      blocked_at: string | null;
       /** Webhook Host */
       webhook_host: string | null;
       /** Webhook Last Status */
@@ -5114,6 +5087,18 @@ export interface components {
       blocked_by: {
         [key: string]: number;
       };
+      /**
+       * Observed Runs
+       * @default 0
+       */
+      observed_runs: number;
+      /**
+       * Observed By
+       * @default {}
+       */
+      observed_by: {
+        [key: string]: number;
+      };
       /** P50 Ms */
       p50_ms: number | null;
       /** P95 Ms */
@@ -5204,6 +5189,16 @@ export interface components {
        * @default Não posso ajudar com essa mensagem por aqui.
        */
       blocked_message: string;
+      /** Observe */
+      observe?: (
+        | "input_too_long"
+        | "prompt_injection"
+        | "off_topic"
+        | "classifier"
+        | "moderation"
+        | "output_not_allowed"
+        | "output_classifier"
+      )[];
     };
     /** HTTPValidationError */
     HTTPValidationError: {
@@ -5520,11 +5515,6 @@ export interface components {
        * @default 7
        */
       threshold: number;
-      /**
-       * Repeat
-       * @default 1
-       */
-      repeat: number;
     };
     /** JwtRotation */
     JwtRotation: {
@@ -5894,8 +5884,6 @@ export interface components {
       input_schema?: {
         [key: string]: unknown;
       };
-      /** Read Only */
-      read_only?: boolean | null;
     };
     /** McpToolReviewApprover */
     McpToolReviewApprover: {
@@ -6008,36 +5996,15 @@ export interface components {
        */
       created_at: string;
     };
-    /** ModelComparison */
-    ModelComparison: {
-      /**
-       * Id
-       * Format: uuid
-       */
-      id: string;
-      /**
-       * Status
-       * @enum {string}
-       */
-      status: "running" | "completed";
-      /** Version Number */
-      version_number: number;
-      /**
-       * Created At
-       * Format: date-time
-       */
-      created_at: string;
-      /** Models */
-      models: components["schemas"]["ComparedModel"][];
-    };
-    /** ModelComparisonCreate */
-    ModelComparisonCreate: {
-      /** Version Id */
-      version_id?: string | null;
-      /** Models */
-      models: string[];
-      /** Judge Model */
-      judge_model?: string | null;
+    /**
+     * ObservedRule
+     * @description Regra em observação que teria barrado o run; o motivo só para quem vê a conversa.
+     */
+    ObservedRule: {
+      /** Rule */
+      rule: string;
+      /** Reason */
+      reason?: string | null;
     };
     /** OidcCallback */
     OidcCallback: {
@@ -6654,6 +6621,54 @@ export interface components {
       /** Done */
       done: boolean;
     };
+    /** SimulatedRuleResponse */
+    SimulatedRuleResponse: {
+      /** Rule */
+      rule: string;
+      /**
+       * Mode
+       * @enum {string}
+       */
+      mode: "enforced" | "observed" | "off";
+      /**
+       * Outcome
+       * @enum {string}
+       */
+      outcome: "passed" | "masked" | "blocked" | "removed" | "not_run" | "unavailable";
+      /** Detail */
+      detail?: string | null;
+      /** Excerpt */
+      excerpt?: string | null;
+    };
+    /** SimulationInput */
+    SimulationInput: {
+      /** Text */
+      text: string;
+      /**
+       * Stage
+       * @default input
+       * @enum {string}
+       */
+      stage: "input" | "tool_result" | "output";
+      /** Version Id */
+      version_id?: string | null;
+      guardrails?: components["schemas"]["GuardrailSettings"] | null;
+      /**
+       * External Checks
+       * @default false
+       */
+      external_checks: boolean;
+    };
+    /** SimulationResponse */
+    SimulationResponse: {
+      /**
+       * Version Id
+       * Format: uuid
+       */
+      version_id: string;
+      /** Rules */
+      rules: components["schemas"]["SimulatedRuleResponse"][];
+    };
     /** StepNode */
     StepNode: {
       /**
@@ -6732,23 +6747,6 @@ export interface components {
        */
       exclusive: boolean;
     };
-    /** StoppedSuite */
-    StoppedSuite: {
-      /**
-       * Config Id
-       * Format: uuid
-       */
-      config_id: string;
-      /** Name */
-      name: string;
-      /** Kind */
-      kind: string;
-      /**
-       * Blocked At
-       * Format: date-time
-       */
-      blocked_at: string;
-    };
     /** SubjectInventory */
     SubjectInventory: {
       /** User Id */
@@ -6775,40 +6773,6 @@ export interface components {
        * Format: date-time
        */
       created_at: string;
-    };
-    /**
-     * SuiteTool
-     * @description Ferramenta MCP que a suíte alcança no agente, nos membros ou nas etapas.
-     */
-    SuiteTool: {
-      /** Name */
-      name: string;
-      /** Read Only */
-      read_only: boolean | null;
-      /** Requires Confirmation */
-      requires_confirmation: boolean;
-      /** Simulated Cases */
-      simulated_cases: number;
-      /** Real */
-      real: boolean;
-    };
-    /**
-     * SuiteToolsReport
-     * @description O que a suíte executa de verdade numa versão (ADR-0064).
-     */
-    SuiteToolsReport: {
-      /** Version Id */
-      version_id: string | null;
-      /** Total Cases */
-      total_cases: number;
-      /** Tools */
-      tools: components["schemas"]["SuiteTool"][];
-      /** Real */
-      real: string[];
-      /** Writes */
-      writes: string[];
-      /** Unmatched */
-      unmatched: string[];
     };
     /** TeamMember */
     TeamMember: {
@@ -8918,6 +8882,77 @@ export interface operations {
       };
     };
   };
+  simulate_guardrails_api_v1_configs__config_id__guardrails_simulate_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        config_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SimulationInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SimulationResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  review_block_api_v1_configs__config_id__runs__run_id__block_review_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        config_id: string;
+        run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["BlockReviewInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BlockReviewResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   get_floor_api_v1_instance_guardrails_get: {
     parameters: {
       query?: never;
@@ -9818,137 +9853,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["EvalSuiteStatus"][];
-        };
-      };
-    };
-  };
-  suite_tools_api_v1_configs__config_id__eval_tools_get: {
-    parameters: {
-      query?: {
-        target?: ("draft" | "current") | null;
-      };
-      header?: never;
-      path: {
-        config_id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["SuiteToolsReport"];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  list_comparisons_api_v1_configs__config_id__eval_model_comparisons_get: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        config_id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ModelComparison"][];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  start_comparison_api_v1_configs__config_id__eval_model_comparisons_post: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        config_id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["ModelComparisonCreate"];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      202: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ModelComparison"];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  get_comparison_api_v1_configs__config_id__eval_model_comparisons__comparison_id__get: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        config_id: string;
-        comparison_id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ModelComparison"];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -12049,26 +11953,6 @@ export interface operations {
       };
     };
   };
-  stopped_suites_api_v1_operations_stopped_suites_get: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["StoppedSuite"][];
-        };
-      };
-    };
-  };
   otlp_queue_health_api_v1_operations_otlp_queue_get: {
     parameters: {
       query?: never;
@@ -12131,6 +12015,7 @@ export interface operations {
         since?: string | null;
         until?: string | null;
         record_id?: string | null;
+        observed?: boolean;
       };
       header?: never;
       path: {

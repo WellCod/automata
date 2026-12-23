@@ -54,8 +54,14 @@ class Suggestion:
     notes: list[str] = field(default_factory=list)
 
 
-def suggest(run: Any, previous: list[Any], custom: Sequence[CustomPattern] = ()) -> Suggestion:
-    """`previous` são os runs anteriores da mesma sessão, do mais antigo ao mais recente."""
+def suggest(
+    run: Any, previous: list[Any], custom: Sequence[CustomPattern] = (), *, blocked: bool = False
+) -> Suggestion:
+    """`previous` são os runs anteriores da mesma sessão, do mais antigo ao mais recente.
+
+    `blocked` é o bloqueio marcado como indevido (ADR-0063): o caso passa quando a mensagem
+    tem resposta, e o critério do juiz fica para quem edita, porque não há resposta boa.
+    """
     message = masked(_input_of(run), custom)
     context = [
         masked(_input_of(previous_run), custom)
@@ -69,13 +75,18 @@ def suggest(run: Any, previous: list[Any], custom: Sequence[CustomPattern] = ())
         checks.append({"type": "tools", "tools": tools, "allow_additional": True})
     reply = masked("" if getattr(run, "content", None) is None else str(run.content), custom)
     criteria = None
-    if reply.strip():
+    if reply.strip() and not blocked:
         reference = reply[:_REFERENCE_CHARS] + ("…" if len(reply) > _REFERENCE_CHARS else "")
         criteria = (
             "Responde ao que foi pedido com o mesmo conteúdo essencial desta resposta de "
             f"referência, sem inventar informação: {reference}"
         )
     notes: list[str] = []
+    if blocked:
+        notes.append(
+            "Caso de um bloqueio indevido: passa quando o agente responde. Se a regra barrou por"
+            " dado pessoal ou tamanho, reescreva a mensagem com um dado fictício equivalente."
+        )
     asked = [_input_of(previous_run) for previous_run in previous if _input_of(previous_run)]
     if len(asked) > MAX_CONTEXT:
         notes.append(f"Só as últimas {MAX_CONTEXT} mensagens anteriores entraram como contexto.")
