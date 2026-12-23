@@ -16,6 +16,7 @@ from sqlalchemy.orm import InstrumentedAttribute, Session
 from app.db import get_engine
 from app.logging_config import configure_logging
 from app.models.alert import AlertDestination
+from app.models.audit import AuditExport
 from app.models.channel import Channel
 from app.models.eval import EvalSchedule
 from app.models.integration import Integration
@@ -37,6 +38,8 @@ ENCRYPTED: dict[str, InstrumentedAttribute[Any]] = {
     "channel": Channel.credentials_encrypted,
     # webhook de saída das integrações (ADR-0057)
     "integration_webhook": Integration.webhook_encrypted,
+    # destino externo da trilha (ADR-0062)
+    "audit_export": AuditExport.webhook_encrypted,
 }
 
 

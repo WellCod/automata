@@ -268,11 +268,20 @@ def purge(session: Session, now: datetime, days: int | None = None) -> int:
         days = get_settings().audit_retention_days
     if days <= 0:
         return 0
+    from app import audit_export
+
+    cutoff = now - timedelta(days=days)
+    # com destino externo, o que ele ainda não recebeu ganha mais prazo (ADR-0062)
+    waiting = audit_export.unsent_filter(session)
+    expired = AuditEvent.created_at < cutoff
     result = session.execute(
-        delete(AuditEvent).where(AuditEvent.created_at < now - timedelta(days=days))
+        delete(AuditEvent).where(expired if waiting is None else expired & ~waiting)
     )
+    deleted = int(getattr(result, "rowcount", 0) or 0)
+    if waiting is not None:
+        deleted += audit_export.drop_overdue(session, waiting, cutoff, now)
     session.commit()
-    return int(getattr(result, "rowcount", 0) or 0)
+    return deleted
 
 
 _last_purge: date | None = None
@@ -343,6 +352,24 @@ def page(
         )
     query = query.order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).limit(limit)
     return list(session.scalars(query))
+
+
+def exported(event: AuditEvent) -> dict[str, Any]:
+    """O que sai da instância sobre um evento, igual no CSV e no envio contínuo (ADR-0062).
+
+    É o único lugar que escolhe os campos: remoção nova vale para as duas saídas. O alvo do
+    path (`params`) não sai, e o titular excluído já está com o pseudônimo na própria linha.
+    """
+    return {
+        "created_at": event.created_at.astimezone(UTC).isoformat(),
+        "actor": event.actor,
+        "action": event.action,
+        "config_id": str(event.config_id) if event.config_id else None,
+        "status_code": event.status_code,
+        "ip": event.ip,
+        "request_id": event.request_id,
+        "detail": event.detail or None,
+    }
 
 
 def _escape(text: str) -> str:

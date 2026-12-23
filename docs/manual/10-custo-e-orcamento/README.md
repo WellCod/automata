@@ -128,6 +128,7 @@ O poller roda a cada minuto e checa orçamentos, orçamentos de quem chama, erro
 | `knowledge.stale` | Conteúdo além do prazo escolhido na base, no máximo um aviso por dia ([módulo 04](../04-conhecimento/README.md)) |
 | `knowledge.sync_failing` | Conector ou página agendada com duas falhas seguidas |
 | `mcp.changed` | Ferramenta **aprovada** que mudou de contrato ou sumiu da lista ([módulo 06](../06-ferramentas-mcp-e-aprovacoes/README.md)) |
+| `audit_export.failing`, `audit_export.recovered` | Envio da trilha parado (5 falhas seguidas) e de volta, uma vez cada ([módulo 11](../11-acesso-e-seguranca/README.md#envio-contínuo-da-trilha)) |
 
 ### Origem e cobertura do custo
 

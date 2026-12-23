@@ -111,6 +111,7 @@ As tabelas do Automata têm migrations Alembic em `api/alembic/versions/`. As do
 | Backup | `last-success` e `last-failure` no volume `backup_status` | falhou depois do último sucesso ou 26 horas sem sucesso |
 | Fila | jobs do Agno | o job mais antigo espera há mais de 15 minutos (falha nas últimas 24 horas é atenção) |
 | Canais | mensagens recusadas nas últimas 24 horas | 3 ou mais recusas no mesmo canal desde o último envio aceito (menos que isso é atenção) |
+| Envio da trilha | cursor e fila de `audit_export` | 5 falhas seguidas, evento esperando há mais de 1 hora sem nenhum lote aceito nesse tempo, ou destino ligado com o poller desligado (falha recente, pausa e perda nos últimos 30 dias são atenção) |
 
 - **Desligado** é escolha de configuração (`BACKUP_BUCKET` vazio, `INGEST_WORKER=false`, retenção em 0) e não conta como falha. **Atenção** é o que está ligado e ainda não rodou nenhuma vez.
 - Os batimentos ficam em `instance_heartbeat`, uma linha por parte. Com réplicas, vale o mais recente.

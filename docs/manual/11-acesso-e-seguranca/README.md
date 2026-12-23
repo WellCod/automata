@@ -69,6 +69,7 @@ Configurado por variável de ambiente (`OIDC_*`). Aparece um botão com o nome d
 
 - **Chaves** mostra o estado de uma troca de chaves: o que ainda está na chave anterior. O passo a passo está em [`docs/rotacao-de-chaves.md`](../../rotacao-de-chaves.md).
 - **Auditoria** lista as ações com filtro por pessoa, ação e período, e exporta em CSV. A aba **Versões** de cada agente mostra o histórico de ações dele.
+- **Auditoria → Envio contínuo** manda a trilha ao SIEM da empresa. Informe a URL, escolha se começa de agora ou do início da trilha guardada e guarde o segredo, que aparece uma vez. A tela mostra o último envio, o que falta e o motivo da última falha. Dá para testar, pausar, trocar a URL (continua de onde parou) e remover. Para ser avisado quando o envio parar, assine **Envio da trilha de auditoria parou** em Alertas.
 
 ## 4. Como funciona por dentro
 
@@ -173,10 +174,24 @@ Nas ações de produção (publicar, rollback, canário, usuários, piso), a rot
 
 O IP é o da pessoa, repassado pelo painel. Quando a API só conhece o endereço do proxy, a coluna fica vazia. O login por SSO recusado entra com o motivo em código (`provider`, `role`, `domain` ou `account`). Quem tem conta no painel continua como autor mesmo depois de apagar os próprios dados; o pseudônimo entra quando a conta é removida ([ADR-0056](../../adr/0056-trilha-do-proprio-titular.md)).
 
+### Envio contínuo da trilha
+
+Um destino por instância ([ADR-0062](../../adr/0062-envio-da-trilha.md)). O poller acorda `audit_export.send_round` a cada minuto, em thread própria:
+
+1. **Reserva:** trava a linha de `audit_export`, lê até 500 eventos depois do cursor (`sent_seq`), grava a reserva de 3 minutos e confirma. Se não há evento numerado, numera os próximos já confirmados.
+2. **Envia** o lote assinado, sem transação aberta.
+3. **Grava o resultado**, se a reserva ainda for dele: 2xx avança o cursor; o resto conta falha e marca a próxima tentativa.
+
+- O número (`seq`) é dado depois do commit do evento, por quem envia. Dar na inserção perderia o evento de uma transação lenta.
+- `audit.exported` é o único lugar que escolhe os campos, para o CSV e para o envio. Campo novo ou remoção nova vai ali.
+- `audit_export.unsent_filter` segura a retenção para o que não saiu, por até 30 dias; o que passa disso conta em `lost_events`.
+- A linha de `audit_export` não é apagada ao remover o destino: `last_seq` não pode voltar.
+- O formato para quem recebe está em [`docs/api-integracao.md`](../../api-integracao.md#trilha-de-auditoria-no-siem).
+
 ### Troca de chaves
 
 - **JWT:** nova chave privada, a pública antiga em `JWT_PREVIOUS_PUBLIC_KEY` até os tokens velhos vencerem.
-- **Segredos cifrados:** nova `MCP_SECRETS_KEY`, a antiga em `MCP_SECRETS_PREVIOUS_KEY`, e `python -m app.rotate_secrets` recifra numa transação só as sete colunas cifradas (webhook de saída das integrações, headers MCP, webhooks da suíte e de alertas, credencial e segredo de webhook dos conectores, credencial dos canais).
+- **Segredos cifrados:** nova `MCP_SECRETS_KEY`, a antiga em `MCP_SECRETS_PREVIOUS_KEY`, e `python -m app.rotate_secrets` recifra numa transação só as oito colunas cifradas (webhook de saída das integrações, destino da trilha, headers MCP, webhooks da suíte e de alertas, credencial e segredo de webhook dos conectores, credencial dos canais).
 - **Chave privada vazada:** troca **sem** `JWT_PREVIOUS_PUBLIC_KEY`, porque quem tem a privada velha assina tokens que a anterior aceitaria.
 
 ### Ordem dos middlewares
@@ -194,11 +209,12 @@ Do mais externo para o mais interno: bloqueio de WebSocket → request-id → he
 | Rotas | `api/app/routers/auth.py`, `users.py`, `audit.py`, `key_rotation.py` |
 | Revogação e ator | `api/app/integrations.py` (`RevokedTokens`, `RevocationMiddleware`) |
 | Trilha | `api/app/audit.py` |
+| Envio da trilha | `api/app/audit_export.py`, `api/app/routers/audit_destination.py`, `web/src/components/audit-destination.tsx` |
 | Link de teste | `api/app/routers/share_public.py`, `api/app/share/links.py`, `web/src/lib/bff/share.ts` |
 | IP, limites e WebSocket | `api/app/proxy.py`, `rate_limit.py`, `run_limit.py`, `websocket_guard.py` |
 | Segredos e rotação | `api/app/secrets.py`, `rotate_secrets.py` |
 | Headers e ordem dos middlewares | `api/app/main.py` |
-| Migrations | `0004` (usuários), `0012` (revogação), `0016` (corte), `0035` (kid), `0055` (trilha), `0056`/`0057` (SSO), `0059` (senha provisória e reset), `0085` (convite e sessões) |
+| Migrations | `0004` (usuários), `0012` (revogação), `0016` (corte), `0035` (kid), `0055` (trilha), `0056`/`0057` (SSO), `0059` (senha provisória e reset), `0085` (convite e sessões), `0092` (envio da trilha) |
 | Painel | `web/src/proxy.ts`, `web/src/app/api/[...proxy]/`, `web/src/app/api/auth/`, `web/src/lib/bff/`, `web/src/lib/api/users.ts` (`useCan`), `web/src/lib/session-renewal.ts`, páginas `login`, `convite`, `trocar-senha`, `minhas-sessoes`, `usuarios`, `chaves`, `auditoria`, `web/next.config.ts` (CSP) |
 
 ## 6. Decisões
@@ -212,6 +228,7 @@ Do mais externo para o mais interno: bloqueio de WebSocket → request-id → he
 | [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | Senha própria, troca obrigatória, recuperação por e-mail; MFA pelo SSO | — |
 | [0058](../../adr/0058-convite-e-sessoes.md) | Convite por link de uso único, renovação com uso até 12 horas e sessões que se encerram uma a uma | Token longo; sessão opaca no lugar do JWT |
 | [0059](../../adr/0059-link-de-teste.md) | Link de teste com segredo no fragmento e credencial própria do visitante | Conta provisória |
+| [0062](../../adr/0062-envio-da-trilha.md) | Trilha enviada em ordem a um destino, com cursor no banco e número dado depois do commit | Syslog; conector por SIEM; sequência na inserção |
 
 ## 7. Problemas e bugs que resolvemos
 
@@ -336,6 +353,7 @@ A trilha registra as leituras de traces, revisões e aprovações pendentes. A r
 - **CSRF só pela `Origin`:** requisição sem `Origin` passa (o cookie é `sameSite=lax`).
 - **CSP** com `'unsafe-inline'` em `script-src`.
 - **A trilha não é imutável** e o pseudônimo do titular é sha256 sem chave (riscos aceitos).
+- **Envio da trilha:** um destino por instância, até um minuto de atraso, e nada sai com o poller desligado. O destino que recusa um evento segura os seguintes até ser corrigido. O que já saiu não é alcançado pela exclusão de um titular. Uma cópia restaurada do banco envia para o mesmo destino: pause antes.
 - **Durante uma troca de chave**, um token roubado assinado com a chave velha vale até vencer.
 - **`useCan` libera tudo** enquanto o `/me` carrega; quem garante a permissão é a API.
 - **Rotas do AgentOS fora do mapa de scopes** do Agno aceitam qualquer token válido.
@@ -355,6 +373,7 @@ A trilha registra as leituras de traces, revisões e aprovações pendentes. A r
 | `api/tests/test_oidc.py`, `test_evals_sso.py` | Provedor falso, ES256, troca de chave do provedor, `azp`, provedor na rede interna barrado |
 | `api/tests/test_key_rotation*.py`, `test_secrets_rotation.py`, `test_evals_rotacao.py` | Troca com e sem a chave anterior; toda coluna cifrada está na lista do comando |
 | `api/tests/test_audit.py`, `test_evals_auditoria.py` | O que entra, antes e depois, pseudônimo, retenção, service accounts, 500, export |
+| `api/tests/test_envio_da_trilha.py` | Transação lenta sem perda, ordem com gravação concorrente, réplicas, queda e retomada, tetos, titular apagado antes do envio, retenção, segredo fora da trilha, aviso e saúde |
 | `api/tests/test_client_ip.py`, `test_rate_limit.py`, `test_limite_de_runs.py` | IP confiável e limites |
 | `api/tests/test_varredura_de_scope.py`, `test_viewer_sem_conteudo.py` | Toda escrita própria exige scope; leitor sem conteúdo de conversa |
 | `api/tests/test_security_headers.py` | HSTS atrás de proxy, docs só em desenvolvimento |

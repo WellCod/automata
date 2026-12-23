@@ -1,5 +1,6 @@
 "use client";
 
+import { AuditDestination } from "@/components/audit-destination";
 import { AuditLog } from "@/components/audit-log";
 
 export default function AuditPage() {
@@ -22,6 +23,7 @@ export default function AuditPage() {
           as leituras de dado pessoal (conversas, memórias, traces, titulares). Tentativas recusadas
           também aparecem. O conteúdo enviado não é guardado. Só owners veem esta página.
         </p>
+        <AuditDestination />
         <AuditLog />
       </main>
     </div>
