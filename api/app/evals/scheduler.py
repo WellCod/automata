@@ -21,8 +21,9 @@ from uuid import UUID
 from agno.scheduler.cron import compute_next_run, validate_cron_expr, validate_timezone
 from sqlalchemy.orm import Session
 
-from app import alerts
+from app import alerts, outbound
 from app.agents import memory_admin
+from app.channels import reviews as channel_reviews
 from app.channels import service as channel_service
 from app.db import get_engine
 from app.evals.notify import notify_after
@@ -191,10 +192,20 @@ async def _in_thread(job: Callable[[UUID], object], item: UUID) -> None:
 
 
 async def _resume_channels() -> None:
+    """Mensagens presas e respostas de revisão já decidida; uma falha não impede a outra."""
+    for resume in (channel_service.retry_stuck, channel_reviews.deliver_all):
+        try:
+            await resume()
+        except Exception as exc:
+            logger.warning("falha ao retomar mensagens de canal", extra={"error": str(exc)})
+
+
+def _resume_deliveries() -> None:
+    """Webhook de saída das integrações que ficou sem entrega (ADR-0057)."""
     try:
-        await channel_service.retry_stuck()
+        outbound.poll()
     except Exception as exc:
-        logger.warning("falha ao retomar mensagens de canal", extra={"error": str(exc)})
+        logger.warning("falha ao retomar webhooks de saída", extra={"error": str(exc)})
 
 
 async def run_forever(poll_seconds: int = POLL_SECONDS) -> None:
@@ -216,6 +227,7 @@ async def run_forever(poll_seconds: int = POLL_SECONDS) -> None:
             logger.warning("falha no agendamento da suíte", extra={"error": str(exc)})
         # orçamento e pico de erro dos destinos de aviso (ADR-0021), no mesmo minuto
         await asyncio.to_thread(alerts.poll_once)
+        await asyncio.to_thread(_resume_deliveries)
         # mensagem de canal que ficou sem resposta num deploy (OPS-07)
         # em tarefa própria: esperar os agentes responderem atrasaria os avisos e a suíte
         if resuming is None or resuming.done():

@@ -265,6 +265,8 @@ def create_app(
     outer.state.revoked_tokens = revoked
     # as rotas protegidas rodam no app do AgentOS e limitam a busca na base com o mesmo
     protected.state.rate_limiter = outer.state.rate_limiter
+    # o "testar agora" do kit passa pela porta de entrada inteira, com os middlewares (ADR-0057)
+    protected.state.public_app = outer
     # cada add_middleware põe o novo por fora: o último adicionado é o primeiro a rodar
     outer.add_middleware(SyncPublishedAgentsMiddleware, published=published)
     # runs por minuto por quem chama, depois de saber o sub (LLM-05)

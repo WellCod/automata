@@ -118,6 +118,11 @@ function Conversation({
             <span className="text-foreground whitespace-pre-wrap">
               {message.text || "(sem texto)"}
             </span>
+            {message.status === "review" && (
+              <span className="text-[11px] text-amber-600 dark:text-amber-400">
+                Resposta à espera de revisão em Aprovações
+              </span>
+            )}
             {(message.status === "failed" || message.status === "ignored") && message.error && (
               <span className="text-destructive text-[11px]">Não enviada: {message.error}</span>
             )}

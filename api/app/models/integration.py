@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, SmallInteger, String, func
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, SmallInteger, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -21,10 +21,17 @@ class Integration(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     agent_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     team_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    workflow_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     # suíte de testes que o token pode rodar e consultar, para o CI do consumidor (ADR-0016)
     eval_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     # valem no lugar dos gravados no JWT: mudar o acesso não exige emitir de novo
     scopes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    # webhook de saída (ADR-0057): URL e segredo cifrados juntos, como nos avisos
+    webhook_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    webhook_host: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    webhook_events: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    webhook_last_status: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    webhook_last_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[str] = mapped_column(String(255), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -56,9 +63,40 @@ class IntegrationToken(Base):
     overlap_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # menor marco do aviso de vencimento que já saiu (14, 7 ou 1 dia)
     expiry_notice_days: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    # credencial de minutos do "testar agora" (ADR-0057) e o único config que ela alcança
+    test_config_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class IntegrationDelivery(Base):
+    """Evento a entregar no webhook da integração (ADR-0057); o id é o da entrega."""
+
+    __tablename__ = "integration_delivery"
+    __table_args__ = (Index("ix_integration_delivery_due", "status", "next_attempt_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    integration_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("integration.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    event: Mapped[str] = mapped_column(String(40), nullable=False)
+    # pronto na criação: a nova tentativa manda exatamente o mesmo corpo
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    # conversa citada no corpo, para a exclusão do titular achar a entrega
+    session_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    # pending | delivered | failed
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_result: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class IntegrationSession(Base):

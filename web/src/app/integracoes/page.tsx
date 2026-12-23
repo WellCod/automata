@@ -15,6 +15,8 @@ import {
   isUsable,
   RenewForm,
 } from "@/components/integration-credentials";
+import { IntegrationKit } from "@/components/integration-kit";
+import { IntegrationWebhook } from "@/components/integration-webhook";
 import { Button } from "@/components/ui/button";
 import { useCan } from "@/lib/api/users";
 
@@ -24,16 +26,18 @@ type Issued = components["schemas"]["IssuedIntegration"];
 const inputCls =
   "w-full rounded border border-border bg-[var(--input)] px-3 py-1.5 text-[13px] text-foreground placeholder:text-muted-foreground focus:border-accent focus:outline-none";
 
+type ConfigKind = "agent" | "team" | "workflow";
+
 // o token só chama o que está publicado
-function usePublished(kind: "agent" | "team") {
+function usePublished(kind: ConfigKind) {
   return useQuery({
     queryKey: ["configs", "published", kind],
     queryFn: () => fetchAllConfigs({ kind, status: "published" }, "Falha ao carregar"),
   });
 }
 
-// a suíte pode rodar no rascunho: entram agentes e times com qualquer status
-function useTestable(kind: "agent" | "team") {
+// a suíte pode rodar no rascunho: entram configs com qualquer status
+function useTestable(kind: ConfigKind) {
   return useQuery({
     queryKey: ["configs", "testable", kind],
     queryFn: () => fetchAllConfigs({ kind }, "Falha ao carregar"),
@@ -112,15 +116,22 @@ function NewIntegration({ onIssued }: { onIssued: (issued: Issued) => void }) {
   const queryClient = useQueryClient();
   const { data: agents } = usePublished("agent");
   const { data: teams } = usePublished("team");
+  const { data: workflows } = usePublished("workflow");
   const [name, setName] = useState("");
   const [days, setDays] = useState(30);
   const [agentIds, setAgentIds] = useState<string[]>([]);
   const [teamIds, setTeamIds] = useState<string[]>([]);
+  const [workflowIds, setWorkflowIds] = useState<string[]>([]);
   const [evalIds, setEvalIds] = useState<string[]>([]);
   const [dataSubjects, setDataSubjects] = useState(false);
   const { data: testableAgents } = useTestable("agent");
   const { data: testableTeams } = useTestable("team");
-  const testable = [...(testableAgents ?? []), ...(testableTeams ?? [])];
+  const { data: testableWorkflows } = useTestable("workflow");
+  const testable = [
+    ...(testableAgents ?? []),
+    ...(testableTeams ?? []),
+    ...(testableWorkflows ?? []),
+  ];
 
   const issue = useMutation({
     mutationFn: async () => {
@@ -129,6 +140,7 @@ function NewIntegration({ onIssued }: { onIssued: (issued: Issued) => void }) {
           name: name.trim(),
           agent_ids: agentIds,
           team_ids: teamIds,
+          workflow_ids: workflowIds,
           eval_ids: evalIds,
           data_subjects: dataSubjects,
           expires_in_days: days,
@@ -141,6 +153,7 @@ function NewIntegration({ onIssued }: { onIssued: (issued: Issued) => void }) {
       setName("");
       setAgentIds([]);
       setTeamIds([]);
+      setWorkflowIds([]);
       setEvalIds([]);
       setDataSubjects(false);
       void queryClient.invalidateQueries({ queryKey: ["integrations"] });
@@ -153,7 +166,7 @@ function NewIntegration({ onIssued }: { onIssued: (issued: Issued) => void }) {
   }
 
   const nothingSelected =
-    agentIds.length === 0 && teamIds.length === 0 && evalIds.length === 0 && !dataSubjects;
+    [agentIds, teamIds, workflowIds, evalIds].every((ids) => ids.length === 0) && !dataSubjects;
 
   return (
     <form
@@ -193,7 +206,7 @@ function NewIntegration({ onIssued }: { onIssued: (issued: Issued) => void }) {
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-3">
         <fieldset className="flex flex-col gap-1.5">
           <legend className="text-foreground mb-1 text-[13px] font-medium">Agentes</legend>
           {agents?.length === 0 && (
@@ -226,6 +239,22 @@ function NewIntegration({ onIssued }: { onIssued: (issued: Issued) => void }) {
             </label>
           ))}
         </fieldset>
+        <fieldset className="flex flex-col gap-1.5">
+          <legend className="text-foreground mb-1 text-[13px] font-medium">Workflows</legend>
+          {workflows?.length === 0 && (
+            <p className="text-muted-foreground text-[11px]">Nenhum workflow publicado.</p>
+          )}
+          {workflows?.map((workflow) => (
+            <label key={workflow.id} className="flex items-center gap-2 text-[13px]">
+              <input
+                type="checkbox"
+                checked={workflowIds.includes(workflow.id)}
+                onChange={(e) => toggle(workflowIds, setWorkflowIds, workflow.id, e.target.checked)}
+              />
+              <span className="text-foreground">{workflow.name}</span>
+            </label>
+          ))}
+        </fieldset>
       </div>
 
       <fieldset className="flex flex-col gap-1.5">
@@ -233,7 +262,7 @@ function NewIntegration({ onIssued }: { onIssued: (issued: Issued) => void }) {
           Suíte de testes (CI)
         </legend>
         <p className="text-muted-foreground text-[11px]">
-          O token roda e lê o resultado da suíte destes agentes e times, para o pipeline de quem os
+          O token roda e lê o resultado da suíte do que for marcado, para o pipeline de quem os
           consome. Cada execução gasta tokens até o token ser revogado; casos e gate continuam só no
           painel.
         </p>
@@ -292,17 +321,20 @@ function NewIntegration({ onIssued }: { onIssued: (issued: Issued) => void }) {
 function EditAccess({ item, onClose }: { item: Integration; onClose: () => void }) {
   const { data: agents } = usePublished("agent");
   const { data: teams } = usePublished("team");
+  const { data: workflows } = usePublished("workflow");
   const { data: testableAgents } = useTestable("agent");
   const { data: testableTeams } = useTestable("team");
+  const { data: testableWorkflows } = useTestable("workflow");
   // sem as listas, um config liberado apareceria pelo id
-  if (!agents || !teams || !testableAgents || !testableTeams)
+  if (!agents || !teams || !workflows || !testableAgents || !testableTeams || !testableWorkflows)
     return <p className="text-muted-foreground w-full text-[13px]">Carregando…</p>;
   return (
     <AccessForm
       integration={item}
       agents={agents}
       teams={teams}
-      testable={[...testableAgents, ...testableTeams]}
+      workflows={workflows}
+      testable={[...testableAgents, ...testableTeams, ...testableWorkflows]}
       onClose={onClose}
     />
   );
@@ -311,7 +343,7 @@ function EditAccess({ item, onClose }: { item: Integration; onClose: () => void 
 function IntegrationRow({ item, names }: { item: Integration; names: Record<string, string> }) {
   const queryClient = useQueryClient();
   const [confirm, setConfirm] = useState(false);
-  const [open, setOpen] = useState<"renew" | "access" | null>(null);
+  const [open, setOpen] = useState<"renew" | "access" | "webhook" | "kit" | null>(null);
   const [renewed, setRenewed] = useState<Issued | null>(null);
   const revoke = useMutation({
     mutationFn: async () => {
@@ -324,7 +356,9 @@ function IntegrationRow({ item, names }: { item: Integration; names: Record<stri
   });
   const usable = item.credentials.some(isUsable);
   const status = item.revoked_at ? "revogada" : usable ? "ativa" : "sem credencial válida";
-  const resources = [...item.agent_ids, ...item.team_ids].map((i) => names[i] ?? i);
+  const resources = [...item.agent_ids, ...item.team_ids, ...item.workflow_ids].map(
+    (configId) => names[configId] ?? configId,
+  );
   const suites = item.eval_ids.map((i) => names[i] ?? i);
 
   return (
@@ -361,6 +395,9 @@ function IntegrationRow({ item, names }: { item: Integration; names: Record<stri
             Pede dados de titulares
           </span>
         )}
+        {item.webhook && (
+          <span className="text-muted-foreground text-[13px]">Avisa: {item.webhook.host}</span>
+        )}
         <span className="text-muted-foreground text-[11px]">
           criada por {item.created_by} em {formatDate(item.created_at)}
         </span>
@@ -387,6 +424,22 @@ function IntegrationRow({ item, names }: { item: Integration; names: Record<stri
           <div className="flex flex-wrap gap-2">
             <Button onClick={() => setOpen("renew")} aria-label={`Renovar ${item.name}`}>
               Renovar
+            </Button>
+            {resources.length > 0 && (
+              <Button
+                onClick={() => setOpen("kit")}
+                variant="muted"
+                aria-label={`Como chamar ${item.name}`}
+              >
+                Como chamar
+              </Button>
+            )}
+            <Button
+              onClick={() => setOpen("webhook")}
+              variant="muted"
+              aria-label={`Webhook de ${item.name}`}
+            >
+              Webhook
             </Button>
             <Button
               onClick={() => setOpen("access")}
@@ -415,6 +468,12 @@ function IntegrationRow({ item, names }: { item: Integration; names: Record<stri
           onCancel={() => setOpen(null)}
         />
       )}
+      {open === "kit" && !item.revoked_at && (
+        <IntegrationKit integration={item} names={names} onClose={() => setOpen(null)} />
+      )}
+      {open === "webhook" && !item.revoked_at && (
+        <IntegrationWebhook integration={item} onClose={() => setOpen(null)} />
+      )}
       {open === "access" && <EditAccess item={item} onClose={() => setOpen(null)} />}
       {renewed && (
         <div className="w-full">
@@ -434,9 +493,9 @@ export default function IntegrationsPage() {
       </header>
       <main className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-6 py-6">
         <p className="text-muted-foreground text-[13px]">
-          Tokens para sistemas externos e assistentes de IA chamarem agentes e times pela API ou
-          como ferramentas via MCP. Cada token só enxerga e executa o que foi liberado nele. Só
-          owners emitem e revogam.
+          Tokens para sistemas externos e assistentes de IA chamarem agentes, times e workflows pela
+          API ou como ferramentas via MCP. Cada token só enxerga e executa o que foi liberado nele.
+          Só owners emitem e revogam.
         </p>
         {canIssue ? (
           <IntegrationsManager />
@@ -454,8 +513,12 @@ function IntegrationsManager() {
   const [issued, setIssued] = useState<Issued | null>(null);
   const { data: agents } = useTestable("agent");
   const { data: teams } = useTestable("team");
+  const { data: workflows } = useTestable("workflow");
   const names = Object.fromEntries(
-    [...(agents ?? []), ...(teams ?? [])].map((config) => [config.id, config.name]),
+    [...(agents ?? []), ...(teams ?? []), ...(workflows ?? [])].map((config) => [
+      config.id,
+      config.name,
+    ]),
   );
   const { data, isPending, isError } = useQuery({
     queryKey: ["integrations"],

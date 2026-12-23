@@ -36,12 +36,19 @@ logger = logging.getLogger(__name__)
 
 MAX_DAYS = 90
 INTEGRATION_PREFIX = "integration:"
+# token que não ganha scope além dos que recebeu na emissão: a credencial de teste (ADR-0057)
+SCOPE_CEILING_CLAIM = "scope_ceiling"
 
 
 def active_credentials(now: datetime) -> ColumnElement[bool]:
-    """Credencial que ainda abre a API: não revogada, não vencida e dentro da sobreposição."""
+    """Credencial que ainda abre a API: não revogada, não vencida e dentro da sobreposição.
+
+    A de teste (ADR-0057) fica de fora: dura minutos e não conta na renovação, no aviso de
+    vencimento nem no estado das chaves.
+    """
     return (
         IntegrationToken.revoked_at.is_(None)
+        & IntegrationToken.test_config_id.is_(None)
         & (IntegrationToken.expires_at > now)
         & or_(IntegrationToken.overlap_ends_at.is_(None), IntegrationToken.overlap_ends_at > now)
     )
@@ -52,6 +59,7 @@ def integration_scopes(
     team_ids: list[UUID],
     eval_ids: list[UUID] | None = None,
     data_subjects: bool = False,
+    workflow_ids: list[UUID] | None = None,
 ) -> list[str]:
     """Ler e executar só os recursos liberados; nada de sessões de outros nem config.
 
@@ -62,6 +70,8 @@ def integration_scopes(
         scopes += [f"agents:{agent_id}:read", f"agents:{agent_id}:run"]
     for team_id in team_ids:
         scopes += [f"teams:{team_id}:read", f"teams:{team_id}:run"]
+    for workflow_id in workflow_ids or []:
+        scopes += [f"workflows:{workflow_id}:read", f"workflows:{workflow_id}:run"]
     for config_id in eval_ids or []:
         scopes += [f"evals:{config_id}:read", f"evals:{config_id}:run"]
     if data_subjects:
@@ -322,8 +332,12 @@ class RevocationMiddleware(BaseHTTPMiddleware):
         Trocar o cabeçalho aqui, depois de verificar o token, cobre todos num ponto só.
         """
         scopes = self._revoked.current_scopes(sub)
-        if scopes is None or set(scopes) == set(claims.get("scopes") or []):
+        granted = claims.get("scopes") or []
+        if scopes is None or set(scopes) == set(granted):
             return
+        if claims.get(SCOPE_CEILING_CLAIM):
+            # só perde o que a integração perdeu depois da emissão
+            scopes = [scope for scope in granted if scope in scopes]
         MutableHeaders(scope=request.scope)["authorization"] = (
             f"Bearer {with_scopes(claims, scopes)}"
         )

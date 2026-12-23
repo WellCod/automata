@@ -15,12 +15,14 @@ from typing import Any
 from uuid import UUID
 from weakref import WeakKeyDictionary
 
+from agno.run.base import RunStatus
 from agno.run.cancel import acancel_run
 from fastapi import HTTPException
 from sqlalchemy import Float, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from app import outbound
 from app.channels import activity, locks, providers
 from app.data_subjects import erase_in_progress
 from app.db import get_db, get_engine
@@ -38,6 +40,10 @@ REASON_KEYWORD = "pedido do cliente"
 REASON_PAUSED = "confirmação de tool pendente"
 HANDOFF_TOOL = "transferir_para_atendente"
 LATE_REPLY = "a conversa passou para um atendente antes da resposta"
+REVIEW_MESSAGE = (
+    "A resposta ao seu pedido depende de uma conferência da equipe. "
+    "Assim que ela terminar, eu respondo por aqui."
+)
 EXIT_MESSAGE = "Conversa encerrada. Os seus dados serão apagados."
 FAILED = "Não consegui responder agora. Tente de novo em instantes."
 # mensagens por minuto de uma pessoa num canal: um número não queima o orçamento do agente
@@ -47,8 +53,12 @@ PER_SENDER_LIMIT = 20
 ANSWERED = "answered"
 WAITING_ATTENDANT = "attendant"
 PROCESSING = "processing"
+# o workflow parou numa revisão humana: a resposta sai depois da decisão (ADR-0057)
+IN_REVIEW = "review"
 CANCEL_REQUESTED = "cancel_requested"
 RUN_TIMEOUT_S = 90
+# workflow soma as etapas; a trava da mensagem impede a retomada de correr junto
+WORKFLOW_TIMEOUT_S = 300
 PROCESSING_EXPIRES = timedelta(seconds=RUN_TIMEOUT_S + 30)
 ERASE_MESSAGE = "Os seus dados serão apagados."
 UNDELIVERED = "failed"
@@ -325,8 +335,28 @@ def handoff(conversation_id: UUID, reason: str, assigned_to: str | None = None) 
         conversation.handoff_reason = reason[:255]
         conversation.assigned_to = assigned_to
         activity.record(session, conversation.id, conversation.channel_id, handed_off=True)
+        channel = session.get(Channel, conversation.channel_id)
+        has_delivery = channel is not None and announce_handoff(session, conversation, channel)
         session.commit()
-        return True
+    if has_delivery:
+        outbound.wake()
+    return True
+
+
+def announce_handoff(session: Session, conversation: ChannelConversation, channel: Channel) -> bool:
+    """Evento da passagem para as integrações (ADR-0057); True quando há o que entregar.
+
+    Quem chama confirma a transação e acorda a entrega.
+    """
+    has_delivery = False
+    with outbound.guarded(session, outbound.HANDED_OFF):
+        has_delivery = outbound.emit_handoff(
+            session,
+            config_id=channel.config_id,
+            channel_id=channel.id,
+            conversation_id=conversation.id,
+        )
+    return has_delivery
 
 
 def wants_out(channel: Channel, text: str) -> bool:
@@ -394,10 +424,16 @@ def _handoff_tool(asked: list[str]) -> Any:
 
 
 def _responder(config: AgentConfig, session_id: str, user_id: str) -> Any:
-    """O agente ou time do canal, montado como na rota: canário, guardrails, orçamento e
-    memória, com o banco do Agno para o histórico da conversa."""
+    """O agente, time ou workflow do canal, montado como na rota: canário, guardrails,
+    orçamento e memória, com o banco do Agno para o histórico da conversa."""
     from app.agents.factory import agent_from, load_team, load_version, team_from
+    from app.agents.workflow_factory import load_workflow, workflow_from
 
+    if config.kind == "workflow":
+        # canário e memória não existem no workflow: as etapas seguem a versão vigente
+        workflow = workflow_from(config.id, load_workflow(config.id, None), user_id)
+        workflow.db = get_db()
+        return workflow
     if config.kind == "team":
         target: Any = team_from(
             config.id, load_team(config.id, None, session_id, canary=True), memory_user=user_id
@@ -466,7 +502,14 @@ async def _cancel_if_erasing(message_id: UUID) -> None:
         await asyncio.sleep(0.25)
 
 
-async def _run_message(target: Any, saved: Saved, text: str, session_id: str, user_id: str) -> Any:
+async def _run_message(
+    target: Any,
+    saved: Saved,
+    text: str,
+    session_id: str,
+    user_id: str,
+    timeout_s: float = RUN_TIMEOUT_S,
+) -> Any:
     run_id = str(saved.message_id)
     running = asyncio.create_task(
         target.arun(text, session_id=session_id, user_id=user_id, run_id=run_id, stream=False)
@@ -474,7 +517,7 @@ async def _run_message(target: Any, saved: Saved, text: str, session_id: str, us
     watching = asyncio.create_task(_cancel_if_erasing(saved.message_id))
     try:
         done, _ = await asyncio.wait(
-            {running, watching}, timeout=RUN_TIMEOUT_S, return_when=asyncio.FIRST_COMPLETED
+            {running, watching}, timeout=timeout_s, return_when=asyncio.FIRST_COMPLETED
         )
         if running in done and watching not in done:
             return running.result()
@@ -599,6 +642,72 @@ def _attendant_context(conversation_id: UUID) -> str | None:
     return f"{ATTENDANT_NOTE}\n{lines[-MAX_ATTENDANT_CHARS:]}"
 
 
+def _step_executors(steps: Any) -> list[Any]:
+    """Agentes e times das etapas do workflow, em qualquer nível da árvore."""
+    executors: list[Any] = []
+    for node in steps or []:
+        executor = getattr(node, "agent", None) or getattr(node, "team", None)
+        if executor is not None:
+            executors.append(executor)
+        for branch in ("steps", "else_steps", "choices"):
+            nested = getattr(node, branch, None)
+            if isinstance(nested, list):
+                executors += _step_executors(nested)
+    return executors
+
+
+def reply_or_record(
+    channel: Channel,
+    conversation_id: UUID,
+    reply_to: dict[str, str],
+    content: str,
+    run_id: str | None,
+    user_id: str,
+) -> None:
+    """Manda a resposta ou, com uma pessoa já atendendo, só a registra para ela.
+
+    Outra mensagem pode ter passado a conversa adiante enquanto o agente pensava.
+    """
+    if _status(conversation_id) == "bot":
+        deliver(channel, conversation_id, reply_to, content, "agent", run_id, sender_id=user_id)
+        return
+    record_outbound(
+        channel.id,
+        conversation_id,
+        "agent",
+        content,
+        status="ignored",
+        error=LATE_REPLY,
+        run_id=run_id,
+        sender_id=user_id,
+    )
+
+
+def _hold_for_review(message_id: UUID, reply_to: dict[str, str]) -> None:
+    """Deixa a mensagem à espera da decisão, com o endereço da resposta do turno."""
+    with Session(get_engine()) as session:
+        message = session.get(ChannelMessage, message_id, with_for_update=True)
+        if message is not None and message.status == PROCESSING:
+            message.status = IN_REVIEW
+            message.meta = {**(message.meta or {}), "reply_to": reply_to}
+            session.commit()
+
+
+async def _wait_for_review(
+    channel: Channel, saved: Saved, reply_to: dict[str, str], others: tuple[UUID, ...]
+) -> None:
+    """Workflow parado numa revisão: avisa a pessoa e deixa a resposta para a decisão.
+
+    A marca vem antes do aviso: uma queda no meio custa o aviso, nunca a resposta.
+    """
+    await asyncio.to_thread(_hold_for_review, saved.message_id, reply_to)
+    await asyncio.to_thread(_mark_turn, others, ANSWERED)
+    if await asyncio.to_thread(_status, saved.conversation_id) == "bot":
+        await asyncio.to_thread(
+            deliver, channel, saved.conversation_id, reply_to, REVIEW_MESSAGE, "system"
+        )
+
+
 async def _answer(
     channel: Channel,
     config: AgentConfig,
@@ -625,19 +734,26 @@ async def _answer(
         await asyncio.to_thread(_welcome, channel, saved.conversation_id, reply)
         target = await asyncio.to_thread(_responder, config, session_id, user_id)
         attendant_context = await asyncio.to_thread(_attendant_context, saved.conversation_id)
+        is_workflow = config.kind == "workflow"
         if attendant_context:
-            parts = [getattr(target, "additional_context", None), attendant_context]
-            target.additional_context = "\n\n".join(part for part in parts if part)
-        if channel.handoff_enabled:
-            # a tool só existe no run do canal, onde há para quem passar (ADR-0044)
+            for responder in _step_executors(target.steps) if is_workflow else [target]:
+                parts = [getattr(responder, "additional_context", None), attendant_context]
+                responder.additional_context = "\n\n".join(part for part in parts if part)
+        if channel.handoff_enabled and not is_workflow:
+            # a tool só existe no run do canal, onde há para quem passar (ADR-0044); no
+            # workflow, uma etapa não decide a conversa toda: vale a palavra do cliente
             target.tools = [*(target.tools or []), _handoff_tool(asked)]
         if not await asyncio.to_thread(_admit_model, message_ids, subjects):
             await asyncio.to_thread(_mark_turn, message_ids, "cancelled")
             return True
-        run = await _run_message(target, saved, text, session_id, user_id)
+        timeout_s = WORKFLOW_TIMEOUT_S if is_workflow else RUN_TIMEOUT_S
+        run = await _run_message(target, saved, text, session_id, user_id, timeout_s)
         if run is None or await asyncio.to_thread(_message_status, saved.message_id) != PROCESSING:
             await asyncio.to_thread(_mark_turn, message_ids, "cancelled")
             return True
+        if is_workflow and run.status == RunStatus.error:
+            # o texto do run com erro é interno; o cliente recebe o aviso de falha
+            raise RuntimeError("workflow terminou com erro")
     except Exception as exc:
         if await asyncio.to_thread(_message_status, saved.message_id) != PROCESSING:
             await asyncio.to_thread(_mark_turn, message_ids, "cancelled")
@@ -656,32 +772,13 @@ async def _answer(
     content = redact_text(_text(run)).strip()
     paused = bool(getattr(run, "is_paused", False))
     run_id = getattr(run, "run_id", None)
+    if paused and getattr(run, "step_requirements", None):
+        await _wait_for_review(channel, saved, reply, others)
+        return True
     if content and not paused:
-        # outra mensagem pode ter passado a conversa para uma pessoa enquanto o agente
-        # pensava: a resposta fica registrada para o atendente, mas não sai
-        if await asyncio.to_thread(_status, saved.conversation_id) != "bot":
-            await asyncio.to_thread(
-                record_outbound,
-                channel.id,
-                saved.conversation_id,
-                "agent",
-                content,
-                status="ignored",
-                error=LATE_REPLY,
-                run_id=run_id,
-                sender_id=user_id,
-            )
-        else:
-            await asyncio.to_thread(
-                deliver,
-                channel,
-                saved.conversation_id,
-                reply,
-                content,
-                "agent",
-                run_id,
-                sender_id=user_id,
-            )
+        await asyncio.to_thread(
+            reply_or_record, channel, saved.conversation_id, reply, content, run_id, user_id
+        )
     # run pausado esperando confirmação de tool não tem como seguir pelo canal
     reason = asked[0] if asked else (REASON_PAUSED if paused else None)
     if reason is not None and await asyncio.to_thread(handoff, saved.conversation_id, reason):

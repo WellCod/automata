@@ -3,7 +3,7 @@
 Passo a passo da [ADR-0026](adr/0026-rotacao-de-chaves.md). São duas chaves independentes, e cada uma tem a sua troca:
 
 - **Par JWT** (`JWT_PRIVATE_KEY`, `JWT_PUBLIC_KEY`): assina e verifica sessões do painel e tokens de integração.
-- **Chave dos segredos** (`MCP_SECRETS_KEY`): cifra os headers dos servidores MCP, os webhooks da suíte, os destinos de alerta, as credenciais dos conectores e o segredo do webhook deles.
+- **Chave dos segredos** (`MCP_SECRETS_KEY`): cifra os headers dos servidores MCP, os webhooks da suíte, os destinos de alerta, as credenciais dos conectores e o segredo do webhook deles, as credenciais dos canais e o webhook de saída das integrações.
 
 A página **Chaves** do painel (só para o owner) acompanha a troca. Ela mostra o que ainda depende da chave velha e avisa quando as variáveis `*_PREVIOUS_*` podem sair.
 

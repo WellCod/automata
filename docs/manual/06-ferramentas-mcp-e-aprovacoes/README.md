@@ -122,7 +122,7 @@ Rollback e canário de versão já publicada fazem uma descoberta ao vivo (`vers
 - Confirmação só dentro das ferramentas liberadas; servidor repetido no payload é recusado (422).
 - Servidor inexistente, ferramenta fora do catálogo ou pedida antes da descoberta: 400.
 - Agente com confirmação não entra como etapa de workflow, porque o fluxo não pausa no meio. Pôr no ar (publicar, voltar versão, ligar ou promover canário) uma versão com confirmação que já é etapa sem versão fixa, direto ou como membro de um time, é recusado.
-- Num canal (WhatsApp, Slack), ferramenta com confirmação passa a conversa ao atendente.
+- Num canal (WhatsApp, Slack), ferramenta com confirmação passa a conversa ao atendente. Workflow com ferramenta sob confirmação em alguma etapa não entra em canal nem em token de integração. Já a revisão humana de etapa entra: a resposta sai pelo canal depois da decisão em Aprovações ([módulo 08](../08-conversas/README.md#workflow-com-revisão-humana)).
 
 ## 5. Onde está o código
 

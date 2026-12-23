@@ -313,12 +313,14 @@ export function AccessForm({
   integration,
   agents,
   teams,
+  workflows,
   testable,
   onClose,
 }: {
   integration: Integration;
   agents: ConfigOption[];
   teams: ConfigOption[];
+  workflows: ConfigOption[];
   testable: ConfigOption[];
   onClose: () => void;
 }) {
@@ -327,6 +329,7 @@ export function AccessForm({
   const [name, setName] = useState(integration.name);
   const [agentIds, setAgentIds] = useState(integration.agent_ids);
   const [teamIds, setTeamIds] = useState(integration.team_ids);
+  const [workflowIds, setWorkflowIds] = useState(integration.workflow_ids);
   const [evalIds, setEvalIds] = useState(integration.eval_ids);
   const [dataSubjects, setDataSubjects] = useState(integration.data_subjects);
   const save = useMutation({
@@ -337,6 +340,7 @@ export function AccessForm({
           name: name.trim(),
           agent_ids: agentIds,
           team_ids: teamIds,
+          workflow_ids: workflowIds,
           eval_ids: evalIds,
           data_subjects: dataSubjects,
         },
@@ -349,7 +353,7 @@ export function AccessForm({
     },
   });
   const nothingSelected =
-    agentIds.length === 0 && teamIds.length === 0 && evalIds.length === 0 && !dataSubjects;
+    [agentIds, teamIds, workflowIds, evalIds].every((ids) => ids.length === 0) && !dataSubjects;
 
   return (
     <form
@@ -375,7 +379,7 @@ export function AccessForm({
           className={inputCls}
         />
       </div>
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-3">
         <OptionGroup
           legend="Agentes liberados"
           options={withReleased(agents, integration.agent_ids)}
@@ -387,6 +391,12 @@ export function AccessForm({
           options={withReleased(teams, integration.team_ids)}
           selected={teamIds}
           onChange={setTeamIds}
+        />
+        <OptionGroup
+          legend="Workflows liberados"
+          options={withReleased(workflows, integration.workflow_ids)}
+          selected={workflowIds}
+          onChange={setWorkflowIds}
         />
       </div>
       <OptionGroup

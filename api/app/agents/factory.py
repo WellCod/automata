@@ -478,7 +478,7 @@ def memory_owner(ctx: RequestContext) -> str | None:
     return user_id
 
 
-async def _bind_session(ctx: RequestContext) -> None:
+async def bind_session(ctx: RequestContext) -> None:
     """Vincula a sessão do JWT de integração antes de resolver o componente."""
     actor = current_actor.get()
     if actor is None or not actor.startswith("integration:"):
@@ -506,7 +506,7 @@ def make_agent_factory(config_id: UUID, db: BaseDb | AsyncBaseDb) -> AgentFactor
         paused = await paused_versions(ctx, config_id)
         # a aprovação vale para a versão que pausou, rascunho inclusive, e não para a vigente
         version_id = (paused and paused.version_id) or requested_version(ctx)
-        await _bind_session(ctx)
+        await bind_session(ctx)
         # leitura síncrona do banco fora do event loop
         resolved = await asyncio.to_thread(
             load_version, config_id, version_id, ctx.session_id, canary=True
@@ -572,7 +572,7 @@ def make_team_factory(config_id: UUID, db: BaseDb | AsyncBaseDb) -> TeamFactory:
         paused = await paused_versions(ctx, config_id)
         # como no agente; os membros também voltam na versão em que estavam
         version_id = (paused and paused.version_id) or requested_version(ctx)
-        await _bind_session(ctx)
+        await bind_session(ctx)
         resolved = await asyncio.to_thread(
             load_team,
             config_id,
