@@ -189,6 +189,13 @@ O primeiro rascunho de agente ou time que não manda a seção de guardrails já
 
 A triagem por termos retira resultados JSON acima do teto de leitura, pois um recorte não pode ser decodificado por inteiro.
 
+### Bloqueio da moderação citava categoria que não disparou
+
+- **Sintoma:** o registro do bloqueio e o simulador listavam todas as categorias do provedor.
+- **Causa:** a moderação devolve cada categoria com verdadeiro ou falso, e a API guardava a lista inteira como motivo.
+- **Solução:** só as categorias que dispararam entram no detalhe.
+- **Onde:** Fase 62.
+
 ### Run bloqueado gravado com o dado
 
 - **Sintoma:** o CPF que levou ao bloqueio aparecia na sessão gravada.
