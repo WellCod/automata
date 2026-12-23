@@ -27,6 +27,21 @@ Times: `POST /teams/{team_id}/runs`, mesmos campos. Workflows: `POST /workflows/
 
 Status do JSON: `COMPLETED`, `PAUSED` (tool com confirmação humana: alguém aprova no painel, em Aprovações), `ERROR`. Bloqueio por guardrail volta como resposta do agente, com a mensagem configurada.
 
+## Avaliar uma resposta
+
+```
+POST   /api/v1/runs/{run_id}/feedback   {"rating": "good"}
+DELETE /api/v1/runs/{run_id}/feedback   → 204
+```
+
+| Campo | Obrigatório | O que é |
+|---|---|---|
+| `rating` | sim | `good` ou `bad` |
+| `reason` | não | Só com `bad`: `incorrect`, `incomplete`, `off_topic`, `tone`, `slow` ou `other` |
+| `comment` | não | Até 500 caracteres; dado pessoal é mascarado antes de gravar |
+
+Vale uma avaliação por resposta e pessoa: mandar de novo troca a anterior, e `DELETE` desfaz. Se a conversa foi aberta com `factory_input.end_user`, passe `X-Automata-End-User` com o mesmo valor. O token só avalia run que ele mesmo disparou. Run de outro token, de outra pessoa ou inexistente responde 404; run sem resposta final (`PAUSED` ou cancelado) responde 409.
+
 ## Trocar o token
 
 Cada token é uma credencial da integração. Antes do vencimento, o owner clica em **Renovar** e recebe outro token da **mesma** integração: `session_id`, memória por `end_user`, orçamento e pedidos do titular continuam. O token anterior vale durante a sobreposição (7 dias por padrão), tempo para trocar a variável no seu sistema sem parar as chamadas. Depois dela, responde 401. A integração tem no máximo dois tokens ativos.

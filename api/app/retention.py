@@ -5,14 +5,14 @@ passou do prazo: sessões do Agno com runs, transcrições e compactações (na 
 `delete_session`, como a exclusão do titular), traces com spans, aprovações, resultados
 de tool guardados e mensagens de canal. `agent_run` e `usage_event` ficam para as
 métricas e o custo, com `EXPIRED_USER` no lugar do id de quem falou e sem o conteúdo
-que o run guardava.
+que o run guardava. A nota da avaliação também fica, sem a pessoa e sem o comentário.
 """
 
 import logging
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Table, delete, func, select, text, update
+from sqlalchemy import Table, delete, func, or_, select, text, update
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
@@ -22,6 +22,7 @@ from app.db import get_engine, one_of
 from app.heartbeat import beat
 from app.integration_sessions import forget_integration_sessions
 from app.models.channel import ChannelConversation, ChannelMessage
+from app.models.feedback import RunFeedback
 from app.models.run import AgentRun
 from app.models.usage import UsageEvent
 from app.otlp_queue import erase_queued_traces
@@ -128,6 +129,20 @@ def purge(now: datetime, days: int) -> dict[str, int]:
                     block_detail=None,
                     observed_detail=None,
                 )
+            )
+        )
+        # reação retirada não conta em nada: some; a nota fica, sem a pessoa e sem o texto
+        session.execute(
+            delete(RunFeedback).where(RunFeedback.created_at < cutoff, RunFeedback.rating.is_(None))
+        )
+        counts["run_feedback"] = _affected(
+            session.execute(
+                update(RunFeedback)
+                .where(
+                    RunFeedback.created_at < cutoff,
+                    or_(RunFeedback.rated_by.is_not(None), RunFeedback.comment.is_not(None)),
+                )
+                .values(rated_by=None, comment=None)
             )
         )
         eligible = (

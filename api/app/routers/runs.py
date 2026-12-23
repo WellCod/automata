@@ -6,9 +6,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from app.analytics_range import parse_period
-from app.authz import Scope, require_scopes, sees_conversation, sees_everyone
+from app.authz import Scope, can_run, require_scopes, sees_conversation, sees_everyone
 from app.budget import RULE_BUDGET
 from app.db import SessionDep
+from app.feedback import UNFINISHED, Rating, Reason, anonymized
+from app.feedback import by_run as feedback_by_run
+from app.models.feedback import RunFeedback
 from app.models.run import AgentRun
 from app.privacy import EXECUTION_ERROR, redact_text
 from app.repositories.config import ConfigRepository
@@ -76,6 +79,50 @@ def _observed(run: AgentRun, *, with_reason: bool) -> list[ObservedRule]:
     return [ObservedRule(rule=rule, reason=reasons.get(rule)) for rule in run.observed_by or []]
 
 
+class RunFeedbackEntry(BaseModel):
+    """Avaliação de uma resposta (ADR-0054), sem dizer quem é a pessoa."""
+
+    rating: Rating
+    reason: Reason | None = None
+    # só para quem vê a conversa
+    comment: str | None = None
+    # de quem teve a conversa, e não da equipe
+    own: bool
+    # de quem está pedindo a lista
+    mine: bool
+
+
+def feedback_entries(entries: list[RunFeedback], request: Request, run: AgentRun) -> list[Any]:
+    """Avaliações do run para a resposta; o comentário segue a regra do conteúdo."""
+    actor = str(getattr(request.state, "user_id", None) or "panel")
+    visible = sees_conversation(request, run.user_id)
+    return [
+        RunFeedbackEntry.model_validate(
+            {
+                "rating": entry.rating,
+                "reason": entry.reason,
+                "comment": entry.comment if visible else None,
+                "own": entry.own,
+                "mine": entry.rated_by == actor,
+            }
+        )
+        for entry in entries
+    ]
+
+
+def can_rate(request: Request, kind: str, run: AgentRun) -> bool:
+    """Se quem pede pode avaliar a resposta, pelas mesmas regras da rota de avaliação."""
+    return (
+        bool(run.run_id)
+        and run.parent_run_id is None
+        and run.eval_run_id is None
+        and run.status not in UNFINISHED
+        and not anonymized(run)
+        and can_run(request, kind, str(run.agent_config_id))
+        and sees_conversation(request, run.user_id)
+    )
+
+
 class AgentRunResponse(BaseModel):
     id: UUID
     agent_config_id: UUID
@@ -101,6 +148,8 @@ class AgentRunResponse(BaseModel):
     steps: int | None = None
     total_tokens: int | None = None
     cost: float | None = None
+    feedback: list[RunFeedbackEntry] = []
+    can_rate: bool = False
     created_at: datetime
 
 
@@ -189,6 +238,7 @@ def list_runs(
     until: datetime | None = Query(default=None),  # noqa: B008
     record_id: UUID | None = Query(default=None),  # noqa: B008
     observed: bool = Query(default=False),  # noqa: B008
+    feedback: Rating | None = Query(default=None),  # noqa: B008
 ) -> RunsPage:
     """Execuções paginadas do config; quem não é owner vê o usuário mascarado."""
     config = ConfigRepository(session).get_config(config_id)
@@ -210,7 +260,9 @@ def list_runs(
         record_id=record_id,
         user_id=user_id,
         observed=observed,
+        rating=feedback,
     )
+    ratings = feedback_by_run(session, [run.run_id for run in runs if run.run_id])
     # consumo do workflow é o das etapas, gravado nos agentes e times que rodaram
     # por run_id: (etapas, tokens, custo)
     step_consumption: dict[str, tuple[int | None, int | None, float | None]] = {}
@@ -252,6 +304,8 @@ def list_runs(
                 steps=step_consumption.get(run.run_id or "", (None, None, None))[0],
                 total_tokens=step_consumption.get(run.run_id or "", (None, None, None))[1],
                 cost=step_consumption.get(run.run_id or "", (None, None, None))[2],
+                feedback=feedback_entries(ratings.get(run.run_id or "", []), request, run),
+                can_rate=can_rate(request, config.kind, run),
                 created_at=run.created_at,
             )
             for run in runs

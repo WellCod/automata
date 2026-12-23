@@ -7,6 +7,7 @@ from sqlalchemy import Date, bindparam, cast, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
+from app.models.feedback import RunFeedback
 from app.models.run import AgentRun
 from app.models.usage import UsageEvent
 
@@ -316,6 +317,7 @@ class RunRepository:
         record_id: UUID | None = None,
         user_id: str | None = None,
         observed: bool = False,
+        rating: str | None = None,
     ) -> tuple[list[AgentRun], int]:
         """Página de runs do config, mais recentes primeiro, com o total para a paginação."""
         base = select(AgentRun).where(
@@ -329,6 +331,14 @@ class RunRepository:
             base = base.where(AgentRun.status == status)
         if observed:
             base = base.where(AgentRun.observed_by.is_not(None))
+        if rating is not None:
+            base = base.where(
+                AgentRun.run_id.in_(
+                    select(RunFeedback.run_id).where(
+                        RunFeedback.agent_config_id == config_id, RunFeedback.rating == rating
+                    )
+                )
+            )
         if since is not None:
             base = base.where(AgentRun.created_at >= since)
         if until is not None:

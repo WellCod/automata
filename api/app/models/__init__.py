@@ -6,6 +6,7 @@ from app.models.config import AgentConfig, AgentConfigVersion, Base
 from app.models.data_subject import DataSubjectRequest
 from app.models.embedding_usage import EmbeddingUsage
 from app.models.eval import EvalCase, EvalResult, EvalRun, EvalSchedule
+from app.models.feedback import RunFeedback
 from app.models.ingest_job import IngestJob
 from app.models.instance import InstanceBudget, InstanceHeartbeat
 from app.models.instance_guardrails import InstanceGuardrails
@@ -58,6 +59,7 @@ __all__ = [
     "OtlpDeliveryStats",
     "OtlpErasedTrace",
     "ProviderCost",
+    "RunFeedback",
     "RevokedToken",
     "UsageEvent",
     "User",

@@ -1,6 +1,6 @@
 ---
 tags: [módulo, execução, observabilidade]
-adrs: [0011, 0013, 0020, 0031, 0037, 0040, 0043]
+adrs: [0011, 0013, 0020, 0031, 0037, 0040, 0043, 0054]
 ---
 
 # 09 · Execução e observabilidade
@@ -34,6 +34,7 @@ Pedidos em segundo plano entram numa **fila** no banco que sobrevive a reinício
 ## 3. Como usar
 
 1. **Execuções** (aba do agente, time ou workflow): lista paginada, com filtro por status, período e **barradas só em observação** ([módulo 05](../05-guardrails/README.md)), atualizada a cada 5 segundos. Abrir uma execução mostra a árvore e, no workflow, as decisões de revisão.
+   - **Avaliar a resposta:** quem teve a conversa, ou o owner, marca **Boa resposta** ou **Resposta ruim** na execução aberta ou no modo teste, com motivo e comentário opcionais. Clicar de novo na nota marcada desfaz. O filtro **Avaliadas como ruins** junta as que pedem correção, e dali a conversa vira caso de teste ([módulo 07](../07-testes-e-evals/README.md)).
 2. **Desempenho** (agente e time): execuções, taxa de erro, p50, p95, bloqueios por motivo, o que regras em observação teriam barrado (à parte) e gráficos diários.
 3. **Analytics** (menu): a instância inteira, com comparação com o período anterior, falhas por dia, custos ([módulo 10](../10-custo-e-orcamento/README.md)) e a saúde da fila OTLP.
 4. **Operação** (menu): falhas dos últimos 7 dias e sincronizações de conector com erro.
@@ -59,6 +60,15 @@ flowchart LR
 - Time grava **um** run, no id do time ([módulo 02](../02-times/README.md)). Etapa de workflow grava o próprio run com `parent_run_id` apontando o run do workflow. Run da suíte leva `eval_run_id` e fica fora de listas e métricas.
 - `stop_reason` marca a parada que não é erro: `run_cost_limit` (teto de custo), `review_timeout` (prazo de revisão de etapa) e `approval_timeout` (prazo da aprovação de ferramenta).
 - `version_id` guarda a versão que respondeu, para o canário ([módulo 01](../01-agentes/README.md)).
+
+### Avaliação da resposta
+
+`POST /api/v1/runs/{run_id}/feedback` grava em `run_feedback` a nota (`good` ou `bad`), o motivo e o comentário; `DELETE` desfaz. A avaliação também chega pela integração ([módulo 13](../13-integracoes/README.md)) e por reação no canal ([módulo 08](../08-conversas/README.md)).
+
+- **Uma por run e pessoa.** O índice único `(run_id, rated_by)` com `ON CONFLICT DO UPDATE` troca a anterior num comando só, mesmo com chamadas ao mesmo tempo. O evento mais antigo que o gravado não vale.
+- **`own`** separa a avaliação de quem teve a conversa da feita pela equipe. Só a primeira conta como satisfação.
+- **Quem pode:** a pessoa da conversa ou o owner, e só com permissão de rodar o recurso. Run inexistente, de outra pessoa, de teste ou etapa interna de workflow respondem o mesmo 404. Run pausado ou cancelado responde 409.
+- **Comentário:** até 500 caracteres, gravado sem credencial e sem dado pessoal, com os padrões próprios do agente e do piso. Só quem vê a conversa o lê; a nota e o motivo aparecem para todos que veem as execuções.
 
 ### Fila em segundo plano
 
@@ -110,6 +120,7 @@ flowchart LR
 | Gravação do run | `api/app/agents/tracking.py` |
 | Modelo e consultas | `api/app/models/run.py`, `api/app/repositories/run.py` |
 | Lista, métricas por config | `api/app/routers/runs.py` |
+| Avaliação | `api/app/feedback.py`, `api/app/routers/feedback.py`, `api/app/models/feedback.py`; migration `0086`; `run-feedback.tsx` |
 | Árvore | `api/app/routers/traces.py`, `api/app/trace_storage.py` |
 | Analytics | `api/app/routers/metrics.py`, `api/app/analytics_range.py`, `api/app/repositories/analytics_costs.py` |
 | Operação e saúde do OTLP | `api/app/routers/operations.py` |
@@ -126,6 +137,7 @@ flowchart LR
 | [0020](../../adr/0020-fila-duravel.md) | Fila durável do Agno no Postgres, uma tentativa, Redis opcional | Celery ou RQ; fila no Redis; mais tentativas (ferramenta não idempotente) |
 | [0037](../../adr/0037-operacao-fila-conciliacao-e-avisos.md) | Fila só para o owner, repetição manual e automática só no agente marcado | `/queue` do AgentOS direto; repetir todo agente |
 | [0043](../../adr/0043-traces-por-otlp-e-casos-por-csv.md) | OTLP/HTTP como segundo destino, sem conteúdo por padrão | Trocar o banco pelo OTLP (a árvore depende dele); coletor embutido; gRPC |
+| [0054](../../adr/0054-avaliacao-e-resultados.md) | Avaliação por run, uma por pessoa, com origem e comentário mascarado | Nota de 1 a 5; tabela por canal |
 | [0011](../../adr/0011-times-versionados.md), [0013](../../adr/0013-guardrails-por-agente.md), [0031](../../adr/0031-controle-de-custo-no-run.md), [0040](../../adr/0040-liberacao-gradual-de-versao.md) | Um run por time; `blocked` fora da taxa de erro; `stop_reason`; `version_id` | — |
 
 A fila do OTLP no banco, o isolamento por destino e o tratamento de recusas estão no [ADR-0043](../../adr/0043-traces-por-otlp-e-casos-por-csv.md).
@@ -208,8 +220,9 @@ A fila do OTLP no banco, o isolamento por destino e o tratamento de recusas est�
 | `api/tests/test_background_queue.py`, `test_job_queue.py`, `test_evals_operacao.py` | Run em background passa pela fila e é gravado; repetição do agente marcado; falha antiga não acorda no deploy |
 | `api/tests/test_traces.py` | Árvore tipada, só para o dono ou owner, máscara nos spans, time com MCP em subprocesso |
 | `api/tests/test_metrics_timeseries.py` | Dias UTC, dias vazios, teto do período, comparação, filtro por recurso |
+| `api/tests/test_avaliacao.py` | Troca e corrida da avaliação, quem pode avaliar, máscara do comentário, titular e retenção |
 | `api/tests/test_runs_blocked.py` | `blocked` com motivo e sem o dado |
 | `api/tests/test_telemetry.py`, `test_evals_otel_e_csv.py` | Sem conteúdo por padrão, coletor fora não para o agente, reenvio depois de reiniciar, isolamento por conta |
 | `api/tests/test_runtime_privacy.py`, `test_retencao.py` | Log e OTLP filtrados; lote de trace apagado não volta |
 | `api/tests/test_health.py` | Banco fora, versão, migration e poller |
-| `web/src/test/runs-panel.test.tsx`, `run-trace.test.tsx`, `analytics.test.tsx`, `operacao.test.tsx` | Painéis de execução, árvore, analytics e operação |
+| `web/src/test/runs-panel.test.tsx`, `avaliacao.test.tsx`, `run-trace.test.tsx`, `analytics.test.tsx`, `operacao.test.tsx` | Painéis de execução, árvore, analytics e operação |

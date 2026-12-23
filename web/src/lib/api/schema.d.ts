@@ -930,6 +930,30 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/runs/{run_id}/feedback": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Rate Run
+     * @description Avalia a resposta como boa ou ruim; mandar de novo troca a avaliação anterior.
+     */
+    post: operations["rate_run_api_v1_runs__run_id__feedback_post"];
+    /**
+     * Undo Rating
+     * @description Desfaz a própria avaliação.
+     */
+    delete: operations["undo_rating_api_v1_runs__run_id__feedback_delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/configs/{config_id}/guardrails/simulate": {
     parameters: {
       query?: never;
@@ -3309,6 +3333,16 @@ export interface components {
       /** Cost */
       cost?: number | null;
       /**
+       * Feedback
+       * @default []
+       */
+      feedback: components["schemas"]["RunFeedbackEntry"][];
+      /**
+       * Can Rate
+       * @default false
+       */
+      can_rate: boolean;
+      /**
        * Created At
        * Format: date-time
        */
@@ -5161,6 +5195,31 @@ export interface components {
       /** Last Sync At */
       last_sync_at: string | null;
     };
+    /** FeedbackInput */
+    FeedbackInput: {
+      /**
+       * Rating
+       * @enum {string}
+       */
+      rating: "good" | "bad";
+      /**
+       * Reason
+       * @description Só com nota ruim
+       */
+      reason?: ("incorrect" | "incomplete" | "off_topic" | "tone" | "slow" | "other") | null;
+      /** Comment */
+      comment?: string | null;
+    };
+    /** FeedbackResult */
+    FeedbackResult: {
+      /** Run Id */
+      run_id: string;
+      /**
+       * Rating
+       * @enum {string}
+       */
+      rating: "good" | "bad";
+    };
     /** ForgotPasswordInput */
     ForgotPasswordInput: {
       /**
@@ -6634,6 +6693,25 @@ export interface components {
        */
       approval_timeout_hours: number | null;
       approvers?: components["schemas"]["ApproverPolicy"] | null;
+    };
+    /**
+     * RunFeedbackEntry
+     * @description Avaliação de uma resposta (ADR-0054), sem dizer quem é a pessoa.
+     */
+    RunFeedbackEntry: {
+      /**
+       * Rating
+       * @enum {string}
+       */
+      rating: "good" | "bad";
+      /** Reason */
+      reason?: ("incorrect" | "incomplete" | "off_topic" | "tone" | "slow" | "other") | null;
+      /** Comment */
+      comment?: string | null;
+      /** Own */
+      own: boolean;
+      /** Mine */
+      mine: boolean;
     };
     /** RunTrace */
     RunTrace: {
@@ -9069,6 +9147,76 @@ export interface operations {
           "application/json": unknown;
           "application/gzip": unknown;
         };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  rate_run_api_v1_runs__run_id__feedback_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Pessoa atrás do token, quando a conversa foi aberta com end_user */
+        "X-Automata-End-User"?: string | null;
+      };
+      path: {
+        run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["FeedbackInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FeedbackResult"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  undo_rating_api_v1_runs__run_id__feedback_delete: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Pessoa atrás do token, quando a conversa foi aberta com end_user */
+        "X-Automata-End-User"?: string | null;
+      };
+      path: {
+        run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description Validation Error */
       422: {
@@ -12366,6 +12514,7 @@ export interface operations {
         until?: string | null;
         record_id?: string | null;
         observed?: boolean;
+        feedback?: ("good" | "bad") | null;
       };
       header?: never;
       path: {

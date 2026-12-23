@@ -1,6 +1,7 @@
 """Casos de teste e execução da suíte por agente e time (ADR-0015)."""
 
 import re
+from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
@@ -44,8 +45,8 @@ from app.evals.runner import (
 from app.evals.scheduler import accept, next_run, pending_tools, validate, writing_tools
 from app.evals.service import EvalRunRefused, check_judge, create_run, resolve_version, retry_case
 from app.evals.suggest import suggest
-from app.guardrails.instance import effective
-from app.guardrails.instance import floor as instance_floor
+from app.feedback import by_run as feedback_by_run
+from app.guardrails.instance import config_patterns
 from app.guardrails.pii import CustomPattern
 from app.mcp.egress import EgressDenied
 from app.models.config import AgentConfig, AgentConfigVersion
@@ -202,27 +203,31 @@ def suggest_case(
     if enforce and not is_admin and agent_run.user_id != getattr(request.state, "user_id", None):
         raise HTTPException(status_code=403, detail="Só quem teve a conversa ou um admin")
     suggestion = _suggestion_from(
-        get_db(), agent_run, _custom_pii(session, agent_run.agent_config_id)
+        get_db(),
+        agent_run,
+        config_patterns(session, agent_run.agent_config_id),
+        disliked=bool(_disliked(session, [run_id])),
     )
     if suggestion is None:
         raise HTTPException(status_code=404, detail="A conversa deste run não está mais guardada")
     return suggestion
 
 
-def _custom_pii(session: Session, config_id: UUID) -> tuple[CustomPattern, ...]:
-    """Padrões próprios de dado pessoal do agente e do piso, para a máscara da sugestão."""
-    config_repo = ConfigRepository(session)
-    config = config_repo.get_config(config_id)
-    version_id = config.current_version_id or config.draft_version_id if config else None
-    version = config_repo.get_version(version_id) if version_id else None
-    if version is None:
-        return ()
-    own = ConfigPayload.model_validate(version.payload).guardrails
-    return effective(instance_floor(), own).pii.custom_patterns()
+def _disliked(session: Session, run_ids: Sequence[str]) -> set[str]:
+    """Runs com alguma avaliação ruim: a resposta deles não serve de referência (ADR-0054)."""
+    return {
+        run_id
+        for run_id, entries in feedback_by_run(session, run_ids).items()
+        if any(entry.rating == "bad" for entry in entries)
+    }
 
 
 def _suggestion_from(
-    db: Any, agent_run: AgentRun, custom_patterns: tuple[CustomPattern, ...] = ()
+    db: Any,
+    agent_run: AgentRun,
+    custom_patterns: tuple[CustomPattern, ...] = (),
+    *,
+    disliked: bool = False,
 ) -> EvalCaseSuggestion | None:
     """Sugestão a partir do run guardado no Agno; None quando a conversa não existe mais."""
     stored_run = db.get_run(agent_run.run_id)
@@ -245,7 +250,11 @@ def _suggestion_from(
     return EvalCaseSuggestion.model_validate(
         asdict(
             suggest(
-                stored_run, previous_runs, custom_patterns, blocked=agent_run.status == "blocked"
+                stored_run,
+                previous_runs,
+                custom_patterns,
+                blocked=agent_run.status == "blocked",
+                disliked=disliked,
             )
         )
     )
@@ -282,13 +291,17 @@ def suggest_cases(
     if enforce and not is_admin:
         query = query.where(AgentRun.user_id == getattr(request.state, "user_id", None))
     db = get_db()
-    custom_patterns = _custom_pii(session, config_id)
+    custom_patterns = config_patterns(session, config_id)
     suggestions: list[EvalCaseSuggestion] = []
     # olha um lote maior: conversa já usada ou apagada do Agno fica de fora
-    for agent_run in session.scalars(query.limit(limit * 3)):
+    candidates = session.scalars(query.limit(limit * 3)).all()
+    disliked = _disliked(session, [run.run_id for run in candidates if run.run_id])
+    for agent_run in candidates:
         if agent_run.run_id in used_run_ids:
             continue
-        suggestion = _suggestion_from(db, agent_run, custom_patterns)
+        suggestion = _suggestion_from(
+            db, agent_run, custom_patterns, disliked=agent_run.run_id in disliked
+        )
         if suggestion is not None:
             suggestions.append(suggestion)
         if len(suggestions) >= limit:

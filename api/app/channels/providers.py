@@ -12,7 +12,8 @@ import time
 from collections.abc import Iterator
 from contextlib import suppress
 from dataclasses import dataclass
-from typing import Any
+from datetime import UTC, datetime
+from typing import Any, Literal
 
 import httpx
 
@@ -52,6 +53,30 @@ class Inbound:
     text: str | None
     # para responder na mesma thread do Slack
     reply_to: dict[str, str]
+
+
+@dataclass(frozen=True)
+class Reaction:
+    """Reação numa mensagem nossa, já lida como avaliação (ADR-0054)."""
+
+    sender: str
+    # id da mensagem no provedor, o que `send` devolveu
+    message_id: str
+    # good, bad ou nada, quando a reação deixou de existir
+    rating: Literal["good", "bad"] | None
+    # no Slack a reação retirada só desfaz a nota que ela mesma deu
+    undoes: Literal["good", "bad"] | None = None
+    # canal do Slack: o `ts` se repete entre canais
+    room: str | None = None
+    at: datetime | None = None
+
+
+def _event_time(value: Any) -> datetime | None:
+    """Hora do evento em segundos desde 1970, que os dois provedores mandam como texto."""
+    try:
+        return datetime.fromtimestamp(float(value), UTC)
+    except TypeError, ValueError, OverflowError, OSError:
+        return None
 
 
 def _http() -> httpx.Client:
@@ -100,7 +125,8 @@ def whatsapp_messages(payload: dict[str, Any], phone_number_id: str | None = Non
         for message in value.get("messages") or []:
             sender = str(message.get("from") or "")
             message_id = str(message.get("id") or "")
-            if not sender or not message_id:
+            # reação não é mensagem: vai para `whatsapp_reactions`
+            if not sender or not message_id or message.get("type") == "reaction":
                 continue
             # mídia, localização e afins entram com texto None
             body = (
@@ -116,6 +142,39 @@ def whatsapp_messages(payload: dict[str, Any], phone_number_id: str | None = Non
                 )
             )
     return inbound_messages
+
+
+def _emoji_rating(emoji: str) -> Literal["good", "bad"] | None:
+    """Polegar para cima ou para baixo em qualquer tom de pele; o resto não é nota."""
+    if emoji.startswith("👍"):
+        return "good"
+    return "bad" if emoji.startswith("👎") else None
+
+
+def whatsapp_reactions(
+    payload: dict[str, Any], phone_number_id: str | None = None
+) -> list[Reaction]:
+    """Reações de quem fala com o número do canal.
+
+    O WhatsApp guarda uma reação por pessoa e mensagem: outro emoji troca a anterior, e a
+    retirada chega sem o campo `emoji`. Nos dois casos a nota deixa de valer.
+    """
+    reactions: list[Reaction] = []
+    for value in _whatsapp_values(payload, phone_number_id):
+        for message in value.get("messages") or []:
+            reaction = message.get("reaction") or {}
+            sender, target = message.get("from"), reaction.get("message_id")
+            if message.get("type") != "reaction" or not sender or not target:
+                continue
+            reactions.append(
+                Reaction(
+                    sender=str(sender),
+                    message_id=str(target),
+                    rating=_emoji_rating(str(reaction.get("emoji") or "")),
+                    at=_event_time(message.get("timestamp")),
+                )
+            )
+    return reactions
 
 
 def whatsapp_failures(
@@ -232,6 +291,41 @@ def slack_messages(payload: dict[str, Any]) -> list[Inbound]:
             sender=str(user),
             text=text,
             reply_to=reply_target,
+        )
+    ]
+
+
+_SLACK_RATINGS: dict[str, Literal["good", "bad"]] = {
+    "+1": "good",
+    "thumbsup": "good",
+    "-1": "bad",
+    "thumbsdown": "bad",
+}
+
+
+def slack_reactions(payload: dict[str, Any]) -> list[Reaction]:
+    """Polegar posto ou tirado de uma mensagem; as outras reações não dizem nada."""
+    event = payload.get("event") or {}
+    if payload.get("type") != "event_callback" or event.get("type") not in (
+        "reaction_added",
+        "reaction_removed",
+    ):
+        return []
+    # o tom de pele vem depois do nome: `+1::skin-tone-3`
+    rating = _SLACK_RATINGS.get(str(event.get("reaction") or "").partition("::")[0])
+    item = event.get("item") or {}
+    user, room, message_ts = event.get("user"), item.get("channel"), item.get("ts")
+    if rating is None or item.get("type") != "message" or not user or not room or not message_ts:
+        return []
+    removed = event["type"] == "reaction_removed"
+    return [
+        Reaction(
+            sender=str(user),
+            message_id=str(message_ts),
+            rating=None if removed else rating,
+            undoes=rating if removed else None,
+            room=str(room),
+            at=_event_time(event.get("event_ts")),
         )
     ]
 

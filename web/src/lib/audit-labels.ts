@@ -17,6 +17,8 @@ const LABELS: [RegExp, string][] = [
   [/^PUT \/api\/v1\/instance-guardrails$/, "Mudou o piso de guardrails"],
   [/^POST \/api\/v1\/configs\/\{config_id\}\/guardrails\/simulate$/, "Simulou guardrails"],
   [/^PUT \/api\/v1\/configs\/\{config_id\}\/runs\/\{run_id\}\/block-review$/, "Revisou bloqueio"],
+  [/^POST \/api\/v1\/runs\/\{run_id\}\/feedback$/, "Avaliou uma resposta"],
+  [/^DELETE \/api\/v1\/runs\/\{run_id\}\/feedback$/, "Desfez uma avaliação"],
   [/^PUT \/api\/v1\/instance\/budget$/, "Mudou o teto de custo da instância"],
   [/^POST \/api\/v1\/users$/, "Criou usuário"],
   [/^PATCH \/api\/v1\/users\/\{user_id\}$/, "Alterou usuário"],

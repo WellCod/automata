@@ -66,6 +66,10 @@ message=...&session_id=...&factory_input={"end_user":"cliente-123"}
 - Para começar a usar o vínculo em uma integração existente, inicie uma sessão nova. Sessões antigas sem titular continuam no fluxo sem `end_user`. Chamadas sem `end_user` seguem sem memória individual.
 - A referência completa está em [`docs/api-integracao.md`](../../api-integracao.md).
 
+### Mandar a avaliação do cliente
+
+`POST /api/v1/runs/{run_id}/feedback` com o mesmo token que rodou o agente, `{"rating": "good"}` ou `{"rating": "bad", "reason": "incorrect", "comment": "..."}`. Se a conversa foi aberta com `end_user`, mande `X-Automata-End-User` com o mesmo valor. O token só avalia run que ele mesmo disparou, para aquela pessoa; qualquer outro responde 404, igual a um run que não existe. O formato completo está na [referência da API](../../api-integracao.md#avaliar-uma-resposta).
+
 ### Conectar um assistente por MCP
 
 Configure o cliente MCP com a URL `/mcp` e o token. O assistente passa a ter as ferramentas do AgentOS, como `run_agent` e `continue_run`, e só consegue rodar os agentes liberados no token.

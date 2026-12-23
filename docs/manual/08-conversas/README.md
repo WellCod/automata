@@ -1,6 +1,6 @@
 ---
 tags: [módulo, conversas, memória, canais]
-adrs: [0019, 0025, 0035, 0044, 0045, 0051]
+adrs: [0019, 0025, 0035, 0044, 0045, 0051, 0054]
 ---
 
 # 08 · Conversas
@@ -41,6 +41,10 @@ Na primeira mensagem do canal, o cliente é avisado de que fala com uma IA. Escr
 3. Ajuste a passagem para atendente (palavras como "atendente" e "humano", e a mensagem), o aviso de primeiro contato e as palavras de saída.
 4. Clique em **Testar** para conferir a credencial sem mandar mensagem.
 5. No provedor, aponte o webhook para `https://<painel>/hooks/channels/<id do canal>`.
+
+### Avaliação pelo cliente
+
+O cliente avalia reagindo com 👍 ou 👎 à resposta do agente. No WhatsApp não há o que configurar. No Slack, dê ao app o escopo `reactions:read` e assine os eventos `reaction_added` e `reaction_removed`.
 
 ### Atender
 
@@ -114,6 +118,16 @@ flowchart TB
 8. Mensagem presa (API caiu depois do 200): o poller retoma a partir de 2 minutos, com `SKIP LOCKED`; depois de 1 hora vira falha, menos o pedido de saída ou de atendente, que é cumprido. Por isso toda mensagem tratada sai de `received`: `answered` (o agente respondeu), `attendant` (ficou para uma pessoa), `ignored` com o motivo ou `failed`.
 9. O WhatsApp aceita o envio e pode recusar a entrega depois. O webhook de status marca a mensagem como `failed` com o motivo, e o atendente vê na conversa.
 
+### Reação vira avaliação
+
+A reação é lida à parte das mensagens (`whatsapp_reactions`, `slack_reactions`) e vai direto para `run_feedback` ([módulo 09](../09-execucao-e-observabilidade/README.md)). Não entra na conversa, não chama o agente e não gasta modelo.
+
+- **De quem:** só da pessoa que fez a pergunta. Numa thread do Slack, a reação de outro participante é ignorada.
+- **Em quê:** só na resposta do agente, achada pelo id que o provedor devolveu no envio. No Slack o canal também precisa bater.
+- **WhatsApp:** há uma reação por mensagem. Outro emoji ou a retirada, que chega sem o campo `emoji`, desfazem a nota.
+- **Slack:** as reações convivem. Vale a última entre 👍 e 👎; os outros emojis não contam, e tirar um polegar só desfaz a nota que ele deu.
+- **Repetição e ordem:** a hora do evento na origem decide. O evento repetido ou atrasado não troca um mais novo; a reação retirada fica gravada sem nota para o reenvio da antiga não a trazer de volta.
+
 ### Atendente
 
 `/api/v1/conversations` exige `conversations:handle` (owner e editor). A fila "Com atendente" começa por quem espera há mais tempo. A conversa tem um dono: quem responde primeiro fica com ela, e outra pessoa recebe 409 até usar **Assumir no lugar**. Assumir põe a conversa em `human`; a resposta vai para o destino da última mensagem do cliente e é gravada como `attendant:<id>`. Cada ação entra na trilha de auditoria.
@@ -130,6 +144,7 @@ Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso
 | Schemas | `api/app/schemas/config.py` (`ConversationSettings`, `MemorySettings`) |
 | Canal: provedores e envio | `api/app/channels/providers.py` |
 | Canal: processamento, passagem, saída | `api/app/channels/service.py` |
+| Reações como avaliação | `api/app/channels/reactions.py`, `api/app/feedback.py` |
 | Webhook, cadastro e fila do atendente | `api/app/routers/channel_hooks.py`, `channels.py`, `conversations.py` |
 | Modelos e migrations | `api/app/models/channel.py`; `0058` (canais), `0060` (aviso e saída) |
 | Painel | `conversation-editor.tsx`, `memory-editor.tsx`, `memories-panel.tsx`, `web/src/app/{canais,conversas,minhas-memorias}/`, `web/src/app/hooks/channels/[id]/route.ts` |
@@ -171,6 +186,12 @@ Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso
 - **Causa:** o limite por minuto vinha antes da palavra de saída; no Slack, "@app sair" chegava com a menção no texto; e a retomada mandava ao agente um "sair" que tinha ficado preso.
 - **Solução:** o pedido é reconhecido ao gravar, fica na mensagem (`meta.command`) e é cumprido antes do limite e também na retomada. A menção no começo do texto é retirada.
 - **Onde:** Fase 60.
+
+### Reação do WhatsApp respondida com "só entendo texto"
+
+- **Causa:** a reação chega na mesma lista das mensagens, com `type: "reaction"`, e todo tipo sem texto virava mensagem vazia.
+- **Solução:** a reação saiu da leitura de mensagens e virou avaliação.
+- **Onde:** Fase 62.
 
 ### Aviso de IA que nunca saía
 
@@ -264,6 +285,7 @@ O prazo também podia vencer durante a montagem do agente. A reserva da mensagem
 - **Prazo da memória** pela versão vigente: config só com rascunho nunca expira; o prazo conta da última atualização, e ler não renova.
 - **Encerrar não abre conversa nova:** a próxima mensagem volta ao agente com a mesma sessão e o mesmo histórico. Só "SAIR" apaga.
 - **Canal só texto**, só agente e time, sem template do WhatsApp: resposta do atendente fora da janela de 24 horas falha.
+- **Reação sem comentário:** o canal só dá a nota. Com 👍 e 👎 ao mesmo tempo no Slack, tirar o último não devolve a nota do primeiro.
 - **Sem aprovação pelo canal:** run pausado vai sempre para o atendente.
 - **Titular em thread do Slack:** as mensagens de B numa thread aberta por A ficam na conversa de A.
 
@@ -278,4 +300,5 @@ O prazo também podia vencer durante a montagem do agente. A reserva da mensagem
 | `api/tests/test_padroes_seguros.py` | Memória por usuário final do integrador |
 | `api/tests/test_canais_fila.py` | Gravação antes do 200, turno único em ordem, teto, "sair" e atendente acima do limite, aviso de IA, entrega recusada, contexto do atendente |
 | `api/tests/test_channels.py`, `test_evals_canais.py` | Cadastro, assinatura, reenvio, passagem pelos três caminhos, atendente, "SAIR", remetente da thread, mensagem presa, canário por pessoa, time no Slack |
+| `api/tests/test_avaliacao_canal.py` | Reação avalia, troca e desfaz sem virar mensagem nem run, só de quem perguntou |
 | `web/src/test/channel-hooks-route.test.ts`, `conversations.test.tsx`, `memory.test.tsx`, `conversation.test.tsx` | Repasse do webhook, fila do atendente, memória e compactação no editor |

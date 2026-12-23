@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from app.channels import providers, service
+from app.channels import providers, reactions, service
 from app.db import get_engine
 from app.models.channel import Channel
 from app.proxy import known_client_ip
@@ -122,8 +122,13 @@ async def receive(channel_id: UUID, request: Request, background: BackgroundTask
         failures = providers.whatsapp_failures(payload, number)
         if failures:
             await run_in_threadpool(service.mark_undelivered, channel_id, failures)
+        rated = providers.whatsapp_reactions(payload, number)
     else:
         messages = providers.slack_messages(payload)
+        rated = providers.slack_reactions(payload)
+    if rated:
+        # só grava a avaliação: não passa pelo agente nem responde nada
+        await run_in_threadpool(reactions.apply, channel_id, rated)
     if messages:
         # gravada antes do 200: depois dele o provedor não manda de novo, e uma queda
         # neste intervalo perderia a mensagem
