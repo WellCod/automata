@@ -17,6 +17,7 @@ from app.routers.evals import runs_router as eval_runs_router
 from app.routers.evals import schedule_router as eval_schedule_router
 from app.routers.evals import settings_router as eval_settings_router
 from app.routers.evals import status_router as eval_status_router
+from app.routers.guardrail_checks import router as guardrail_checks_router
 from app.routers.instance import router as instance_router
 from app.routers.instance_guardrails import router as instance_guardrails_router
 from app.routers.integrations import router as integrations_router
@@ -54,6 +55,7 @@ PROTECTED_ROUTERS: list[APIRouter] = [
     conversations_router,
     data_subjects_router,
     my_data_router,
+    guardrail_checks_router,
     instance_guardrails_router,
     instance_router,
     job_queue_router,

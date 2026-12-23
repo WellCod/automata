@@ -100,6 +100,13 @@ def sees_everyone(request: Request) -> bool:
     return admin in (getattr(request.state, "scopes", None) or [])
 
 
+def sees_conversation(request: Request, user_id: str | None) -> bool:
+    """Owner ou quem teve a conversa: a mesma regra do trace e da sugestão de caso."""
+    return sees_everyone(request) or (
+        user_id is not None and user_id == getattr(request.state, "user_id", None)
+    )
+
+
 def require_scopes(*required: str) -> Callable[[Request], None]:
     """Dependência que exige os scopes globais dados, conferidos pelo `has_required_scopes`."""
 

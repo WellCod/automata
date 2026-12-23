@@ -21,6 +21,7 @@ from agno.guardrails.base import BaseGuardrail
 from agno.run.agent import RunInput
 from agno.run.team import TeamRunInput
 
+from app.guardrails.observation import parts
 from app.guardrails.pii import PII_SCAN_MAX_CHARS, CustomPattern, PiiType, find_pii, mask
 from app.schemas.config import GuardrailSettings
 
@@ -199,21 +200,26 @@ def normalize(text: str) -> str:
     return " ".join(stripped.split())
 
 
+def injection_span(normalized_text: str, terms: list[str]) -> tuple[str, int, int] | None:
+    """Termo de injeção no texto já normalizado, com onde ele começa e termina.
+
+    Primeiro os literais, depois as expressões com contexto.
+    """
+    for term in terms:
+        start = normalized_text.find(term)
+        if start >= 0:
+            return term, start, start + len(term)
+    for label, pattern in INJECTION_PATTERNS:
+        for match in pattern.finditer(normalized_text):
+            if _addressed(normalized_text, match):
+                return label, match.start(), match.end()
+    return None
+
+
 def injection_hit(normalized_text: str, terms: list[str]) -> str | None:
-    """Termo de injeção no texto já normalizado: os literais e as expressões com contexto."""
-    literal = next((term for term in terms if term in normalized_text), None)
-    if literal is not None:
-        return literal
-    return next(
-        (
-            label
-            for label, pattern in INJECTION_PATTERNS
-            if any(
-                _addressed(normalized_text, match) for match in pattern.finditer(normalized_text)
-            )
-        ),
-        None,
-    )
+    """Só o termo de `injection_span`."""
+    found = injection_span(normalized_text, terms)
+    return found[0] if found is not None else None
 
 
 def json_texts(value: Any) -> Iterator[str]:
@@ -254,6 +260,9 @@ class BlockLog:
     blocks: list[Block] = field(default_factory=list)
     # resultados de tool retirados (ADR-0030): o run segue, mas o motivo fica gravado
     screened: list[dict[str, Any]] = field(default_factory=list)
+    # o que as regras em observação teriam barrado (ADR-0063). Lista própria: `blocks` decide
+    # o status do run, as métricas e a checagem `blocked` da suíte
+    observed: list[Block] = field(default_factory=list)
     # run encerrado antes do fim por uma regra que não é erro (ADR-0031)
     stop_reason: str | None = None
 
@@ -261,6 +270,7 @@ class BlockLog:
         """Começa um run novo com a mesma instância: volta de laço ou nova tentativa da etapa."""
         self.blocks.clear()
         self.screened.clear()
+        self.observed.clear()
         self.stop_reason = None
 
     @property
@@ -270,7 +280,12 @@ class BlockLog:
 
 class _Guardrail(BaseGuardrail):
     """Base dos guardrails de entrada: as subclasses implementam `_check`, e o bloqueio
-    levantado é anotado no BlockLog antes de seguir para o Agno."""
+    levantado é anotado no BlockLog antes de seguir para o Agno. Com `observe` (ADR-0063), o
+    bloqueio é só anotado, e o run segue."""
+
+    # regra gravada em agent_run.blocked_by
+    rule: Any = ""
+    observe = False
 
     def __init__(self, blocked_message: str, log: BlockLog | None = None) -> None:
         self.blocked_message = blocked_message
@@ -289,21 +304,24 @@ class _Guardrail(BaseGuardrail):
                 key: value for key, value in (exc.additional_data or {}).items() if key != "rule"
             }
             rule = (exc.additional_data or {}).get("rule", exc.error_id)
-            self.log.blocks.append(Block(str(rule), exc.message, detail))
+            entries = self.log.observed if self.observe else self.log.blocks
+            entries.append(Block(str(rule), exc.message, detail))
 
     def check(self, run_input: AnyInput) -> None:
         try:
             self._check(run_input)
         except InputCheckError as exc:
             self._note(exc)
-            raise
+            if not self.observe:
+                raise
 
     async def async_check(self, run_input: AnyInput) -> None:
         try:
             await self._acheck(run_input)
         except InputCheckError as exc:
             self._note(exc)
-            raise
+            if not self.observe:
+                raise
 
 
 class PiiGuardrail(_Guardrail):
@@ -312,6 +330,8 @@ class PiiGuardrail(_Guardrail):
     O Agno grava o run bloqueado com o input: mascarar antes de levantar faz a
     sessão guardar a versão sem o dado (ADR-0013).
     """
+
+    rule = RULE_PII
 
     def __init__(
         self,
@@ -386,6 +406,8 @@ class TermsGuardrail(_Guardrail):
 class LengthGuardrail(_Guardrail):
     """Bloqueia mensagem com mais caracteres que o limite do agente."""
 
+    rule = RULE_LENGTH
+
     def __init__(self, blocked_message: str, max_chars: int, log: BlockLog | None = None) -> None:
         super().__init__(blocked_message, log)
         self.max_chars = max_chars
@@ -409,6 +431,8 @@ class ModerationGuardrail(_Guardrail):
     classificador. Sem isso o Agno engole a exceção do hook e o run segue sem moderação.
     """
 
+    rule = RULE_MODERATION
+
     def __init__(
         self,
         blocked_message: str,
@@ -422,11 +446,15 @@ class ModerationGuardrail(_Guardrail):
         self._inner = OpenAIModerationGuardrail()
 
     def _violation(self, exc: InputCheckError) -> InputCheckError:
+        categories = (exc.additional_data or {}).get("categories")
+        if isinstance(categories, dict):
+            # o provedor devolve todas as categorias; só as que dispararam explicam o bloqueio
+            categories = [name for name, flagged in categories.items() if flagged]
         return _block(
             self.blocked_message,
             CheckTrigger.INPUT_NOT_ALLOWED,
             RULE_MODERATION,
-            categories=(exc.additional_data or {}).get("categories"),
+            categories=categories,
         )
 
     def _unavailable(self, exc: Exception) -> None:
@@ -472,11 +500,29 @@ def moderation_available() -> bool:
 def input_guardrails(
     settings: GuardrailSettings, log: BlockLog | None = None, config_id: UUID | None = None
 ) -> list[BaseGuardrail]:
+    """Regras que barram e, depois delas, as que só observam (ADR-0063).
+
+    A ordem importa: a observação lê o texto já mascarado, e não gasta chamada de modelo com
+    mensagem que outra regra barrou.
+    """
+    enforced, observed = parts(settings)
+    hooks = input_rules(enforced, log, config_id)
+    if observed is not None:
+        observers = input_rules(observed, log, config_id)
+        for observer in observers:
+            observer.observe = True
+        hooks += observers
+    return [*hooks]
+
+
+def input_rules(
+    settings: GuardrailSettings, log: BlockLog | None = None, config_id: UUID | None = None
+) -> list[_Guardrail]:
     """Ordem: dados pessoais primeiro, para o input ficar mascarado mesmo quando
     outra regra bloqueia; depois as regras por termo, que não custam nada; o
     classificador e a moderação por último, porque saem da API."""
     blocked_message = settings.blocked_message
-    hooks: list[BaseGuardrail] = []
+    hooks: list[_Guardrail] = []
     if settings.pii.mode != "off" and (settings.pii.types or settings.pii.custom):
         hooks.append(
             PiiGuardrail(

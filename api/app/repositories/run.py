@@ -76,6 +76,8 @@ class RunRepository:
         eval_run_id: UUID | None = None,
         pending_steps: list[dict[str, Any]] | None = None,
         screened_tools: list[dict[str, Any]] | None = None,
+        observed_by: list[str] | None = None,
+        observed_detail: list[dict[str, Any]] | None = None,
         stop_reason: str | None = None,
         version_id: UUID | None = None,
     ) -> AgentRun:
@@ -96,6 +98,8 @@ class RunRepository:
             eval_run_id=eval_run_id,
             pending_steps=pending_steps,
             screened_tools=screened_tools,
+            observed_by=observed_by,
+            observed_detail=observed_detail,
             stop_reason=stop_reason,
             version_id=version_id,
         )
@@ -181,6 +185,8 @@ class RunRepository:
         eval_run_id: UUID | None = None,
         pending_steps: list[dict[str, Any]] | None = None,
         screened_tools: list[dict[str, Any]] | None = None,
+        observed_by: list[str] | None = None,
+        observed_detail: list[dict[str, Any]] | None = None,
         stop_reason: str | None = None,
         version_id: UUID | None = None,
     ) -> AgentRun:
@@ -210,6 +216,8 @@ class RunRepository:
                 eval_run_id=eval_run_id,
                 pending_steps=pending_steps,
                 screened_tools=screened_tools,
+                observed_by=observed_by,
+                observed_detail=observed_detail,
                 stop_reason=stop_reason,
                 version_id=version_id,
             )
@@ -225,6 +233,13 @@ class RunRepository:
         if screened_tools:
             # o continue do run pausado traz só as retiradas da rodada nova
             existing.screened_tools = [*(existing.screened_tools or []), *screened_tools]
+        if observed_by:
+            rules = [*(existing.observed_by or []), *observed_by]
+            existing.observed_by = list(dict.fromkeys(rules))
+            existing.observed_detail = [
+                *(existing.observed_detail or []),
+                *(observed_detail or []),
+            ]
         existing.blocked_by = blocked_by
         existing.block_detail = block_detail
         existing.session_id = session_id or existing.session_id
@@ -300,6 +315,7 @@ class RunRepository:
         until: datetime | None = None,
         record_id: UUID | None = None,
         user_id: str | None = None,
+        observed: bool = False,
     ) -> tuple[list[AgentRun], int]:
         """Página de runs do config, mais recentes primeiro, com o total para a paginação."""
         base = select(AgentRun).where(
@@ -311,6 +327,8 @@ class RunRepository:
             base = base.where(AgentRun.user_id == user_id)
         if status:
             base = base.where(AgentRun.status == status)
+        if observed:
+            base = base.where(AgentRun.observed_by.is_not(None))
         if since is not None:
             base = base.where(AgentRun.created_at >= since)
         if until is not None:
@@ -554,3 +572,34 @@ class RunRepository:
             .group_by(AgentRun.blocked_by)
         ).all()
         return {str(rule or "desconhecido"): int(count) for rule, count in rows}
+
+    def observed_by_rule(
+        self,
+        *,
+        since: datetime,
+        until: datetime | None = None,
+        config_id: UUID | None = None,
+        top_level: bool = False,
+    ) -> tuple[int, dict[str, int]]:
+        """Runs com alguma regra em observação que teria barrado, no total e por regra.
+
+        Um run com duas regras conta uma vez no total e uma em cada regra.
+        """
+        where = [
+            AgentRun.observed_by.is_not(None),
+            AgentRun.created_at >= since,
+            AgentRun.eval_run_id.is_(None),
+        ]
+        if until is not None:
+            where.append(AgentRun.created_at < until)
+        if top_level:
+            where.append(AgentRun.parent_run_id.is_(None))
+        if config_id is not None:
+            where.append(AgentRun.agent_config_id == config_id)
+        total = self._session.scalar(select(func.count(AgentRun.id)).where(*where))
+        rule = func.unnest(AgentRun.observed_by).label("rule")
+        rules = select(rule).where(*where).subquery()
+        rows = self._session.execute(
+            select(rules.c.rule, func.count()).group_by(rules.c.rule)
+        ).all()
+        return int(total or 0), {str(name): int(count) for name, count in rows}

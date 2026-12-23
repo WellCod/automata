@@ -35,6 +35,7 @@ import {
   GuardrailsEditor,
   withDefaults,
 } from "@/components/guardrails-editor";
+import { GuardrailSimulator } from "@/components/guardrail-simulator";
 import {
   type Conversation,
   ConversationEditor,
@@ -581,12 +582,15 @@ export default function AgentEditPage() {
                         name="guardrails"
                         control={form.control}
                         render={({ field }) => (
-                          <GuardrailsEditor
-                            externalResources={mcpServers.length > 0 || knowledge.length > 0}
-                            value={field.value}
-                            onChange={field.onChange}
-                            floor={floor}
-                          />
+                          <>
+                            <GuardrailsEditor
+                              externalResources={mcpServers.length > 0 || knowledge.length > 0}
+                              value={field.value}
+                              onChange={field.onChange}
+                              floor={floor}
+                            />
+                            <GuardrailSimulator configId={id} guardrails={field.value} />
+                          </>
                         )}
                       />
 

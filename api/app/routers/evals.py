@@ -174,8 +174,12 @@ def suggest_case(
         raise HTTPException(status_code=422, detail="Run de teste não vira caso")
     if agent_run.parent_run_id is not None:
         raise HTTPException(status_code=422, detail="Etapa de workflow não vira caso")
-    if agent_run.status == "blocked":
-        raise HTTPException(status_code=422, detail="Run bloqueado por guardrail não vira caso")
+    if agent_run.status == "blocked" and agent_run.block_review != "undue":
+        # bloqueio certo não tem resposta para virar referência (ADR-0063)
+        raise HTTPException(
+            status_code=422,
+            detail="Run bloqueado só vira caso depois de marcado como bloqueio indevido",
+        )
     # a sugestão traz a conversa: mesma regra do trace, só o dono ou admin
     enforce = scopes_enforced(request)
     is_admin = "agent_os:admin" in (getattr(request.state, "scopes", None) or [])
@@ -223,7 +227,11 @@ def _suggestion_from(
             and (earlier_run.created_at or 0) <= (stored_run.created_at or 0)
         ]
     return EvalCaseSuggestion.model_validate(
-        asdict(suggest(stored_run, previous_runs, custom_patterns))
+        asdict(
+            suggest(
+                stored_run, previous_runs, custom_patterns, blocked=agent_run.status == "blocked"
+            )
+        )
     )
 
 

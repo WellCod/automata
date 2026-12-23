@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, func, text
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.config import Base
@@ -34,6 +34,12 @@ class AgentRun(Base):
         # consulta e exclusão por titular (ADR-0032)
         Index("ix_agent_run_user_id", "user_id"),
         Index("ix_agent_run_parent_run_id", "parent_run_id"),
+        # só os runs com regra em observação: a contagem por período não varre a tabela
+        Index(
+            "ix_agent_run_observed",
+            "created_at",
+            postgresql_where=text("observed_by IS NOT NULL"),
+        ),
         Index("ix_agent_run_eval_run_id", "eval_run_id"),
     )
 
@@ -73,6 +79,14 @@ class AgentRun(Base):
         UUID(as_uuid=True), ForeignKey("eval_run.id", ondelete="SET NULL"), nullable=True
     )
     block_detail: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    # regras em observação que teriam barrado (ADR-0063): o run seguiu. O nome das regras fica
+    # separado do detalhe para os números sobreviverem à retenção e à exclusão do titular
+    observed_by: Mapped[list[str] | None] = mapped_column(ARRAY(String(32)), nullable=True)
+    observed_detail: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
+    # revisão do bloqueio por quem edita (ADR-0063): correct ou undue
+    block_review: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

@@ -1,6 +1,6 @@
 ---
 tags: [módulo, guardrails]
-adrs: [0013, 0022, 0027, 0030, 0032, 0034, 0045]
+adrs: [0013, 0022, 0027, 0030, 0032, 0034, 0045, 0063]
 ---
 
 # 05 · Guardrails
@@ -38,7 +38,15 @@ Cada agente tem as próprias regras, versionadas junto com ele. O dono da instâ
 7. Em **saída**, escolha dado pessoal, termos proibidos e, se quiser, o classificador da saída (que pega vazamento do prompt).
 8. Ajuste a **mensagem de bloqueio** e salve. Teste no modo teste: um bloqueio aparece como "bloqueado pelo guardrail · motivo".
 
+**Regra nova sem susto.** Marque **Só observar** embaixo da regra: ela examina cada mensagem e registra o que barraria, mas o run segue. Depois de alguns dias, veja em **Execuções**, com o filtro **Barradas só em observação**, se ela teria pego o que devia. Aí desmarque para ela passar a barrar.
+
+**Testar um texto na hora.** Em **Simular guardrails**, logo abaixo das regras, cole um texto e escolha se ele é a mensagem, o resultado de uma ferramenta ou a resposta. A tela mostra cada regra, o que ela faria e o trecho que pesou. Vale para o que está no editor, salvo ou não. O classificador e a moderação só rodam se você marcar a opção: eles mandam o texto ao provedor, e o classificador gasta do agente.
+
+**Bloqueio injusto.** Abra a execução bloqueada e marque **Bloqueio certo** ou **Bloqueio indevido**. O indevido ganha o botão **Virar caso de teste**, que leva a mensagem, já mascarada, para a [suíte](../07-testes-e-evals/README.md). O caso reprova até a regra ser ajustada.
+
 O owner define o piso em **Guardrails** no menu (página `/guardrails`). O editor do agente mostra o que vem herdado do piso.
+
+O que uma regra em observação teria barrado aparece à parte, em **Em observação**, e nunca soma nos bloqueios.
 
 Os bloqueios aparecem no card **Bloqueios** do Analytics, no desempenho do agente e no histórico de execuções, com o motivo.
 
@@ -85,6 +93,26 @@ A comparação de termos é por trecho, depois de normalizar: minúscula, sem ac
 A regra levanta `InputCheckError` e anota o motivo no `BlockLog`, o registro de bloqueios do run. O tracking lê esse registro, porque o `RunOutput` do Agno só traz a mensagem. Um run com erro e bloqueio no registro vira `blocked`, com `blocked_by` e `block_detail` da última regra.
 
 Motivos gravados: `pii_detected`, `prompt_injection`, `off_topic`, `input_too_long`, `moderation`, `classifier`, `output_not_allowed`, `output_classifier` e `budget_exceeded` (este vem do orçamento, mas usa o mesmo caminho).
+
+### Modo observação
+
+`guardrails.observe` lista as regras que só registram, com os mesmos nomes de `blocked_by`: `input_too_long`, `prompt_injection`, `off_topic`, `classifier`, `moderation`, `output_not_allowed` e `output_classifier`. Versão sem o campo barra como sempre.
+
+- **Dado pessoal e exame de ferramenta não entram.** Observar dado pessoal seria mandá-lo ao modelo. A escrita recusa `pii*` e `tool*`.
+- **O piso não afrouxa.** `observation.split` separa as regras em observação **antes** da combinação com o piso. O que o piso exige, e o filtro de injeção que `for_payload` força com MCP ou base, continua barrando. Só o que o agente acrescenta fica em observação. O próprio piso não aceita `observe` (422).
+- **Ordem.** As regras em observação rodam depois das que barram. Um run barrado não registra o que as outras fariam, e não gasta com o classificador delas.
+- **Exame de ferramenta.** Os termos extras de injeção e o modelo do classificador continuam valendo ali, mesmo com a regra em observação na entrada. Termo proibido da resposta em observação também é anotado nos argumentos (`tool_args_blocked_term`), e a ferramenta roda.
+- **Registro.** O run guarda `observed_by` (as regras) e `observed_detail` (o motivo de cada uma, no formato de `block_detail`). O status não muda, então observação não conta em `blocked_runs`, na taxa de erro, na checagem de bloqueio da suíte nem no gate. As métricas trazem `observed_runs` e `observed_by`. O motivo só aparece para quem pode ler a conversa, sai na retenção e na exclusão do titular, e a contagem fica.
+
+### Simulador
+
+`POST /api/v1/configs/{id}/guardrails/simulate` (scope `configs:write`) recebe `text` (até 100 mil caracteres), `stage` (`input`, `tool_result` ou `output`), a versão ou os guardrails do editor, e `external_checks`. Devolve cada regra com o modo, o resultado, o motivo e o trecho do texto original, já com o piso combinado. São 30 simulações por minuto por pessoa.
+
+O texto não é gravado: não vira run, a trilha leva só o ponto de entrada e se houve chamada de modelo, e o tracing fica suspenso durante o classificador. Com `external_checks`, valem os orçamentos com bloqueio (409), e o consumo entra no agente em nome de quem simulou, sem `run_id`.
+
+### Revisão de bloqueios
+
+`PUT /api/v1/configs/{id}/runs/{run_id}/block-review` grava `correct`, `undue` ou desfaz com `null`. Pede `configs:write` e poder ler a conversa: quem a teve ou o owner. Bloqueio por orçamento não se revisa. A decisão, com autor, antes e depois, fica na trilha de auditoria. Só o bloqueio `undue` é aceito na sugestão de caso, que usa a mesma máscara das outras.
 
 ### Durante o run: ferramentas
 
@@ -136,13 +164,15 @@ O primeiro rascunho de agente ou time que não manda a seção de guardrails já
 | Saída e classificador da saída | `api/app/guardrails/output.py` |
 | Resultado e argumentos de ferramenta | `api/app/guardrails/tool_results.py`, `tool_args.py` |
 | Piso, combinação e `for_payload` | `api/app/guardrails/instance.py` |
+| Modo observação | `api/app/guardrails/observation.py` |
+| Simulador e revisão de bloqueios | `api/app/guardrails/simulator.py`, `api/app/routers/guardrail_checks.py` |
 | Schema e padrões seguros | `api/app/schemas/config.py` (`GuardrailSettings`, `safe_guardrails`) |
 | Validação na escrita | `api/app/services/config.py` (`guardrail_errors`) |
 | Montagem dos hooks e gravação | `api/app/agents/factory.py`, `api/app/agents/tracking.py` |
 | Filtro do stream | `api/app/runtime_privacy.py` |
 | Rotas | `routers/instance_guardrails.py`, `routers/configs.py` (`/guardrails/effective`), `routers/metrics.py` |
-| Migrations | `0017` (`blocked_by`, `block_detail`), `0038` (`screened_tools`), `0044` (piso) |
-| Painel | `web/src/components/guardrails-editor.tsx`, `instance-guardrails-panel.tsx`, `web/src/app/guardrails/`, `web/src/lib/guardrail-labels.ts` |
+| Migrations | `0017` (`blocked_by`, `block_detail`), `0038` (`screened_tools`), `0044` (piso), `0083` (`observed_by`, `observed_detail`, `block_review`) |
+| Painel | `web/src/components/guardrails-editor.tsx`, `guardrail-simulator.tsx`, `runs-panel.tsx` (revisão), `instance-guardrails-panel.tsx`, `web/src/app/guardrails/`, `web/src/lib/guardrail-labels.ts` |
 
 ## 6. Decisões
 
@@ -151,12 +181,20 @@ O primeiro rascunho de agente ou time que não manda a seção de guardrails já
 | [0013](../../adr/0013-guardrails-por-agente.md) | Guardrails no payload versionado, como hooks próprios, com status `blocked` | Guardrails prontos do Agno (padrões dos EUA, injeção só em inglês); regra global; contar bloqueio como erro |
 | [0030](../../adr/0030-guardrails-por-modelo.md) | Classificador opcional; resultado de ferramenta suspeito é retirado e o run segue; trecho suspeito da base só é marcado | Moderação da OpenAI para injeção; derrubar o run; não indexar o trecho |
 | [0034](../../adr/0034-guardrails-da-instancia-e-classificador-na-saida.md) | Piso combinado ao carregar a versão; agente só endurece | Copiar o piso para cada agente ao salvar; agente poder afrouxar |
+| [0063](../../adr/0063-guardrails-em-observacao.md) | Observação por regra, simulador e revisão de bloqueios | Observação do agente inteiro; reprocessar conversas antigas |
 | [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | Padrões seguros no primeiro rascunho | Ligar no schema, mudando versões publicadas |
 | [0032](../../adr/0032-direitos-do-titular.md), [0027](../../adr/0027-controle-do-run.md), [0022](../../adr/0022-suite-de-workflow-e-bloqueio.md) | Padrões próprios de dado pessoal; saída estruturada examinada por dentro; checagem de bloqueio na suíte | — |
 
 ## 7. Problemas e bugs que resolvemos
 
 A triagem por termos retira resultados JSON acima do teto de leitura, pois um recorte não pode ser decodificado por inteiro.
+
+### Bloqueio da moderação citava categoria que não disparou
+
+- **Sintoma:** o registro do bloqueio e o simulador listavam todas as categorias do provedor.
+- **Causa:** a moderação devolve cada categoria com verdadeiro ou falso, e a API guardava a lista inteira como motivo.
+- **Solução:** só as categorias que dispararam entram no detalhe.
+- **Onde:** Fase 62.
 
 ### Run bloqueado gravado com o dado
 
@@ -272,6 +310,9 @@ A triagem por termos retira resultados JSON acima do teto de leitura, pois um re
 - **O piso não é versionado:** uma versão antiga roda com o piso de hoje.
 - **Workflow não tem guardrails próprios:** cada etapa usa os do agente dela, mais o piso.
 - **Termos comparados por trecho**, sem fronteira de palavra: há risco de falso positivo. As expressões com contexto têm o risco oposto: uma formulação que nenhum padrão prevê passa por esta regra e depende do classificador.
+- **Observação com classificador ou moderação custa igual:** a chamada acontece. Se o piso e o agente têm a mesma regra, e o agente a observa, são duas chamadas.
+- **O simulador examina um texto só:** não vê a conversa, e bases e servidores MCP contam como na versão salva.
+- **Observação que o classificador não conseguiu fazer** segue a opção de falha: com "bloquear", conta como teria barrado.
 - **Moderação fora do ar em `allow`:** a falha aparece no log, não no run.
 - **Classificador e moderação custam e somam latência.** A moderação manda o texto para a OpenAI.
 - **Sem texto incremental no modo teste**, efeito colateral do filtro do stream.
@@ -291,6 +332,8 @@ A triagem por termos retira resultados JSON acima do teto de leitura, pois um re
 | `api/tests/test_evals_guardrails_por_modelo.py`, `test_tool_screening.py` | Injeção indireta no resultado de ferramenta e na base; o run segue com a retirada gravada |
 | `api/tests/test_argumentos_de_tool.py` | Termo nos argumentos impede a ferramenta; dado pessoal chega mascarado |
 | `api/tests/test_instance_guardrails.py`, `test_evals_guardrails_da_instancia.py` | Combinação; 64 pares de piso e agente barram tudo o que cada lado barraria |
+| `api/tests/test_guardrails_observacao.py` | Regra em observação registra e segue; piso e fonte externa continuam barrando; dado pessoal e ferramenta recusados |
+| `api/tests/test_guardrails_simulador_e_revisao.py` | Números separados, checagem de bloqueio da suíte, simulador sem gravar o texto, custo e orçamento, quem revisa, caso mascarado |
 | `api/tests/test_padroes_seguros.py` | Primeiro rascunho com defesas; fontes externas forçam o piso mesmo em versão antiga |
 | `web/src/test/guardrails*.test.tsx` | Editor, herança do piso, bloqueio no modo teste e no analytics |
 

@@ -19,6 +19,7 @@ from uuid import UUID
 from agno.exceptions import CheckTrigger, OutputCheckError
 
 from app.guardrails.input import Block, BlockLog, normalize
+from app.guardrails.observation import parts
 from app.guardrails.pii import find_pii
 from app.schemas.config import GuardrailSettings, OutputClassifierRule
 from app.side_usage import Caller, record_side_usage
@@ -81,41 +82,60 @@ def _raise(log: BlockLog | None, rule: str, message: str, detail: dict[str, Any]
     )
 
 
+def _usable(rule: OutputClassifierRule | None) -> OutputClassifierRule | None:
+    """O classificador da saída, quando a instância pode rodá-lo."""
+    from app.guardrails.classifier import classifier_enabled
+
+    # o replay da demo não tem resposta gravada para o classificador
+    return rule if rule is not None and classifier_enabled() else None
+
+
 def output_guardrail(
     settings: GuardrailSettings, log: BlockLog | None = None, config_id: UUID | None = None
 ) -> Callable[..., Any] | None:
-    """Post hook da saída com as regras ligadas; None quando nenhuma vale."""
-    rule = settings.output
-    classifier = rule.classifier
-    if classifier is not None:
-        from app.guardrails.classifier import classifier_enabled
+    """Post hook da saída com as regras ligadas; None quando nenhuma vale.
 
-        # o replay da demo não tem resposta gravada para o classificador
-        if not classifier_enabled():
-            classifier = None
-    if not (rule.pii or rule.blocked_terms or classifier):
+    As regras em observação (ADR-0063) rodam depois das que barram e só anotam.
+    """
+    enforced, observed = parts(settings)
+    classifier = _usable(enforced.output.classifier)
+    observed_classifier = _usable(observed.output.classifier) if observed is not None else None
+    observes_terms = observed is not None and bool(observed.output.blocked_terms)
+    has_rules = enforced.output.pii or enforced.output.blocked_terms or observes_terms
+    if not (has_rules or classifier or observed_classifier):
         return None
     message = settings.blocked_message
+
+    def note(rule: str, detail: dict[str, Any] | None) -> None:
+        """Anota o que a regra em observação teria barrado; a resposta não muda."""
+        if detail is not None and log is not None:
+            log.observed.append(Block(rule, message, detail))
 
     def check_rules(run_output: Any) -> None:
         """Regras de dado pessoal e de termo, sem chamada de modelo."""
         content = _content(run_output)
         if content is None:
             return
-        detail = _violation(content, settings)
-        if detail is None:
-            return
-        _replace(run_output, message, lambda text: _violation(text, settings) is not None)
-        _raise(log, RULE_OUTPUT, message, detail)
+        detail = _violation(content, enforced)
+        if detail is not None:
+            _replace(run_output, message, lambda text: _violation(text, enforced) is not None)
+            _raise(log, RULE_OUTPUT, message, detail)
+        if observed is not None:
+            note(RULE_OUTPUT, _violation(content, observed))
 
-    if classifier is None:
+    if classifier is None and observed_classifier is None:
         # o Agno passa só os argumentos que a função declara, pelo nome
         def check_output(run_output: Any) -> None:
             check_rules(run_output)
 
         return check_output
 
-    judge = OutputClassifier(classifier, config_id)
+    judge = OutputClassifier(classifier, config_id) if classifier is not None else None
+    observer = (
+        OutputClassifier(observed_classifier, config_id)
+        if observed_classifier is not None
+        else None
+    )
 
     # assíncrono: o arun do Agno espera; o run() síncrono pularia, e o app não o usa
     async def check_output_classified(run_output: Any, run_context: Any = None) -> None:
@@ -123,11 +143,12 @@ def output_guardrail(
         content = _content(run_output)
         if content is None or not content.strip():
             return
-        detail = await judge.verdict(content, run_context)
-        if detail is None:
-            return
-        _replace(run_output, message, lambda text: text == content)
-        _raise(log, RULE_OUTPUT_CLASSIFIER, message, detail)
+        detail = await judge.verdict(content, run_context) if judge is not None else None
+        if detail is not None:
+            _replace(run_output, message, lambda text: text == content)
+            _raise(log, RULE_OUTPUT_CLASSIFIER, message, detail)
+        if observer is not None:
+            note(RULE_OUTPUT_CLASSIFIER, await observer.verdict(content, run_context))
 
     return check_output_classified
 

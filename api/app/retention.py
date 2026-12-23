@@ -126,6 +126,7 @@ def purge(now: datetime, days: int) -> dict[str, int]:
                     review_log=None,
                     screened_tools=None,
                     block_detail=None,
+                    observed_detail=None,
                 )
             )
         )

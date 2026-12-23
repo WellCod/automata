@@ -5,8 +5,10 @@ import { useId } from "react";
 import { Button } from "@/components/ui/button";
 import client from "@/lib/api/client";
 import type { components } from "@/lib/api/schema.d.ts";
+import { blockLabel } from "@/lib/guardrail-labels";
 
 export type Guardrails = components["schemas"]["GuardrailSettings"];
+export type ObservableRule = NonNullable<Guardrails["observe"]>[number];
 type PiiType = NonNullable<NonNullable<Guardrails["pii"]>["types"]>[number];
 
 export const PII_LABELS: Record<PiiType, string> = {
@@ -140,6 +142,23 @@ export function withDefaults(saved: Partial<Guardrails> | null | undefined): Gua
   };
 }
 
+/** Regras ligadas que aceitam observação (ADR-0063); dado pessoal e ferramenta não aceitam. */
+export function activeRules(
+  guardrails: Guardrails,
+  externalResources = false,
+): Set<ObservableRule> {
+  const active: Record<ObservableRule, boolean> = {
+    prompt_injection: externalResources || !!guardrails.prompt_injection,
+    off_topic: !!guardrails.blocked_topics?.length,
+    input_too_long: guardrails.max_input_chars != null,
+    moderation: !!guardrails.moderation,
+    classifier: guardrails.classifier != null,
+    output_not_allowed: !!guardrails.output?.blocked_terms?.length,
+    output_classifier: guardrails.output?.classifier != null,
+  };
+  return new Set((Object.keys(active) as ObservableRule[]).filter((rule) => active[rule]));
+}
+
 const inputCls =
   "w-full rounded border border-border bg-[var(--input)] px-3 py-1.5 text-[13px] text-foreground placeholder:text-muted-foreground transition-colors focus:border-accent focus:outline-none";
 const hintCls = "text-muted-foreground text-[11px]";
@@ -180,6 +199,42 @@ function TermsField({
         placeholder="um por linha"
       />
       <span className={hintCls}>{hint}</span>
+    </div>
+  );
+}
+
+function ObserveToggle({
+  rule,
+  observed,
+  required,
+  onChange,
+}: {
+  rule: ObservableRule;
+  observed: boolean;
+  /** quem exige a regra, quando ela barra mesmo em observação */
+  required?: string;
+  onChange: (observed: boolean) => void;
+}) {
+  return (
+    <div className="ml-6 flex flex-col gap-0.5">
+      <label className="text-foreground flex items-center gap-2 text-[12px]">
+        <input
+          type="checkbox"
+          className={checkCls}
+          checked={observed}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        <span>
+          Só observar<span className="sr-only">: {blockLabel(rule)}</span>
+        </span>
+      </label>
+      {observed && (
+        <span className={hintCls}>
+          {required
+            ? `${required} exige esta regra: a parte exigida continua barrando, e só o que você acrescenta fica em observação.`
+            : "Registra o que barraria e deixa seguir. Veja em Execuções e no desempenho antes de aplicar."}
+        </span>
+      )}
     </div>
   );
 }
@@ -472,7 +527,39 @@ export function GuardrailsEditor({
   const current = withDefaults(value);
   const pii = current.pii!;
   const output = current.output!;
-  const setGuardrails = (patch: Partial<Guardrails>) => onChange({ ...current, ...patch });
+  const setGuardrails = (patch: Partial<Guardrails>) => {
+    const next = { ...current, ...patch };
+    // regra desligada não fica marcada: religar começaria em observação sem ninguém ver
+    if (next.observe?.length) {
+      const active = activeRules(next, externalResources);
+      next.observe = next.observe.filter((rule) => active.has(rule));
+    }
+    onChange(next);
+  };
+  const active = activeRules(current, externalResources);
+  const floorRules = activeRules(withDefaults(floor));
+  const observeToggle = (rule: ObservableRule) => {
+    // o piso não observa: ele é o mínimo que vale para todos
+    if (instance || !active.has(rule)) return null;
+    const requiredBy = floorRules.has(rule)
+      ? "O piso da instância"
+      : externalResources && rule === "prompt_injection"
+        ? "O uso de bases ou servidores MCP"
+        : undefined;
+    const observe = current.observe ?? [];
+    return (
+      <ObserveToggle
+        rule={rule}
+        observed={observe.includes(rule)}
+        required={requiredBy}
+        onChange={(observed) =>
+          setGuardrails({
+            observe: observed ? [...observe, rule] : observe.filter((item) => item !== rule),
+          })
+        }
+      />
+    );
+  };
   const problems = guardrailProblems(current);
   const injectionEnabled = externalResources || current.prompt_injection;
   const toolResults =
@@ -563,6 +650,7 @@ export function GuardrailsEditor({
           onChange={(injection_extra_terms) => setGuardrails({ injection_extra_terms })}
         />
       )}
+      {observeToggle("prompt_injection")}
 
       <TermsField
         id={`${id}-topics`}
@@ -571,6 +659,7 @@ export function GuardrailsEditor({
         value={current.blocked_topics ?? []}
         onChange={(blocked_topics) => setGuardrails({ blocked_topics })}
       />
+      {observeToggle("off_topic")}
 
       <div className="flex flex-col gap-1">
         <label htmlFor={`${id}-max`} className="text-foreground text-[13px]">
@@ -591,6 +680,7 @@ export function GuardrailsEditor({
           className={inputCls}
         />
       </div>
+      {observeToggle("input_too_long")}
 
       <label className="text-foreground flex items-start gap-2 text-[13px]">
         <input
@@ -624,6 +714,7 @@ export function GuardrailsEditor({
           </select>
         </div>
       )}
+      {observeToggle("moderation")}
 
       <label className="text-foreground flex items-start gap-2 text-[13px]">
         <input
@@ -656,6 +747,7 @@ export function GuardrailsEditor({
           onChange={(classifier) => setGuardrails({ classifier })}
         />
       )}
+      {observeToggle("classifier")}
 
       <div className="border-border flex flex-col gap-2 border-t pt-3">
         <span className="text-foreground text-[13px] font-medium">Resultado das tools</span>
@@ -738,6 +830,7 @@ export function GuardrailsEditor({
           value={output.blocked_terms ?? []}
           onChange={(blocked_terms) => setGuardrails({ output: { ...output, blocked_terms } })}
         />
+        {observeToggle("output_not_allowed")}
         <label className="text-foreground flex items-center gap-2 text-[13px]">
           <input
             type="checkbox"
@@ -762,6 +855,7 @@ export function GuardrailsEditor({
             onChange={(classifier) => setGuardrails({ output: { ...output, classifier } })}
           />
         )}
+        {observeToggle("output_classifier")}
         {output.classifier && (
           <span className={hintCls}>
             Uma chamada de modelo a mais por resposta, que entra no consumo do agente.

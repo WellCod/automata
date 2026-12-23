@@ -8,11 +8,12 @@ dados pessoais ligada na saída, os textos dos argumentos chegam mascarados à t
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from app.guardrails.input import BlockLog, json_texts, normalize
+from app.guardrails.input import Block, BlockLog, json_texts, normalize
+from app.guardrails.observation import parts
 from app.guardrails.pii import CustomPattern, PiiType, find_pii, mask
 from app.schemas.config import GuardrailSettings
 
@@ -42,6 +43,22 @@ def _mask_value(value: Any, types: list[PiiType], custom: list[CustomPattern]) -
     return value
 
 
+def _first_term(arguments: dict[str, Any], terms: list[str]) -> str | None:
+    """Primeiro termo (já normalizado) que aparece num dos textos dos argumentos."""
+    if not terms:
+        return None
+    for value in json_texts(arguments):
+        text = normalize(value)
+        for term in terms:
+            if term in text:
+                return term
+    return None
+
+
+def _normalized(terms: list[str]) -> list[str]:
+    return [term for term in map(normalize, terms) if term]
+
+
 @dataclass
 class ArgumentGuard:
     """Gancho de tool que barra termo bloqueado e mascara dado pessoal nos argumentos."""
@@ -50,6 +67,8 @@ class ArgumentGuard:
     pii_types: list[PiiType]
     custom: list[CustomPattern]
     log: BlockLog
+    # termos da resposta em observação (ADR-0063): anotados, e a tool roda
+    observed_terms: list[str] = field(default_factory=list)
 
     def _note(self, tool: str, rule: str, term: str | None) -> None:
         """Registra a intervenção no run, sem guardar os argumentos."""
@@ -60,13 +79,14 @@ class ArgumentGuard:
 
     def check(self, tool: str, arguments: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
         """(argumentos a usar, motivo); None quando a tool não deve rodar."""
-        if self.terms:
-            for value in json_texts(arguments):
-                text = normalize(value)
-                for term in self.terms:
-                    if term in text:
-                        self._note(tool, RULE_TOOL_ARGS_TERM, term)
-                        return None, RULE_TOOL_ARGS_TERM
+        blocked_term = _first_term(arguments, self.terms)
+        if blocked_term is not None:
+            self._note(tool, RULE_TOOL_ARGS_TERM, blocked_term)
+            return None, RULE_TOOL_ARGS_TERM
+        observed_term = _first_term(arguments, self.observed_terms)
+        if observed_term is not None:
+            detail = {"tool": tool, "term": observed_term}
+            self.log.observed.append(Block(RULE_TOOL_ARGS_TERM, blocked_warning(tool), detail))
         if self.pii_types or self.custom:
             masked = _mask_value(arguments, self.pii_types, self.custom)
             if masked != arguments:
@@ -93,12 +113,13 @@ class ArgumentGuard:
 
 def argument_guard(settings: GuardrailSettings, log: BlockLog) -> ArgumentGuard | None:
     """Guarda dos argumentos com os termos e a máscara da saída; None sem nenhum dos dois."""
-    output = settings.output
-    normalized_terms = (normalize(term) for term in output.blocked_terms)
-    terms = [term for term in normalized_terms if term]
+    enforced, observed = parts(settings)
+    output = enforced.output
+    terms = _normalized(output.blocked_terms)
+    observed_terms = _normalized(observed.output.blocked_terms) if observed is not None else []
 
     types: list[PiiType] = list(output.pii_types) if output.pii else []
     custom = list(settings.pii.custom_patterns()) if output.pii else []
-    if not terms and not types and not custom:
+    if not terms and not types and not custom and not observed_terms:
         return None
-    return ArgumentGuard(terms, types, custom, log)
+    return ArgumentGuard(terms, types, custom, log, observed_terms)

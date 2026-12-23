@@ -130,7 +130,7 @@ class CallerBudgetGuardrail(_Guardrail):
         super().__init__(CALLER_BUDGET_MESSAGE, log)
         self.model_ids = model_ids
 
-    def _verdict(self, subject: str | None) -> None:
+    def verdict(self, subject: str | None) -> None:
         if not subject:
             return
         budget = _cached_budget(subject)
@@ -151,7 +151,7 @@ class CallerBudgetGuardrail(_Guardrail):
     def _guarded(self, subject: str | None) -> None:
         """Confere e, se barrar, anota o bloqueio no registro do run antes de relançar."""
         try:
-            self._verdict(subject)
+            self.verdict(subject)
         except InputCheckError as exc:
             self._note(exc)
             raise
@@ -162,6 +162,11 @@ class CallerBudgetGuardrail(_Guardrail):
     async def async_check(self, run_input: AnyInput, run_context: RunContext | None = None) -> None:
         subject = run_context.user_id if run_context else None
         await asyncio.to_thread(self._guarded, subject)
+
+
+def check_subject(subject: str, model_ids: tuple[str, ...] = ()) -> None:
+    """O mesmo exame do hook, para chamada de modelo fora do run (simulador, ADR-0063)."""
+    CallerBudgetGuardrail(model_ids=model_ids).verdict(subject)
 
 
 def _claim(session: Session, subject: str, column: str, period: str) -> bool:

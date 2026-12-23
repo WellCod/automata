@@ -113,6 +113,8 @@ class RunRecord:
     eval_run_id: UUID | None = None
     pending_steps: list[dict[str, Any]] | None = None
     screened_tools: list[dict[str, Any]] | None = None
+    observed_by: list[str] | None = None
+    observed_detail: list[dict[str, Any]] | None = None
     stop_reason: str | None = None
     version_id: UUID | None = None
 
@@ -168,6 +170,8 @@ def persist(record: RunRecord) -> None:
             eval_run_id=record.eval_run_id,
             pending_steps=record.pending_steps,
             screened_tools=record.screened_tools,
+            observed_by=record.observed_by,
+            observed_detail=record.observed_detail,
             stop_reason=record.stop_reason,
             version_id=record.version_id,
         )
@@ -621,6 +625,8 @@ class RunTracking:
             final_status, error = "blocked", block.message
         if final_status == "error":
             error = EXECUTION_ERROR
+        # o que as regras em observação teriam barrado (ADR-0063), à parte do bloqueio
+        observed = self.automata_blocks.observed if self.automata_blocks is not None else []
         metrics = metrics_dict(output.metrics) if output is not None else {}
         before = self.automata_resumed_from
         self.automata_resumed_from = None
@@ -682,6 +688,9 @@ class RunTracking:
             screened_tools=list(self.automata_blocks.screened)
             if self.automata_blocks is not None and self.automata_blocks.screened
             else None,
+            observed_by=list(dict.fromkeys(entry.rule for entry in observed)) or None,
+            observed_detail=[{"rule": entry.rule, "detail": entry.detail} for entry in observed]
+            or None,
             stop_reason=self.automata_blocks.stop_reason
             if self.automata_blocks is not None
             else None,

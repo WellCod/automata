@@ -9,6 +9,10 @@ export const BLOCK_LABELS: Record<string, string> = {
   output_not_allowed: "Resposta barrada",
   // classificador por modelo na resposta (ADR-0034)
   output_classifier: "Classificador da resposta",
+  // ferramentas: retirada do resultado (ADR-0030) e termo proibido nos argumentos
+  tool_injection_terms: "Instrução no resultado",
+  tool_injection_classifier: "Classificador do resultado",
+  tool_args_blocked_term: "Termo nos argumentos da ferramenta",
   // orçamento do mês estourado com bloqueio ligado (ADR-0021)
   budget_exceeded: "Orçamento do mês",
 };
@@ -22,11 +26,27 @@ export const CHECK_ERROR_TYPES = new Set(["input_check_error", "output_check_err
 
 // guardrail funcionando não é falha: aparece à parte, com os motivos mais comuns
 export function blockedHint(byRule: Record<string, number>): string {
+  return topRules(byRule) || "mensagens barradas por guardrail";
+}
+
+// regras em observação que teriam barrado (ADR-0063): o run seguiu, então não é bloqueio
+export function observedHint(byRule: Record<string, number>): string {
+  return topRules(byRule) || "nenhuma regra em observação teria barrado";
+}
+
+function topRules(byRule: Record<string, number>): string {
   const top = Object.entries(byRule)
     .sort(([, countA], [, countB]) => countB - countA)
     .slice(0, 2)
     .map(([rule, count]) => `${blockLabel(rule)} ${count}`);
-  return top.length ? top.join(" · ") : "mensagens barradas por guardrail";
+  return top.join(" · ");
+}
+
+export function observedText(rules: { rule: string; reason?: string | null }[]): string {
+  const names = rules.map((item) =>
+    item.reason ? `${blockLabel(item.rule)} (${item.reason})` : blockLabel(item.rule),
+  );
+  return `Em observação, teria barrado: ${names.join(", ")}`;
 }
 
 // resultados de tool retirados por instrução embutida (ADR-0030); o trecho fica só no banco

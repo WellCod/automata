@@ -492,6 +492,9 @@ Regras por agente, no payload versionado (`guardrails`), tudo desligado no schem
   - `GET /api/v1/configs/{id}/guardrails/effective?draft=` devolve `own`, `floor` e `effective`. Com `draft=true` e sem rascunho, responde pela vigente (Fase 43).
 - **Saída**: sem stream (integrações REST e MCP), a resposta é trocada pela mensagem de bloqueio, e a mensagem do assistente gravada na sessão também, antes de sair. **Com stream (modo teste, chat), o texto já foi entregue enquanto era gerado**: o run só fica marcado como bloqueado (`output_not_allowed`). O Agno só troca o conteúdo pela mensagem da exceção quando ele está vazio, por isso o hook troca antes de levantar.
 - Run barrado vira `status=blocked` em `agent_run`, com `blocked_by` (`pii_detected`, `prompt_injection`, `off_topic`, `input_too_long`, `moderation`, `classifier`, `output_not_allowed`, `output_classifier`, `budget_exceeded`) e `block_detail` (tipos de dado ou termo configurado, nunca o valor enviado). O motivo vem de um registro (`BlockLog`) que a factory liga aos guardrails e ao `TrackedAgent`/`TrackedTeam`: o `RunOutput` bloqueado só traz a mensagem. Bloqueio conta em `total_runs` e não em `error_rate`; `GET /api/v1/configs/{id}/metrics` e `/api/v1/metrics/summary` trazem `blocked_runs` e `blocked_by` (contagem por motivo), `/by-agent` traz `blocked_runs` e `/timeseries` traz `blocked_count` por dia.
+- **Modo observação** (ADR-0063, migration 0083, `app/guardrails/observation.py`): `guardrails.observe` lista regras que registram e deixam seguir (`input_too_long`, `prompt_injection`, `off_topic`, `classifier`, `moderation`, `output_not_allowed`, `output_classifier`). Dado pessoal e exame de tool são recusados, e o piso não aceita o campo (422). As regras observadas saem do conjunto antes da combinação com o piso, então nada do que ele exige deixa de barrar. O run grava `observed_by` e `observed_detail`; `/metrics` e `/metrics/summary` trazem `observed_runs` e `observed_by`, e `GET /configs/{id}/runs?observed=true` filtra.
+- **Simulador**: `POST /api/v1/configs/{id}/guardrails/simulate` (`configs:write`, 30 por minuto por pessoa) com `text` (até 100 mil), `stage` (`input`, `tool_result`, `output`), `version_id` ou `guardrails` opcionais e `external_checks` (padrão `false`; liga classificador e moderação, confere os orçamentos e grava o consumo no agente). Não grava o texto. Workflow responde 422.
+- **Revisão de bloqueio**: `PUT /api/v1/configs/{id}/runs/{run_id}/block-review` com `verdict` `correct`, `undue` ou `null` (`configs:write`, e só quem teve a conversa ou um admin). Bloqueio por orçamento dá 422.
 
 ## Árvore de execução
 
@@ -563,7 +566,7 @@ Um caso pode trazer `context`, com até 5 mensagens anteriores (ADR-0016, migrat
 - `judge_criteria` traz um critério de rascunho com a resposta original como referência (até 600 caracteres), para o formulário oferecer.
 - Dados pessoais saem mascarados com todos os tipos, mesmo sem guardrail de PII no agente, e `notes` avisa quando houve máscara ou corte de contexto.
 - Pede `evals:write` e segue a regra do trace: só quem teve a conversa ou um admin.
-- Run de teste, etapa de workflow e run bloqueado dão 422. Run cuja conversa não está mais guardada dá 404.
+- Run de teste e etapa de workflow dão 422. Run bloqueado também, até o bloqueio ser marcado como indevido (ADR-0063); aí a sugestão vem sem critério de juiz. Run cuja conversa não está mais guardada dá 404.
 
 Salvar usa o `POST` de casos com `source_run_id` (migration 0027), que fica no caso para mostrar de onde veio.
 
