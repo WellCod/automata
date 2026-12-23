@@ -75,6 +75,46 @@ def is_from_automata(raw_body: bytes, signature: str, secret: str) -> bool:
 - A URL precisa ser https e pública; redirect não é seguido.
 - Gravar uma URL gera outro segredo, e o anterior deixa de valer na hora.
 
+## Trilha de auditoria no SIEM
+
+Em **Auditoria → Envio contínuo**, o owner cadastra uma URL e a instância manda para ela cada evento da trilha, em até um minuto. É um destino por instância e não usa token de integração. A URL precisa ser https e pública. O segredo aparece uma vez, ao gravar a URL.
+
+Cada requisição é um `POST` com um lote em JSON por linha (`application/x-ndjson`), só com caracteres ASCII, até 500 eventos e 1.000.000 de bytes:
+
+```
+{"id":"5b0c…","seq":41,"created_at":"2026-12-22T12:00:00+00:00","actor":"9d2e…","action":"POST /api/v1/configs/{config_id}/publish","config_id":"77aa…","status_code":201,"ip":"203.0.113.7","request_id":"c1f0…","detail":{"current_before":null,"current_after":"e4b1…"}}
+{"id":"a913…","seq":42,"created_at":"2026-12-22T12:00:09+00:00","actor":null,"action":"POST /api/v1/auth/login","config_id":null,"status_code":401,"ip":"203.0.113.9","request_id":"77d2…","detail":{"via":"senha"}}
+```
+
+| Campo | O que é |
+|---|---|
+| `id` | Identificador único do evento, o mesmo de `GET /api/v1/audit`. **Descarte por ele o que já recebeu** |
+| `seq` | Posição na ordem de envio, sempre crescente. Pode pular números |
+| `created_at` | Quando a ação aconteceu, em UTC |
+| `actor` | Id do usuário do painel ou `integration:<id>`; nulo sem autenticação; `apagado:<código>` depois da exclusão do titular |
+| `action` | Método e rota modelo |
+| `config_id`, `status_code`, `ip`, `request_id` | Agente, time ou workflow afetado, resultado HTTP, origem e id da requisição |
+| `detail` | Antes e depois, nas ações que mudam produção. O formato depende da ação |
+| `detail_omitted` | Só aparece, como `true`, no evento que sozinho passaria de 1.000.000 de bytes: o `detail` dele sai nulo e fica na instância |
+
+São os campos do CSV da trilha, mais `id` e `seq`. O conteúdo enviado nas requisições não entra na trilha, então também não sai.
+
+| Cabeçalho | Valor |
+|---|---|
+| `X-Automata-Event` | `audit.batch`; no botão **Enviar teste**, `audit.test`, com uma linha `{"test": true, "created_at": "…"}` |
+| `X-Automata-Signature` | `sha256=<HMAC-SHA256 do corpo cru com o segredo>`, conferida como no [webhook de saída](#webhook-de-saída) |
+| `X-Automata-Delivery` | `audit-<primeiro seq>-<último seq>` do lote. Serve para o log; o lote pode mudar entre tentativas, então não descarte por ele |
+
+- **Confira a assinatura antes de ler o corpo**, sobre os bytes recebidos.
+- **Responda 2xx só depois de gravar o lote inteiro.** O 2xx confirma todas as linhas. Se parte falhar, responda erro e descarte as repetidas quando o lote voltar.
+- **Pelo menos uma vez, em ordem de `seq`.** Um lote sai por vez. Depois de uma queda no meio da entrega, o mesmo evento pode chegar de novo.
+- **`seq` não é a ordem exata de `created_at`.** A ação que demorou a ser gravada entra depois das que já saíram.
+- **Prazo:** 10 segundos sem resposta, ou 30 no total. O corpo da resposta não é lido, e redirect não é seguido.
+- **Qualquer resposta fora de 2xx repete**, inclusive 4xx, com espera de 1, 2, 5, 15, 30 e depois 60 minutos. Nada é pulado: os eventos seguintes esperam. Com `413`, o próximo lote sai na hora com a metade dos eventos.
+- **Trocar a URL** continua de onde parou e gera outro segredo; o anterior deixa de valer na hora.
+- **Destino parado:** a retenção da trilha espera pelos eventos não enviados até 30 dias além do prazo. Depois apaga, e o painel mostra quantos se perderam.
+- **Cópia já enviada é sua.** A exclusão de um titular troca o id dele por um pseudônimo na instância e no que ainda não saiu, mas não alcança o que o SIEM já recebeu.
+
 ## Trocar o token
 
 Cada token é uma credencial da integração. Antes do vencimento, o owner clica em **Renovar** e recebe outro token da **mesma** integração: `session_id`, memória por `end_user`, orçamento e pedidos do titular continuam. O token anterior vale durante a sobreposição (7 dias por padrão), tempo para trocar a variável no seu sistema sem parar as chamadas. Depois dela, responde 401. A integração tem no máximo dois tokens ativos.

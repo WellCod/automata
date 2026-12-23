@@ -263,7 +263,7 @@ O limite por pessoa segue a mesma regra: a exclusão apaga o `person_key` dos me
 
 ## 8. Limitações conhecidas
 
-- **Backups e cópias do integrador** não são alcançados pela exclusão.
+- **Backups e cópias do integrador** não são alcançados pela exclusão. Vale também para a trilha já enviada ao SIEM ([módulo 11](../11-acesso-e-seguranca/README.md#envio-contínuo-da-trilha)); o que ainda não saiu vai com o pseudônimo.
 - **Uma pessoa com vários ids** (painel, WhatsApp, Slack): quem pede precisa saber os ids. A instância não descobre sozinha que dois ids são da mesma pessoa.
 - **Refazer sem o id** depende de ainda haver dado com ele em claro. Usuário final de integração sem memória gravada só tem hash na instância: o painel pede o id.
 - **Comprovante** relata o que a instância registrou. Não é assinado nem afirma conformidade com a lei.

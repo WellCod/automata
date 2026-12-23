@@ -2253,4 +2253,4 @@ Vem da análise módulo por módulo de 2026-12-22: correções primeiro, porque 
 
 ## Fase 66 — Trilha para fora
 
-- [ ] Envio contínuo da trilha ([ADR-0062](adr/0062-envio-da-trilha.md)).
+- [x] Envio contínuo da trilha ([ADR-0062](adr/0062-envio-da-trilha.md)).
