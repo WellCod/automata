@@ -47,6 +47,8 @@ class Scope:
     GUARDRAILS_ADMIN = "guardrails:admin"
     # fila durável dos runs em background (ADR-0037): só owner
     QUEUE_ADMIN = "queue:admin"
+    # saúde, checklist e teto de custo da instância (ADR-0053): só owner
+    INSTANCE_ADMIN = "instance:admin"
     # trilha de auditoria (ADR-0041): só owner
     AUDIT_READ = "audit:read"
     # canais de conversa (ADR-0044): a credencial fala pela empresa, só owner

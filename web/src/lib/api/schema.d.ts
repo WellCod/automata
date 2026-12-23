@@ -954,6 +954,67 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/instance/health": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Instance Health
+     * @description Situação de cada parte e a última vez em que ela funcionou.
+     */
+    get: operations["instance_health_api_v1_instance_health_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/instance/setup": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Instance Setup
+     * @description O que já foi feito e o que falta na implantação.
+     */
+    get: operations["instance_setup_api_v1_instance_setup_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/instance/budget": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read Instance Budget */
+    get: operations["read_instance_budget_api_v1_instance_budget_get"];
+    /**
+     * Update Instance Budget
+     * @description Troca ou tira o teto da instância, com o antes e o depois na trilha de auditoria.
+     */
+    put: operations["update_instance_budget_api_v1_instance_budget_put"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/queue": {
     parameters: {
       query?: never;
@@ -5076,6 +5137,37 @@ export interface components {
        */
       objective: string;
     };
+    /** InstanceBudgetInput */
+    InstanceBudgetInput: {
+      /** Monthly Usd */
+      monthly_usd?: number | null;
+      /**
+       * Hard Stop
+       * @default false
+       */
+      hard_stop: boolean;
+    };
+    /** InstanceBudgetResponse */
+    InstanceBudgetResponse: {
+      /** Monthly Usd */
+      monthly_usd: number | null;
+      /** Hard Stop */
+      hard_stop: boolean;
+      /** Period */
+      period: string;
+      /** Spent Usd */
+      spent_usd: number;
+      /** Daily Average Usd */
+      daily_average_usd: number;
+      /** Forecast Usd */
+      forecast_usd: number;
+      /** Percent */
+      percent: number | null;
+      /** Level */
+      level: ("ok" | "warning" | "exceeded") | null;
+      /** Models Without Price */
+      models_without_price: string[];
+    };
     /** InstanceGuardrailsInput */
     InstanceGuardrailsInput: {
       settings: components["schemas"]["GuardrailSettings"] | null;
@@ -5088,6 +5180,20 @@ export interface components {
       /** Updated At */
       updated_at?: string | null;
     };
+    /** InstanceHealth */
+    InstanceHealth: {
+      /** Version */
+      version: string;
+      /** Migration */
+      migration: string | null;
+      /**
+       * Checked At
+       * Format: date-time
+       */
+      checked_at: string;
+      /** Parts */
+      parts: components["schemas"]["InstancePart"][];
+    };
     /**
      * InstanceInfo
      * @description Marca e moeda da instância, públicas para a tela de login (COM-12, UX-08).
@@ -5099,6 +5205,23 @@ export interface components {
       app_logo: string | null;
       /** Brl Per Usd */
       brl_per_usd: number | null;
+    };
+    /** InstancePart */
+    InstancePart: {
+      /**
+       * Key
+       * @enum {string}
+       */
+      key: "database" | "poller" | "ingest_worker" | "retention" | "backup" | "queue" | "channels";
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "ok" | "attention" | "failing" | "off";
+      /** Message */
+      message: string;
+      /** Last Ok At */
+      last_ok_at: string | null;
     };
     /** InstructionSections */
     InstructionSections: {
@@ -6366,6 +6489,22 @@ export interface components {
       pending: {
         [key: string]: number;
       };
+    };
+    /** SetupStep */
+    SetupStep: {
+      /**
+       * Key
+       * @enum {string}
+       */
+      key:
+        | "model_key"
+        | "published_agent"
+        | "backup"
+        | "email"
+        | "alert_destination"
+        | "password_changed";
+      /** Done */
+      done: boolean;
     };
     /** StepNode */
     StepNode: {
@@ -8620,6 +8759,99 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["InstanceGuardrailsResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  instance_health_api_v1_instance_health_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["InstanceHealth"];
+        };
+      };
+    };
+  };
+  instance_setup_api_v1_instance_setup_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SetupStep"][];
+        };
+      };
+    };
+  };
+  read_instance_budget_api_v1_instance_budget_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["InstanceBudgetResponse"];
+        };
+      };
+    };
+  };
+  update_instance_budget_api_v1_instance_budget_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["InstanceBudgetInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["InstanceBudgetResponse"];
         };
       };
       /** @description Validation Error */

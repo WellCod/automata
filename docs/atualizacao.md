@@ -31,6 +31,8 @@ Cada versão do Automata é uma tag `vX.Y.Z` com as imagens `ghcr.io/wellcod/aut
 
 Ou, com o script: `scripts/instance.sh upgrade v1.5.0`, que faz os passos 2 a 4.
 
+Antes de atualizar, `scripts/instance.sh doctor` confere espaço em disco, `.env`, portas, DNS e certificado, sem mudar nada.
+
 ## Configurar o subdomínio opcional da API
 
 Aponte um DNS separado para o mesmo Caddy e configure `API_DOMAIN=api.suaempresa.com` no `.env`. O perfil `tls` encaminha esse host à API e mantém o painel no `DOMAIN`. Deixe `PUBLIC_BASE_URL` vazio para usar a origem do subdomínio automaticamente. Com OAuth no MCP, use a mesma origem em `MCP_OAUTH_BASE_URL` e atualize a audiência no provedor.

@@ -338,6 +338,8 @@ def poll_once(now: datetime | None = None) -> None:
     from app.caller_budget import check_caller_budgets
     from app.data_subjects import check_requests
     from app.evals.runner import check_stale_runs
+    from app.heartbeat import beat
+    from app.instance_budget import check_instance_budget
     from app.integration_expiry import check_expiring_credentials
     from app.job_queue import check_jobs
     from app.reconciliation import check_divergence
@@ -351,6 +353,7 @@ def poll_once(now: datetime | None = None) -> None:
         check_stale_runs,
         check_budgets,
         check_caller_budgets,
+        check_instance_budget,
         check_errors,
         check_channels,
         check_expiring_credentials,
@@ -371,3 +374,4 @@ def poll_once(now: datetime | None = None) -> None:
             )
     global _last_cycle
     _last_cycle = time.monotonic()
+    beat("poller")

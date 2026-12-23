@@ -6,7 +6,7 @@
 # Variáveis: PGHOST, PGUSER, PGPASSWORD, PGDATABASE, BACKUP_BUCKET (s3://bucket/prefixo),
 # BACKUP_ENDPOINT_URL (vazio = AWS), AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,
 # AWS_DEFAULT_REGION, BACKUP_PASSPHRASE (cifra o arquivo), BACKUP_KEEP_DAILY (7),
-# BACKUP_KEEP_WEEKLY (4), BACKUP_HOUR (3).
+# BACKUP_KEEP_WEEKLY (4), BACKUP_HOUR (3), BACKUP_STATUS_DIR (/backup-status).
 # O ash da imagem Alpine propaga falhas de qualquer etapa do dump cifrado.
 # o ash do Alpine tem pipefail; a regra só vale para o sh mínimo do POSIX
 # shellcheck disable=SC3040
@@ -19,6 +19,7 @@ KEEP_DAILY="${BACKUP_KEEP_DAILY:-7}"
 KEEP_WEEKLY="${BACKUP_KEEP_WEEKLY:-4}"
 HOUR="${BACKUP_HOUR:-3}"
 BUCKET="${BACKUP_BUCKET%/}"
+STATUS_DIR="${BACKUP_STATUS_DIR:-/backup-status}"
 
 aws_s3() {
   if [ -n "${BACKUP_ENDPOINT_URL:-}" ]; then
@@ -29,6 +30,18 @@ aws_s3() {
 }
 
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) backup: $*"; }
+
+# Grava a hora do último sucesso ou da última falha no volume que a API lê para a página
+# de saúde (ADR-0053). Sem o volume, ou com ele cheio, o backup segue do mesmo jeito.
+record_status() {
+  [ -d "$STATUS_DIR" ] || return 0
+  # troca atômica: a API nunca lê um arquivo pela metade
+  if ! { date -u +%Y-%m-%dT%H:%M:%SZ >"$STATUS_DIR/.$1.new" \
+    && chmod 644 "$STATUS_DIR/.$1.new" \
+    && mv -f "$STATUS_DIR/.$1.new" "$STATUS_DIR/$1"; } 2>/dev/null; then
+    log "não gravei $1 em $STATUS_DIR; a página de saúde fica desatualizada"
+  fi
+}
 
 # Conteúdo de um prefixo. O `aws s3 ls` sai com 1 e sem mensagem quando não há objeto,
 # o caso do weekly/ até o primeiro domingo; erro de verdade sempre traz mensagem.
@@ -82,9 +95,17 @@ once() (
     aws_s3 cp --only-show-errors "$encrypted_dump" "$BUCKET/weekly/$name" || exit 1
   fi
   log "enviado daily/$name ($size bytes)"
+  # o dump já está a salvo; uma falha na retenção abaixo ainda registra a rodada como falha
+  record_status last-success
   prune daily "$KEEP_DAILY" || exit 1
   prune weekly "$KEEP_WEEKLY"
 )
+
+run_once() {
+  if once; then return 0; fi
+  record_status last-failure
+  return 1
+}
 
 loop() {
   log "agendado para as ${HOUR}h UTC, guardando $KEEP_DAILY diários e $KEEP_WEEKLY semanais"
@@ -94,12 +115,12 @@ loop() {
     target="$(date -u -d "$today $(printf %02d "$HOUR"):00:00" +%s)"
     [ "$target" -le "$now" ] && target=$((target + 86400))
     sleep $((target - now))
-    once || log "falhou; tenta de novo amanhã"
+    run_once || log "falhou; tenta de novo amanhã"
   done
 }
 
 case "${1:-loop}" in
-  once) once ;;
+  once) run_once ;;
   list) list_prefix daily; list_prefix weekly ;;
   loop) loop ;;
   *) echo "uso: backup.sh [once|loop|list]" >&2; exit 2 ;;

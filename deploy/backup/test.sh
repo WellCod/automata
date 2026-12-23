@@ -16,7 +16,8 @@ FIXTURE_REAL_PG_DUMP=$(command -v pg_dump)
 FIXTURE_REAL_PG_RESTORE=$(command -v pg_restore)
 export FIXTURE_REAL_PG_DUMP FIXTURE_REAL_PG_RESTORE FIXTURE_RESTORE_STEPS="$test_dir/restore-steps"
 export PATH="$test_dir/bin:$PATH"
-mkdir "$TMPDIR" "$PGHOST" "$FIXTURE_BUCKET" "$test_dir/bin"
+export BACKUP_STATUS_DIR="$test_dir/status"
+mkdir "$TMPDIR" "$PGHOST" "$FIXTURE_BUCKET" "$test_dir/bin" "$BACKUP_STATUS_DIR"
 mkdir "$FIXTURE_BUCKET/daily" "$FIXTURE_BUCKET/weekly"
 
 initdb -A trust -D "$test_dir/postgres" >/dev/null
@@ -101,6 +102,8 @@ if sh "$scripts/backup.sh" once >"$test_dir/output" 2>&1; then
 fi
 [ ! -e "$FIXTURE_CALLS" ]
 ! grep -q 'enviado' "$test_dir/output" || exit 1
+[ -s "$BACKUP_STATUS_DIR/last-failure" ]
+[ ! -e "$BACKUP_STATUS_DIR/last-success" ]
 
 createdb --maintenance-db=postgres origem
 export PGDATABASE=origem
@@ -123,6 +126,8 @@ chmod +x "$test_dir/bin/sleep"
 : >"$FIXTURE_RESTORE_STEPS"
 sh "$scripts/backup.sh" once
 [ "$(head -n 2 "$FIXTURE_RESTORE_STEPS")" = "$(printf '%s\n' validar upload)" ]
+grep -Eqx '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z' "$BACKUP_STATUS_DIR/last-success"
+[ "$(stat -c %a "$BACKUP_STATUS_DIR/last-success")" = 644 ]
 set -- "$FIXTURE_BUCKET"/daily/*.dump.enc
 backup="daily/$(basename "$1")"
 
@@ -281,7 +286,7 @@ snapshot_bucket >"$test_dir/bucket-antes"
 
 assert_failed_upload_preserves_backups() {
   backup_mode="$1"
-  rm -f "$FIXTURE_SLEEP"
+  rm -f "$FIXTURE_SLEEP" "$BACKUP_STATUS_DIR"/last-*
   : >"$FIXTURE_CALLS"
   : >"$FIXTURE_RESTORE_STEPS"
   if FAIL_UPLOAD=1 sh "$scripts/backup.sh" "$backup_mode" >"$test_dir/output" 2>&1; then
@@ -294,6 +299,7 @@ assert_failed_upload_preserves_backups() {
   ! grep -q 'backup: enviado ' "$test_dir/output" || exit 1
   [ "$(cat "$FIXTURE_RESTORE_STEPS")" = "$(printf '%s\n' validar upload)" ]
   [ "$(cat "$FIXTURE_CALLS")" = cp ]
+  [ "$(ls "$BACKUP_STATUS_DIR")" = last-failure ]
   snapshot_bucket | cmp -s "$test_dir/bucket-antes" -
   echo "Upload de backup válido falhou sem executar retenção no modo $backup_mode"
 }
@@ -339,7 +345,8 @@ chmod +x "$test_dir/bin/date"
 full_bucket="$FIXTURE_BUCKET"
 export FIXTURE_BUCKET="$test_dir/bucket-novo"
 mkdir -p "$FIXTURE_BUCKET/daily" "$FIXTURE_BUCKET/weekly"
-FIXTURE_WEEKDAY=2 sh "$scripts/backup.sh" once
+# sem o volume de estado o backup não pode falhar
+BACKUP_STATUS_DIR="$test_dir/sem-volume" FIXTURE_WEEKDAY=2 sh "$scripts/backup.sh" once
 sh "$scripts/backup.sh" list >"$test_dir/output"
 grep -q 'automata-' "$test_dir/output"
 [ -z "$(ls -A "$FIXTURE_BUCKET/weekly")" ]

@@ -38,6 +38,7 @@ from app.guardrails.instance import for_payload
 from app.guardrails.output import output_guardrail
 from app.guardrails.tool_args import argument_guard
 from app.guardrails.tool_results import tool_screen
+from app.instance_budget import InstanceBudgetGuardrail
 from app.integration_sessions import EndUser, bind_integration_session, session_end_user
 from app.integrations import current_actor
 from app.knowledge.tools import knowledge_instructions, knowledge_tool
@@ -272,6 +273,7 @@ def pre_hooks_for(
                 BudgetGuardrail(config_id, resolved.budget_limit_usd, blocks, model_ids=ids)
             )
         hooks.append(CallerBudgetGuardrail(blocks, model_ids=ids))
+        hooks.append(InstanceBudgetGuardrail(blocks, model_ids=ids))
     hooks.extend(input_guardrails(resolved.payload.guardrails, blocks, config_id))
     return hooks or None
 

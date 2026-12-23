@@ -34,6 +34,7 @@ from app.db import get_db, get_engine
 from app.evals.judge import JudgeUsage, metered
 from app.evals.workflow_case import WorkflowUnderTest
 from app.guardrails.input import BlockLog
+from app.instance_budget import check_hard_stop, hard_stop_state
 from app.models.eval import EvalCase, EvalResult, EvalRun
 from app.models.usage import UsageEvent
 from app.pricing import cost_or_estimate
@@ -552,13 +553,18 @@ async def execute(run_id: UUID) -> None:
                 with Session(get_engine()) as session:
                     config = session.get(AgentConfig, config_id)
                     limit = hard_limit(config) if config is not None else None
+                    # o consumo do juiz só é gravado no fim da suíte
+                    accrued = (
+                        cost_or_estimate(
+                            usage.cost, budget_model, usage.input_tokens, usage.output_tokens
+                        )
+                        or 0.0
+                    )
+                    check_hard_stop(hard_stop_state(session), (budget_model,), accrued)
                     if limit is None:
                         return
-                    accrued = cost_or_estimate(
-                        usage.cost, budget_model, usage.input_tokens, usage.output_tokens
-                    )
                     guardrail = BudgetGuardrail(config_id, limit, model_ids=(budget_model,))
-                    guardrail.check_spend(month_spend(session, config_id) + (accrued or 0.0))
+                    guardrail.check_spend(month_spend(session, config_id) + accrued)
 
             async def before_judge() -> None:
                 await asyncio.to_thread(check_judge_budget)

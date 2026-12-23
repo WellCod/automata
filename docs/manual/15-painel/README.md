@@ -108,12 +108,16 @@ O cookie dura 1 hora. Quando uma chamada volta 401, `lib/session.ts` a segura e 
 | 2 s, enquanto a suíte roda | Suíte de testes |
 | 5 s | Execuções, fila, conversas |
 | 10 s | Contador de aprovações no menu |
-| 30 s | Operação e fila do OTLP |
+| 30 s | Operação, saúde da instância e fila do OTLP |
 | Conforme o estado | Ingestão, conectores, pedidos do titular |
 
 ### Menu
 
-Grupos **Criação** (agentes, times, workflows, conhecimento), **Operação** (caixa de entrada, aprovações, conversas, analytics, alertas, fila), **Configurações** (conexões; acesso e segurança) e **Minha conta**. O filtro por papel no menu é só visual: a página abre pela URL e quem barra é a API. **Integrações** só aparece para o owner, e aberta pela URL explica por que os outros papéis não emitem token.
+Grupos **Criação** (agentes, times, workflows, conhecimento), **Operação** (caixa de entrada, aprovações, conversas, analytics, alertas, fila, saúde da instância), **Configurações** (conexões; acesso e segurança) e **Minha conta**. O filtro por papel no menu é só visual: a página abre pela URL e quem barra é a API. **Integrações** só aparece para o owner, e aberta pela URL explica por que os outros papéis não emitem token.
+
+### Saúde da instância
+
+`/instancia`, só para o owner: situação das partes, teto de custo do mês e lista de implantação. Enquanto faltar um passo, a página **Agentes** mostra ao owner um aviso com link. A situação vem da API, e o painel só traduz ([módulo 14](../14-operacao/README.md#saúde-da-instância)).
 
 ### Título da aba e página 404
 
@@ -254,5 +258,6 @@ Healthcheck em `127.0.0.1` e `web/server.js` do standalone estão no [módulo 14
 | `web/src/test/sse.test.ts` | Parser SSE |
 | `web/src/test/session-dialog.test.tsx` | Login por cima da tela: salvamento concluído, outra conta, senha provisória, SSO em outra aba |
 | `web/src/test/config-editors.test.tsx` | Os três editores: recarga, salvamento, aviso de saída e falha de carga |
+| `web/src/test/saude-da-instancia.test.tsx` | Desligado separado de falha, teto com previsão, texto que não apaga o teto, lista e aviso só para o owner |
 | `web/src/test/bff-proxy-route.test.ts`, `health-route.test.ts` | BFF |
 | `web/e2e/fluxo-critico.spec.ts`, `login.spec.ts`, `sessao-vencida.spec.ts` | Fluxo crítico, login antes da hidratação e login por cima de outro diálogo |

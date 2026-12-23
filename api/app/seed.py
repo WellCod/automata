@@ -1,5 +1,6 @@
 """Seed de instância — idempotente para qualquer conjunto."""
 
+import asyncio
 import logging
 import os
 import random
@@ -10,18 +11,23 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
+from app.agents.models_map import demo_replay
 from app.knowledge import demo_content
 from app.knowledge.embedders import EMBEDDERS, is_configured
 from app.knowledge.ingest import ingest
 from app.knowledge.reprocess import save_original
+from app.mcp import demo as demo_mcp
+from app.mcp.client import discover_tools
 from app.models.config import AgentConfig
 from app.models.knowledge_base import KnowledgeBase
 from app.models.knowledge_content import KnowledgeContent
+from app.models.mcp_server import McpServer
 from app.models.run import AgentRun
 from app.models.usage import UsageEvent
 from app.models.user import UserRole
 from app.repositories.config import ConfigRepository
 from app.repositories.knowledge_base import KnowledgeBaseRepository
+from app.repositories.mcp_server import McpServerRepository
 from app.repositories.user import UserRepository
 from app.schemas.config import (
     CapabilityFlags,
@@ -29,6 +35,7 @@ from app.schemas.config import (
     ConfigPayload,
     InstructionSections,
     KnowledgeBinding,
+    McpServerBinding,
 )
 from app.schemas.workflow import WorkflowSettings
 from app.services.config import ConfigService
@@ -302,7 +309,63 @@ def seed_demo(session: Session) -> None:
 
     seed_knowledge(session)
     seed_workflow(session)
+    seed_approval_agent(session)
     seed_evals(session)
+
+
+# fora de `_DEMO_AGENTS`: a lista também vira exemplo na instância de verdade, onde o
+# servidor da demo não existe. Também não é etapa de workflow, que não aceita agente com
+# ferramenta que pede confirmação
+_APPROVAL_AGENT = "Pedidos e Trocas"
+
+
+def seed_approval_agent(session: Session) -> None:
+    """Agente com uma ferramenta que espera aprovação humana, só no modo replay."""
+    if not demo_replay():
+        return
+    config_repo, server_repo = ConfigRepository(session), McpServerRepository(session)
+    config_service = ConfigService(config_repo, servers=server_repo)
+    existing, _ = config_service.list_configs(q=_APPROVAL_AGENT)
+    if any(config.name == _APPROVAL_AGENT for config in existing):
+        logger.info("agente já existe: %s", _APPROVAL_AGENT)
+        return
+    email = os.environ["SEED_OWNER_EMAIL"]
+    server = McpServer(
+        name=demo_mcp.DEMO_SERVER_NAME,
+        slug=demo_mcp.DEMO_SERVER_SLUG,
+        url=demo_mcp.DEMO_SERVER_URL,
+        timeout_seconds=30,
+        header_names=[],
+        updated_by=email,
+    )
+    tools = [tool.model_dump(mode="json") for tool in asyncio.run(discover_tools(server))]
+    server.tools_snapshot = server.observed_tools = tools
+    server.tools_discovered_at = datetime.now(UTC)
+    server_repo.add(server)
+    config = config_service.create_config(
+        name=_APPROVAL_AGENT,
+        description="Consulta pedidos e abre trocas, com aprovação de uma pessoa",
+    )
+    payload = ConfigPayload(
+        model_id="claude-haiku-4-5",
+        instructions=InstructionSections(
+            persona="Atendente de pós-venda de uma loja de artigos esportivos.",
+            objective="Informar a situação do pedido e abrir a troca quando o cliente pedir.",
+            tone="Direto e cordial.",
+            guardrails="Só abra a troca do pedido que o cliente informou.",
+        ),
+        mcp_servers=[
+            McpServerBinding(
+                server_id=server.id,
+                tools=[demo_mcp.READ_TOOL, demo_mcp.CONFIRMED_TOOL],
+                require_confirmation=[demo_mcp.CONFIRMED_TOOL],
+            )
+        ],
+    )
+    config_service.save_draft(config.id, payload, author=email)
+    config_service.publish(config.id, author=email)
+    session.commit()
+    logger.info("agente criado e publicado: %s", _APPROVAL_AGENT)
 
 
 def _resolve_agents(node: dict[str, Any], ids: dict[str, uuid.UUID]) -> dict[str, Any]:
@@ -345,8 +408,8 @@ def seed_workflow(session: Session) -> None:
 _KNOWLEDGE_AGENT = "Atendimento ao Cliente"
 
 
-# suíte do agente de atendimento (ADR-0015). Na demo o juiz não roda e a busca na base
-# não acontece (respostas gravadas): o resultado mostra aprovado, falha e não avaliado
+# suíte do agente de atendimento (ADR-0015). Na demo o juiz não roda: o resultado mostra
+# aprovado e não avaliado
 _EVAL_AGENT = "Atendimento ao Cliente"
 _EVAL_CASES: list[dict[str, Any]] = [
     {

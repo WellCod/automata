@@ -22,6 +22,8 @@ O serviço `backup` do `docker-compose.yml` (perfil `backup`) roda `pg_dump -Fc`
 
 Se a validação falhar, o serviço registra o erro e interrompe o ciclo antes do envio e da retenção. O log mostra cada envio e cada arquivo removido pela retenção. Uma falha não derruba o laço: tenta de novo no dia seguinte e fica no log.
 
+O serviço grava a hora do último sucesso e da última falha no volume `backup_status`, que a API lê para a página **Saúde da instância**.
+
 ## Validar antes de restaurar
 
 Com o bucket e a frase secreta configurados, rode:

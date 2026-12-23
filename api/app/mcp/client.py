@@ -15,6 +15,7 @@ from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 
 from app.mcp.contracts import changed_contract, model_tool_schema, tool_catalog
+from app.mcp.demo import demo_server
 from app.mcp.egress import check_mcp_url, guarded_mcp_client
 from app.mcp.observed import record_observed
 from app.models.mcp_server import McpServer
@@ -127,7 +128,11 @@ class _GuardedMCPTools(MCPTools):
         )
         # Sem provedor dinâmico de cabeçalhos, o Agno usa esta sessão para todas as tools.
         # O Agno não anota o contexto interno da sessão.
-        client: Any = Client(transport, timeout=self.timeout_seconds, mode=self.protocol_mode)
+        client: Any = Client(
+            demo_server(params.url) or transport,
+            timeout=self.timeout_seconds,
+            mode=self.protocol_mode,
+        )
         self._session_context = client
         self.session = await client.__aenter__()
         self._active_contexts.append(client)
@@ -160,7 +165,8 @@ def build_mcp_tools(
     requires_confirmation: list[str] | None = None,
 ) -> MCPTools:
     """MCPTools de um servidor cadastrado: só streamable-http, prefixo pelo slug."""
-    check_mcp_url(server.url)
+    if demo_server(server.url) is None:
+        check_mcp_url(server.url)
     headers = decrypt_json(server.headers_encrypted) if server.headers_encrypted else None
     params = StreamableHTTPClientParams(
         url=server.url,
