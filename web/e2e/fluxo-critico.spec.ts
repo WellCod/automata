@@ -120,6 +120,10 @@ async function mockAllApiRoutes(page: Page) {
     if (url.match(/\/configs\/[^/?]+$/) && method === "GET") {
       return route.fulfill({ json: mockAgentDetail });
     }
+    // a lista pede os arquivados à parte: devolver o mesmo agente o mostraria duas vezes
+    if (url.includes("/configs") && url.includes("archived=true") && method === "GET") {
+      return route.fulfill({ json: { ...mockAgentPage, items: [], total: 0 } });
+    }
     if (url.includes("/configs") && method === "GET") {
       return route.fulfill({ json: mockAgentPage });
     }
