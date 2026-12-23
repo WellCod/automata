@@ -12,11 +12,13 @@ from app.routers.configs import router as configs_router
 from app.routers.conversations import router as conversations_router
 from app.routers.data_subjects import me_router as my_data_router
 from app.routers.data_subjects import router as data_subjects_router
+from app.routers.evals import comparisons_router as eval_comparisons_router
 from app.routers.evals import router as evals_router
 from app.routers.evals import runs_router as eval_runs_router
 from app.routers.evals import schedule_router as eval_schedule_router
 from app.routers.evals import settings_router as eval_settings_router
 from app.routers.evals import status_router as eval_status_router
+from app.routers.evals import tools_router as eval_tools_router
 from app.routers.instance import router as instance_router
 from app.routers.instance_guardrails import router as instance_guardrails_router
 from app.routers.integrations import router as integrations_router
@@ -62,6 +64,8 @@ PROTECTED_ROUTERS: list[APIRouter] = [
     eval_schedule_router,
     eval_settings_router,
     eval_status_router,
+    eval_tools_router,
+    eval_comparisons_router,
     integrations_router,
     key_rotation_router,
     knowledge_bases_router,

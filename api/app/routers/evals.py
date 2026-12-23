@@ -21,11 +21,19 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.authz import Scope, require_resource_scope, require_scopes, scopes_enforced
+from app.authz import Scope, require_resource_scope, require_scopes, scopes_enforced, sees_everyone
 from app.db import SessionDep, get_db
 from app.evals import csv_cases, webhook
 from app.evals.compare import compare, suite_states
 from app.evals.gate import draft_verdict, latest_run
+from app.evals.models import (
+    average_duration,
+    comparison_runs,
+    create_comparison,
+    execute_comparison,
+    recent_comparisons,
+)
+from app.evals.real_tools import report, simulation_problem
 from app.evals.runner import (
     CASE_ERROR_MESSAGE,
     CASE_TIMEOUT_MESSAGE,
@@ -33,8 +41,8 @@ from app.evals.runner import (
     SUITE_INTERRUPTED_MESSAGE,
     execute,
 )
-from app.evals.scheduler import next_run, validate
-from app.evals.service import EvalRunRefused, check_judge, create_run, retry_case
+from app.evals.scheduler import accept, next_run, pending_tools, validate, writing_tools
+from app.evals.service import EvalRunRefused, check_judge, create_run, resolve_version, retry_case
 from app.evals.suggest import suggest
 from app.guardrails.instance import effective
 from app.guardrails.instance import floor as instance_floor
@@ -50,6 +58,7 @@ from app.schemas.eval import (
     MAX_BATCH_SUGGESTIONS,
     MAX_CASES,
     CaseComparison,
+    ComparedModel,
     EvalCaseInput,
     EvalCaseResponse,
     EvalCaseSuggestion,
@@ -63,8 +72,12 @@ from app.schemas.eval import (
     EvalSettings,
     EvalSettingsInput,
     EvalSuiteStatus,
+    EvalTarget,
     EvalTrigger,
     EvalVerdict,
+    ModelComparison,
+    ModelComparisonCreate,
+    SuiteToolsReport,
     WebhookInput,
     WebhookIssued,
     WebhookTestResult,
@@ -122,6 +135,8 @@ def _fits(config: AgentConfig, body: EvalCaseInput, session: Any = None) -> None
         _workflow_shape(session, config) if session is not None else (0, None)
     )
     problem = kind_problem(config.kind, body, history_runs, step_names)
+    if problem is None and session is not None:
+        problem = simulation_problem(session, config, body.tool_responses)
     if problem is not None:
         raise HTTPException(status_code=422, detail=problem)
 
@@ -143,6 +158,7 @@ def to_response(case: EvalCase) -> EvalCaseResponse:
             "input": case.input,
             "context": case.context,
             "checks": case.checks,
+            "tool_responses": case.tool_responses,
             "source_run_id": case.source_run_id,
             "position": case.position,
             "updated_by": case.updated_by,
@@ -335,6 +351,8 @@ def import_cases(
     for row in rows:
         if row.case is not None:
             problem = kind_problem(config.kind, row.case, history_runs, step_names)
+            if problem is None:
+                problem = simulation_problem(session, config, row.case.tool_responses)
             if problem is not None:
                 row.errors.append(problem)
         folded_name = row.name.casefold()
@@ -362,6 +380,7 @@ def import_cases(
                 input=row.case.input,
                 context=row.case.context,
                 checks=[check.model_dump() for check in row.case.checks],
+                tool_responses=row.case.tool_responses,
                 position=case_repo.next_position(config_id),
                 updated_by=actor,
             )
@@ -390,6 +409,7 @@ def create_case(
             input=body.input,
             context=body.context,
             checks=[check.model_dump() for check in body.checks],
+            tool_responses=body.tool_responses,
             source_run_id=body.source_run_id,
             position=case_repo.next_position(config_id),
             updated_by=_actor(request),
@@ -414,6 +434,7 @@ def update_case(
     case.input = body.input
     case.context = body.context
     case.checks = [check.model_dump() for check in body.checks]
+    case.tool_responses = body.tool_responses
     case.updated_by = _actor(request)
     session.commit()
     session.refresh(case)
@@ -473,6 +494,7 @@ def _summary(session: SessionDep, run: EvalRun) -> EvalRunSummary:
         started_at=run.started_at,
         finished_at=run.finished_at,
         content_expired_at=run.content_expired_at,
+        model_id=run.model_id,
     )
 
 
@@ -583,6 +605,97 @@ def get_run(config_id: UUID, run_id: UUID, session: SessionDep) -> EvalRunDetail
     )
 
 
+tools_router = APIRouter(
+    prefix="/api/v1/configs/{config_id}/eval-tools",
+    tags=["evals"],
+    dependencies=[Depends(require_scopes(Scope.EVALS_READ))],
+)
+
+
+@tools_router.get("", response_model=SuiteToolsReport)
+def suite_tools(
+    config_id: UUID, session: SessionDep, target: EvalTarget | None = None
+) -> SuiteToolsReport:
+    """Ferramentas que a suíte executa de verdade; sem alvo, no rascunho ou na vigente."""
+    config = _config_or_404(session, config_id)
+    try:
+        version_id = resolve_version(config, EvalRunCreate(target=target))
+    except EvalRunRefused:
+        # sem versão no alvo não há o que executar; a tela mostra o aviso de sempre
+        version_id = None
+    return report(session, version_id, EvalCaseRepository(session).list_by_config(config_id))
+
+
+comparisons_router = APIRouter(
+    prefix="/api/v1/configs/{config_id}/eval-model-comparisons",
+    tags=["evals"],
+    dependencies=[Depends(require_scopes(Scope.EVALS_READ))],
+)
+
+
+def _comparison(session: SessionDep, comparison_id: UUID, runs: list[EvalRun]) -> ModelComparison:
+    """Acerto, custo e tempo de cada modelo, na ordem em que foram pedidos."""
+    summaries = [_summary(session, run) for run in runs]
+    pending = any(run.status in ("queued", "running") for run in runs)
+    return ModelComparison(
+        id=comparison_id,
+        status="running" if pending else "completed",
+        version_number=summaries[0].version_number,
+        created_at=runs[0].created_at,
+        models=[
+            ComparedModel(
+                model_id=run.model_id or "",
+                run=summary,
+                avg_duration_ms=average_duration(session, run.id),
+            )
+            for run, summary in zip(runs, summaries, strict=True)
+        ],
+    )
+
+
+@comparisons_router.post(
+    "",
+    response_model=ModelComparison,
+    status_code=202,
+    dependencies=[Depends(require_scopes(Scope.EVALS_RUN))],
+)
+def start_comparison(
+    config_id: UUID,
+    body: ModelComparisonCreate,
+    request: Request,
+    background: BackgroundTasks,
+    session: SessionDep,
+) -> ModelComparison:
+    """Roda a suíte uma vez por modelo, em background, sem mexer no rascunho (ADR-0064)."""
+    config = _config_or_404(session, config_id)
+    try:
+        runs = create_comparison(session, config, body, actor=_actor(request))
+    except EvalRunRefused as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    background.add_task(execute_comparison, [run.id for run in runs])
+    comparison_id = runs[0].comparison_id
+    assert comparison_id is not None
+    return _comparison(session, comparison_id, runs)
+
+
+@comparisons_router.get("", response_model=list[ModelComparison])
+def list_comparisons(config_id: UUID, session: SessionDep) -> list[ModelComparison]:
+    _config_or_404(session, config_id)
+    return [
+        _comparison(session, comparison_id, comparison_runs(session, config_id, comparison_id))
+        for comparison_id in recent_comparisons(session, config_id)
+    ]
+
+
+@comparisons_router.get("/{comparison_id}", response_model=ModelComparison)
+def get_comparison(config_id: UUID, comparison_id: UUID, session: SessionDep) -> ModelComparison:
+    _config_or_404(session, config_id)
+    runs = comparison_runs(session, config_id, comparison_id)
+    if not runs:
+        raise HTTPException(status_code=404, detail="Comparação não encontrada")
+    return _comparison(session, comparison_id, runs)
+
+
 settings_router = APIRouter(
     prefix="/api/v1/configs/{config_id}/eval-settings",
     tags=["evals"],
@@ -624,7 +737,7 @@ schedule_router = APIRouter(
 )
 
 
-def _schedule(schedule: EvalSchedule) -> EvalScheduleResponse:
+def _schedule(session: SessionDep, schedule: EvalSchedule) -> EvalScheduleResponse:
     return EvalScheduleResponse(
         agent_config_id=schedule.agent_config_id,
         cron_expr=schedule.cron_expr,
@@ -636,6 +749,11 @@ def _schedule(schedule: EvalSchedule) -> EvalScheduleResponse:
         last_attempt_at=schedule.last_attempt_at,
         last_run_id=schedule.last_run_id,
         last_error=schedule.last_error,
+        accepted_tools=schedule.accepted_tools,
+        accepted_by=schedule.accepted_by,
+        accepted_at=schedule.accepted_at,
+        pending_tools=pending_tools(session, schedule),
+        blocked_at=schedule.blocked_at,
         webhook_host=schedule.webhook_host,
         webhook_last_status=schedule.webhook_last_status,
         webhook_last_at=schedule.webhook_last_at,
@@ -649,7 +767,43 @@ def read_schedule(config_id: UUID, session: SessionDep) -> EvalScheduleResponse 
     """`null` quando a suíte não tem agendamento: é o estado normal, não um erro."""
     _config_or_404(session, config_id)
     schedule = EvalScheduleRepository(session).get(config_id)
-    return _schedule(schedule) if schedule is not None else None
+    return _schedule(session, schedule) if schedule is not None else None
+
+
+def _refresh_acceptance(
+    session: SessionDep,
+    config: AgentConfig,
+    schedule: EvalSchedule | None,
+    body: EvalScheduleInput,
+    request: Request,
+) -> list[str] | None:
+    """Confere o aceite que a agenda exige; devolve a lista a gravar, ou None sem mudança.
+
+    Só o proprietário aceita, e a lista que ele manda precisa ser a de agora: aceitar uma
+    tela velha liberaria uma ferramenta que ele não viu (ADR-0064).
+    """
+    writes = writing_tools(session, config, body.target)
+    if not body.enabled or not writes:
+        return None
+    if body.accept_tools is not None:
+        if not sees_everyone(request):
+            raise HTTPException(
+                status_code=403,
+                detail="Só o proprietário aceita ferramentas reais na agenda da suíte.",
+            )
+        if sorted(set(body.accept_tools)) != writes:
+            raise HTTPException(
+                status_code=409,
+                detail=f"A lista de ferramentas mudou. Confira de novo: {', '.join(writes)}",
+            )
+        return writes
+    if schedule is not None and schedule.accepted_tools == writes:
+        return None
+    raise HTTPException(
+        status_code=409,
+        detail="A suíte executa ferramentas que podem alterar dados, e o proprietário precisa"
+        f" aceitar antes de agendar: {', '.join(writes)}",
+    )
 
 
 @schedule_router.put("", response_model=EvalScheduleResponse, dependencies=_WRITE)
@@ -657,7 +811,7 @@ def save_schedule(
     config_id: UUID, body: EvalScheduleInput, request: Request, session: SessionDep
 ) -> EvalScheduleResponse:
     """Cria ou troca o agendamento da suíte e calcula o próximo horário."""
-    _config_or_404(session, config_id)
+    config = _config_or_404(session, config_id)
     reason = validate(body.cron_expr, body.timezone)
     if reason is not None:
         raise HTTPException(status_code=422, detail=reason)
@@ -667,7 +821,9 @@ def save_schedule(
     except EvalRunRefused as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     schedule_repo = EvalScheduleRepository(session)
-    schedule = schedule_repo.get(config_id) or schedule_repo.add(
+    schedule = schedule_repo.get(config_id)
+    accepted = _refresh_acceptance(session, config, schedule, body, request)
+    schedule = schedule or schedule_repo.add(
         EvalSchedule(
             agent_config_id=config_id,
             cron_expr=body.cron_expr,
@@ -680,13 +836,19 @@ def save_schedule(
     schedule.target = body.target
     schedule.judge_model = body.judge_model
     schedule.enabled = body.enabled
+    if accepted is not None:
+        accept(schedule, accepted, _actor(request), datetime.now(UTC))
+    if body.enabled and schedule.blocked_at is not None:
+        # passou pela conferência acima: a parada por falta de aceite acabou
+        schedule.blocked_at = None
+        schedule.last_error = None
     schedule.updated_by = _actor(request)
     schedule.next_run_at = (
         next_run(body.cron_expr, body.timezone, datetime.now(UTC)) if body.enabled else None
     )
     session.commit()
     session.refresh(schedule)
-    return _schedule(schedule)
+    return _schedule(session, schedule)
 
 
 @schedule_router.delete("", status_code=204, dependencies=_WRITE)

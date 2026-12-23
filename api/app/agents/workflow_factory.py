@@ -27,6 +27,7 @@ from app.agents.factory import (
     FactoryInput,
     ResolvedTeam,
     ResolvedVersion,
+    SuiteOverrides,
     agent_from,
     load_team,
     load_version,
@@ -130,7 +131,9 @@ def history_kwargs(resolved: ResolvedWorkflow) -> dict[str, Any]:
     return {"add_workflow_history_to_steps": True, "num_history_runs": resolved.history_runs}
 
 
-def load_workflow(config_id: UUID, version_id: UUID | None) -> ResolvedWorkflow:
+def load_workflow(
+    config_id: UUID, version_id: UUID | None, *, suite: SuiteOverrides | None = None
+) -> ResolvedWorkflow:
     """Versão do workflow e a de cada agente ou time das etapas, lidas de uma vez."""
     resolved = load_version(config_id, version_id)
     workflow = resolved.payload.workflow
@@ -138,14 +141,17 @@ def load_workflow(config_id: UUID, version_id: UUID | None) -> ResolvedWorkflow:
         raise FactoryValidationError(f"Config {config_id} não é um workflow")
     from app.schemas.workflow import step_nodes
 
+    step_suite = suite.for_members() if suite else None
     executors: dict[str, ResolvedStep] = {}
     for node in step_nodes(workflow.steps):
         if node.agent_id is not None:
             executors[node.name] = ResolvedStep(
-                node, agent=load_version(node.agent_id, node.version_id)
+                node, agent=load_version(node.agent_id, node.version_id, suite=step_suite)
             )
         elif node.team_id is not None:
-            executors[node.name] = ResolvedStep(node, team=load_team(node.team_id, node.version_id))
+            executors[node.name] = ResolvedStep(
+                node, team=load_team(node.team_id, node.version_id, suite=step_suite)
+            )
     return ResolvedWorkflow(
         resolved.name,
         resolved.description,

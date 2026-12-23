@@ -76,7 +76,7 @@ def fake_factory(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         built.append("agent")
         return Agent(model=FixedReplyModel(id="x", reply=RESPOSTA))
 
-    monkeypatch.setattr(runner, "load_version", lambda config_id, version_id: None)
+    monkeypatch.setattr(runner, "load_version", lambda config_id, version_id, **_: None)
     monkeypatch.setattr(runner, "agent_from", agent_from)
     return built
 

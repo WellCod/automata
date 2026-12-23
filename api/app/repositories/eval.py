@@ -4,7 +4,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models.eval import EvalCase, EvalResult, EvalRun, EvalSchedule
+from app.models.eval import WHOLE_SUITE, EvalCase, EvalResult, EvalRun, EvalSchedule
 
 
 class EvalCaseRepository:
@@ -79,7 +79,7 @@ class EvalRunRepository:
     def list_by_config(self, config_id: UUID, limit: int = 20) -> list[EvalRun]:
         stmt = (
             select(EvalRun)
-            .where(EvalRun.agent_config_id == config_id, EvalRun.is_case_retry.is_(False))
+            .where(EvalRun.agent_config_id == config_id, *WHOLE_SUITE)
             .order_by(EvalRun.created_at.desc())
             .limit(limit)
         )

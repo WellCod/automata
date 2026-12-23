@@ -13,6 +13,7 @@ from app.authz import Scope, require_scopes, sees_everyone
 from app.channels.health import failing_channels
 from app.db import SessionDep
 from app.models.config import AgentConfig
+from app.models.eval import EvalSchedule
 from app.models.knowledge_base import KnowledgeBase
 from app.models.knowledge_connector import KnowledgeConnector
 from app.models.otlp_batch import OtlpBatch, OtlpDeliveryStats
@@ -128,6 +129,39 @@ def failed_channels(session: SessionDep) -> list[FailedChannel]:
         )
         for failing in failing_channels(session, since)[:_LIMIT]
     ]
+
+
+class StoppedSuite(BaseModel):
+    config_id: UUID
+    name: str
+    kind: str
+    blocked_at: datetime
+
+
+@router.get(
+    "/stopped-suites",
+    response_model=list[StoppedSuite],
+    dependencies=[Depends(require_scopes(Scope.EVALS_READ))],
+)
+def stopped_suites(session: SessionDep) -> list[StoppedSuite]:
+    """Suítes agendadas paradas à espera do aceite de ferramentas reais (ADR-0064)."""
+    query = (
+        select(
+            EvalSchedule.agent_config_id.label("config_id"),
+            AgentConfig.name,
+            AgentConfig.kind,
+            EvalSchedule.blocked_at,
+        )
+        .join(AgentConfig, AgentConfig.id == EvalSchedule.agent_config_id)
+        .where(
+            EvalSchedule.enabled.is_(True),
+            EvalSchedule.blocked_at.is_not(None),
+            AgentConfig.archived_at.is_(None),
+        )
+        .order_by(EvalSchedule.blocked_at, EvalSchedule.agent_config_id)
+        .limit(_LIMIT)
+    )
+    return [StoppedSuite.model_validate(row) for row in session.execute(query).mappings()]
 
 
 class OtlpQueueHealth(BaseModel):

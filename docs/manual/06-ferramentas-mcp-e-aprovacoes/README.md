@@ -80,7 +80,7 @@ flowchart TB
 
 ### Descoberta
 
-`POST /mcp-servers/{id}/discover` (exige `configs:write`) conecta, lista as ferramentas e fecha. O **catálogo observado** (`observed_tools`) guarda o resultado. Ferramentas novas e contratos alterados aguardam revisão do proprietário. A aprovação grava o contrato no **retrato aprovado** (`tools_snapshot`) e no histórico. O contrato é o sha256 do nome, da descrição e do schema de entrada.
+`POST /mcp-servers/{id}/discover` (exige `configs:write`) conecta, lista as ferramentas e fecha. O **catálogo observado** (`observed_tools`) guarda o resultado. Ferramentas novas e contratos alterados aguardam revisão do proprietário. A aprovação grava o contrato no **retrato aprovado** (`tools_snapshot`) e no histórico. O contrato é o sha256 do nome, da descrição e do schema de entrada. A declaração `readOnlyHint` do servidor é guardada ao lado (`read_only`), fora do contrato: serve só para a [suíte](../07-testes-e-evals/README.md) saber o que pode alterar dados, e mudar não pede revisão.
 
 ### O vínculo no payload
 
@@ -288,6 +288,7 @@ A confirmação humana (#73) e a revisão de contrato (#422–#427) não têm AD
 
 ## 8. Limitações conhecidas
 
+- **Na suíte, o caso pode fixar a resposta da ferramenta** (ADR-0064), e o servidor não é chamado. Em conversa real isso não existe.
 - **Uma conexão por run**, sem pool; cada chamada de ferramenta faz uma listagem a mais para conferir o contrato (latência não medida).
 - **Ferramenta nova** entra aprovada no retrato sem revisão, mas só chega a um agente se alguém liberar.
 - **Publicar** e canário a partir do rascunho validam pelo catálogo gravado, sem descoberta ao vivo; o runtime barra depois.

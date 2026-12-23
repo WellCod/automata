@@ -149,6 +149,11 @@ def key_env_of(model_id: str) -> str:
     return "ANTHROPIC_API_KEY" if provider_of(model_id) == "anthropic" else "OPENAI_API_KEY"
 
 
+def has_provider_key(model_id: str) -> bool:
+    """Se a instância tem a chave do provedor; no modo demo nenhum modelo precisa dela."""
+    return demo_replay() or bool(os.environ.get(key_env_of(model_id)))
+
+
 def supported_models() -> list[str]:
     """Ids aceitos em `model_id`: a matriz fixa e os do EXTRA_MODELS."""
     return sorted({*_SUPPORTED, *extra_models()})

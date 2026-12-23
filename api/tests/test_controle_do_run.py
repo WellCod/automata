@@ -236,7 +236,7 @@ async def test_checagem_schema_na_suite(monkeypatch: pytest.MonkeyPatch) -> None
     def agent_from(config_id: object, resolved: object, *, tracked: bool) -> object:
         return SimpleNamespace(output_schema=schema, arun=None)
 
-    monkeypatch.setattr(runner, "load_version", lambda config_id, version_id: None)
+    monkeypatch.setattr(runner, "load_version", lambda config_id, version_id, **_: None)
     monkeypatch.setattr(runner, "agent_from", agent_from)
     snapshot = {
         "id": str(uuid4()),

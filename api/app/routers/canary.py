@@ -17,7 +17,7 @@ from app.authz import Scope, require_scopes
 from app.db import SessionDep
 from app.evals.gate import draft_verdict
 from app.models.config import AgentConfig, AgentConfigVersion
-from app.models.eval import EvalRun
+from app.models.eval import WHOLE_SUITE, EvalRun
 from app.models.run import AgentRun
 from app.models.usage import UsageEvent
 from app.repositories.config import ConfigRepository
@@ -116,7 +116,7 @@ def version_stats(
     )
     latest_suite_run = session.scalars(
         select(EvalRun)
-        .where(EvalRun.version_id == version.id, EvalRun.is_case_retry.is_(False))
+        .where(EvalRun.version_id == version.id, *WHOLE_SUITE)
         .order_by(EvalRun.created_at.desc())
         .limit(1)
     ).first()

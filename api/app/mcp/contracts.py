@@ -6,7 +6,8 @@ from app.schemas.mcp_server import McpToolInfo
 
 
 def contract_revision(tool: McpToolInfo) -> str:
-    contract = tool.model_dump(mode="json")
+    # a dica de só leitura não muda a chamada: incluí-la bloquearia o que já foi aprovado
+    contract = tool.model_dump(mode="json", exclude={"read_only"})
     contract["description"] = contract["description"] or ""
     canonical = json.dumps(contract, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(canonical.encode()).hexdigest()

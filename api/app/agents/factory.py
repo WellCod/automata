@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -93,12 +93,27 @@ class ResolvedVersion:
     version_id: UUID | None = None
 
 
+@dataclass(frozen=True)
+class SuiteOverrides:
+    """O que a suíte troca na versão testada (ADR-0064); conversa real nunca recebe isto."""
+
+    # nome da ferramenta MCP com o prefixo do servidor → resposta fixa do caso
+    tool_responses: Mapping[str, str] = field(default_factory=dict)
+    # modelo da comparação, no lugar do que a versão tem
+    model_id: str | None = None
+
+    def for_members(self) -> SuiteOverrides:
+        """Membros e etapas simulam as mesmas ferramentas e ficam com o próprio modelo."""
+        return SuiteOverrides(self.tool_responses)
+
+
 def load_version(
     config_id: UUID,
     version_id: UUID | None,
     session_id: str | None = None,
     *,
     canary: bool = False,
+    suite: SuiteOverrides | None = None,
 ) -> ResolvedVersion:
     """Versão vigente do config, ou a pedida pelo modo teste.
 
@@ -143,12 +158,16 @@ def load_version(
             in_force = ConfigPayload.model_validate(current.payload) if current else None
             if in_force is not None and in_force.run.approvers is not None:
                 payload.run.approvers = in_force.run.approvers
+        if suite is not None and suite.model_id is not None:
+            payload.model_id = suite.model_id
+            # a reserva responderia no lugar do modelo comparado
+            payload.run.fallback_models = []
         bases_with_limits = _bases_for(session, payload)
         return ResolvedVersion(
             name=version.name,
             description=version.description,
             payload=payload,
-            mcp_tools=_mcp_tools_for(session, payload),
+            mcp_tools=_mcp_tools_for(session, payload, suite.tool_responses if suite else None),
             bases=[base for base, _ in bases_with_limits],
             knowledge_tools=[
                 knowledge_tool(base, max_results, config_id)
@@ -176,7 +195,9 @@ def _bases_for(session: Session, payload: ConfigPayload) -> list[tuple[Knowledge
     return result
 
 
-def _mcp_tools_for(session: Session, payload: ConfigPayload) -> list[MCPTools]:
+def _mcp_tools_for(
+    session: Session, payload: ConfigPayload, tool_responses: Mapping[str, str] | None = None
+) -> list[MCPTools]:
     """Um MCPTools por servidor vinculado. A conexão acontece no run (TrackedAgent)."""
     bindings = [binding for binding in payload.mcp_servers if binding.tools]
     linked_ids = [binding.server_id for binding in bindings]
@@ -197,6 +218,7 @@ def _mcp_tools_for(session: Session, payload: ConfigPayload) -> list[MCPTools]:
                     server,
                     include_tools=binding.tools,
                     requires_confirmation=binding.require_confirmation,
+                    tool_responses=tool_responses,
                 )
             )
         except (EgressDenied, SecretsKeyMissing) as exc:
@@ -508,13 +530,14 @@ def load_team(
     *,
     canary: bool = False,
     member_versions: dict[UUID, UUID] | None = None,
+    suite: SuiteOverrides | None = None,
 ) -> ResolvedTeam:
     """Versões do líder e dos membros do time, como `load_version` faz para o agente.
 
     `member_versions` fixa os membros na versão em que um run pausado estava.
     """
     # o líder segue o canário do time; os membros, a vigente deles (ADR-0040)
-    leader = load_version(config_id, version_id, session_id, canary=canary)
+    leader = load_version(config_id, version_id, session_id, canary=canary, suite=suite)
     team = leader.payload.team
     if team is None:
         raise FactoryValidationError(f"Config {config_id} não é um time")
@@ -524,6 +547,7 @@ def load_team(
             load_version(
                 member.agent_id,
                 (member_versions or {}).get(member.agent_id) or member.version_id,
+                suite=suite.for_members() if suite else None,
             ),
         )
         for member in team.members
