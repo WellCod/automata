@@ -9,10 +9,15 @@ import {
   ListChecks,
   PauseCircle,
   ShieldAlert,
+  ThumbsDown,
+  ThumbsUp,
   XCircle,
 } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { ReviewHistory } from "@/components/review-history";
+import { FeedbackList, RateRun } from "@/components/run-feedback";
+import { RunSources } from "@/components/run-sources";
 import { RunTrace } from "@/components/run-trace";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -135,6 +140,8 @@ function RunItem({
   // bloqueio só vira caso depois de marcado como indevido; etapa de workflow, nunca
   const canBecomeCase =
     run.steps == null && (run.status !== "blocked" || run.block_review === "undue");
+  const feedback = run.feedback ?? [];
+  const rated = (rating: "good" | "bad") => feedback.some((entry) => entry.rating === rating);
   return (
     <li className="border-border bg-card flex flex-col gap-1 rounded border px-3 py-2">
       <button
@@ -169,6 +176,20 @@ function RunItem({
             </span>
           )}
           <span className="text-muted-foreground text-[11px]">{run.user_id}</span>
+          {rated("good") && (
+            <ThumbsUp
+              role="img"
+              aria-label="avaliada como boa"
+              className="text-muted-foreground size-3"
+            />
+          )}
+          {rated("bad") && (
+            <ThumbsDown
+              role="img"
+              aria-label="avaliada como ruim"
+              className="size-3 text-amber-600 dark:text-amber-400"
+            />
+          )}
         </div>
         <div className="flex items-center gap-2">
           <span className="text-muted-foreground text-[11px]">
@@ -214,6 +235,19 @@ function RunItem({
             <p className="text-muted-foreground text-[11px]">Barrou por: {run.block_reason}</p>
           )}
           {run.reviewable && canReview && <BlockReview run={run} />}
+          {run.can_rate && (
+            <RateRun runId={run.run_id} current={feedback.find((entry) => entry.mine)} />
+          )}
+          <FeedbackList entries={feedback} />
+          <RunSources sources={run.sources ?? []} />
+          {run.session_id && (
+            <Link
+              href={`/sessoes/${encodeURIComponent(run.session_id)}`}
+              className="text-accent self-start text-xs hover:underline"
+            >
+              Ver a conversa inteira
+            </Link>
+          )}
           {onMakeCase && canBecomeCase && (
             <div>
               <Button size="xs" variant="muted" onClick={() => onMakeCase(run.run_id!)}>
@@ -231,8 +265,17 @@ function RunItem({
 }
 
 const PAGE_SIZE = 25;
-// `observed` não é status: são os runs que uma regra em observação teria barrado
-type RunStatus = "" | "success" | "error" | "blocked" | "observed" | "paused" | "cancelled";
+// `observed` e as avaliadas não são status: a API filtra por outro parâmetro
+type RunStatus =
+  | ""
+  | "success"
+  | "error"
+  | "blocked"
+  | "observed"
+  | "paused"
+  | "cancelled"
+  | "rated_bad"
+  | "rated_good";
 const FILTER_LABEL: Record<Exclude<RunStatus, "">, string> = {
   success: "Sucesso",
   error: "Erro",
@@ -240,7 +283,16 @@ const FILTER_LABEL: Record<Exclude<RunStatus, "">, string> = {
   observed: "Barradas só em observação",
   paused: "Aguardando aprovação",
   cancelled: "Canceladas",
+  rated_bad: "Avaliadas como ruins",
+  rated_good: "Avaliadas como boas",
 };
+function filterQuery(status: RunStatus) {
+  if (status === "observed") return { observed: true };
+  if (status === "rated_bad") return { feedback: "bad" as const };
+  if (status === "rated_good") return { feedback: "good" as const };
+  return { status: status || undefined };
+}
+
 const PERIODS = { "": "Todo o período", "1": "Último dia", "7": "7 dias", "30": "30 dias" };
 
 export function RunsPanel({ agentId, onMakeCase }: Props) {
@@ -268,7 +320,7 @@ export function RunsPanel({ agentId, onMakeCase }: Props) {
                 page,
                 page_size: PAGE_SIZE,
                 since,
-                ...(status === "observed" ? { observed: true } : { status: status || undefined }),
+                ...filterQuery(status),
               },
         },
       });

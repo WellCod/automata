@@ -5,6 +5,7 @@ mas só exige scope nas rotas do mapa padrão dele. As rotas próprias declaram
 o scope exigido com estas dependências.
 """
 
+import re
 from collections.abc import Callable
 
 from agno.os.scopes import has_required_scopes
@@ -90,6 +91,34 @@ def require_resource_scope(resource: str, action: str) -> Callable[[Request], No
             raise HTTPException(status_code=403, detail="Permissão insuficiente")
 
     return dependency
+
+
+def can_run(request: Request, kind: str, config_id: str) -> bool:
+    """Pode rodar aquele agente, time ou workflow, pelo papel ou pelo token do recurso."""
+    if not scopes_enforced(request):
+        return True
+    return has_required_scopes(
+        getattr(request.state, "scopes", None) or [],
+        [f"{kind}s:run"],
+        resource_type=f"{kind}s",
+        resource_id=config_id,
+        admin_scope=getattr(request.state, "admin_scope", None),
+    )
+
+
+_RUN_SCOPE = re.compile(r"^(agents|teams|workflows)(:[^:]+)?:run$")
+
+
+def require_any_run(request: Request) -> None:
+    """Exige poder rodar alguma coisa; a rota confere o recurso com `can_run`.
+
+    Serve às rotas em que o config só é conhecido depois de ler o run: a resposta sobre um
+    run de outro recurso precisa ser igual à de um run que não existe.
+    """
+    if sees_everyone(request):
+        return
+    if not any(_RUN_SCOPE.match(scope) for scope in getattr(request.state, "scopes", None) or []):
+        raise HTTPException(status_code=403, detail="Permissão insuficiente")
 
 
 def sees_everyone(request: Request) -> bool:

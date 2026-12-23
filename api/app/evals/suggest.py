@@ -55,12 +55,18 @@ class Suggestion:
 
 
 def suggest(
-    run: Any, previous: list[Any], custom: Sequence[CustomPattern] = (), *, blocked: bool = False
+    run: Any,
+    previous: list[Any],
+    custom: Sequence[CustomPattern] = (),
+    *,
+    blocked: bool = False,
+    disliked: bool = False,
 ) -> Suggestion:
     """`previous` são os runs anteriores da mesma sessão, do mais antigo ao mais recente.
 
     `blocked` é o bloqueio marcado como indevido (ADR-0063): o caso passa quando a mensagem
     tem resposta, e o critério do juiz fica para quem edita, porque não há resposta boa.
+    `disliked` é a resposta avaliada como ruim (ADR-0054): ela também não vira referência.
     """
     message = masked(_input_of(run), custom)
     context = [
@@ -75,7 +81,7 @@ def suggest(
         checks.append({"type": "tools", "tools": tools, "allow_additional": True})
     reply = masked("" if getattr(run, "content", None) is None else str(run.content), custom)
     criteria = None
-    if reply.strip() and not blocked:
+    if reply.strip() and not blocked and not disliked:
         reference = reply[:_REFERENCE_CHARS] + ("…" if len(reply) > _REFERENCE_CHARS else "")
         criteria = (
             "Responde ao que foi pedido com o mesmo conteúdo essencial desta resposta de "
@@ -86,6 +92,11 @@ def suggest(
         notes.append(
             "Caso de um bloqueio indevido: passa quando o agente responde. Se a regra barrou por"
             " dado pessoal ou tamanho, reescreva a mensagem com um dado fictício equivalente."
+        )
+    if disliked:
+        notes.append(
+            "A resposta desta conversa foi avaliada como ruim e não serve de referência. Escreva"
+            " no critério o que a resposta certa precisa ter."
         )
     asked = [_input_of(previous_run) for previous_run in previous if _input_of(previous_run)]
     if len(asked) > MAX_CONTEXT:

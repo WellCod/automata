@@ -13,7 +13,8 @@ from agno.run import RunContext
 from agno.tools.function import Function
 
 from app.knowledge.filters import clean_filters, describe, field_values
-from app.knowledge.search import search
+from app.knowledge.gaps import KnowledgeLog, UsedSource
+from app.knowledge.search import SearchOutcome, search
 from app.models.knowledge_base import KnowledgeBase
 from app.schemas.knowledge_base import RetrievalSettings
 from app.side_usage import Caller
@@ -27,10 +28,33 @@ def tool_name(base: KnowledgeBase) -> str:
     return f"{TOOL_PREFIX}{base.slug}"
 
 
+def _note(log: KnowledgeLog, base: KnowledgeBase, question: str, outcome: SearchOutcome) -> None:
+    """Anota o que a busca entregou ao modelo, inclusive quando nada parecia responder."""
+    if outcome.unanswered:
+        log.missed(base.id, question)
+    for hit in outcome.hits:
+        if hit.content_id is not None and hit.content_hash:
+            log.used(
+                UsedSource(
+                    base_id=base.id,
+                    base_name=base.name,
+                    content_id=hit.content_id,
+                    content_name=hit.content_name or hit.source or "Documento",
+                    content_hash=hit.content_hash,
+                )
+            )
+
+
 def knowledge_tool(
-    base: KnowledgeBase, max_results: int, agent_config_id: UUID | None = None
+    base: KnowledgeBase,
+    max_results: int,
+    agent_config_id: UUID | None = None,
+    log: KnowledgeLog | None = None,
 ) -> Function:
-    """Tool `buscar_<slug>` da base, com `filtros` só quando a base tem campos e os libera."""
+    """Tool `buscar_<slug>` da base, com `filtros` só quando a base tem campos e os libera.
+
+    `log` recebe os documentos usados e a pergunta sem resposta, gravados no fim do run.
+    """
     retrieval = RetrievalSettings.model_validate(base.retrieval or {})
     known_fields = field_values(base.id) if retrieval.agentic_filters else {}
 
@@ -58,6 +82,8 @@ def knowledge_tool(
                 search, base, pergunta, max_results, caller=caller, filters=kept or None
             )
             hits = outcome.hits
+            if log is not None:
+                _note(log, base, pergunta, outcome)
             if outcome.filters_dropped:
                 notes.append("nenhum trecho com esse filtro; resultado da busca sem filtro")
         except Exception as exc:

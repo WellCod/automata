@@ -1,14 +1,17 @@
 """Cadastro e busca de teste das bases de conhecimento (ADR-0012)."""
 
 import logging
+from datetime import datetime
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
 from app.agents.capabilities import get_capabilities
 from app.authz import Scope, require_scopes
 from app.db import SessionDep
+from app.knowledge import gaps
 from app.knowledge.embedders import EMBEDDERS, is_configured
 from app.knowledge.filters import field_values
 from app.knowledge.ingest import IngestError, read_documents
@@ -252,6 +255,42 @@ def delete_base(base_id: UUID, session: SessionDep) -> None:
     base_repo.delete(base)
     session.commit()
     logger.info("base de conhecimento removida", extra={"base_id": str(base_id)})
+
+
+class KnowledgeGapGroup(BaseModel):
+    """Perguntas parecidas que a base não respondeu, sem dado pessoal (ADR-0054)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    group_key: str
+    question: str
+    times: int
+    conversations: int
+    first_seen_at: datetime
+    last_seen_at: datetime
+
+
+MAX_GAP_GROUPS = 200
+
+
+@router.get("/{base_id}/gaps", response_model=list[KnowledgeGapGroup], dependencies=_WRITE)
+def list_gaps(
+    base_id: UUID, session: SessionDep, days: int = Query(default=30, ge=1, le=366)
+) -> list[KnowledgeGapGroup]:
+    """Perguntas sem resposta do período, das mais repetidas às menos; só para quem cura a base."""
+    _get_or_404(KnowledgeBaseRepository(session), base_id)
+    groups = gaps.list_gaps(session, base_id, days, MAX_GAP_GROUPS)
+    return [KnowledgeGapGroup.model_validate(group) for group in groups]
+
+
+@router.delete("/{base_id}/gaps/{group_key}", status_code=204, dependencies=_WRITE)
+def dismiss_gap(
+    base_id: UUID, session: SessionDep, group_key: str = Path(pattern=r"^[0-9a-f]{64}$")
+) -> None:
+    """Tira o grupo da lista; se a pergunta voltar a ficar sem resposta, ele reaparece."""
+    _get_or_404(KnowledgeBaseRepository(session), base_id)
+    gaps.dismiss(session, base_id, group_key)
+    session.commit()
 
 
 # cada busca paga embedding (e HyDE, no compare): limite por usuário, por minuto

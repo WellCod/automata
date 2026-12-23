@@ -4,12 +4,16 @@ import logging
 from dataclasses import dataclass
 from uuid import UUID
 
+from agno.knowledge.document import Document
 from agno.knowledge.query_transformer.hyde import HyDE
+from agno.vectordb.pgvector import PgVector
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_engine
 from app.evals.judge import JudgeUsage, metered
+from app.knowledge.gaps import nothing_relevant
+from app.knowledge.hybrid import CONTENT_HASH_KEY
 from app.knowledge.references import public_reference
 from app.knowledge.rerank import (
     CROSS_ENCODER_PRICES,
@@ -36,6 +40,8 @@ class Hit:
     source: str | None
     text: str
     score: float | None
+    # versão do documento quando o trecho foi lido (ADR-0054)
+    content_hash: str | None = None
 
 
 @dataclass
@@ -48,6 +54,8 @@ class SearchOutcome:
     rerank_cost: float | None = None
     # filtro pedido sem nenhum trecho: a busca saiu sem ele (ADR-0033)
     filters_dropped: bool = False
+    # nada na base trata da pergunta (ADR-0054); falha da busca não conta
+    unanswered: bool = False
 
 
 def search_base(
@@ -61,6 +69,29 @@ def search_base(
     """Trechos da busca, com o consumo atribuído ao agente quando ele é informado."""
     caller = Caller(agent_config_id, "agent") if agent_config_id else None
     return search(base, query, limit, caller=caller, filters=filters).hits
+
+
+def _unanswered(
+    base: KnowledgeBase,
+    query: str,
+    vector: list[float],
+    docs: list[Document],
+    vector_db: PgVector,
+) -> bool:
+    """Se a base não tem o que responder à pergunta.
+
+    O Agno engole a falha do banco e devolve lista vazia: sem trecho nenhum, só é lacuna
+    quando a base está mesmo vazia. A dúvida nunca vira lacuna nem erro da busca.
+    """
+    try:
+        if docs:
+            chunks = [(doc.content, doc.embedding) for doc in docs]
+            return nothing_relevant(query, vector, chunks, base.embedder)
+        with Session(get_engine()) as session:
+            return session.execute(select(vector_db.table.c.id).limit(1)).first() is None
+    except Exception as exc:
+        logger.warning("lacuna da base não avaliada", extra={"error_type": type(exc).__name__})
+        return False
 
 
 def _hyde(base: KnowledgeBase, query: str) -> tuple[str, JudgeUsage | None, str | None]:
@@ -98,12 +129,13 @@ def search(
     cross_encoder = None if plain or models_map.demo_replay() else retrieval.cross_encoder
     vector_db = vector_db_for(base, "query", with_dates=reranker is not None)
     if not vector_db.table_exists():
-        return SearchOutcome([], searched, hyde_tokens)
+        # base sem documento nenhum
+        return SearchOutcome([], searched, hyde_tokens, unanswered=True)
     # o search do PgVector engole falha do embedder e devolve vazio, que o agente
     # leria como "nada sobre isso"; embedar antes faz a falha aparecer (e o
     # MeteredEmbedder devolve o mesmo vetor ao search, sem segunda chamada)
     embedder = metered_embedder(vector_db)
-    embedder.get_embedding_and_usage(searched)
+    searched_vector, _ = embedder.get_embedding_and_usage(searched)
     # o reranker só resgata trecho que foi buscado: pede um lote maior e corta depois
     candidate_count = limit if plain else candidate_limit(base, limit)
     docs = vector_db.search(
@@ -144,6 +176,8 @@ def search(
             )
             docs = docs[:limit]
     docs = docs[:limit]
+    narrowed = bool(filters) and not filters_dropped
+    unanswered = not narrowed and _unanswered(base, query, searched_vector, docs, vector_db)
     record_embedding_usage(
         base_id=base.id,
         model=base.embedder_model,
@@ -180,6 +214,7 @@ def search(
                 source=public_reference(source) if isinstance(source, str) else None,
                 text=doc.content,
                 score=float(score) if score is not None else None,
+                content_hash=chunk_meta.get(CONTENT_HASH_KEY),
             )
         )
-    return SearchOutcome(hits, searched, hyde_tokens, rerank_cost, filters_dropped)
+    return SearchOutcome(hits, searched, hyde_tokens, rerank_cost, filters_dropped, unanswered)

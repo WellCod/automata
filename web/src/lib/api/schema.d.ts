@@ -930,6 +930,30 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/runs/{run_id}/feedback": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Rate Run
+     * @description Avalia a resposta como boa ou ruim; mandar de novo troca a avaliação anterior.
+     */
+    post: operations["rate_run_api_v1_runs__run_id__feedback_post"];
+    /**
+     * Undo Rating
+     * @description Desfaz a própria avaliação.
+     */
+    delete: operations["undo_rating_api_v1_runs__run_id__feedback_delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/configs/{config_id}/guardrails/simulate": {
     parameters: {
       query?: never;
@@ -1691,6 +1715,46 @@ export interface paths {
      * @description Remove a base; recusa com 409 enquanto algum agente ou time usa ela.
      */
     delete: operations["delete_base_api_v1_knowledge_bases__base_id__delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/knowledge-bases/{base_id}/gaps": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Gaps
+     * @description Perguntas sem resposta do período, das mais repetidas às menos; só para quem cura a base.
+     */
+    get: operations["list_gaps_api_v1_knowledge_bases__base_id__gaps_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/knowledge-bases/{base_id}/gaps/{group_key}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Dismiss Gap
+     * @description Tira o grupo da lista; se a pergunta voltar a ficar sem resposta, ele reaparece.
+     */
+    delete: operations["dismiss_gap_api_v1_knowledge_bases__base_id__gaps__group_key__delete"];
     options?: never;
     head?: never;
     patch?: never;
@@ -2586,6 +2650,46 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/results": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Results
+     * @description Volume, custo, satisfação, atendimento e temas do período, por recurso e no total.
+     */
+    get: operations["get_results_api_v1_results_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/results/export": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Export Results
+     * @description Os mesmos números em CSV, uma linha por recurso e a do total no fim.
+     */
+    get: operations["export_results_api_v1_results_export_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/configs/{config_id}/metrics": {
     parameters: {
       query?: never;
@@ -2638,6 +2742,26 @@ export interface paths {
      * @description Tempo e custo de uma execução específica, para quem a iniciou ou o owner.
      */
     get: operations["get_run_comparison_metrics_api_v1_configs__config_id__runs__run_id__metrics_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sessions/{session_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Session Detail
+     * @description Turnos da conversa, do mais novo ao mais antigo; quem não é owner vê só os próprios.
+     */
+    get: operations["get_session_detail_api_v1_sessions__session_id__get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -3510,6 +3634,23 @@ export interface components {
       total_tokens?: number | null;
       /** Cost */
       cost?: number | null;
+      /**
+       * Feedback
+       * @default []
+       */
+      feedback: components["schemas"]["RunFeedbackEntry"][];
+      /**
+       * Can Rate
+       * @default false
+       */
+      can_rate: boolean;
+      /**
+       * Sources
+       * @default []
+       */
+      sources: components["schemas"]["RunSourceEntry"][];
+      /** Session Id */
+      session_id?: string | null;
       /**
        * Created At
        * Format: date-time
@@ -5368,6 +5509,31 @@ export interface components {
       /** Last Sync At */
       last_sync_at: string | null;
     };
+    /** FeedbackInput */
+    FeedbackInput: {
+      /**
+       * Rating
+       * @enum {string}
+       */
+      rating: "good" | "bad";
+      /**
+       * Reason
+       * @description Só com nota ruim
+       */
+      reason?: ("incorrect" | "incomplete" | "off_topic" | "tone" | "slow" | "other") | null;
+      /** Comment */
+      comment?: string | null;
+    };
+    /** FeedbackResult */
+    FeedbackResult: {
+      /** Run Id */
+      run_id: string;
+      /**
+       * Rating
+       * @enum {string}
+       */
+      rating: "good" | "bad";
+    };
     /** ForgotPasswordInput */
     ForgotPasswordInput: {
       /**
@@ -6092,6 +6258,30 @@ export interface components {
        */
       queued: boolean;
     };
+    /**
+     * KnowledgeGapGroup
+     * @description Perguntas parecidas que a base não respondeu, sem dado pessoal (ADR-0054).
+     */
+    KnowledgeGapGroup: {
+      /** Group Key */
+      group_key: string;
+      /** Question */
+      question: string;
+      /** Times */
+      times: number;
+      /** Conversations */
+      conversations: number;
+      /**
+       * First Seen At
+       * Format: date-time
+       */
+      first_seen_at: string;
+      /**
+       * Last Seen At
+       * Format: date-time
+       */
+      last_seen_at: string;
+    };
     /** LintWarning */
     LintWarning: {
       /** Section */
@@ -6751,6 +6941,81 @@ export interface components {
       /** Name */
       name: string;
     };
+    /** ResultItem */
+    ResultItem: {
+      /** Config Id */
+      config_id: string | null;
+      /** Name */
+      name: string;
+      /** Kind */
+      kind: string;
+      /** Conversations */
+      conversations: number;
+      /** Runs */
+      runs: number;
+      /** Cost */
+      cost: number | null;
+      /** Cost Per Conversation */
+      cost_per_conversation: number | null;
+      /** Cost Events */
+      cost_events: number;
+      /** Unpriced Events */
+      unpriced_events: number;
+      /** Good */
+      good: number;
+      /** Bad */
+      bad: number;
+      /** Satisfaction */
+      satisfaction: number | null;
+      /** Reasons */
+      reasons: {
+        [key: string]: number;
+      };
+      /** Team Good */
+      team_good: number;
+      /** Team Bad */
+      team_bad: number;
+      /** Channel Conversations */
+      channel_conversations: number;
+      /** Without Attendant */
+      without_attendant: number;
+      /** Resolution */
+      resolution: number | null;
+    };
+    /** ResultTopic */
+    ResultTopic: {
+      /**
+       * Base Id
+       * Format: uuid
+       */
+      base_id: string;
+      /** Name */
+      name: string;
+      /** Answers */
+      answers: number;
+      /** Unanswered */
+      unanswered: number;
+    };
+    /** Results */
+    Results: {
+      /**
+       * Start
+       * Format: date
+       */
+      start: string;
+      /**
+       * End
+       * Format: date
+       */
+      end: string;
+      /** Min For Rate */
+      min_for_rate: number;
+      total: components["schemas"]["ResultItem"];
+      /** Items */
+      items: components["schemas"]["ResultItem"][];
+      /** Topics */
+      topics: components["schemas"]["ResultTopic"][];
+    };
     /**
      * RetrievalSettings
      * @description Estratégia de busca da base (ADR-0017): vale para todos os agentes que a usam.
@@ -6907,6 +7172,42 @@ export interface components {
       approval_timeout_hours: number | null;
       approvers?: components["schemas"]["ApproverPolicy"] | null;
     };
+    /**
+     * RunFeedbackEntry
+     * @description Avaliação de uma resposta (ADR-0054), sem dizer quem é a pessoa.
+     */
+    RunFeedbackEntry: {
+      /**
+       * Rating
+       * @enum {string}
+       */
+      rating: "good" | "bad";
+      /** Reason */
+      reason?: ("incorrect" | "incomplete" | "off_topic" | "tone" | "slow" | "other") | null;
+      /** Comment */
+      comment?: string | null;
+      /** Own */
+      own: boolean;
+      /** Mine */
+      mine: boolean;
+    };
+    /**
+     * RunSourceEntry
+     * @description Documento que embasou a resposta e como ele está hoje (ADR-0054).
+     */
+    RunSourceEntry: {
+      /** Base Name */
+      base_name: string;
+      /** Content Name */
+      content_name: string;
+      /** Content Hash */
+      content_hash: string;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "current" | "changed" | "removed";
+    };
     /** RunTrace */
     RunTrace: {
       /** Trace Id */
@@ -7025,6 +7326,35 @@ export interface components {
         [key: string]: number;
       };
     };
+    /** SessionDetail */
+    SessionDetail: {
+      /** Session Id */
+      session_id: string;
+      /** Channel Kind */
+      channel_kind: string | null;
+      /** Total Turns */
+      total_turns: number;
+      /**
+       * Started At
+       * Format: date-time
+       */
+      started_at: string;
+      /**
+       * Last At
+       * Format: date-time
+       */
+      last_at: string;
+      /** Total Tokens */
+      total_tokens: number;
+      /** Cost */
+      cost: number | null;
+      /** Cost Partial */
+      cost_partial: boolean;
+      /** Turns */
+      turns: components["schemas"]["SessionTurn"][];
+      /** Next Before */
+      next_before: string | null;
+    };
     /** SessionResponse */
     SessionResponse: {
       /**
@@ -7048,6 +7378,56 @@ export interface components {
       ip: string | null;
       /** Current */
       current: boolean;
+    };
+    /** SessionTurn */
+    SessionTurn: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Run Id */
+      run_id: string | null;
+      /**
+       * Agent Config Id
+       * Format: uuid
+       */
+      agent_config_id: string;
+      /** Config Name */
+      config_name: string;
+      /** Kind */
+      kind: string;
+      /** Version Number */
+      version_number: number | null;
+      /** User Id */
+      user_id: string;
+      /** Status */
+      status: string;
+      /** Message */
+      message: string | null;
+      /** Answer */
+      answer: string | null;
+      /** Truncated */
+      truncated: boolean;
+      /** Duration Ms */
+      duration_ms: number | null;
+      /** Total Tokens */
+      total_tokens: number;
+      /** Cost */
+      cost: number | null;
+      /** Cost Partial */
+      cost_partial: boolean;
+      /** Feedback */
+      feedback: components["schemas"]["RunFeedbackEntry"][];
+      /** Can Rate */
+      can_rate: boolean;
+      /** Sources */
+      sources: components["schemas"]["RunSourceEntry"][];
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
     };
     /** SetupStep */
     SetupStep: {
@@ -9377,6 +9757,76 @@ export interface operations {
       };
     };
   };
+  rate_run_api_v1_runs__run_id__feedback_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Pessoa atrás do token, quando a conversa foi aberta com end_user */
+        "X-Automata-End-User"?: string | null;
+      };
+      path: {
+        run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["FeedbackInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FeedbackResult"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  undo_rating_api_v1_runs__run_id__feedback_delete: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Pessoa atrás do token, quando a conversa foi aberta com end_user */
+        "X-Automata-End-User"?: string | null;
+      };
+      path: {
+        run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   simulate_guardrails_api_v1_configs__config_id__guardrails_simulate_post: {
     parameters: {
       query?: never;
@@ -10918,6 +11368,69 @@ export interface operations {
       header?: never;
       path: {
         base_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_gaps_api_v1_knowledge_bases__base_id__gaps_get: {
+    parameters: {
+      query?: {
+        days?: number;
+      };
+      header?: never;
+      path: {
+        base_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["KnowledgeGapGroup"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  dismiss_gap_api_v1_knowledge_bases__base_id__gaps__group_key__delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        base_id: string;
+        group_key: string;
       };
       cookie?: never;
     };
@@ -12619,6 +13132,72 @@ export interface operations {
       };
     };
   };
+  get_results_api_v1_results_get: {
+    parameters: {
+      query?: {
+        agent_id?: string | null;
+        period?: string;
+        start?: string | null;
+        end?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Results"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  export_results_api_v1_results_export_get: {
+    parameters: {
+      query?: {
+        agent_id?: string | null;
+        period?: string;
+        start?: string | null;
+        end?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   get_metrics_api_v1_configs__config_id__metrics_get: {
     parameters: {
       query?: {
@@ -12662,6 +13241,7 @@ export interface operations {
         until?: string | null;
         record_id?: string | null;
         observed?: boolean;
+        feedback?: ("good" | "bad") | null;
       };
       header?: never;
       path: {
@@ -12710,6 +13290,40 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["RunComparisonMetrics"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_session_detail_api_v1_sessions__session_id__get: {
+    parameters: {
+      query?: {
+        before?: string | null;
+        limit?: number;
+      };
+      header?: never;
+      path: {
+        session_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SessionDetail"];
         };
       };
       /** @description Validation Error */

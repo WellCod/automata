@@ -1,6 +1,6 @@
 ---
 tags: [módulo, execução, observabilidade]
-adrs: [0011, 0013, 0020, 0031, 0037, 0040, 0043]
+adrs: [0011, 0013, 0020, 0031, 0037, 0040, 0043, 0054]
 ---
 
 # 09 · Execução e observabilidade
@@ -34,11 +34,14 @@ Pedidos em segundo plano entram numa **fila** no banco que sobrevive a reinício
 ## 3. Como usar
 
 1. **Execuções** (aba do agente, time ou workflow): lista paginada, com filtro por status, período e **barradas só em observação** ([módulo 05](../05-guardrails/README.md)), atualizada a cada 5 segundos. Abrir uma execução mostra a árvore e, no workflow, as decisões de revisão.
+   - **Avaliar a resposta:** quem teve a conversa, ou o owner, marca **Boa resposta** ou **Resposta ruim** na execução aberta ou no modo teste, com motivo e comentário opcionais. Clicar de novo na nota marcada desfaz. O filtro **Avaliadas como ruins** junta as que pedem correção, e dali a conversa vira caso de teste ([módulo 07](../07-testes-e-evals/README.md)).
+   - **Ver a conversa inteira:** abre todos os turnos da mesma conversa, com a versão que respondeu, o custo e a avaliação de cada um.
 2. **Desempenho** (agente e time): execuções, taxa de erro, p50, p95, bloqueios por motivo, o que regras em observação teriam barrado (à parte) e gráficos diários.
 3. **Analytics** (menu): a instância inteira, com comparação com o período anterior, falhas por dia, custos ([módulo 10](../10-custo-e-orcamento/README.md)) e a saúde da fila OTLP.
-4. **Operação** (menu): falhas dos últimos 7 dias e sincronizações de conector com erro.
-5. **Fila** (owner): jobs em segundo plano por estado, e o botão para repetir um que falhou.
-6. **Repetição automática:** em **Controle do run**, `background_retries` de 0 a 2. Ligue só em agente cuja ação pode repetir sem efeito duplicado.
+4. **Resultados** (menu): conversas, conversas de canal resolvidas sem atendente, custo por conversa, satisfação e temas do período, por recurso e no total, com CSV.
+5. **Operação** (menu): falhas dos últimos 7 dias e sincronizações de conector com erro.
+6. **Fila** (owner): jobs em segundo plano por estado, e o botão para repetir um que falhou.
+7. **Repetição automática:** em **Controle do run**, `background_retries` de 0 a 2. Ligue só em agente cuja ação pode repetir sem efeito duplicado.
 
 ## 4. Como funciona por dentro
 
@@ -60,6 +63,25 @@ flowchart LR
 - `stop_reason` marca a parada que não é erro: `run_cost_limit` (teto de custo), `review_timeout` (prazo de revisão de etapa) e `approval_timeout` (prazo da aprovação de ferramenta).
 - `version_id` guarda a versão que respondeu, para o canário ([módulo 01](../01-agentes/README.md)).
 
+### Avaliação da resposta
+
+`POST /api/v1/runs/{run_id}/feedback` grava em `run_feedback` a nota (`good` ou `bad`), o motivo e o comentário; `DELETE` desfaz. A avaliação também chega pela integração ([módulo 13](../13-integracoes/README.md)) e por reação no canal ([módulo 08](../08-conversas/README.md)).
+
+- **Uma por run e pessoa.** O índice único `(run_id, rated_by)` com `ON CONFLICT DO UPDATE` troca a anterior num comando só, mesmo com chamadas ao mesmo tempo. O evento mais antigo que o gravado não vale.
+- **`own`** separa a avaliação de quem teve a conversa da feita pela equipe. Só a primeira conta como satisfação.
+- **Quem pode:** a pessoa da conversa ou o owner, e só com permissão de rodar o recurso. Run inexistente, de outra pessoa, de teste ou etapa interna de workflow respondem o mesmo 404. Run pausado ou cancelado responde 409.
+- **Comentário:** até 500 caracteres, gravado sem credencial e sem dado pessoal, com os padrões próprios do agente e do piso. Só quem vê a conversa o lê; a nota e o motivo aparecem para todos que veem as execuções.
+
+### Conversa inteira
+
+`GET /api/v1/sessions/{session_id}` junta `agent_run`, o consumo, a versão, a avaliação e o texto que o Agno guardou em `ai.agno_runs`, do turno mais novo ao mais velho.
+
+- **Quem vê:** a mesma regra das execuções. O owner vê todas; os outros, só os próprios turnos. Conversa inexistente e conversa de outra pessoa respondem o mesmo 404. O leitor não vê conversa de ninguém além da própria.
+- **Página:** 20 turnos por vez, até 50, com o cursor `before`. Só os textos da página são lidos do Agno, até 20 mil caracteres cada, sem credencial e sem dado pessoal.
+- **Totais:** turnos e custo da conversa toda, somados no banco. As etapas entram no turno do workflow; run de teste fica fora.
+- **Documentos usados** por turno, com a versão de então ([módulo 04](../04-conhecimento/README.md#versão-do-documento-usado)).
+- A leitura entra na trilha de auditoria.
+
 ### Fila em segundo plano
 
 `POST /agents/{id}/runs` com `background=true` responde 202 e grava um job em `ai.agno_jobs`, a fila durável do Agno no Postgres. O worker de cada réplica executa o agente pela factory; como ele chama sem `background`, o tracking grava normalmente. Uma tentativa, prazo de 15 minutos, Redis opcional para cancelar entre réplicas.
@@ -80,6 +102,22 @@ O poller relança, a cada minuto, os jobs que falharam nas últimas 24 horas enq
 **Exportar recorte (CSV)** baixa todas as linhas do detalhamento no período, com o recorte de recurso e os filtros aplicados na tabela. O arquivo inclui `origem_do_custo`, `custo_conhecido_usd`, `eventos` e `eventos_sem_preco`. Se parte dos eventos estiver sem preço, o valor na tabela recebe a indicação **parcial**. Se nenhum preço for conhecido, a tabela mostra **Desconhecido** e o valor fica em branco no CSV. A coluna **Cobertura** mostra quantos eventos têm preço.
 
 Quando uma execução reúne custos de várias origens, o detalhamento separa os valores se puder conferir a soma com o custo total registrado. Os tokens ficam em branco nas linhas em que só existe a contagem da execução inteira. Veja no [manual de custos](../10-custo-e-orcamento/README.md#conciliação) como a origem registrada também é usada na conciliação.
+
+### Resultados
+
+`GET /api/v1/results` e `/results/export` somam o período (dias UTC, até 366), sem nenhum texto de conversa.
+
+| Número | Como é contado |
+|---|---|
+| Conversas | Sessões distintas com execução no período; o total não repete a sessão que passou por dois recursos |
+| Custo por conversa | Consumo do recurso dividido pelas conversas, com o das etapas somado ao workflow. Com chamada sem preço, sai como **parcial** |
+| Satisfação | Boas sobre o total de avaliações de **quem perguntou**. A revisão da equipe aparece à parte |
+| Sem atendente | Conversas de canal em que ninguém assumiu e o agente não pediu atendente. Não existe fora do canal |
+| Temas | Bases de conhecimento usadas nas respostas, com as perguntas que cada uma não respondeu |
+
+- **Número pequeno:** com menos de 10 avaliações ou conversas de canal, a taxa some e fica só a contagem.
+- **`channel_activity`** guarda, por conversa e dia, se houve atendente, sem dado pessoal: a conversa apagada pela retenção continua contada.
+- **Temas** não usam modelo: são as bases, porque classificar cada conversa custaria por conversa. Instância sem base não tem temas.
 
 ### OTLP
 
@@ -110,8 +148,11 @@ flowchart LR
 | Gravação do run | `api/app/agents/tracking.py` |
 | Modelo e consultas | `api/app/models/run.py`, `api/app/repositories/run.py` |
 | Lista, métricas por config | `api/app/routers/runs.py` |
+| Avaliação | `api/app/feedback.py`, `api/app/routers/feedback.py`, `api/app/models/feedback.py`; migration `0086`; `run-feedback.tsx` |
+| Conversa inteira | `api/app/routers/sessions.py`, `api/app/repositories/conversation.py`; `web/src/app/sessoes/[id]/` |
 | Árvore | `api/app/routers/traces.py`, `api/app/trace_storage.py` |
 | Analytics | `api/app/routers/metrics.py`, `api/app/analytics_range.py`, `api/app/repositories/analytics_costs.py` |
+| Resultados | `api/app/routers/results.py`, `api/app/repositories/results.py`, `api/app/channels/activity.py`; `web/src/app/resultados/` |
 | Operação e saúde do OTLP | `api/app/routers/operations.py` |
 | Fila | `api/app/background.py`, `job_queue.py`, `routers/job_queue.py` |
 | OTLP | `api/app/telemetry.py`, `otlp_queue.py`; migrations `0063` a `0065` |
@@ -126,6 +167,7 @@ flowchart LR
 | [0020](../../adr/0020-fila-duravel.md) | Fila durável do Agno no Postgres, uma tentativa, Redis opcional | Celery ou RQ; fila no Redis; mais tentativas (ferramenta não idempotente) |
 | [0037](../../adr/0037-operacao-fila-conciliacao-e-avisos.md) | Fila só para o owner, repetição manual e automática só no agente marcado | `/queue` do AgentOS direto; repetir todo agente |
 | [0043](../../adr/0043-traces-por-otlp-e-casos-por-csv.md) | OTLP/HTTP como segundo destino, sem conteúdo por padrão | Trocar o banco pelo OTLP (a árvore depende dele); coletor embutido; gRPC |
+| [0054](../../adr/0054-avaliacao-e-resultados.md) | Avaliação por run, uma por pessoa, com origem e comentário mascarado | Nota de 1 a 5; tabela por canal |
 | [0011](../../adr/0011-times-versionados.md), [0013](../../adr/0013-guardrails-por-agente.md), [0031](../../adr/0031-controle-de-custo-no-run.md), [0040](../../adr/0040-liberacao-gradual-de-versao.md) | Um run por time; `blocked` fora da taxa de erro; `stop_reason`; `version_id` | — |
 
 A fila do OTLP no banco, o isolamento por destino e o tratamento de recusas estão no [ADR-0043](../../adr/0043-traces-por-otlp-e-casos-por-csv.md).
@@ -197,6 +239,9 @@ A fila do OTLP no banco, o isolamento por destino e o tratamento de recusas est�
 - **O poller depende da suíte agendada:** sem `EVAL_SCHEDULER_ENABLED`, não há repetição da fila, aviso de falha ou de pendência, cancelamento de decisão vencida nem retenção, e o `/health` não acusa.
 - **OTLP:** o painel mostra lotes isolados; trocar a `JWT_PRIVATE_KEY` isola os pendentes; sem retenção ligada, as tabelas da fila crescem sem limite.
 - **Fila:** só o owner vê; mostra os últimos 50 jobs.
+- **Resultados de antes da Fase 62:** a conversa de canal que teve atendente conta assim em todos os dias dela, porque o dia da passagem não era guardado.
+- **Sem atendente não é o mesmo que resolvido:** o cliente que desistiu também conta. A avaliação dele é o que diz se a resposta serviu.
+- **Conversa inteira:** a fala do atendente não é um turno do agente e fica em **Conversas**. Conversa apagada pela retenção ou pelo titular perde o texto e deixa de abrir por aqui.
 - **Execuções** por polling de 5 segundos, sem SSE. Workflow não tem aba Desempenho.
 - **Duas janelas na aba Desempenho:** os cards usam janela móvel; os gráficos, dias UTC.
 - **Métricas por agente** incluem os runs dele como etapa de workflow; o Analytics global, não.
@@ -208,8 +253,11 @@ A fila do OTLP no banco, o isolamento por destino e o tratamento de recusas est�
 | `api/tests/test_background_queue.py`, `test_job_queue.py`, `test_evals_operacao.py` | Run em background passa pela fila e é gravado; repetição do agente marcado; falha antiga não acorda no deploy |
 | `api/tests/test_traces.py` | Árvore tipada, só para o dono ou owner, máscara nos spans, time com MCP em subprocesso |
 | `api/tests/test_metrics_timeseries.py` | Dias UTC, dias vazios, teto do período, comparação, filtro por recurso |
+| `api/tests/test_avaliacao.py` | Troca e corrida da avaliação, quem pode avaliar, máscara do comentário, titular e retenção |
+| `api/tests/test_conversa_inteira.py`, `web/src/test/conversa-inteira.test.tsx` | Turnos em páginas, quem pode ver, texto mascarado e com teto, totais |
+| `api/tests/test_resultados.py`, `test_atividade_de_canal.py`, `web/src/test/resultados.test.tsx` | Contas do período, número pequeno sem taxa, passagem para atendente, CSV sem fórmula |
 | `api/tests/test_runs_blocked.py` | `blocked` com motivo e sem o dado |
 | `api/tests/test_telemetry.py`, `test_evals_otel_e_csv.py` | Sem conteúdo por padrão, coletor fora não para o agente, reenvio depois de reiniciar, isolamento por conta |
 | `api/tests/test_runtime_privacy.py`, `test_retencao.py` | Log e OTLP filtrados; lote de trace apagado não volta |
 | `api/tests/test_health.py` | Banco fora, versão, migration e poller |
-| `web/src/test/runs-panel.test.tsx`, `run-trace.test.tsx`, `analytics.test.tsx`, `operacao.test.tsx` | Painéis de execução, árvore, analytics e operação |
+| `web/src/test/runs-panel.test.tsx`, `avaliacao.test.tsx`, `run-trace.test.tsx`, `analytics.test.tsx`, `operacao.test.tsx` | Painéis de execução, árvore, analytics e operação |

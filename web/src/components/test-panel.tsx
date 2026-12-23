@@ -12,6 +12,7 @@ import {
   type PendingToolCall,
   type PendingToolExecution,
 } from "@/lib/api/approvals";
+import { RateRun } from "@/components/run-feedback";
 import { CompareRuns, type ComparisonVersions } from "@/components/compare-runs";
 
 interface ChatMessage {
@@ -22,6 +23,8 @@ interface ChatMessage {
   sources?: KnowledgeSource[];
   // regra de guardrail que barrou a mensagem ou a resposta (ADR-0013)
   blockedBy?: string;
+  // run que terminou com esta resposta: a partir daí ela pode ser avaliada
+  ratedRunId?: string;
 }
 
 interface PausedRun {
@@ -121,6 +124,14 @@ export function TestPanel({
     });
   }
 
+  function allowRating(runId: string) {
+    setMessages((prev) => {
+      const last = prev[prev.length - 1];
+      if (!last || last.role !== "assistant") return prev;
+      return [...prev.slice(0, -1), { ...last, ratedRunId: runId }];
+    });
+  }
+
   function addSources(tool: ToolEventData | undefined) {
     const found = sourcesFromTool(tool);
     if (found.length === 0) return;
@@ -173,6 +184,8 @@ export function TestPanel({
         addSources(data.tool as ToolEventData);
       } else if (event === `${prefix}RunContent` && typeof data.content === "string") {
         appendToLast(data.content);
+      } else if (event === `${prefix}RunCompleted` && typeof data.run_id === "string") {
+        allowRating(data.run_id);
       } else if (event === `${prefix}RunPaused`) {
         const calls = pendingCalls(data, kind);
         if (typeof data.run_id === "string" && calls.length > 0) {
@@ -353,6 +366,9 @@ export function TestPanel({
                   <span role="status" className="text-[11px] text-amber-700 dark:text-amber-400">
                     bloqueado pelo guardrail · {blockLabel(message.blockedBy)}
                   </span>
+                )}
+                {message.ratedRunId && !message.blockedBy && !isRunning && (
+                  <RateRun runId={message.ratedRunId} />
                 )}
                 {message.sources && message.sources.length > 0 && (
                   <ul aria-label="Fontes" className="flex max-w-xs flex-col gap-0.5 text-[11px]">

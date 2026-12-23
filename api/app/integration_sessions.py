@@ -85,6 +85,19 @@ def bind_integration_session(session_id: str, actor: str, end_user: str | None) 
                     raise FactoryPermissionError(UNAVAILABLE)
 
 
+def owns_session(
+    session: Session, session_id: str | None, actor: str, end_user: str | None
+) -> bool:
+    """Se a conversa é daquela integração e daquele usuário final.
+
+    Conversa sem vínculo gravado é de antes dele: só serve ao pedido sem usuário final.
+    """
+    binding = session.get(IntegrationSession, subject_hash(session_id)) if session_id else None
+    if binding is None or session_id is None:
+        return end_user is None
+    return binding.owner_hash == _owner_hash(session_id, actor, end_user)
+
+
 def check_integration_session(session_id: str) -> None:
     """Recusa acesso ao histórico de outro titular em REST e MCP."""
     actor = current_actor.get()
@@ -92,11 +105,7 @@ def check_integration_session(session_id: str) -> None:
         return
     end_user = session_end_user.get()
     with Session(get_engine()) as session:
-        binding = session.get(IntegrationSession, subject_hash(session_id))
-        if binding is None:
-            if end_user is None:
-                return
-        elif binding.owner_hash == _owner_hash(session_id, actor, end_user):
+        if owns_session(session, session_id, actor, end_user):
             return
     raise HTTPException(status_code=404, detail=UNAVAILABLE)
 

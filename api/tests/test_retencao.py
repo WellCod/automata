@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from alembic.config import Config
 from fastapi.testclient import TestClient
+from openinference.instrumentation.agno import AgnoInstrumentor
 from sqlalchemy import select, text, update
 from sqlalchemy.orm import Session
 from testcontainers.postgres import PostgresContainer
@@ -46,6 +47,9 @@ def client() -> Generator[TestClient]:
             create_app(auto_provision_dbs=True, enable_auth=False, enable_mcp_server=False)
         ) as c:
             yield c
+        # o Agno instrumenta o processo inteiro: ligado, cada run dos módulos seguintes
+        # tentaria gravar os spans neste banco, que já saiu
+        AgnoInstrumentor().uninstrument()
         patch.undo()
         get_settings.cache_clear()
 

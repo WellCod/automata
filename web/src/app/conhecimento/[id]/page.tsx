@@ -3,7 +3,16 @@
 import { useWorkspaceTab } from "@/lib/workspace-url";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, FileText, FolderSync, Network, Search, Settings2, Upload } from "lucide-react";
+import {
+  ArrowLeft,
+  CircleHelp,
+  FileText,
+  FolderSync,
+  Network,
+  Search,
+  Settings2,
+  Upload,
+} from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useRef, useState } from "react";
@@ -17,6 +26,7 @@ import {
   ReprocessBase,
 } from "@/components/chunking-settings";
 import { KnowledgeConnectors } from "@/components/knowledge-connectors";
+import { KnowledgeGaps } from "@/components/knowledge-gaps";
 import { DependenciesPanel } from "@/components/dependencies-panel";
 import { DEFAULT_RETRIEVAL, RetrievalFields } from "@/components/retrieval-settings";
 import { DocumentFieldsEditor, FieldChips, parseFields } from "@/components/document-fields";
@@ -36,6 +46,7 @@ import {
   useKnowledgeBase,
   useKnowledgeContents,
 } from "@/lib/api/knowledge";
+import { useCan } from "@/lib/api/users";
 import { cn } from "@/lib/utils";
 
 const inputCls =
@@ -745,14 +756,18 @@ function Settings({ base }: { base: KnowledgeBase }) {
   );
 }
 
-const BASE_TABS = ["documentos", "dependencias", "conectores", "busca", "config"].map((id) => ({
-  id,
-}));
+const BASE_TABS = ["documentos", "dependencias", "conectores", "busca", "lacunas", "config"].map(
+  (id) => ({
+    id,
+  }),
+);
 
 export default function KnowledgeBasePage() {
   const [tab, setTab] = useWorkspaceTab(BASE_TABS, "documentos");
   const { id } = useParams<{ id: string }>();
   const { data: base, isPending, isError } = useKnowledgeBase(id);
+  // a pergunta vem de conversa: só para quem cura a base
+  const canCurate = useCan("knowledge_bases:write");
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -794,6 +809,12 @@ export default function KnowledgeBasePage() {
                 <Search />
                 Busca de teste
               </TabsTrigger>
+              {canCurate && (
+                <TabsTrigger value="lacunas">
+                  <CircleHelp />
+                  Sem resposta
+                </TabsTrigger>
+              )}
               <TabsTrigger value="config">
                 <Settings2 />
                 Configuração
@@ -808,6 +829,11 @@ export default function KnowledgeBasePage() {
             <TabsContent value="busca" className="pt-5">
               <TestSearch key={JSON.stringify(base.retrieval)} base={base} />
             </TabsContent>
+            {canCurate && (
+              <TabsContent value="lacunas" className="pt-5">
+                <KnowledgeGaps baseId={base.id} />
+              </TabsContent>
+            )}
             <TabsContent value="config" className="pt-5">
               <Settings base={base} />
             </TabsContent>

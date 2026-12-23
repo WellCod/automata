@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.audit import note
 from app.authz import Scope, require_scopes
-from app.channels import service
+from app.channels import activity, service
 from app.db import SessionDep
 from app.models.channel import Channel, ChannelConversation, ChannelMessage
 from app.repositories.user import emails_by_id
@@ -213,6 +213,7 @@ def take(conversation_id: UUID, request: Request, session: SessionDep) -> Conver
     conversation.status = "human"
     conversation.assigned_to = _actor(request)
     conversation.handoff_reason = conversation.handoff_reason or "assumida no painel"
+    activity.record(session, conversation.id, conversation.channel_id, handed_off=True)
     session.commit()
     return _detail(session, conversation, channel)
 

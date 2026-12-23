@@ -6,11 +6,13 @@ passar dos limites da escrita: o efetivo não é validado de novo (`model_copy`)
 """
 
 import time
+from uuid import UUID
 
 from sqlalchemy.orm import Session
 
 from app.db import get_engine
 from app.guardrails.observation import split
+from app.guardrails.pii import CustomPattern
 from app.models.instance_guardrails import InstanceGuardrails
 from app.schemas.config import (
     ClassifierRule,
@@ -43,6 +45,20 @@ def floor() -> GuardrailSettings | None:
         value = GuardrailSettings.model_validate(row.settings) if row is not None else None
     _cache = (time.monotonic(), value)
     return value
+
+
+def config_patterns(session: Session, config_id: UUID) -> tuple[CustomPattern, ...]:
+    """Padrões próprios de dado pessoal do agente e do piso, para mascarar texto dele."""
+    from app.repositories.config import ConfigRepository
+
+    config_repo = ConfigRepository(session)
+    config = config_repo.get_config(config_id)
+    version_id = config.current_version_id or config.draft_version_id if config else None
+    version = config_repo.get_version(version_id) if version_id else None
+    if version is None:
+        return ()
+    own = ConfigPayload.model_validate(version.payload).guardrails
+    return effective(floor(), own).pii.custom_patterns()
 
 
 def forget() -> None:

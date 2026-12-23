@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -83,6 +84,15 @@ function Conversation({
           {conversation.channel_name}
         </Badge>
         <Badge tone={human ? "pending" : "neutral"}>{STATUS_LABEL[conversation.status]}</Badge>
+        {/* fora do owner, a visão por sessão só mostra as próprias conversas */}
+        {me?.role === "owner" && (
+          <Link
+            href={`/sessoes/${conversation.id}`}
+            className="text-accent text-[12px] hover:underline"
+          >
+            Versão, custo e avaliação
+          </Link>
+        )}
       </div>
       {conversation.handoff_reason && (
         <p className="text-muted-foreground text-[12px]">

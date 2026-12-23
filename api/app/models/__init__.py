@@ -2,10 +2,12 @@ from app.models.alert import AlertDestination, AlertSent
 from app.models.audit import AuditEvent
 from app.models.caller_budget import CallerBudget
 from app.models.channel import Channel, ChannelConversation, ChannelMessage
+from app.models.channel_activity import ChannelActivity
 from app.models.config import AgentConfig, AgentConfigVersion, Base
 from app.models.data_subject import DataSubjectRequest
 from app.models.embedding_usage import EmbeddingUsage
 from app.models.eval import EvalCase, EvalResult, EvalRun, EvalSchedule
+from app.models.feedback import RunFeedback
 from app.models.ingest_job import IngestJob
 from app.models.instance import InstanceBudget, InstanceHeartbeat
 from app.models.instance_guardrails import InstanceGuardrails
@@ -13,6 +15,7 @@ from app.models.integration import Integration, IntegrationSession, IntegrationT
 from app.models.knowledge_base import KnowledgeBase
 from app.models.knowledge_connector import KnowledgeConnector
 from app.models.knowledge_content import KnowledgeContent, KnowledgeContentOriginal
+from app.models.knowledge_usage import KnowledgeGap, RunSource
 from app.models.mcp_server import McpServer, McpToolReviewApproval
 from app.models.oidc_login import OidcLogin
 from app.models.otlp_batch import OtlpBatch, OtlpDeliveryStats, OtlpErasedTrace
@@ -28,6 +31,7 @@ __all__ = [
     "AlertSent",
     "CallerBudget",
     "Channel",
+    "ChannelActivity",
     "ChannelConversation",
     "ChannelMessage",
     "AgentConfig",
@@ -36,6 +40,8 @@ __all__ = [
     "Base",
     "DataSubjectRequest",
     "IngestJob",
+    "KnowledgeGap",
+    "RunSource",
     "InstanceBudget",
     "InstanceGuardrails",
     "InstanceHeartbeat",
@@ -58,6 +64,7 @@ __all__ = [
     "OtlpDeliveryStats",
     "OtlpErasedTrace",
     "ProviderCost",
+    "RunFeedback",
     "RevokedToken",
     "UsageEvent",
     "User",

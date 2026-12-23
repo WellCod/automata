@@ -27,11 +27,14 @@ class EmbedderSpec:
     key_env: str
     # USD por milhão de tokens; a faixa gratuita da Voyage não é descontada
     price_per_mtok: float
+    # semelhança de cosseno abaixo da qual o trecho costuma ser de outro assunto (ADR-0054).
+    # Estimativa: muda com o modelo e com o texto, por isso nunca decide sozinha
+    relevance_floor: float
 
 
 EMBEDDERS: dict[EmbedderName, EmbedderSpec] = {
-    "voyage": EmbedderSpec("voyage", "voyage-3.5", 1024, "VOYAGE_API_KEY", 0.06),
-    "openai": EmbedderSpec("openai", "text-embedding-3-small", 1536, "OPENAI_API_KEY", 0.02),
+    "voyage": EmbedderSpec("voyage", "voyage-3.5", 1024, "VOYAGE_API_KEY", 0.06, 0.45),
+    "openai": EmbedderSpec("openai", "text-embedding-3-small", 1536, "OPENAI_API_KEY", 0.02, 0.30),
 }
 
 

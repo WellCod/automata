@@ -41,6 +41,7 @@ from app.guardrails.tool_results import tool_screen
 from app.instance_budget import InstanceBudgetGuardrail
 from app.integration_sessions import EndUser, bind_integration_session, session_end_user
 from app.integrations import current_actor
+from app.knowledge.gaps import KnowledgeLog
 from app.knowledge.tools import knowledge_instructions, knowledge_tool
 from app.mcp.client import build_mcp_tools
 from app.mcp.egress import EgressDenied
@@ -88,6 +89,8 @@ class ResolvedVersion:
     mcp_tools: list[MCPTools] = field(default_factory=list)
     bases: list[KnowledgeBase] = field(default_factory=list)
     knowledge_tools: list[Function] = field(default_factory=list)
+    # o que as tools das bases anotam durante o run (ADR-0054)
+    knowledge_log: KnowledgeLog = field(default_factory=KnowledgeLog)
     # limite do mês com bloqueio ligado (ADR-0021); fora da versão, lido do config
     budget_limit_usd: float | None = None
     version_id: UUID | None = None
@@ -163,6 +166,7 @@ def load_version(
             # a reserva responderia no lugar do modelo comparado
             payload.run.fallback_models = []
         bases_with_limits = _bases_for(session, payload)
+        knowledge_log = KnowledgeLog()
         return ResolvedVersion(
             name=version.name,
             description=version.description,
@@ -170,9 +174,10 @@ def load_version(
             mcp_tools=_mcp_tools_for(session, payload, suite.tool_responses if suite else None),
             bases=[base for base, _ in bases_with_limits],
             knowledge_tools=[
-                knowledge_tool(base, max_results, config_id)
+                knowledge_tool(base, max_results, config_id, knowledge_log)
                 for base, max_results in bases_with_limits
             ],
+            knowledge_log=knowledge_log,
             budget_limit_usd=hard_limit(config),
             version_id=selected_version_id,
         )
@@ -441,6 +446,7 @@ def agent_from(
         agent.automata_approval_timeout_hours = payload.run.approval_timeout_hours
         agent.automata_blocks = blocks
         agent.automata_interrupted = interrupted
+        agent.automata_knowledge = (resolved.knowledge_log,)
         agent.automata_model_id = required_model(payload)
     return agent
 
@@ -667,5 +673,10 @@ def team_from(
     team.automata_blocks = blocks
     team.automata_member_usage = member_usage
     team.automata_interrupted = interrupted
+    # o run é só o do time: entra também o que os membros buscaram
+    team.automata_knowledge = (
+        leader.knowledge_log,
+        *(version.knowledge_log for _, version in resolved.members),
+    )
     team.automata_model_id = required_model(leader.payload)
     return team

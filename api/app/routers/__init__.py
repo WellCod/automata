@@ -19,6 +19,7 @@ from app.routers.evals import schedule_router as eval_schedule_router
 from app.routers.evals import settings_router as eval_settings_router
 from app.routers.evals import status_router as eval_status_router
 from app.routers.evals import tools_router as eval_tools_router
+from app.routers.feedback import router as feedback_router
 from app.routers.guardrail_checks import router as guardrail_checks_router
 from app.routers.instance import router as instance_router
 from app.routers.instance_guardrails import router as instance_guardrails_router
@@ -35,7 +36,9 @@ from app.routers.memories import router as memories_router
 from app.routers.metrics import router as metrics_router
 from app.routers.models import router as models_router
 from app.routers.operations import router as operations_router
+from app.routers.results import router as results_router
 from app.routers.runs import router as runs_router
+from app.routers.sessions import router as sessions_router
 from app.routers.templates import router as templates_router
 from app.routers.traces import router as traces_router
 from app.routers.usage import router as usage_router
@@ -57,6 +60,7 @@ PROTECTED_ROUTERS: list[APIRouter] = [
     conversations_router,
     data_subjects_router,
     my_data_router,
+    feedback_router,
     guardrail_checks_router,
     instance_guardrails_router,
     instance_router,
@@ -80,7 +84,9 @@ PROTECTED_ROUTERS: list[APIRouter] = [
     my_memories_router,
     metrics_router,
     operations_router,
+    results_router,
     runs_router,
+    sessions_router,
     templates_router,
     traces_router,
     usage_router,

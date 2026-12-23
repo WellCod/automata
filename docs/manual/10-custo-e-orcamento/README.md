@@ -38,8 +38,9 @@ Os avisos (orçamento, pico de erro, custo divergente) saem por webhook ou e-mai
 4. **Teto da instância:** página **Saúde da instância** (owner) → **Teto de custo do mês**. Mostra o gasto, a previsão do mês e o bloqueio opcional.
 5. **Avisos:** página **Alertas**. Cadastre um webhook (o segredo aparece uma vez) ou e-mail (exige `SMTP_*`) e escolha os eventos.
 6. **Consumo.** Na aba **Uso** do agente, veja o consumo do recurso. No **Analytics**, abra **Detalhamento de custos**, selecione **Origem do custo** e clique em **Filtrar custos**. **Exportar recorte (CSV)** baixa todas as linhas filtradas, incluindo as que aparecem nas outras páginas da tabela. O CSV mensal continua disponível pela API em `GET /api/v1/usage/export`.
-7. **Estimativa:** na prévia de publicação (aba **Versões**), o custo por chamada e a cada mil chamadas.
-8. **Reais:** com `BRL_PER_USD`, o painel mostra "US$ x (R$ y)" em parte das telas.
+7. **Custo por conversa:** página **Resultados**, por recurso e no total ([módulo 09](../09-execucao-e-observabilidade/README.md#resultados)).
+8. **Estimativa:** na prévia de publicação (aba **Versões**), o custo por chamada e a cada mil chamadas.
+9. **Reais:** com `BRL_PER_USD`, o painel mostra "US$ x (R$ y)" em parte das telas.
 
 ## 4. Como funciona por dentro
 

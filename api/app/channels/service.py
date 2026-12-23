@@ -21,7 +21,7 @@ from sqlalchemy import Float, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.channels import locks, providers
+from app.channels import activity, locks, providers
 from app.data_subjects import erase_in_progress
 from app.db import get_db, get_engine
 from app.models.channel import Channel, ChannelConversation, ChannelMessage
@@ -168,6 +168,9 @@ def _save_inbound(
             conversation.assigned_to = None
             conversation.handoff_reason = None
         conversation.last_message_at = datetime.now(UTC)
+        activity.record(
+            session, conversation.id, channel_id, handed_off=conversation.status == "human"
+        )
         session.commit()
         return Saved(conversation.id, conversation.user_id, conversation.status, inserted)
 
@@ -321,6 +324,7 @@ def handoff(conversation_id: UUID, reason: str, assigned_to: str | None = None) 
         conversation.status = "human"
         conversation.handoff_reason = reason[:255]
         conversation.assigned_to = assigned_to
+        activity.record(session, conversation.id, conversation.channel_id, handed_off=True)
         session.commit()
         return True
 

@@ -13,7 +13,19 @@ from functools import lru_cache
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Table, and_, exists, func, inspect, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Table,
+    and_,
+    case,
+    delete,
+    exists,
+    func,
+    inspect,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql.schema import MetaData
@@ -21,6 +33,8 @@ from sqlalchemy.sql.schema import MetaData
 from app import user_sessions
 from app.db import get_engine, one_of
 from app.models.data_subject import DataSubjectRequest
+from app.models.feedback import RunFeedback
+from app.models.knowledge_usage import KnowledgeGap
 from app.models.run import AgentRun
 from app.models.usage import UsageEvent
 from app.otlp_queue import erase_queued_traces
@@ -167,6 +181,17 @@ def _run_subject_filter(user_id: str, session_ids: list[Any]) -> ColumnElement[b
     return AgentRun.user_id == user_id
 
 
+def _gap_subject_filter(user_id: str, session_ids: list[Any]) -> ColumnElement[bool]:
+    """Perguntas sem resposta do titular, achadas como os runs dele."""
+    from app.integration_sessions import split_integration_subject
+
+    integration_subject = split_integration_subject(user_id)
+    if integration_subject is not None:
+        actor, _ = integration_subject
+        return and_(KnowledgeGap.user_id == actor, one_of(KnowledgeGap.session_id, session_ids))
+    return KnowledgeGap.user_id == user_id
+
+
 def _count_in(conn: Connection, table: Table | None, column: str, values: list[Any]) -> int:
     """Linhas com `column` em `values`; tabela ou coluna ausente, ou lista vazia, conta zero."""
     if table is None or column not in table.c or not values:
@@ -185,6 +210,7 @@ def _usage_subject_filter(
 
 def inventory(user_id: str) -> dict[str, int]:
     """Quantas linhas de cada lugar são do titular."""
+    from app.feedback import subject_filter as feedback_filter
     from app.integration_sessions import split_integration_subject
 
     counts: dict[str, int] = {}
@@ -199,6 +225,11 @@ def inventory(user_id: str) -> dict[str, int]:
         counts["agent_runs"] = int(session.scalar(select(func.count()).where(run_filter)) or 0)
         usage_filter = _usage_subject_filter(user_id, run_filter, by_binding=by_binding)
         counts["usage_events"] = int(session.scalar(select(func.count()).where(usage_filter)) or 0)
+        counts["run_feedback"] = int(
+            session.scalar(select(func.count()).where(feedback_filter(user_id, run_filter))) or 0
+        )
+        gap_filter = _gap_subject_filter(user_id, session_ids)
+        counts["knowledge_gaps"] = int(session.scalar(select(func.count()).where(gap_filter)) or 0)
         from app.channels import subject as channel_subject
 
         counts["channel_messages"] = channel_subject.count(session, user_id)
@@ -223,6 +254,7 @@ def _rows(
 
 def build_export(user_id: str) -> dict[str, Any]:
     """Tudo o que a instância guarda do titular, no formato das tabelas."""
+    from app.feedback import subject_filter as feedback_filter
     from app.integration_sessions import split_integration_subject
 
     export_data: dict[str, Any] = {
@@ -260,6 +292,33 @@ def build_export(user_id: str) -> dict[str, Any]:
                 "error": run.error,
             }
             for run in session.scalars(select(AgentRun).where(run_filter))
+        ]
+        # sem o id de outra pessoa que avaliou a mesma conversa
+        export_data["run_feedback"] = [
+            {
+                "run_id": entry.run_id,
+                "rating": entry.rating,
+                "reason": entry.reason,
+                "comment": entry.comment,
+                "mine": entry.own or entry.rated_by == user_id,
+                "created_at": entry.created_at.isoformat(),
+            }
+            for entry in session.scalars(
+                select(RunFeedback).where(feedback_filter(user_id, run_filter))
+            )
+        ]
+        export_data["knowledge_gaps"] = [
+            {
+                "base_id": str(gap.base_id),
+                "question": gap.question,
+                "times": gap.times,
+                "session_id": gap.session_id,
+                "created_at": gap.created_at.isoformat(),
+                "last_seen_at": gap.last_seen_at.isoformat(),
+            }
+            for gap in session.scalars(
+                select(KnowledgeGap).where(_gap_subject_filter(user_id, session_ids))
+            )
         ]
         export_data["usage"] = [
             {"period": period, "events": events, "total_tokens": int(tokens or 0), "cost": cost}
@@ -337,6 +396,8 @@ def run_export(request_id: UUID) -> None:
         payload = json.dumps(export_data, ensure_ascii=False, default=str).encode()
         counts = {key: len(rows) for key, rows in export_data["agno"].items()}
         counts["agent_runs"] = len(export_data["agent_runs"])
+        counts["run_feedback"] = len(export_data["run_feedback"])
+        counts["knowledge_gaps"] = len(export_data["knowledge_gaps"])
         counts["user_sessions"] = len(export_data["user_sessions"])
         counts["usage_periods"] = len(export_data["usage"])
         with Session(get_engine()) as session:
@@ -466,6 +527,8 @@ def erase(user_id: str) -> dict[str, int]:
     com as compactações junto. No consumo e nos runs registrados, o id vira pseudônimo.
     """
     from app.channels.locks import wait_for_channel_work
+    from app.feedback import authored_by as feedback_author
+    from app.feedback import subject_filter as feedback_filter
     from app.integration_sessions import forget_integration_sessions, split_integration_subject
     from app.models.caller_budget import CallerBudget
     from app.models.eval import EvalCase
@@ -508,6 +571,19 @@ def erase(user_id: str) -> dict[str, int]:
             for run_id in session.scalars(select(AgentRun.run_id).where(run_filter))
             if run_id
         ]
+        # antes de o run perder o id do titular, que é como a avaliação dele é achada
+        counts["run_feedback"] = _affected(
+            session.execute(
+                update(RunFeedback)
+                .where(feedback_filter(user_id, run_filter))
+                .values(
+                    comment=None,
+                    # a nota de outra pessoa sobre a conversa continua sendo dela
+                    rated_by=case((feedback_author(user_id), None), else_=RunFeedback.rated_by),
+                )
+                .execution_options(synchronize_session=False)
+            )
+        )
         counts["agent_runs"] = _affected(
             session.execute(
                 update(AgentRun)
@@ -523,6 +599,14 @@ def erase(user_id: str) -> dict[str, int]:
                     pending_steps=None,
                     error=None,
                 )
+            )
+        )
+        # depois do run: quem estava gravando a pergunta segura a trava dele e já terminou
+        counts["knowledge_gaps"] = _affected(
+            session.execute(
+                delete(KnowledgeGap)
+                .where(_gap_subject_filter(user_id, session_ids))
+                .execution_options(synchronize_session=False)
             )
         )
         counts["usage_events"] = _affected(
