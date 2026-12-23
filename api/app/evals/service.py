@@ -104,6 +104,8 @@ def create_run(
     o próximo horário juntos, com a linha do agendamento ainda travada.
     """
     config = _lock_config(session, config)
+    if config.archived_at is not None:
+        raise EvalRunRefused(409, "Config arquivado: desarquive antes de rodar a suíte")
     version_id = resolve_version(config, body)
     version = ConfigRepository(session).get_version(version_id)
     if version is None or version.config_id != config.id:

@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import type { FieldValues, Path, PathValue, UseFormReturn } from "react-hook-form";
+import { toast } from "sonner";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
 import type { components } from "@/lib/api/schema.d.ts";
@@ -10,6 +11,12 @@ import { useUnsavedChangesWarning } from "@/lib/use-unsaved-changes";
 
 export type ConfigDetail = components["schemas"]["AgentConfigDetail"];
 export type ConfigPayload = components["schemas"]["ConfigPayload"];
+
+/** Outra pessoa salvou depois da versão que está na tela; o texto digitado continua nela. */
+export class DraftConflictError extends Error {}
+
+const shownVersionId = (detail: ConfigDetail) =>
+  detail.draft_version?.id ?? detail.current_version?.id ?? null;
 
 interface Options<FormValues extends FieldValues> {
   configId: string;
@@ -55,10 +62,14 @@ export function useConfigEditor<FormValues extends FieldValues & { name: string 
   // Última resposta já posta no formulário (ou substituída por um salvamento). Com ela, desfazer
   // a edição à mão traz o que chegou enquanto havia alteração pendente.
   const appliedDetail = useRef<ConfigDetail | undefined>(undefined);
+  // versão que está no formulário. Não sai de `data`: ele se atualiza com o formulário em edição
+  // e esconderia que outra pessoa salvou no meio
+  const baseVersionId = useRef<string | null>(null);
   const { reset } = form;
   useEffect(() => {
     if (!data || isDirty || appliedDetail.current === data) return;
     appliedDetail.current = data;
+    baseVersionId.current = shownVersionId(data);
     reset(toFormValues(data));
   }, [data, isDirty, reset, toFormValues]);
 
@@ -71,16 +82,22 @@ export function useConfigEditor<FormValues extends FieldValues & { name: string 
           name: values.name,
           description: values.description,
           payload: toPayload(values, data?.payload ?? null),
+          base_version_id: baseVersionId.current,
         },
       });
+      if (result.response?.status === 409)
+        throw new DraftConflictError(
+          apiErrorMessage(result.error, "O rascunho mudou depois que você o abriu."),
+        );
       // a validação das seções avançadas é da API: a mensagem dela diz o que corrigir (UX-04)
       if (result.error) throw new Error(apiErrorMessage(result.error, "Falha ao salvar rascunho"));
       return result.data!;
     },
     // o que estava na tela no envio: `values` já passou pelo zod e pode diferir (trim)
     onMutate: () => JSON.stringify(form.getValues()),
-    onSuccess: (_version, values, submittedSnapshot) => {
+    onSuccess: (version, values, submittedSnapshot) => {
       // o que está em cache é anterior ao salvamento: não pode voltar ao formulário
+      baseVersionId.current = version.id;
       appliedDetail.current = queryClient.getQueryData(["config", configId]);
       if (JSON.stringify(form.getValues()) === submittedSnapshot) {
         reset(values);
@@ -104,6 +121,20 @@ export function useConfigEditor<FormValues extends FieldValues & { name: string 
     },
   });
 
+  /** Descarta a edição e põe na tela o que a outra pessoa salvou. */
+  const discardAndReload = async () => {
+    const { data: latest, isError } = await refetch();
+    // na falha, `data` é a cópia antiga do cache: trocaria o texto digitado por ela
+    if (isError || !latest) {
+      toast.error("Não foi possível recarregar. Seu texto continua na tela.");
+      return;
+    }
+    appliedDetail.current = latest;
+    baseVersionId.current = shownVersionId(latest);
+    reset(toFormValues(latest));
+    save.reset();
+  };
+
   return {
     data,
     isPending,
@@ -112,5 +143,7 @@ export function useConfigEditor<FormValues extends FieldValues & { name: string 
     refetch,
     isDirty,
     save,
+    conflict: save.error instanceof DraftConflictError,
+    discardAndReload,
   };
 }

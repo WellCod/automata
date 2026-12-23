@@ -1326,8 +1326,9 @@ export function PublishPreview({
   stale: boolean;
   busy: boolean;
   error?: string;
-  onConfirm: () => void;
+  onConfirm: (label: string) => void;
 }) {
+  const [label, setLabel] = useState("");
   const title = useRef<HTMLHeadingElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
@@ -1524,6 +1525,17 @@ export function PublishPreview({
             )}
           </div>
           <footer className="border-border space-y-2 border-t px-4 py-3 sm:px-6">
+            <label className="flex flex-col gap-1 text-xs">
+              Nota da versão (opcional)
+              <input
+                value={label}
+                maxLength={255}
+                disabled={busy}
+                onChange={(event) => setLabel(event.target.value)}
+                placeholder="O que mudou e por quê"
+                className="border-border bg-input text-foreground placeholder:text-muted-foreground focus-visible:ring-ring h-9 w-full rounded-md border px-3 text-sm outline-none focus-visible:ring-2"
+              />
+            </label>
             {(stale || error) && (
               <p role="alert" className="text-destructive">
                 {error ?? "O rascunho ou a versão ativa mudou. Abra a prévia novamente."}
@@ -1554,7 +1566,7 @@ export function PublishPreview({
                     comparisonRunning ||
                     suiteAction?.starting
                   }
-                  onClick={onConfirm}
+                  onClick={() => onConfirm(label.trim())}
                 >
                   {busy ? "Publicando…" : "Confirmar publicação"}
                 </Button>

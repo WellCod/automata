@@ -68,15 +68,24 @@ class ConfigService:
         repo: ConfigRepository,
         servers: McpServerRepository | None = None,
         bases: KnowledgeBaseRepository | None = None,
+        *,
+        members_may_be_drafts: bool = False,
     ) -> None:
         self._repo = repo
         self._servers = servers
         self._bases = bases
+        # só a importação: ela traz o time junto com os membros, ainda em rascunho
+        self._members_may_be_drafts = members_may_be_drafts
 
     def create_config(
         self, name: str, description: str, kind: ConfigKind = ConfigKind.agent
     ) -> AgentConfig:
         """Cria o config vazio, respeitando o limite de configs do plano."""
+        self.check_plan_limit()
+        return self._repo.create_config(name=name, description=description, kind=kind)
+
+    def check_plan_limit(self) -> None:
+        """Recusa mais um config em circulação quando o plano já está cheio."""
         from app.settings import get_settings
 
         limit = get_settings().plan_max_configs
@@ -85,13 +94,12 @@ class ConfigService:
         if limit and self._repo.count_configs() >= limit:
             # limite do plano contratado (COM-06)
             raise PlanLimitError(f"o plano permite {limit} agentes, times e workflows")
-        return self._repo.create_config(name=name, description=description, kind=kind)
 
     def save_draft(
         self, config_id: UUID, payload: ConfigPayload, author: str
     ) -> AgentConfigVersion:
         """Grava o payload como versão de rascunho nova e aponta o rascunho para ela."""
-        config = self._get_or_raise(config_id)
+        config = self._editable(config_id)
         payload = self._draft_payload(config, payload)
         self._validate(config, payload)
         version = self._repo.create_version(
@@ -107,7 +115,7 @@ class ConfigService:
 
     def publish_canary(self, config_id: UUID, author: str) -> AgentConfigVersion:
         """Publica o rascunho como versão nova sem mover a vigente (ADR-0040)."""
-        config = self._get_or_raise(config_id)
+        config = self._editable(config_id)
         if config.draft_version_id is None:
             raise ValueError("Nenhum rascunho para publicar")
         draft = self._repo.get_version(config.draft_version_id)
@@ -127,13 +135,13 @@ class ConfigService:
         self._repo.set_draft_version(config, None)
         return version
 
-    def publish(self, config_id: UUID, author: str) -> AgentConfigVersion:
+    def publish(self, config_id: UUID, author: str, label: str | None = None) -> AgentConfigVersion:
         """Cria versão publicada a partir do rascunho e move o ponteiro.
 
         Nunca faz UPDATE em versão existente — cria uma linha nova com
         status=published e move current_version_id para ela.
         """
-        config = self._get_or_raise(config_id)
+        config = self._editable(config_id)
 
         if config.draft_version_id is None:
             raise ValueError("Nenhum rascunho para publicar")
@@ -152,6 +160,7 @@ class ConfigService:
             payload=payload,
             author=author,
             status=ConfigPayloadStatus.published,
+            label=label,
         )
 
         self._repo.set_current_version(config, published.id)
@@ -164,7 +173,7 @@ class ConfigService:
 
         Operação de ponteiro apenas — nenhum dado de versão é alterado.
         """
-        config = self._get_or_raise(config_id)
+        config = self._editable(config_id)
         version = self.rollback_target(config_id, version_id)
         self.check_activation(config, ConfigPayload.model_validate(version.payload))
         self._repo.set_current_version(config, version_id)
@@ -260,7 +269,7 @@ class ConfigService:
         author: str,
     ) -> AgentConfigVersion:
         """Atualiza nome e descrição e grava o payload como rascunho novo."""
-        config = self._get_or_raise(config_id)
+        config = self._editable(config_id)
         payload = self._draft_payload(config, payload)
         self._validate(config, payload)
         self._repo.update_config(config, name=name, description=description)
@@ -318,15 +327,23 @@ class ConfigService:
         q: str | None = None,
         status: ConfigPayloadStatus | None = None,
         kind: ConfigKind | None = None,
+        archived: bool = False,
     ) -> tuple[list[AgentConfig], int]:
         return self._repo.list_configs(
-            page=page, page_size=page_size, q=q, status=status, kind=kind
+            page=page, page_size=page_size, q=q, status=status, kind=kind, archived=archived
         )
 
     def _get_or_raise(self, config_id: UUID) -> AgentConfig:
         config = self._repo.get_config(config_id)
         if config is None:
             raise ValueError(f"Config {config_id} não encontrada")
+        return config
+
+    def _editable(self, config_id: UUID) -> AgentConfig:
+        """Config que aceita versão nova; o arquivado precisa voltar a circular antes."""
+        config = self._get_or_raise(config_id)
+        if config.archived_at is not None:
+            raise ValueError(f"'{config.name}' está arquivado. Desarquive antes de mudar")
         return config
 
     @staticmethod
@@ -464,10 +481,15 @@ class ConfigService:
             target_id = step.agent_id or step.team_id
             assert target_id is not None
             expected = ConfigKind.agent if step.agent_id else ConfigKind.team
-            target = self._repo.get_config(target_id)
+            target = self._repo.get_config_to_link(target_id)
             if target is None or target.kind != expected:
                 kind_label = "agente" if expected == ConfigKind.agent else "time"
                 errors.append(f"etapa '{step.name}': {kind_label} {target_id} não existe")
+                continue
+            if target.archived_at is not None:
+                errors.append(f"etapa '{step.name}': '{target.name}' está arquivado")
+                continue
+            if target.current_version_id is None and self._members_may_be_drafts:
                 continue
             if target.current_version_id is None:
                 errors.append(f"etapa '{step.name}': '{target.name}' não tem versão publicada")
@@ -573,14 +595,17 @@ class ConfigService:
             return ["time precisa da seção 'team' com ao menos um membro"]
         errors: list[str] = []
         for member in payload.team.members:
-            agent = self._repo.get_config(member.agent_id)
+            agent = self._repo.get_config_to_link(member.agent_id)
             if agent is None:
                 errors.append(f"membro {member.agent_id} não existe")
                 continue
             if agent.kind != ConfigKind.agent:
                 errors.append(f"'{agent.name}' é um time; time dentro de time não é suportado")
                 continue
-            if agent.current_version_id is None:
+            if agent.archived_at is not None:
+                errors.append(f"'{agent.name}' está arquivado")
+                continue
+            if agent.current_version_id is None and not self._members_may_be_drafts:
                 errors.append(f"'{agent.name}' não tem versão publicada")
             if member.version_id is not None:
                 version = self._repo.get_version(member.version_id)

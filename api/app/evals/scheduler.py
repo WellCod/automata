@@ -76,7 +76,8 @@ def _fire(session: Session, schedule: EvalSchedule, now: datetime) -> UUID | Non
     schedule.next_run_at = next_run(schedule.cron_expr, schedule.timezone, now)
     schedule.last_attempt_at = now
     config = ConfigRepository(session).get_config(schedule.agent_config_id)
-    if config is None:
+    # arquivado mantém o agendamento, que volta a rodar quando ele voltar a circular
+    if config is None or config.archived_at is not None:
         return None
     body = EvalRunCreate.model_validate(
         {"target": schedule.target, "judge_model": schedule.judge_model}

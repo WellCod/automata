@@ -62,6 +62,7 @@ import { MetricsPanel } from "@/components/metrics-panel";
 import { ModelSelector } from "@/components/model-selector";
 import { RunsPanel } from "@/components/runs-panel";
 import { TestPanel } from "@/components/test-panel";
+import { ConfigLifecycle } from "@/components/config-lifecycle";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/status-badge";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -258,6 +259,8 @@ export default function AgentEditPage() {
     refetch,
     isDirty,
     save: mutation,
+    conflict,
+    discardAndReload,
   } = useConfigEditor({
     configId: id,
     form,
@@ -341,6 +344,15 @@ export default function AgentEditPage() {
           )}
         </div>
       </header>
+
+      {data && (
+        <ConfigLifecycle
+          config={data}
+          basePath="/agents"
+          canWrite={canWrite}
+          conflict={conflict ? discardAndReload : undefined}
+        />
+      )}
 
       {mutation.isError && (
         <p

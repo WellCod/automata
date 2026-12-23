@@ -106,6 +106,8 @@ class AgentConfig(Base):
     canary_started_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # fora de circulação (ADR-0055): não responde nem conta no plano, mas guarda o histórico
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

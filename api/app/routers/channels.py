@@ -21,6 +21,7 @@ from app.models.channel import (
     Channel,
 )
 from app.models.config import AgentConfig
+from app.repositories.config import ConfigRepository
 from app.secrets import SecretsKeyMissing, decrypt_json, encrypt_json
 
 logger = logging.getLogger(__name__)
@@ -149,9 +150,11 @@ def _seal(credentials: dict[str, str]) -> str:
 
 def _config_or_422(session: SessionDep, config_id: UUID) -> AgentConfig:
     """Canal só liga agente ou time com versão publicada: o rascunho não atende cliente."""
-    config = session.get(AgentConfig, config_id)
+    config = ConfigRepository(session).get_config_to_link(config_id)
     if config is None or config.kind not in ("agent", "team"):
         raise HTTPException(status_code=422, detail="Escolha um agente ou time")
+    if config.archived_at is not None:
+        raise HTTPException(status_code=422, detail="Este agente está arquivado")
     if config.current_version_id is None:
         raise HTTPException(status_code=422, detail="Publique o agente antes de ligar um canal")
     return config

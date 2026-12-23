@@ -5,6 +5,8 @@ import { ChevronLeft, ChevronRight, Search, SearchX } from "lucide-react";
 import { useRef, useState } from "react";
 import { AgentRow } from "@/components/agent-row";
 import { FirstAgent } from "@/components/first-agent";
+import { ArchivedConfigs } from "@/components/archived-configs";
+import { ImportConfig } from "@/components/import-config";
 import { NewAgentDialog } from "@/components/new-agent-dialog";
 import { Button } from "@/components/ui/button";
 import client from "@/lib/api/client";
@@ -87,7 +89,12 @@ export default function AgentsPage() {
             </select>
           </div>
         )}
-        {canWrite && <NewAgentDialog />}
+        {canWrite && (
+          <div className="flex flex-wrap justify-end gap-2">
+            <ImportConfig />
+            <NewAgentDialog />
+          </div>
+        )}
       </header>
 
       <p className="text-muted-foreground mb-3 text-sm empty:mb-0" role="status">
@@ -217,6 +224,7 @@ export default function AgentsPage() {
           </Button>
         </nav>
       )}
+      <ArchivedConfigs kind="agent" />
     </main>
   );
 }

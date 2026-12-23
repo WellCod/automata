@@ -10,6 +10,8 @@ import { fetchAllConfigs } from "@/lib/api/configs";
 import { apiErrorMessage } from "@/lib/api/errors";
 import { useSuiteStatus } from "@/lib/api/evals";
 import { SuiteBadge } from "@/components/suite-badge";
+import { ArchivedConfigs } from "@/components/archived-configs";
+import { ImportConfig } from "@/components/import-config";
 import { CatalogHeader } from "@/components/layout/catalog-header";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/status-badge";
@@ -109,15 +111,18 @@ export default function TeamsPage() {
         description="Reúna agentes especialistas sob um líder que coordena as respostas."
         action={
           canWrite && (
-            <Button
-              onClick={() => setShowNew(true)}
-              variant={showNew ? "muted" : "strong"}
-              className="h-10"
-              aria-expanded={showNew}
-            >
-              <Plus aria-hidden />
-              Novo time
-            </Button>
+            <div className="flex flex-wrap justify-end gap-2">
+              <ImportConfig />
+              <Button
+                onClick={() => setShowNew(true)}
+                variant={showNew ? "muted" : "strong"}
+                className="h-10"
+                aria-expanded={showNew}
+              >
+                <Plus aria-hidden />
+                Novo time
+              </Button>
+            </div>
           )
         }
       />
@@ -173,6 +178,7 @@ export default function TeamsPage() {
           ))}
         </ul>
       )}
+      <ArchivedConfigs kind="team" />
     </main>
   );
 }

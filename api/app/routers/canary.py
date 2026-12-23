@@ -164,6 +164,9 @@ def get_canary(config_id: UUID, session: SessionDep) -> CanaryState:
 
 
 def _ensure_canary_can_start(config: AgentConfig) -> None:
+    if config.archived_at is not None:
+        # ligado aqui, começaria a atender sozinho ao desarquivar (ADR-0055)
+        raise HTTPException(status_code=409, detail="Desarquive antes de ligar um canário")
     if config.canary_version_id is not None:
         raise HTTPException(status_code=409, detail="Já há um canário; promova ou desligue antes")
     if config.current_version_id is None:

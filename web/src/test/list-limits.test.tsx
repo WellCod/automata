@@ -22,7 +22,9 @@ function wrap(ui: React.ReactNode) {
 const many = <T,>(count: number, build: (index: number) => T) =>
   Array.from({ length: count }, (_, index) => build(index));
 
-type ConfigsQuery = { params?: { query?: { page?: number; page_size?: number } } };
+type ConfigsQuery = {
+  params?: { query?: { page?: number; page_size?: number; archived?: boolean } };
+};
 
 beforeEach(() => vi.resetAllMocks());
 
@@ -37,7 +39,8 @@ describe("listas com mais itens que uma página da API", () => {
     }));
     vi.mocked(client.GET).mockImplementation((async (path: string, options?: ConfigsQuery) => {
       if (path !== "/api/v1/configs") return { data: [] };
-      const { page = 1, page_size = 20 } = options?.params?.query ?? {};
+      const { page = 1, page_size = 20, archived } = options?.params?.query ?? {};
+      if (archived) return { data: { items: [], total: 0 } };
       const start = (page - 1) * page_size;
       return { data: { items: configs.slice(start, start + page_size), total: configs.length } };
     }) as never);

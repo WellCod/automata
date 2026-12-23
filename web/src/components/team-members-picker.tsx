@@ -29,8 +29,6 @@ function searchable(text: string): string {
 const selectCls =
   "rounded border border-border bg-[var(--input)] px-2 py-1 text-[12px] text-foreground focus:border-accent focus:outline-none";
 
-// teto da API por página
-
 /** Todos os agentes publicados: numa instância grande, a primeira página esconderia membros. */
 export function usePublishedAgents() {
   return useQuery({

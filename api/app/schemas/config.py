@@ -425,6 +425,7 @@ class AgentConfigResponse(BaseModel):
     updated_at: datetime
     current_version: AgentConfigVersionSummary | None
     draft_version: AgentConfigVersionSummary | None
+    archived_at: datetime | None = None
 
 
 class AgentConfigPage(BaseModel):
@@ -461,6 +462,8 @@ class AgentConfigVersionDetail(AgentConfigVersionSummary):
 class PublishInput(BaseModel):
     draft_version_id: UUID
     current_version_id: UUID | None
+    # nota da versão, mostrada na lista e na trilha (ADR-0055)
+    label: str | None = Field(default=None, max_length=255)
 
 
 class RollbackInput(BaseModel):

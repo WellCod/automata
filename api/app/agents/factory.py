@@ -112,6 +112,8 @@ def load_version(
         config = repo.get_config(config_id)
         if config is None:
             raise FactoryValidationError(f"Config {config_id} não encontrada")
+        if config.archived_at is not None:
+            raise FactoryValidationError(f"'{config.name}' está arquivado e não responde")
 
         selected_version_id = version_id or config.current_version_id
         # liberação gradual (ADR-0040): sem versão pedida, a sessão pode cair no canário

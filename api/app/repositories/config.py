@@ -19,7 +19,9 @@ class ConfigRepository:
         self._session.execute(select(func.pg_advisory_xact_lock(410002)))
 
     def count_configs(self) -> int:
-        return int(self._session.scalar(select(func.count()).select_from(AgentConfig)) or 0)
+        """Configs em circulação; arquivado não ocupa lugar no plano."""
+        stmt = select(func.count(AgentConfig.id)).where(AgentConfig.archived_at.is_(None))
+        return int(self._session.scalar(stmt) or 0)
 
     def lock_config(self, config_id: UUID) -> None:
         """Prende a linha do config até o fim da transação e relê o que outra gravou."""
@@ -27,6 +29,19 @@ class ConfigRepository:
 
     def get_config(self, config_id: UUID) -> AgentConfig | None:
         return self._session.get(AgentConfig, config_id)
+
+    def get_config_to_link(self, config_id: UUID) -> AgentConfig | None:
+        """Config que vai ser citado por outro registro, preso até o fim da transação.
+
+        Arquivar trava a mesma linha para escrita: sem isso, o vínculo e o arquivamento
+        passariam ao mesmo tempo, cada um sem ver o outro.
+        """
+        return self._session.scalar(
+            select(AgentConfig)
+            .where(AgentConfig.id == config_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
 
     def names_by_ids(self, config_ids: list[UUID]) -> dict[UUID, str]:
         if not config_ids:
@@ -59,6 +74,7 @@ class ConfigRepository:
             select(AgentConfig)
             .where(
                 AgentConfig.kind == ConfigKind.team.value,
+                AgentConfig.archived_at.is_(None),
                 (AgentConfig.current_version_id.in_(version_ids))
                 | (AgentConfig.draft_version_id.in_(version_ids)),
             )
@@ -76,7 +92,7 @@ class ConfigRepository:
         stmt = (
             select(AgentConfig, AgentConfigVersion)
             .join(AgentConfigVersion, AgentConfigVersion.config_id == AgentConfig.id)
-            .where(AgentConfig.kind == kind.value)
+            .where(AgentConfig.kind == kind.value, AgentConfig.archived_at.is_(None))
             .order_by(AgentConfig.name, AgentConfig.id)
         )
         if not include_history:
@@ -113,6 +129,7 @@ class ConfigRepository:
         *,
         name: str,
         description: str,
+        label: str | None = None,
     ) -> AgentConfigVersion:
         """Grava uma versão nova com o próximo número; versão existente nunca muda."""
         # a linha do config serializa quem cria versão do mesmo config (OPS-11)
@@ -133,6 +150,7 @@ class ConfigRepository:
             version_number=next_number,
             name=name,
             description=description,
+            label=label,
             status=status,
             payload=payload.model_dump(mode="json"),
             author=author,
@@ -170,12 +188,15 @@ class ConfigRepository:
         q: str | None = None,
         status: ConfigPayloadStatus | None = None,
         kind: ConfigKind | None = None,
+        archived: bool = False,
     ) -> tuple[list[AgentConfig], int]:
         """Página de configs, mais recentes primeiro, com o total para a paginação.
 
         `q` que é um UUID busca pelo id; qualquer outro texto busca no nome.
         """
-        base = select(AgentConfig)
+        base = select(AgentConfig).where(
+            AgentConfig.archived_at.is_not(None) if archived else AgentConfig.archived_at.is_(None)
+        )
         if kind is not None:
             base = base.where(AgentConfig.kind == kind.value)
 

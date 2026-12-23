@@ -51,6 +51,7 @@ import { TestPanel } from "@/components/test-panel";
 import { VersionsPanel } from "@/components/versions-panel";
 import { type ConfigDetail, type ConfigPayload, useConfigEditor } from "@/lib/use-config-editor";
 import { cn } from "@/lib/utils";
+import { ConfigLifecycle } from "@/components/config-lifecycle";
 import { Button } from "@/components/ui/button";
 import { useCan } from "@/lib/api/users";
 
@@ -245,12 +246,13 @@ export default function TeamEditPage() {
     name: ["capabilities", "mcp_servers", "knowledge", "model_id"],
   });
 
-  const { data, isPending, loadFailed, refetch, isDirty, save } = useConfigEditor({
-    configId: id,
-    form,
-    toFormValues,
-    toPayload,
-  });
+  const { data, isPending, loadFailed, refetch, isDirty, save, conflict, discardAndReload } =
+    useConfigEditor({
+      configId: id,
+      form,
+      toFormValues,
+      toPayload,
+    });
 
   if (isPending) return <ConfigLoading />;
   if (loadFailed) {
@@ -300,6 +302,15 @@ export default function TeamEditPage() {
           )}
         </div>
       </header>
+
+      {data && (
+        <ConfigLifecycle
+          config={data}
+          basePath="/times"
+          canWrite={canWrite}
+          conflict={conflict ? discardAndReload : undefined}
+        />
+      )}
 
       <div className="flex flex-1 flex-col lg:flex-row">
         <div className="min-w-0 flex-1 px-6 py-6 lg:px-8">

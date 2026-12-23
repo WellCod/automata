@@ -4,7 +4,7 @@ import type { components, operations } from "@/lib/api/schema.d.ts";
 type ConfigSummary = components["schemas"]["AgentConfigPage"]["items"][number];
 type ConfigFilters = Pick<
   NonNullable<operations["list_configs_api_v1_configs_get"]["parameters"]["query"]>,
-  "kind" | "status"
+  "kind" | "status" | "archived"
 >;
 
 // teto da API por página

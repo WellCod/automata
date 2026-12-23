@@ -851,7 +851,7 @@ describe("VersionsPanel com suíte", () => {
     await user.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Comparar versões" }),
     );
-    const message = screen.getByRole("textbox");
+    const message = screen.getByRole("textbox", { name: /mensagem/i });
     await user.click(message);
     await user.keyboard(undoKeys);
     expect(undo).toBeVisible();

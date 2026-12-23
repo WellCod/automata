@@ -10,6 +10,8 @@ import { fetchAllConfigs } from "@/lib/api/configs";
 import { apiErrorMessage } from "@/lib/api/errors";
 import { SuiteBadge } from "@/components/suite-badge";
 import { useSuiteStatus } from "@/lib/api/evals";
+import { ArchivedConfigs } from "@/components/archived-configs";
+import { ImportConfig } from "@/components/import-config";
 import { CatalogHeader } from "@/components/layout/catalog-header";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/status-badge";
@@ -109,15 +111,18 @@ export default function WorkflowsPage() {
         description="Organize agentes e times em etapas, com condições e caminhos em paralelo."
         action={
           canWrite && (
-            <Button
-              onClick={() => setShowNew(true)}
-              variant={showNew ? "muted" : "strong"}
-              className="h-10"
-              aria-expanded={showNew}
-            >
-              <Plus aria-hidden />
-              Novo workflow
-            </Button>
+            <div className="flex flex-wrap justify-end gap-2">
+              <ImportConfig />
+              <Button
+                onClick={() => setShowNew(true)}
+                variant={showNew ? "muted" : "strong"}
+                className="h-10"
+                aria-expanded={showNew}
+              >
+                <Plus aria-hidden />
+                Novo workflow
+              </Button>
+            </div>
           )
         }
       />
@@ -173,6 +178,7 @@ export default function WorkflowsPage() {
           ))}
         </ul>
       )}
+      <ArchivedConfigs kind="workflow" />
     </main>
   );
 }

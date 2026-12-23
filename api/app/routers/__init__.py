@@ -7,6 +7,7 @@ from app.routers.budget import router as budget_router
 from app.routers.caller_budgets import router as caller_budgets_router
 from app.routers.canary import router as canary_router
 from app.routers.channels import router as channels_router
+from app.routers.config_lifecycle import router as config_lifecycle_router
 from app.routers.configs import router as configs_router
 from app.routers.conversations import router as conversations_router
 from app.routers.data_subjects import me_router as my_data_router
@@ -47,6 +48,7 @@ PROTECTED_ROUTERS: list[APIRouter] = [
     canary_router,
     channels_router,
     caller_budgets_router,
+    config_lifecycle_router,
     configs_router,
     conversations_router,
     data_subjects_router,
