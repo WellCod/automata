@@ -1,6 +1,6 @@
 ---
 tags: [módulo, privacidade, lgpd]
-adrs: [0032, 0036, 0041, 0043, 0044, 0045, 0054, 0058, 0059]
+adrs: [0032, 0036, 0041, 0043, 0044, 0045, 0054, 0058, 0059, 0067]
 ---
 
 # 12 · Privacidade e LGPD
@@ -18,7 +18,7 @@ Toda conversa com um agente guarda dados de uma pessoa: o que ela escreveu, a me
 | O próprio usuário do painel | **Meus dados** |
 | O cliente no WhatsApp ou Slack | Escrevendo "sair" |
 
-A cópia fica 7 dias para baixar. A exclusão apaga a conversa e troca o id por um **pseudônimo** onde o número ainda conta (consumo, custo, métricas). Todo pedido tem prazo legal, 15 dias por padrão, e a plataforma avisa quando ele falha ou está para vencer.
+A cópia fica 7 dias para baixar. A exclusão apaga a conversa e troca o id por um **pseudônimo** onde o número ainda conta (consumo, custo, métricas). Todo pedido tem prazo legal, 15 dias por padrão, e a plataforma avisa quando ele falha ou está para vencer. A exclusão concluída tem um **comprovante** para baixar, imprimir e guardar.
 
 Por fora dos pedidos, a instância pode apagar sozinha as conversas antigas (**retenção**), tira credenciais e dados pessoais de logs, traces e respostas de erro, e o papel leitor não vê o conteúdo das conversas.
 
@@ -33,10 +33,12 @@ Por fora dos pedidos, a instância pode apagar sozinha as conversas antigas (**r
 
 ### Owner, pela página Titulares
 
-1. Digite o id do titular. Para quem usa o painel é o id do usuário (UUID); no WhatsApp, `whatsapp:<número>`; no Slack, `slack:<usuário>`; num link de teste, o código `share:…` que a página mostra; para uma integração, `integration:<id>`, que não muda quando a credencial é renovada.
-2. **Consultar** mostra quantos registros existem, por tabela.
+1. Digite o id do titular. Para quem usa o painel é o id do usuário (UUID); no WhatsApp, `whatsapp:<número>`; no Slack, `slack:<usuário>`; num link de teste, o código `share:…` que a página mostra; para uma integração, `integration:<id>`, que não muda quando a credencial é renovada. Se a pessoa tem mais de um id, **Adicionar outro id** junta até 10 no mesmo pedido.
+2. **Consultar** mostra quantos registros existem, por tabela e por id. Id sem nada guardado aparece como tal: confira se foi digitado certo. Id com formato errado é apontado.
 3. **Exportar** gera o arquivo em segundo plano; baixe na lista de pedidos em até 7 dias.
-4. **Apagar** exige digitar o id de novo. A página espera o pedido terminar e reconta.
+4. **Apagar** exige digitar os ids de novo, um por linha. A página espera o pedido terminar e reconta.
+5. **Refazer** aparece no pedido que falhou e na exportação com o arquivo vencido. O id não precisa ser digitado, a não ser que a instância não tenha mais nada com ele. O pedido novo diz qual ele refaz e mantém o prazo do original.
+6. **Baixar comprovante** aparece na exclusão concluída. Em **Conferir arquivo**, escolha um comprovante recebido para saber se é igual ao emitido.
 
 ### Token de integração
 
@@ -44,7 +46,7 @@ Emita o token com a opção **pedidos do titular**. Ele só pode pedir os dados 
 
 ### Meus dados
 
-Qualquer pessoa do painel consulta, exporta e apaga os próprios dados de conversa. A exclusão pede o e-mail da conta como confirmação. A conta continua existindo.
+Qualquer pessoa do painel consulta, exporta e apaga os próprios dados de conversa. A exclusão pede o e-mail da conta como confirmação. A conta continua existindo. Refazer e baixar o comprovante funcionam ali também, só para os próprios pedidos.
 
 ### Canal
 
@@ -71,21 +73,26 @@ flowchart TB
 
 É o `user_id` gravado no run. O formato depende da origem: UUID do usuário do painel, `whatsapp:<número>`, `slack:<usuário>` ou `integration:<id>` (o Agno força o `sub` do token como usuário). A memória e o histórico vinculado de um usuário final de integração usam o titular `integration:<id>:<end_user>` ([módulo 08](../08-conversas/README.md#memória-do-usuário)).
 
+### Pedido com vários ids
+
+`data_subject_request` guarda o pedido (tipo, dono, prazo) e `data_subject_request_item`, um id por linha: hash, situação, contagens e fim. O pedido só fica `done` quando todos os itens terminaram. Um token só junta ids do próprio namespace, e com `X-Automata-End-User` só vê pedido em que todos os ids são daquela pessoa.
+
 ### Consulta
 
 Conta, por SQL, as tabelas do Agno que têm `user_id` (sessões, runs, memórias, aprovações, traces, metas, métricas por usuário e outras), as transcrições e compactações pelas sessões do titular, e ainda `agent_run`, `usage_event`, as mensagens de canal as avaliações (`run_feedback`) que a pessoa fez ou que foram feitas nas conversas dela e as perguntas sem resposta (`knowledge_gap`). Os nomes das tabelas do Agno vêm do próprio `PostgresDb`. Para um usuário final de integração, a consulta usa o vínculo da sessão para encontrar o histórico daquele titular.
 
 ### Exportação
 
-1. O pedido é gravado com o id em claro e o prazo, e a rota responde 202.
+1. O pedido é gravado com os ids em claro e o prazo, e a rota responde 202.
 2. Em segundo plano, a exportação reúne as linhas, os spans, as transcrições, os runs, as avaliações, as perguntas sem resposta, o consumo por mês e as conversas de canal. A avaliação feita por outra pessoa vai sem dizer quem avaliou.
 3. O arquivo é **sanitizado**: credenciais removidas, diagnósticos de erro omitidos ou mascarados, `screened_tools` reduzido a ferramenta, regra e hora.
 4. Grava em gzip **só se a exclusão não tiver chegado antes**. Se chegou, o pedido vira `expired`.
-5. O download sanitiza de novo (cobre arquivos antigos). Vencidos os 7 dias, o arquivo e o id em claro somem.
+5. Com vários ids, o arquivo tem um bloco por id em `subjects`. Se um id falha, não há arquivo: cópia incompleta não passa por completa.
+6. O download sanitiza de novo (cobre arquivos antigos). Vencidos os 7 dias, o arquivo e o id em claro somem.
 
 ### Exclusão
 
-O pedido é gravado **sem** o id em claro; ele só existe no argumento da tarefa em segundo plano. A exclusão invalida as exportações pendentes, em andamento e concluídas do titular. Para um usuário final de integração, o pedido também invalida as exportações da integração inteira e preserva os arquivos individuais dos outros titulares.
+O pedido é gravado **sem** o id em claro; ele só existe no argumento da tarefa em segundo plano. Com vários ids, cada um é uma transação: a falha de um não desfaz os outros, e o pedido termina `failed` com a situação de cada um. A exclusão invalida as exportações pendentes, em andamento e concluídas do titular. Para um usuário final de integração, o pedido também invalida as exportações da integração inteira e preserva os arquivos individuais dos outros titulares.
 
 Enquanto uma exclusão está pendente ou em execução, novos pedidos de exportação da integração inteira retornam HTTP 409. As exportações individuais dos outros titulares continuam disponíveis. Se uma exclusão já estava pendente ou em execução na migração 0076, a exportação agregada fica suspensa em todas as integrações até esse pedido sair do estado ativo, porque a versão anterior não guardava o vínculo.
 
@@ -102,9 +109,21 @@ Quem tem conta no painel tem também as **sessões** ([módulo 11](../11-acesso-
 
 Quem conversou por um **link de teste** ([módulo 07](../07-testes-e-evals/README.md#link-de-teste)) entra também com a visita (`share_visitor`), sem o hash da credencial. A exclusão fecha a visita, cancela a resposta em andamento e espera ela terminar antes de apagar. As mensagens e o custo gastos não voltam ao link.
 
+### Refazer
+
+`POST /data-subject-requests/{id}/retry` precisa do id em claro, que o pedido não guarda. Ele vem de quem está pedindo ou do dado que ainda existe: a exclusão que falhou deixou linhas com o id, e o sha256 inteiro igual garante que é a mesma pessoa (`find_subject_ids`). Sem nada achado, a rota responde 422 e aceita o id digitado, conferido com o hash.
+
+O pedido novo mantém dono, origem e prazo do original e aponta para ele em `retry_of_id`, que é único: dois cliques devolvem o mesmo pedido. O id que já tinha saído entra pronto, com a data de quando saiu, e não é apagado de novo.
+
+### Comprovante de exclusão
+
+Emitido quando o último id termina, em HTML sem script (`erasure_receipt.py`): número do pedido e do original, datas, quem executou, contagens do que foi apagado e anonimizado, o que ficou e por quê, e a versão da instância. O titular aparece pelo pseudônimo, e quem executou, por um código da conta: o documento pode ir para o titular. O nome está na lista de pedidos e na trilha.
+
+O documento é guardado como foi emitido, então baixar de novo dá os mesmos bytes. O SHA-256 fica no pedido e mostra que um arquivo é igual ao emitido. Não é assinatura digital e não protege contra quem administra o banco. Exclusão concluída antes desta versão tem o comprovante emitido no primeiro download, com a versão daquele momento.
+
 ### Prazo e avisos
 
-O poller marca como `failed` o pedido parado há mais de 1 hora (a exclusão não guarda o id, então não dá para repetir sozinha) e manda `data_subject.failed` e `data_subject.due` (2 dias antes do prazo) uma vez por pedido. O aviso de prazo vale também para o pedido que falhou e ninguém refez. O poller expira ainda os arquivos com mais de 7 dias. O texto do aviso leva só o começo do hash.
+O poller marca como `failed` o pedido parado há mais de 1 hora (a exclusão não guarda o id, então não dá para repetir sozinha) e manda `data_subject.failed` e `data_subject.due` (2 dias antes do prazo) uma vez por pedido. O aviso de prazo vale também para o pedido que falhou e ninguém refez, inclusive quando só um dos ids ficou sem resposta. O poller expira ainda os arquivos com mais de 7 dias. O texto do aviso leva só o começo do hash.
 
 ### Retenção
 
@@ -131,14 +150,16 @@ Uma vez por dia, com prazo maior que zero:
 | O quê | Arquivo |
 |---|---|
 | Rotas do titular e `/me/data` | `api/app/routers/data_subjects.py` |
-| Consulta, exportação, exclusão, prazo | `api/app/data_subjects.py` |
+| Consulta, exportação, exclusão, refazer, prazo | `api/app/data_subjects.py` |
+| Formato dos ids e busca do id pelo hash | `api/app/data_subject_ids.py` |
+| Comprovante de exclusão | `api/app/erasure_receipt.py` |
 | Canais no titular e "sair" | `api/app/channels/subject.py`, `channels/service.py` (`wants_out`) |
 | Visitante de link de teste no titular | `api/app/share/subject.py` |
 | Modelo | `api/app/models/data_subject.py` |
 | Retenção | `api/app/retention.py` |
 | Redação | `api/app/privacy.py`, `runtime_privacy.py`, `logging_config.py`, `trace_storage.py`, `telemetry.py` |
-| Migrations | `0042` (pedidos), `0045` (origem), `0046` (prazo), `0060` (palavra de saída), `0063`/`0064` (OTLP) |
-| Painel | `web/src/app/titulares/`, `data-subjects-panel.tsx`, `web/src/app/meus-dados/`, `my-data-panel.tsx` |
+| Migrations | `0042` (pedidos), `0045` (origem), `0046` (prazo), `0060` (palavra de saída), `0063`/`0064` (OTLP), `0089` (um item por id, refazer e comprovante) |
+| Painel | `web/src/app/titulares/`, `data-subjects-panel.tsx`, `data-subject-request-actions.tsx`, `web/src/app/meus-dados/`, `my-data-panel.tsx` |
 | Minutas jurídicas | [`docs/legal/`](../../legal/README.md) |
 
 ## 6. Decisões
@@ -149,8 +170,14 @@ Uma vez por dia, com prazo maior que zero:
 | [0036](../../adr/0036-pedido-do-titular-e-prazo.md) | Pedido por token (só o próprio, desde a Fase 43), pelo próprio usuário, e prazo com dois avisos | Token com acesso a qualquer titular; pedido esperando aprovação do owner |
 | [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | Retenção por instância, desligada por padrão; palavra de saída no canal; minutas jurídicas | Retenção por agente |
 | [0041](../../adr/0041-trilha-de-auditoria.md), [0043](../../adr/0043-traces-por-otlp-e-casos-por-csv.md), [0044](../../adr/0044-canais-de-conversa-e-atendente.md) | Pseudônimo na trilha; OTLP sem conteúdo; conversas de canal no titular | — |
+| [0067](../../adr/0067-pedido-com-varios-ids-e-comprovante.md) | Um item por id, refazer achando o id no dado que sobrou, comprovante em HTML com hash | Guardar o id cifrado; PDF; assinatura digital |
 
 ## 7. Problemas e bugs que resolvemos
+
+### Download da exportação fora da trilha
+
+- **Causa:** a lista de leituras sensíveis cobria `/data-subjects/...`, e o arquivo sai por `/data-subject-requests/{id}/download`.
+- **Solução:** os downloads da exportação e do comprovante entram, cada um numa linha, sem a janela de 10 minutos.
 
 ### Mensagens de canal e exclusões repetidas
 
@@ -237,7 +264,9 @@ O limite por pessoa segue a mesma regra: a exclusão apaga o `person_key` dos me
 ## 8. Limitações conhecidas
 
 - **Backups e cópias do integrador** não são alcançados pela exclusão.
-- **Uma pessoa com vários ids** (painel, WhatsApp, Slack) precisa de um pedido por id.
+- **Uma pessoa com vários ids** (painel, WhatsApp, Slack): quem pede precisa saber os ids. A instância não descobre sozinha que dois ids são da mesma pessoa.
+- **Refazer sem o id** depende de ainda haver dado com ele em claro. Usuário final de integração sem memória gravada só tem hash na instância: o painel pede o id.
+- **Comprovante** relata o que a instância registrou. Não é assinado nem afirma conformidade com a lei.
 - **Clientes finais de uma integração:** apagar `integration:<id>` apaga as conversas de todos os clientes daquela integração; a memória `integration:<id>:<end_user>` só sai pelo owner.
 - **Visitante de link de teste** só é achado pelo código que a página mostrou a ele: sem conta, não há outro jeito de ligar a pessoa à conversa.
 - **Pseudônimo e hash** são sha256 sem sal; um telefone é reversível por força bruta, e o hash fica para sempre no histórico de pedidos.
@@ -256,8 +285,9 @@ Com `CONVERSATION_RETENTION_DAYS` configurado, a retenção também expira os de
 | `api/tests/test_data_subjects.py` | Consulta só do titular, exportação sem dado de outro, arquivo vencido some, exclusão mantém as métricas, prazo, avisos uma vez, exportação não grava depois da exclusão, pedido interrompido |
 | `api/tests/test_evals_titular.py` | Exclusão completa e isolada sem mudar números; id com aspas e ponto e vírgula; compactações na exportação |
 | `api/tests/test_titular_por_token.py`, `test_evals_titular_por_token.py` | Token sem a opção não pede; só os próprios pedidos; usuário pede os próprios dados |
+| `api/tests/test_titular_varios_ids.py` | Id inválido apontado, falha parcial, refazer só o que falta e uma vez só, token sem brecha pela lista, comprovante estável e sem o id, pedido anterior à migração |
 | `api/tests/test_titular_e_trilha.py` | Volume acima do limite do Postgres, autor da conta ativa, prazo de pedido que falhou, arquivo e id limpos pelo poller |
 | `api/tests/test_retencao.py` | Apaga o vencido e mantém as métricas; desligada por padrão; lote OTLP não volta |
 | `api/tests/test_runtime_privacy.py`, `test_viewer_sem_conteudo.py` | Logs, OTLP, Postgres e SSE filtrados; leitor sem conteúdo |
 | `api/tests/test_link_de_teste.py` | Visitante exporta e apaga só a própria conversa, exclusão no meio de uma resposta e retenção |
-| `web/src/test/data-subjects.test.tsx`, `titular-token.test.tsx` | Exclusão só com o id digitado; origem e prazo; Meus dados com o e-mail |
+| `web/src/test/data-subjects.test.tsx`, `titular-token.test.tsx` | Exclusão só com os ids digitados; vários ids; refazer; conferir o comprovante; origem e prazo; Meus dados com o e-mail |

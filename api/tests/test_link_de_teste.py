@@ -866,6 +866,18 @@ def test_titular_exporta_e_apaga_a_conversa_do_link(client: TestClient) -> None:
     assert client.get(f"/api/v1/data-subjects/{bia_code}").json()["counts"]["agent_runs"] == 1
 
 
+def test_visitante_sem_mensagem_e_achado_para_refazer_o_pedido(client: TestClient) -> None:
+    """Quem abriu o link e não escreveu só existe em `share_visitor`, que não guarda o código."""
+    from app.data_subject_ids import find_subject_ids
+    from app.data_subjects import subject_hash
+
+    link_id, secret = _link(client, *_config(client))
+    _, code = _enter(client, link_id, secret)
+    digest = subject_hash(code)
+    with _session() as session:
+        assert find_subject_ids(session, [digest]) == {digest: code}
+
+
 def test_exclusao_durante_a_resposta_nao_deixa_dado_para_tras(client: TestClient) -> None:
     config_id, version_id = _config(client)
     link_id, secret = _link(client, config_id, version_id)

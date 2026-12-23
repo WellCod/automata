@@ -189,7 +189,7 @@ flowchart LR
 | Link de teste: criação, segredo e limites | `api/app/share/links.py`, `budget.py` |
 | Link de teste: resposta ao visitante e titular | `api/app/share/chat.py`, `subject.py` |
 | Link de teste: rotas | `api/app/routers/share_links.py` (equipe), `share_public.py` (visitante) |
-| Migrations | `0019` a `0027`, `0029` (webhook), `0053` (batimento), `0062` (reteste), `0084` (simulação, comparação e aceite), `0089` (link de teste) |
+| Migrations | `0019` a `0027`, `0029` (webhook), `0053` (batimento), `0062` (reteste), `0084` (simulação, comparação e aceite), `0090` (link de teste) |
 | Painel | `web/src/components/eval-suite-panel.tsx`, `eval-case-form.tsx`, `eval-schedule-section.tsx`, `eval-webhook.tsx`, `eval-csv.tsx`, `eval-model-comparison.tsx`, `suite-tools.tsx`, `publish-preview.tsx`, `runs-panel.tsx`, `share-links.tsx`, `share-chat.tsx`; `web/src/lib/eval-checks.ts` |
 
 ## 6. Decisões

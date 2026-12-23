@@ -31,6 +31,8 @@ const base = {
   created_at: "2026-11-04T12:00:00Z",
   due_at: "2026-11-19T12:00:00Z",
   finished_at: "2026-11-04T12:00:01Z",
+  subjects: [{ subject: "carla", subject_hash: "a".repeat(64), status: "done" }],
+  can_retry: false,
 };
 
 beforeEach(() => {
@@ -96,6 +98,27 @@ describe("meus dados", () => {
     await waitFor(() =>
       expect(client.POST).toHaveBeenCalledWith("/api/v1/me/data/erase", {
         body: { confirm: "Carla@Empresa.com" },
+      }),
+    );
+  });
+
+  it("refaz o próprio pedido e baixa o comprovante pelo próprio caminho", async () => {
+    const failed = { ...base, status: "expired", can_retry: true };
+    const erased = { ...base, id: "33333333-3333-3333-3333-333333333333", kind: "erase" };
+    vi.mocked(client.GET).mockImplementation((async (path: string) => ({
+      data: path.endsWith("/requests") ? [failed, erased] : { counts: {}, total: 0 },
+    })) as never);
+    vi.mocked(client.POST).mockResolvedValue({ data: base, error: undefined } as never);
+    const user = userEvent.setup();
+    render(<MyDataPanel />, { wrapper });
+    expect(await screen.findByRole("link", { name: "Baixar comprovante" })).toHaveAttribute(
+      "href",
+      `/api/api/v1/me/data/requests/${erased.id}/receipt`,
+    );
+    await user.click(screen.getByRole("button", { name: "Refazer" }));
+    await waitFor(() =>
+      expect(client.POST).toHaveBeenCalledWith("/api/v1/me/data/requests/{request_id}/retry", {
+        params: { path: { request_id: failed.id } },
       }),
     );
   });

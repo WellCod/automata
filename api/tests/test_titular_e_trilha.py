@@ -190,11 +190,16 @@ def test_retencao_zero_guarda_a_trilha_sem_limite(client: TestClient) -> None:
 
 def _subject_request(**values: Any) -> UUID:
     from app.db import get_engine
-    from app.models.data_subject import DataSubjectRequest
+    from app.models.data_subject import DataSubjectRequest, DataSubjectRequestItem
 
+    item = DataSubjectRequestItem(
+        subject_hash=values.pop("subject_hash", uuid4().hex * 2),
+        subject=values.pop("subject", None),
+        status=values.get("status", "pending"),
+    )
     defaults: dict[str, Any] = {
         "kind": "export",
-        "subject_hash": uuid4().hex * 2,
+        "items": [item],
         "requested_by": "owner",
         "source": "panel",
     }
@@ -234,12 +239,12 @@ def test_poller_expira_o_arquivo_e_limpa_o_id_da_exportacao_interrompida(
     )
     with Session(get_engine()) as session:
         check_requests(session, now)
-    assert (_load(ready).status, _load(ready).result, _load(ready).subject) == (
+    assert (_load(ready).status, _load(ready).result, _load(ready).items[0].subject) == (
         "expired",
         None,
         None,
     )
-    assert (_load(interrupted).status, _load(interrupted).subject) == ("failed", None)
+    assert (_load(interrupted).status, _load(interrupted).items[0].subject) == ("failed", None)
 
 
 def test_falha_sem_novo_pedido_avisa_perto_do_prazo(

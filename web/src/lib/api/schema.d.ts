@@ -866,6 +866,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/data-subjects/inventory": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Get Subjects
+     * @description Consulta de vários ids da mesma pessoa, cada um com as próprias contagens.
+     */
+    post: operations["get_subjects_api_v1_data_subjects_inventory_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/data-subject-requests": {
     parameters: {
       query?: never;
@@ -878,6 +898,50 @@ export interface paths {
      * @description Últimos 100 pedidos, depois de apagar os arquivos de exportação vencidos.
      */
     get: operations["list_requests_api_v1_data_subject_requests_get"];
+    put?: never;
+    /**
+     * Create Request
+     * @description Um pedido para todos os ids da mesma pessoa.
+     */
+    post: operations["create_request_api_v1_data_subject_requests_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/data-subject-requests/{request_id}/retry": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Retry Request
+     * @description Refaz o pedido que falhou ou a exportação vencida, sem digitar o id de novo.
+     */
+    post: operations["retry_request_api_v1_data_subject_requests__request_id__retry_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/data-subject-requests/{request_id}/receipt": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Receipt
+     * @description Comprovante da exclusão; pedido de outro autor responde como inexistente.
+     */
+    get: operations["receipt_api_v1_data_subject_requests__request_id__receipt_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -966,6 +1030,46 @@ export interface paths {
     };
     /** My Requests */
     get: operations["my_requests_api_v1_me_data_requests_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/me/data/requests/{request_id}/retry": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * My Retry
+     * @description Refaz um pedido da própria pessoa; o id é o da sessão dela.
+     */
+    post: operations["my_retry_api_v1_me_data_requests__request_id__retry_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/me/data/requests/{request_id}/receipt": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * My Receipt
+     * @description Comprovante da exclusão que a própria pessoa pediu.
+     */
+    get: operations["my_receipt_api_v1_me_data_requests__request_id__receipt_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -5337,6 +5441,8 @@ export interface components {
       subject: string | null;
       /** Subject Hash */
       subject_hash: string;
+      /** Subjects */
+      subjects: components["schemas"]["RequestSubject"][];
       /** Status */
       status: string;
       /** Requested By */
@@ -5360,6 +5466,17 @@ export interface components {
       created_at: string;
       /** Finished At */
       finished_at: string | null;
+      /** Retry Of Id */
+      retry_of_id?: string | null;
+      /** Retried By Id */
+      retried_by_id?: string | null;
+      /**
+       * Can Retry
+       * @default false
+       */
+      can_retry: boolean;
+      /** Receipt Sha256 */
+      receipt_sha256?: string | null;
     };
     /** DayRun */
     DayRun: {
@@ -7436,6 +7553,28 @@ export interface components {
       /** Skipped */
       skipped: number;
     };
+    /**
+     * RequestSubject
+     * @description Um dos ids do pedido, com a própria situação.
+     */
+    RequestSubject: {
+      /** Subject */
+      subject: string | null;
+      /** Subject Hash */
+      subject_hash: string;
+      /** Pseudonym */
+      pseudonym: string;
+      /** Status */
+      status: string;
+      /** Counts */
+      counts: {
+        [key: string]: unknown;
+      } | null;
+      /** Error */
+      error: string | null;
+      /** Finished At */
+      finished_at: string | null;
+    };
     /** ResetPasswordInput */
     ResetPasswordInput: {
       /** Password */
@@ -7572,6 +7711,14 @@ export interface components {
        * @default false
        */
       agentic_filters: boolean;
+    };
+    /** RetryInput */
+    RetryInput: {
+      /**
+       * User Ids
+       * @default []
+       */
+      user_ids: string[];
     };
     /** ReviewEntry */
     ReviewEntry: {
@@ -8303,10 +8450,38 @@ export interface components {
        */
       blocked_at: string;
     };
+    /** SubjectIdsInput */
+    SubjectIdsInput: {
+      /** User Ids */
+      user_ids: string[];
+    };
     /** SubjectInventory */
     SubjectInventory: {
       /** User Id */
       user_id: string;
+      /** Counts */
+      counts: {
+        [key: string]: number;
+      };
+      /** Total */
+      total: number;
+    };
+    /** SubjectRequestInput */
+    SubjectRequestInput: {
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "export" | "erase";
+      /** User Ids */
+      user_ids: string[];
+      /** Confirm */
+      confirm?: string[] | null;
+    };
+    /** SubjectsInventory */
+    SubjectsInventory: {
+      /** Subjects */
+      subjects: components["schemas"]["SubjectInventory"][];
       /** Counts */
       counts: {
         [key: string]: number;
@@ -10525,6 +10700,39 @@ export interface operations {
       };
     };
   };
+  get_subjects_api_v1_data_subjects_inventory_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SubjectIdsInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SubjectsInventory"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   list_requests_api_v1_data_subject_requests_get: {
     parameters: {
       query?: never;
@@ -10541,6 +10749,105 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["DataSubjectRequestResponse"][];
+        };
+      };
+    };
+  };
+  create_request_api_v1_data_subject_requests_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SubjectRequestInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DataSubjectRequestResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  retry_request_api_v1_data_subject_requests__request_id__retry_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        request_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": components["schemas"]["RetryInput"] | null;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DataSubjectRequestResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  receipt_api_v1_data_subject_requests__request_id__receipt_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        request_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/html": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -10666,6 +10973,68 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["DataSubjectRequestResponse"][];
+        };
+      };
+    };
+  };
+  my_retry_api_v1_me_data_requests__request_id__retry_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        request_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DataSubjectRequestResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  my_receipt_api_v1_me_data_requests__request_id__receipt_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        request_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/html": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };

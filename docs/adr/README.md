@@ -92,3 +92,4 @@ A última seção é a que importa mais. Decisão sem critério de reversão é 
 | [0064](0064-suite-sem-efeito-e-varios-modelos.md) | Suíte com ferramenta simulada, vários modelos e repetição do juiz | Proposto |
 | [0065](0065-orcamento-por-usuario-final-e-alertas.md) | Orçamento por usuário final e por workflow, e alertas com limite próprio | Proposto |
 | [0066](0066-troca-atomica-dos-trechos-e-moderacao-com-falha-visivel.md) | Troca atômica dos trechos e moderação com falha visível | Proposto |
+| [0067](0067-pedido-com-varios-ids-e-comprovante.md) | Pedido do titular com vários ids, refeito a partir de outro e com comprovante de exclusão | Proposto |

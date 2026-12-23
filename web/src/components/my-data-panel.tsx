@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { toast } from "sonner";
+import type { RetryRequest } from "@/components/data-subject-request-actions";
 import { InventoryView, RequestsTable } from "@/components/data-subjects-panel";
 import { Button } from "@/components/ui/button";
 import client from "@/lib/api/client";
@@ -70,6 +71,13 @@ export function MyDataPanel() {
     },
     onError: (e) => toast.error(e.message),
   });
+  const retry: RetryRequest = async (requestId) => {
+    const result = await client.POST("/api/v1/me/data/requests/{request_id}/retry", {
+      params: { path: { request_id: requestId } },
+    });
+    if (result.error) throw new Error(apiErrorMessage(result.error, "Falha ao refazer o pedido"));
+    refresh();
+  };
   const email = me?.email ?? "";
 
   return (
@@ -95,7 +103,7 @@ export function MyDataPanel() {
             <p className="text-foreground text-[13px]">
               Apaga o histórico das suas conversas, as memórias e as aprovações. No consumo, o seu
               id vira um pseudônimo. A trilha de auditoria guarda o que você fez no painel enquanto
-              a sua conta existir. Não tem volta.
+              a sua conta existir. No fim, o comprovante fica nos pedidos abaixo. Não tem volta.
             </p>
             <label htmlFor={`${id}-confirm`} className="text-muted-foreground text-[12px]">
               Digite o seu e-mail ({email}) para confirmar
@@ -136,7 +144,8 @@ export function MyDataPanel() {
           <RequestsTable
             requests={requests.data}
             showRequester={false}
-            downloadHref={(rid) => `/api/api/v1/me/data/requests/${rid}/download`}
+            fileBase="/api/api/v1/me/data/requests"
+            retry={retry}
           />
         )}
       </section>
