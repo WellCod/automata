@@ -2244,7 +2244,7 @@ Vem da análise módulo por módulo de 2026-12-22: correções primeiro, porque 
 
 - [x] Convite, renovação e sessões ativas ([ADR-0058](adr/0058-convite-e-sessoes.md)).
 - [ ] Link de teste com comentários ([ADR-0059](adr/0059-link-de-teste.md)).
-- [ ] Titular: refazer pedido, vários ids num pedido e comprovante de exclusão.
+- [x] Titular: refazer pedido, vários ids num pedido e comprovante de exclusão ([ADR-0067](adr/0067-pedido-com-varios-ids-e-comprovante.md)).
 
 ## Fase 65 — Canais para o cliente final
 
