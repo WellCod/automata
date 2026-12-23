@@ -19,6 +19,7 @@ const run = {
   error: null,
   created_at: "2026-12-22T12:00:00Z",
   can_rate: true,
+  session_id: "s/1",
   feedback: [],
 };
 
@@ -45,6 +46,10 @@ it("avalia como ruim, explica o motivo e desfaz", async () => {
   vi.mocked(client.DELETE).mockResolvedValue({ data: undefined } as never);
   show(run);
   await userEvent.click(await screen.findByRole("button", { name: /Sucesso/ }));
+  expect(screen.getByRole("link", { name: "Ver a conversa inteira" })).toHaveAttribute(
+    "href",
+    "/sessoes/s%2F1",
+  );
   await userEvent.click(screen.getByRole("button", { name: "Resposta ruim" }));
 
   await userEvent.selectOptions(await screen.findByLabelText(/O que faltou/), "incomplete");

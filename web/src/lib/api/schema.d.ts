@@ -2670,6 +2670,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/sessions/{session_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Session Detail
+     * @description Turnos da conversa, do mais novo ao mais antigo; quem não é owner vê só os próprios.
+     */
+    get: operations["get_session_detail_api_v1_sessions__session_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/templates": {
     parameters: {
       query?: never;
@@ -3342,6 +3362,8 @@ export interface components {
        * @default false
        */
       can_rate: boolean;
+      /** Session Id */
+      session_id?: string | null;
       /**
        * Created At
        * Format: date-time
@@ -6830,6 +6852,83 @@ export interface components {
       pending: {
         [key: string]: number;
       };
+    };
+    /** SessionDetail */
+    SessionDetail: {
+      /** Session Id */
+      session_id: string;
+      /** Channel Kind */
+      channel_kind: string | null;
+      /** Total Turns */
+      total_turns: number;
+      /**
+       * Started At
+       * Format: date-time
+       */
+      started_at: string;
+      /**
+       * Last At
+       * Format: date-time
+       */
+      last_at: string;
+      /** Total Tokens */
+      total_tokens: number;
+      /** Cost */
+      cost: number | null;
+      /** Cost Partial */
+      cost_partial: boolean;
+      /** Turns */
+      turns: components["schemas"]["SessionTurn"][];
+      /** Next Before */
+      next_before: string | null;
+    };
+    /** SessionTurn */
+    SessionTurn: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Run Id */
+      run_id: string | null;
+      /**
+       * Agent Config Id
+       * Format: uuid
+       */
+      agent_config_id: string;
+      /** Config Name */
+      config_name: string;
+      /** Kind */
+      kind: string;
+      /** Version Number */
+      version_number: number | null;
+      /** User Id */
+      user_id: string;
+      /** Status */
+      status: string;
+      /** Message */
+      message: string | null;
+      /** Answer */
+      answer: string | null;
+      /** Truncated */
+      truncated: boolean;
+      /** Duration Ms */
+      duration_ms: number | null;
+      /** Total Tokens */
+      total_tokens: number;
+      /** Cost */
+      cost: number | null;
+      /** Cost Partial */
+      cost_partial: boolean;
+      /** Feedback */
+      feedback: components["schemas"]["RunFeedbackEntry"][];
+      /** Can Rate */
+      can_rate: boolean;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
     };
     /** SetupStep */
     SetupStep: {
@@ -12563,6 +12662,40 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["RunComparisonMetrics"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_session_detail_api_v1_sessions__session_id__get: {
+    parameters: {
+      query?: {
+        before?: string | null;
+        limit?: number;
+      };
+      header?: never;
+      path: {
+        session_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SessionDetail"];
         };
       };
       /** @description Validation Error */

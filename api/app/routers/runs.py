@@ -150,6 +150,8 @@ class AgentRunResponse(BaseModel):
     cost: float | None = None
     feedback: list[RunFeedbackEntry] = []
     can_rate: bool = False
+    # leva à conversa inteira; só para quem pode vê-la
+    session_id: str | None = None
     created_at: datetime
 
 
@@ -306,6 +308,9 @@ def list_runs(
                 cost=step_consumption.get(run.run_id or "", (None, None, None))[2],
                 feedback=feedback_entries(ratings.get(run.run_id or "", []), request, run),
                 can_rate=can_rate(request, config.kind, run),
+                session_id=run.session_id
+                if sees_conversation(request, run.user_id) and run.eval_run_id is None
+                else None,
                 created_at=run.created_at,
             )
             for run in runs

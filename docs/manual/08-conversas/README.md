@@ -51,6 +51,8 @@ O cliente avalia reagindo com 👍 ou 👎 à resposta do agente. No WhatsApp n�
 1. Em **Conversas**, as conversas aparecem por estado: com o agente, com uma pessoa, encerradas.
 2. **Assumir** tira o agente da conversa. **Responder** manda pelo canal. **Devolver ao agente** ou **Encerrar** fecham o atendimento.
 
+3. O owner tem na conversa o link **Versão, custo e avaliação**, que abre a [conversa inteira](../09-execucao-e-observabilidade/README.md#conversa-inteira) pelos turnos do agente.
+
 ## 4. Como funciona por dentro
 
 ### Histórico

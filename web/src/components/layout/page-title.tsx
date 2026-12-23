@@ -39,6 +39,8 @@ const DETAIL_PAGES: Record<string, { fallback: string; queryKey: string }> = {
   times: { fallback: "Time", queryKey: "config" },
   workflows: { fallback: "Workflow", queryKey: "config" },
   conhecimento: { fallback: "Base de conhecimento", queryKey: "knowledge-bases" },
+  // a conversa não tem nome
+  sessoes: { fallback: "Conversa", queryKey: "session" },
 };
 
 /** Título da aba: a página (ou o item aberto) e o nome da instância. */

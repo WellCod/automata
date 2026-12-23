@@ -192,7 +192,7 @@ O middleware do AgentOS valida a assinatura em todas as rotas, mas só exige sco
 | `configs:read` | `GET /api/v1/configs`, `GET /api/v1/configs/{id}`, `GET /api/v1/configs/{id}/versions`, `GET /api/v1/models/capabilities`, `POST /api/v1/linter` |
 | `configs:write` | `POST /api/v1/configs`, `PUT /api/v1/configs/{id}/draft`, `POST /api/v1/configs/{id}/duplicate`, `GET /api/v1/configs/{id}/export`, `POST /api/v1/configs/import[/preview]`, `POST /api/v1/mcp-servers/{id}/discover` |
 | `configs:publish` | `POST /api/v1/configs/{id}/publish`, `POST /api/v1/configs/{id}/rollback`, `POST` e `DELETE /api/v1/configs/{id}/archive` |
-| `metrics:read` | `GET /api/v1/configs/{id}/runs`, `GET /api/v1/configs/{id}/metrics`, `GET /api/v1/metrics/*`, `GET /api/v1/usage/rollup`, `GET /api/v1/approvals` e `GET /api/v1/runs/{run_id}/trace` (os dois só com os runs do próprio usuário, ou de todos para o owner) |
+| `metrics:read` | `GET /api/v1/configs/{id}/runs`, `GET /api/v1/configs/{id}/metrics`, `GET /api/v1/metrics/*`, `GET /api/v1/usage/rollup`, `GET /api/v1/approvals`, `GET /api/v1/runs/{run_id}/trace` e `GET /api/v1/sessions/{session_id}` (os três só com os runs do próprio usuário, ou de todos para o owner) |
 | `agents:run`, `teams:run` ou `workflows:run` (global ou do recurso) | `POST` e `DELETE /api/v1/runs/{run_id}/feedback` (ADR-0054): só a pessoa da conversa ou o owner; token de integração, só o run que ele disparou |
 | `mcp_servers:read` | `GET /api/v1/mcp-servers`, `GET /api/v1/mcp-servers/{id}` |
 | `mcp_servers:write` | `POST`, `PUT` e `DELETE` em `/api/v1/mcp-servers` — só owner (`agent_os:admin`) |

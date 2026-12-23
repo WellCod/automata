@@ -34,6 +34,8 @@ class AgentRun(Base):
         # consulta e exclusão por titular (ADR-0032)
         Index("ix_agent_run_user_id", "user_id"),
         Index("ix_agent_run_parent_run_id", "parent_run_id"),
+        # conversa inteira por sessão (ADR-0054)
+        Index("ix_agent_run_session_created", "session_id", "created_at"),
         # só os runs com regra em observação: a contagem por período não varre a tabela
         Index(
             "ix_agent_run_observed",

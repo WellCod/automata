@@ -42,7 +42,15 @@ def upgrade() -> None:
     op.create_index("ix_run_feedback_config", "run_feedback", ["agent_config_id", "created_at"])
     op.create_index("ix_run_feedback_person", "run_feedback", ["rated_by"])
     op.create_index("ix_run_feedback_created_at", "run_feedback", ["created_at"])
+    # tabela grande: fora da transação, para não travar a gravação dos runs
+    with op.get_context().autocommit_block():
+        op.execute(
+            "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_agent_run_session_created"
+            " ON agent_run (session_id, created_at)"
+        )
 
 
 def downgrade() -> None:
+    with op.get_context().autocommit_block():
+        op.execute("DROP INDEX CONCURRENTLY IF EXISTS ix_agent_run_session_created")
     op.drop_table("run_feedback")

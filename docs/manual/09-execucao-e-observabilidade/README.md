@@ -35,6 +35,7 @@ Pedidos em segundo plano entram numa **fila** no banco que sobrevive a reinício
 
 1. **Execuções** (aba do agente, time ou workflow): lista paginada, com filtro por status, período e **barradas só em observação** ([módulo 05](../05-guardrails/README.md)), atualizada a cada 5 segundos. Abrir uma execução mostra a árvore e, no workflow, as decisões de revisão.
    - **Avaliar a resposta:** quem teve a conversa, ou o owner, marca **Boa resposta** ou **Resposta ruim** na execução aberta ou no modo teste, com motivo e comentário opcionais. Clicar de novo na nota marcada desfaz. O filtro **Avaliadas como ruins** junta as que pedem correção, e dali a conversa vira caso de teste ([módulo 07](../07-testes-e-evals/README.md)).
+   - **Ver a conversa inteira:** abre todos os turnos da mesma conversa, com a versão que respondeu, o custo e a avaliação de cada um.
 2. **Desempenho** (agente e time): execuções, taxa de erro, p50, p95, bloqueios por motivo, o que regras em observação teriam barrado (à parte) e gráficos diários.
 3. **Analytics** (menu): a instância inteira, com comparação com o período anterior, falhas por dia, custos ([módulo 10](../10-custo-e-orcamento/README.md)) e a saúde da fila OTLP.
 4. **Operação** (menu): falhas dos últimos 7 dias e sincronizações de conector com erro.
@@ -69,6 +70,15 @@ flowchart LR
 - **`own`** separa a avaliação de quem teve a conversa da feita pela equipe. Só a primeira conta como satisfação.
 - **Quem pode:** a pessoa da conversa ou o owner, e só com permissão de rodar o recurso. Run inexistente, de outra pessoa, de teste ou etapa interna de workflow respondem o mesmo 404. Run pausado ou cancelado responde 409.
 - **Comentário:** até 500 caracteres, gravado sem credencial e sem dado pessoal, com os padrões próprios do agente e do piso. Só quem vê a conversa o lê; a nota e o motivo aparecem para todos que veem as execuções.
+
+### Conversa inteira
+
+`GET /api/v1/sessions/{session_id}` junta `agent_run`, o consumo, a versão, a avaliação e o texto que o Agno guardou em `ai.agno_runs`, do turno mais novo ao mais velho.
+
+- **Quem vê:** a mesma regra das execuções. O owner vê todas; os outros, só os próprios turnos. Conversa inexistente e conversa de outra pessoa respondem o mesmo 404. O leitor não vê conversa de ninguém além da própria.
+- **Página:** 20 turnos por vez, até 50, com o cursor `before`. Só os textos da página são lidos do Agno, até 20 mil caracteres cada, sem credencial e sem dado pessoal.
+- **Totais:** turnos e custo da conversa toda, somados no banco. As etapas entram no turno do workflow; run de teste fica fora.
+- A leitura entra na trilha de auditoria.
 
 ### Fila em segundo plano
 
@@ -121,6 +131,7 @@ flowchart LR
 | Modelo e consultas | `api/app/models/run.py`, `api/app/repositories/run.py` |
 | Lista, métricas por config | `api/app/routers/runs.py` |
 | Avaliação | `api/app/feedback.py`, `api/app/routers/feedback.py`, `api/app/models/feedback.py`; migration `0086`; `run-feedback.tsx` |
+| Conversa inteira | `api/app/routers/sessions.py`, `api/app/repositories/conversation.py`; `web/src/app/sessoes/[id]/` |
 | Árvore | `api/app/routers/traces.py`, `api/app/trace_storage.py` |
 | Analytics | `api/app/routers/metrics.py`, `api/app/analytics_range.py`, `api/app/repositories/analytics_costs.py` |
 | Operação e saúde do OTLP | `api/app/routers/operations.py` |
@@ -209,6 +220,7 @@ A fila do OTLP no banco, o isolamento por destino e o tratamento de recusas est�
 - **O poller depende da suíte agendada:** sem `EVAL_SCHEDULER_ENABLED`, não há repetição da fila, aviso de falha ou de pendência, cancelamento de decisão vencida nem retenção, e o `/health` não acusa.
 - **OTLP:** o painel mostra lotes isolados; trocar a `JWT_PRIVATE_KEY` isola os pendentes; sem retenção ligada, as tabelas da fila crescem sem limite.
 - **Fila:** só o owner vê; mostra os últimos 50 jobs.
+- **Conversa inteira:** a fala do atendente não é um turno do agente e fica em **Conversas**. Conversa apagada pela retenção ou pelo titular perde o texto e deixa de abrir por aqui.
 - **Execuções** por polling de 5 segundos, sem SSE. Workflow não tem aba Desempenho.
 - **Duas janelas na aba Desempenho:** os cards usam janela móvel; os gráficos, dias UTC.
 - **Métricas por agente** incluem os runs dele como etapa de workflow; o Analytics global, não.
@@ -221,6 +233,7 @@ A fila do OTLP no banco, o isolamento por destino e o tratamento de recusas est�
 | `api/tests/test_traces.py` | Árvore tipada, só para o dono ou owner, máscara nos spans, time com MCP em subprocesso |
 | `api/tests/test_metrics_timeseries.py` | Dias UTC, dias vazios, teto do período, comparação, filtro por recurso |
 | `api/tests/test_avaliacao.py` | Troca e corrida da avaliação, quem pode avaliar, máscara do comentário, titular e retenção |
+| `api/tests/test_conversa_inteira.py`, `web/src/test/conversa-inteira.test.tsx` | Turnos em páginas, quem pode ver, texto mascarado e com teto, totais |
 | `api/tests/test_runs_blocked.py` | `blocked` com motivo e sem o dado |
 | `api/tests/test_telemetry.py`, `test_evals_otel_e_csv.py` | Sem conteúdo por padrão, coletor fora não para o agente, reenvio depois de reiniciar, isolamento por conta |
 | `api/tests/test_runtime_privacy.py`, `test_retencao.py` | Log e OTLP filtrados; lote de trace apagado não volta |

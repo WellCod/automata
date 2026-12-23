@@ -13,6 +13,7 @@ import {
   ThumbsUp,
   XCircle,
 } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { ReviewHistory } from "@/components/review-history";
 import { FeedbackList, RateRun } from "@/components/run-feedback";
@@ -237,6 +238,14 @@ function RunItem({
             <RateRun runId={run.run_id} current={feedback.find((entry) => entry.mine)} />
           )}
           <FeedbackList entries={feedback} />
+          {run.session_id && (
+            <Link
+              href={`/sessoes/${encodeURIComponent(run.session_id)}`}
+              className="text-accent self-start text-xs hover:underline"
+            >
+              Ver a conversa inteira
+            </Link>
+          )}
           {onMakeCase && canBecomeCase && (
             <div>
               <Button size="xs" variant="muted" onClick={() => onMakeCase(run.run_id!)}>
