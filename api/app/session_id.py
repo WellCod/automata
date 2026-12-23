@@ -28,8 +28,8 @@ from app.integration_sessions import (
 )
 from app.integrations import current_actor
 
-_RUN = re.compile(r"^/(agents|teams)/[^/]+/runs/?$")
-_RUN_ACCESS = re.compile(r"^/(agents|teams)/[^/]+/runs/[^/]+(?:/.*)?$")
+_RUN = re.compile(r"^/(agents|teams|workflows)/[^/]+/runs/?$")
+_RUN_ACCESS = re.compile(r"^/(agents|teams|workflows)/[^/]+/runs/[^/]+(?:/.*)?$")
 _IDEMPOTENCY_PREFIX = "automata-end-user:"
 # corpo maior que isso (anexo grande) segue sem sessão gerada: não vale bufferizar aqui
 MAX_BODY = 10 * 1024 * 1024

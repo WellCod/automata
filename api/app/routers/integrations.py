@@ -1,4 +1,4 @@
-"""Integrações: sistemas consumidores que chamam agentes e times via REST ou /mcp.
+"""Integrações: sistemas consumidores que chamam agentes, times e workflows via REST ou /mcp.
 
 O cadastro guarda nome e acesso; cada token é uma credencial dele, renovável sem trocar a
 identidade `integration:<id>` (ADR-0052).
@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import outbound
 from app.audit import note
 from app.auth import current_kid, issue_token
 from app.authz import Scope, require_scopes
@@ -28,10 +29,12 @@ from app.integrations import (
     integration_scopes,
 )
 from app.models.caller_budget import CallerBudget
+from app.models.config import AgentConfig, AgentConfigVersion
 from app.models.integration import Integration, IntegrationToken
 from app.repositories.config import ConfigRepository
 from app.schemas.config import ConfigKind
 from app.schemas.names import ResourceName
+from app.services.config import confirmation_in_steps
 from app.settings import get_settings
 
 router = APIRouter(
@@ -53,7 +56,8 @@ class IntegrationUpdate(BaseModel):
     name: ResourceName = Field(min_length=1)
     agent_ids: list[UUID] = Field(default_factory=list)
     team_ids: list[UUID] = Field(default_factory=list)
-    # agentes e times cuja suíte de testes o token pode rodar e consultar
+    workflow_ids: list[UUID] = Field(default_factory=list)
+    # agentes, times e workflows cuja suíte de testes o token pode rodar e consultar
     eval_ids: list[UUID] = Field(default_factory=list)
     # pedidos de exportação e exclusão do próprio titular, integration:<id> (ADR-0036)
     data_subjects: bool = False
@@ -85,11 +89,20 @@ class CredentialResponse(BaseModel):
     on_current_key: bool
 
 
+class OutboundWebhook(BaseModel):
+    host: str
+    events: list[str]
+    # resultado do último envio: "HTTP 200" ou o motivo da falha
+    last_status: str | None
+    last_at: datetime | None
+
+
 class IntegrationResponse(BaseModel):
     id: UUID
     name: str
     agent_ids: list[UUID]
     team_ids: list[UUID]
+    workflow_ids: list[UUID]
     eval_ids: list[UUID]
     data_subjects: bool = False
     created_by: str
@@ -101,6 +114,7 @@ class IntegrationResponse(BaseModel):
     on_current_key: bool
     # da mais nova para a mais antiga
     credentials: list[CredentialResponse]
+    webhook: OutboundWebhook | None = None
 
 
 class IssuedResource(BaseModel):
@@ -150,7 +164,11 @@ def _credentials(
     by_integration: dict[UUID, list[IntegrationToken]] = {item: [] for item in integration_ids}
     for credential in session.scalars(
         select(IntegrationToken)
-        .where(IntegrationToken.integration_id.in_(integration_ids))
+        .where(
+            IntegrationToken.integration_id.in_(integration_ids),
+            # a de teste não é credencial do consumidor (ADR-0057)
+            IntegrationToken.test_config_id.is_(None),
+        )
         .order_by(IntegrationToken.created_at.desc())
     ):
         by_integration[credential.integration_id].append(credential)
@@ -170,6 +188,7 @@ def _response_fields(
         name=integration.name,
         agent_ids=[UUID(i) for i in integration.agent_ids],
         team_ids=[UUID(i) for i in integration.team_ids],
+        workflow_ids=[UUID(i) for i in integration.workflow_ids],
         eval_ids=[UUID(i) for i in integration.eval_ids],
         data_subjects=_DATA_SUBJECTS_SCOPE in integration.scopes,
         created_by=integration.created_by,
@@ -178,6 +197,19 @@ def _response_fields(
         revoked_at=integration.revoked_at,
         on_current_key=all(item.on_current_key for item in in_use or items[:1]),
         credentials=items,
+        webhook=outbound_webhook(integration),
+    )
+
+
+def outbound_webhook(integration: Integration) -> OutboundWebhook | None:
+    """Webhook de saída sem a URL e sem o segredo (ADR-0057); None quando não há."""
+    if integration.webhook_encrypted is None:
+        return None
+    return OutboundWebhook(
+        host=integration.webhook_host or "",
+        events=integration.webhook_events,
+        last_status=integration.webhook_last_status,
+        last_at=integration.webhook_last_at,
     )
 
 
@@ -200,24 +232,39 @@ def _check_resources(
         current = config.current_version
         if current is None:
             raise HTTPException(status_code=400, detail=f"'{config.name}' não está publicado")
+        _refuse_confirmation_in_steps(session, config, current)
         resources.append(
             IssuedResource(id=config_id, name=current.name, description=current.description)
         )
     return resources
 
 
+def _refuse_confirmation_in_steps(
+    session: Session, config: AgentConfig, version: AgentConfigVersion
+) -> None:
+    """Workflow com ferramenta sob confirmação não vai para fora: ninguém teria onde aprovar.
+
+    A publicação já confere, mas o agente de uma etapa pode ter ganhado a confirmação depois.
+    """
+    if config.kind != ConfigKind.workflow.value:
+        return
+    problem = confirmation_in_steps(session, version)
+    if problem is not None:
+        raise HTTPException(status_code=400, detail=f"'{config.name}': {problem}")
+
+
 def _check_suites(session: SessionDep, config_ids: list[UUID]) -> None:
-    # a suíte pode rodar no rascunho: não exige versão publicada, só agente ou time
+    # a suíte pode rodar no rascunho: não exige versão publicada
     config_repo = ConfigRepository(session)
     for config_id in config_ids:
         config = config_repo.get_config_to_link(config_id)
-        if config is None or config.kind == ConfigKind.workflow.value:
+        if config is None:
             raise HTTPException(status_code=400, detail=f"suíte de {config_id} não existe")
         if config.archived_at is not None:
             raise HTTPException(status_code=400, detail=f"'{config.name}' está arquivado")
 
 
-def _locked(session: Session, integration_id: UUID) -> Integration:
+def locked_integration(session: Session, integration_id: UUID) -> Integration:
     """Trava a integração: renovar, revogar e mudar o acesso não correm entre si."""
     integration = session.scalar(
         select(Integration).where(Integration.id == integration_id).with_for_update()
@@ -227,16 +274,18 @@ def _locked(session: Session, integration_id: UUID) -> Integration:
     return integration
 
 
-def _refuse_revoked(integration: Integration) -> None:
+def refuse_revoked(integration: Integration) -> None:
     if integration.revoked_at is not None:
         raise HTTPException(status_code=409, detail="Integração revogada: crie outra")
 
 
 def _refuse_empty_access(body: IntegrationUpdate) -> None:
-    if not (body.agent_ids or body.team_ids or body.eval_ids or body.data_subjects):
+    released = body.agent_ids or body.team_ids or body.workflow_ids or body.eval_ids
+    if not (released or body.data_subjects):
         raise HTTPException(
             status_code=400,
-            detail="Escolha ao menos um agente, time, suíte de testes ou pedidos do titular",
+            detail="Escolha ao menos um agente, time, workflow, suíte de testes ou pedidos do "
+            "titular",
         )
 
 
@@ -244,9 +293,14 @@ def _apply_access(integration: Integration, body: IntegrationUpdate) -> None:
     integration.name = body.name
     integration.agent_ids = [str(i) for i in body.agent_ids]
     integration.team_ids = [str(i) for i in body.team_ids]
+    integration.workflow_ids = [str(i) for i in body.workflow_ids]
     integration.eval_ids = [str(i) for i in body.eval_ids]
     integration.scopes = integration_scopes(
-        body.agent_ids, body.team_ids, body.eval_ids, body.data_subjects
+        body.agent_ids,
+        body.team_ids,
+        body.eval_ids,
+        body.data_subjects,
+        workflow_ids=body.workflow_ids,
     )
 
 
@@ -260,16 +314,17 @@ def _access_snapshot(integration: Integration) -> dict[str, object]:
         "name": integration.name,
         "agent_ids": integration.agent_ids,
         "team_ids": integration.team_ids,
+        "workflow_ids": integration.workflow_ids,
         "eval_ids": integration.eval_ids,
         "data_subjects": _DATA_SUBJECTS_SCOPE in integration.scopes,
     }
 
 
-def _actor(request: Request) -> str:
+def actor_of(request: Request) -> str:
     return str(getattr(request.state, "user_id", None) or "panel")
 
 
-def _revoked_tokens(request: Request) -> RevokedTokens | None:
+def revoked_tokens_of(request: Request) -> RevokedTokens | None:
     """Cache deste processo, que passa a valer na hora; os outros releem no TTL."""
     return getattr(request.app.state, "revoked_tokens", None)
 
@@ -333,10 +388,11 @@ def issue(body: IntegrationInput, session: SessionDep, request: Request) -> Issu
     resources = [
         *_check_resources(session, body.agent_ids, ConfigKind.agent),
         *_check_resources(session, body.team_ids, ConfigKind.team),
+        *_check_resources(session, body.workflow_ids, ConfigKind.workflow),
     ]
     _check_suites(session, body.eval_ids)
 
-    actor = _actor(request)
+    actor = actor_of(request)
     integration = Integration(id=uuid4(), created_by=actor)
     _apply_access(integration, body)
     session.add(integration)
@@ -365,19 +421,22 @@ def update_access(
 ) -> IntegrationResponse:
     """Muda nome e acesso da integração; vale para as credenciais já emitidas."""
     _refuse_empty_access(body)
-    integration = _locked(session, integration_id)
-    _refuse_revoked(integration)
+    integration = locked_integration(session, integration_id)
+    refuse_revoked(integration)
     # só o que entra agora é conferido: um config já liberado que foi removido depois não
     # pode impedir o owner de mudar o resto
     _check_resources(session, _added(body.agent_ids, integration.agent_ids), ConfigKind.agent)
     _check_resources(session, _added(body.team_ids, integration.team_ids), ConfigKind.team)
+    _check_resources(
+        session, _added(body.workflow_ids, integration.workflow_ids), ConfigKind.workflow
+    )
     _check_suites(session, _added(body.eval_ids, integration.eval_ids))
     before = _access_snapshot(integration)
     _apply_access(integration, body)
     scopes = list(integration.scopes)
     note(request, before=before, after=_access_snapshot(integration))
     session.commit()
-    revoked_tokens = _revoked_tokens(request)
+    revoked_tokens = revoked_tokens_of(request)
     if revoked_tokens is not None:
         revoked_tokens.set_scopes(f"{INTEGRATION_PREFIX}{integration_id}", scopes)
     logger.info("acesso da integração alterado", extra={"integration_id": str(integration_id)})
@@ -389,8 +448,8 @@ def renew(
     integration_id: UUID, body: CredentialRenewal, session: SessionDep, request: Request
 ) -> IssuedIntegration:
     """Emite outra credencial da mesma integração; a anterior vale até o fim da sobreposição."""
-    integration = _locked(session, integration_id)
-    _refuse_revoked(integration)
+    integration = locked_integration(session, integration_id)
+    refuse_revoked(integration)
     now = datetime.now(UTC)
     active = list(
         session.scalars(
@@ -412,10 +471,12 @@ def renew(
             # a que sobrou de uma renovação anterior não ganha prazo novo
             previous.overlap_ends_at = min(previous.overlap_ends_at or overlap_end, overlap_end)
     replaced = [(previous.jti, previous.overlap_ends_at) for previous in active]
-    credential, token = _new_credential(session, integration, body.expires_in_days, _actor(request))
+    credential, token = _new_credential(
+        session, integration, body.expires_in_days, actor_of(request)
+    )
     note(request, credential_id=str(credential.id), overlap_days=body.overlap_days)
     session.commit()
-    revoked_tokens = _revoked_tokens(request)
+    revoked_tokens = revoked_tokens_of(request)
     if revoked_tokens is not None:
         for jti, ends_at in replaced:
             if body.overlap_days == 0 or ends_at is None:
@@ -427,10 +488,14 @@ def renew(
 
 
 def _released_resources(session: Session, integration: Integration) -> list[IssuedResource]:
-    """Agentes e times liberados que seguem publicados, para a tela do token emitido."""
+    """Agentes, times e workflows liberados que seguem publicados, para a tela do token emitido."""
     config_repo = ConfigRepository(session)
     resources = []
-    for config_id in [*integration.agent_ids, *integration.team_ids]:
+    for config_id in [
+        *integration.agent_ids,
+        *integration.team_ids,
+        *integration.workflow_ids,
+    ]:
         config = config_repo.get_config(UUID(config_id))
         if config is not None and config.current_version is not None:
             current = config.current_version
@@ -445,7 +510,7 @@ def revoke_credential(
     integration_id: UUID, credential_id: UUID, session: SessionDep, request: Request
 ) -> IntegrationResponse:
     """Revoga uma credencial só; a integração continua e pode ser renovada."""
-    integration = _locked(session, integration_id)
+    integration = locked_integration(session, integration_id)
     credential = session.get(IntegrationToken, credential_id)
     if credential is None or credential.integration_id != integration_id:
         raise HTTPException(status_code=404, detail="Credencial não encontrada")
@@ -456,10 +521,16 @@ def revoke_credential(
 @router.delete("/{integration_id}", response_model=IntegrationResponse)
 def revoke(integration_id: UUID, session: SessionDep, request: Request) -> IntegrationResponse:
     """Revoga a integração e todas as credenciais; revogar de novo não muda nada."""
-    integration = _locked(session, integration_id)
+    integration = locked_integration(session, integration_id)
     if integration.revoked_at is None:
         integration.revoked_at = datetime.now(UTC)
-        credentials = _credentials(session, [integration_id])[integration_id]
+        # as de teste em uso também caem, e nada mais sai pelo webhook
+        credentials = list(
+            session.scalars(
+                select(IntegrationToken).where(IntegrationToken.integration_id == integration_id)
+            )
+        )
+        outbound.remove(session, integration)
         _revoke(session, credentials, request)
         logger.info("integração revogada", extra={"integration_id": str(integration_id)})
     return _to_response(session, integration)
@@ -474,7 +545,7 @@ def _revoke(session: Session, credentials: list[IntegrationToken], request: Requ
             credential.revoked_at = now
             revoked_jtis.append(credential.jti)
     session.commit()
-    revoked_tokens = _revoked_tokens(request)
+    revoked_tokens = revoked_tokens_of(request)
     if revoked_tokens is not None:
         for jti in revoked_jtis:
             revoked_tokens.revoke_now(jti)

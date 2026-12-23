@@ -23,6 +23,7 @@ from app.routers.feedback import router as feedback_router
 from app.routers.guardrail_checks import router as guardrail_checks_router
 from app.routers.instance import router as instance_router
 from app.routers.instance_guardrails import router as instance_guardrails_router
+from app.routers.integration_webhook import router as integration_webhook_router
 from app.routers.integrations import router as integrations_router
 from app.routers.job_queue import router as job_queue_router
 from app.routers.key_rotation import router as key_rotation_router
@@ -73,6 +74,7 @@ PROTECTED_ROUTERS: list[APIRouter] = [
     eval_tools_router,
     eval_comparisons_router,
     integrations_router,
+    integration_webhook_router,
     key_rotation_router,
     knowledge_bases_router,
     knowledge_connectors_router,

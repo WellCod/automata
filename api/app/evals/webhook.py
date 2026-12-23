@@ -29,6 +29,8 @@ TIMEOUT_S = 10.0
 RETRY_WAITS_S = (1.0, 5.0)
 SIGNATURE_HEADER = "X-Automata-Signature"
 EVENT_HEADER = "X-Automata-Event"
+# id da entrega, igual nas novas tentativas: o destino descarta a repetição (ADR-0057)
+DELIVERY_HEADER = "X-Automata-Delivery"
 
 
 @dataclass(frozen=True)
@@ -72,7 +74,14 @@ def body_for(event: str, data: dict[str, Any], text: str) -> bytes:
     return json.dumps(payload, ensure_ascii=False).encode()
 
 
-def deliver(webhook: Webhook, event: str, body: bytes, *, attempts: int = 3) -> str:
+def deliver(
+    webhook: Webhook,
+    event: str,
+    body: bytes,
+    *,
+    attempts: int = 3,
+    delivery_id: str | None = None,
+) -> str:
     """Manda e devolve o resultado legível: "HTTP 200" ou o motivo da falha."""
     try:
         check_url(webhook.url)
@@ -83,6 +92,8 @@ def deliver(webhook: Webhook, event: str, body: bytes, *, attempts: int = 3) -> 
         SIGNATURE_HEADER: sign(webhook.secret, body),
         EVENT_HEADER: event,
     }
+    if delivery_id is not None:
+        headers[DELIVERY_HEADER] = delivery_id
     result = "sem tentativa"
     for attempt in range(attempts):
         if attempt:
@@ -104,7 +115,5 @@ def deliver(webhook: Webhook, event: str, body: bytes, *, attempts: int = 3) -> 
         # 4xx não melhora repetindo: URL errada, webhook apagado do outro lado
         if 400 <= response.status_code < 500:
             break
-    logger.warning(
-        "webhook da suíte não entregue", extra={"host": host_of(webhook.url), "result": result}
-    )
+    logger.warning("webhook não entregue", extra={"host": host_of(webhook.url), "result": result})
     return result

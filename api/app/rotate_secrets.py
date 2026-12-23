@@ -18,6 +18,7 @@ from app.logging_config import configure_logging
 from app.models.alert import AlertDestination
 from app.models.channel import Channel
 from app.models.eval import EvalSchedule
+from app.models.integration import Integration
 from app.models.knowledge_connector import KnowledgeConnector
 from app.models.mcp_server import McpServer
 from app.secrets import SecretsKeyMissing, on_current_key, reencrypt
@@ -34,6 +35,8 @@ ENCRYPTED: dict[str, InstrumentedAttribute[Any]] = {
     "knowledge_connector_webhook": KnowledgeConnector.webhook_secret_encrypted,
     # credencial do WhatsApp e do Slack (ADR-0044)
     "channel": Channel.credentials_encrypted,
+    # webhook de saída das integrações (ADR-0057)
+    "integration_webhook": Integration.webhook_encrypted,
 }
 
 

@@ -21,7 +21,7 @@ DEFAULT_EXIT_KEYWORDS = ["sair", "apagar meus dados"]
 
 class Channel(Base):
     """Canal de conversa (ADR-0044): um número de WhatsApp ou um app de Slack ligado a
-    um agente ou time."""
+    um agente, time ou workflow."""
 
     __tablename__ = "channel"
 
@@ -121,7 +121,7 @@ class ChannelMessage(Base):
     # customer | agent | system | attendant:<user_id>
     author: Mapped[str] = mapped_column(String(255), nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
-    # received | sent | failed | ignored
+    # entrada: received | processing | review | answered...; saída: sent | failed | ignored
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     run_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
