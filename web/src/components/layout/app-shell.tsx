@@ -14,8 +14,8 @@ const BARE_PAGES = ["/login", "/trocar-senha", "/esqueci-senha", "/redefinir-sen
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  // login, senha provisória, recuperação e convite abrem sem a barra lateral
-  const withSidebar = !BARE_PAGES.includes(pathname);
+  // login, senha provisória, recuperação, convite e link de teste abrem sem a barra lateral
+  const withSidebar = !BARE_PAGES.includes(pathname) && !pathname.startsWith("/teste/");
   return (
     <>
       <PageTitle pathname={pathname} />

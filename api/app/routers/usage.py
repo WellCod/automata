@@ -128,7 +128,7 @@ def export_usage(
             func.count().filter(UsageEvent.cost.is_(None)),
         )
         .join(AgentConfig, AgentConfig.id == UsageEvent.agent_config_id)
-        .where(UsageEvent.period == resolved_period, UsageEvent.eval_run_id.is_(None))
+        .where(UsageEvent.period == resolved_period, UsageEvent.is_conversation)
         .group_by(day, AgentConfig.id, AgentConfig.name, UsageEvent.model_id)
         .order_by(day, AgentConfig.name, AgentConfig.id, UsageEvent.model_id)
     ).all()

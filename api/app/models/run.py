@@ -2,8 +2,20 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, func, text
+from sqlalchemy import (
+    ColumnElement,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    and_,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.config import Base
@@ -12,7 +24,8 @@ from app.models.config import Base
 class AgentRun(Base):
     """Run registrado pelo tracking: status, pendências, bloqueios e a versão que respondeu.
 
-    Runs da suíte têm `eval_run_id` e ficam fora das métricas e da lista de execuções.
+    Runs da suíte (`eval_run_id`) e do link de teste (`share_link_id`) ficam fora das
+    métricas e da lista de execuções: quem lê conversa filtra por `is_conversation`.
     """
 
     __tablename__ = "agent_run"
@@ -43,6 +56,13 @@ class AgentRun(Base):
             postgresql_where=text("observed_by IS NOT NULL"),
         ),
         Index("ix_agent_run_eval_run_id", "eval_run_id"),
+        # só os runs do link de teste (ADR-0059)
+        Index(
+            "ix_agent_run_share_link",
+            "share_link_id",
+            "created_at",
+            postgresql_where=text("share_link_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -84,6 +104,9 @@ class AgentRun(Base):
     eval_run_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("eval_run.id", ondelete="SET NULL"), nullable=True
     )
+    # link de teste em que o visitante falou (ADR-0059). Sem chave estrangeira: criá-la numa
+    # tabela deste tamanho trava as escritas, e o link nunca é apagado sozinho
+    share_link_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     block_detail: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     # regras em observação que teriam barrado (ADR-0063): o run seguiu. O nome das regras fica
     # separado do detalhe para os números sobreviverem à retenção e à exclusão do titular
@@ -96,3 +119,13 @@ class AgentRun(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+    @hybrid_property
+    def is_conversation(self) -> bool:
+        """Se o run é de conversa real, e não da suíte nem de um link de teste."""
+        return self.eval_run_id is None and self.share_link_id is None
+
+    @is_conversation.inplace.expression
+    @classmethod
+    def _is_conversation_expression(cls) -> ColumnElement[bool]:
+        return and_(cls.eval_run_id.is_(None), cls.share_link_id.is_(None))

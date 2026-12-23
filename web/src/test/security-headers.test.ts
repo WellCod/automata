@@ -22,6 +22,17 @@ describe("headers de segurança do painel", () => {
     expect(headers["Strict-Transport-Security"]).toMatch(/^max-age=\d+/);
   });
 
+  it("link de teste fica fora dos buscadores e do Referer, com o resto igual", async () => {
+    const { default: config } = await import("../../next.config");
+    const [everything, share] = await config.headers!();
+    expect(everything.source).toBe("/:path*");
+    expect(share.source).toBe("/teste/:path*");
+    expect(share.headers).toEqual([
+      { key: "X-Robots-Tag", value: "noindex, nofollow" },
+      { key: "Referrer-Policy", value: "no-referrer" },
+    ]);
+  });
+
   it("dev libera unsafe-eval e não envia HSTS", async () => {
     const headers = await headersFor("development");
     expect(headers["Content-Security-Policy"]).toContain("'unsafe-eval'");

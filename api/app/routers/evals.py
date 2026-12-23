@@ -179,7 +179,10 @@ def list_cases(config_id: UUID, session: SessionDep) -> list[EvalCaseResponse]:
 def suggest_case(
     config_id: UUID, run_id: str, request: Request, session: SessionDep
 ) -> EvalCaseSuggestion:
-    """Caso a partir de uma conversa real: o formulário abre preenchido e nada é gravado."""
+    """Caso a partir de uma conversa real ou de um link de teste.
+
+    O formulário abre preenchido e nada é gravado.
+    """
     if _config_or_404(session, config_id).kind == "workflow":
         raise HTTPException(status_code=422, detail="Run de workflow ainda não vira caso")
     agent_run = session.scalars(
@@ -200,7 +203,10 @@ def suggest_case(
     # a sugestão traz a conversa: mesma regra do trace, só o dono ou admin
     enforce = scopes_enforced(request)
     is_admin = "agent_os:admin" in (getattr(request.state, "scopes", None) or [])
-    if enforce and not is_admin and agent_run.user_id != getattr(request.state, "user_id", None):
+    # a do link de teste é aberta a quem edita: o visitante foi avisado de que será lida
+    from_visitor = agent_run.share_link_id is not None
+    is_own = agent_run.user_id == getattr(request.state, "user_id", None)
+    if enforce and not (is_admin or is_own or from_visitor):
         raise HTTPException(status_code=403, detail="Só quem teve a conversa ou um admin")
     suggestion = _suggestion_from(
         get_db(),
@@ -280,7 +286,7 @@ def suggest_cases(
         .where(
             AgentRun.agent_config_id == config_id,
             AgentRun.status == "success",
-            AgentRun.eval_run_id.is_(None),
+            AgentRun.is_conversation,
             AgentRun.parent_run_id.is_(None),
         )
         .order_by(AgentRun.created_at.desc())

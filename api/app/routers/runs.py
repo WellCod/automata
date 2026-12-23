@@ -144,7 +144,7 @@ def can_rate(request: Request, kind: str, run: AgentRun) -> bool:
     return (
         bool(run.run_id)
         and run.parent_run_id is None
-        and run.eval_run_id is None
+        and run.is_conversation
         and run.status not in UNFINISHED
         and not anonymized(run)
         and can_run(request, kind, str(run.agent_config_id))
@@ -357,7 +357,7 @@ def list_runs(
                 can_rate=can_rate(request, config.kind, run),
                 sources=source_entries(sources.get(run.run_id or "", []), request, run),
                 session_id=run.session_id
-                if sees_conversation(request, run.user_id) and run.eval_run_id is None
+                if sees_conversation(request, run.user_id) and run.is_conversation
                 else None,
                 created_at=run.created_at,
             )

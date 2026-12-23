@@ -1,6 +1,6 @@
 ---
 tags: [módulo, privacidade, lgpd]
-adrs: [0032, 0036, 0041, 0043, 0044, 0045, 0054, 0058, 0067]
+adrs: [0032, 0036, 0041, 0043, 0044, 0045, 0054, 0058, 0059, 0067]
 ---
 
 # 12 · Privacidade e LGPD
@@ -33,7 +33,7 @@ Por fora dos pedidos, a instância pode apagar sozinha as conversas antigas (**r
 
 ### Owner, pela página Titulares
 
-1. Digite o id do titular. Para quem usa o painel é o id do usuário (UUID); no WhatsApp, `whatsapp:<número>`; no Slack, `slack:<usuário>`; para uma integração, `integration:<id>`, que não muda quando a credencial é renovada. Se a pessoa tem mais de um id, **Adicionar outro id** junta até 10 no mesmo pedido.
+1. Digite o id do titular. Para quem usa o painel é o id do usuário (UUID); no WhatsApp, `whatsapp:<número>`; no Slack, `slack:<usuário>`; num link de teste, o código `share:…` que a página mostra; para uma integração, `integration:<id>`, que não muda quando a credencial é renovada. Se a pessoa tem mais de um id, **Adicionar outro id** junta até 10 no mesmo pedido.
 2. **Consultar** mostra quantos registros existem, por tabela e por id. Id sem nada guardado aparece como tal: confira se foi digitado certo. Id com formato errado é apontado.
 3. **Exportar** gera o arquivo em segundo plano; baixe na lista de pedidos em até 7 dias.
 4. **Apagar** exige digitar os ids de novo, um por linha. A página espera o pedido terminar e reconta.
@@ -107,6 +107,8 @@ O pseudônimo é `apagado:<16 primeiros caracteres do sha256 do id>`.
 
 Quem tem conta no painel tem também as **sessões** ([módulo 11](../11-acesso-e-seguranca/README.md#sessão-e-renovação)): entram na consulta e na exportação, sem o identificador do token. A exclusão apaga as acabadas e limpa navegador e rede das abertas, sem derrubar quem está usando. Remover a conta apaga todas.
 
+Quem conversou por um **link de teste** ([módulo 07](../07-testes-e-evals/README.md#link-de-teste)) entra também com a visita (`share_visitor`), sem o hash da credencial. A exclusão fecha a visita, cancela a resposta em andamento e espera ela terminar antes de apagar. As mensagens e o custo gastos não voltam ao link.
+
 ### Refazer
 
 `POST /data-subject-requests/{id}/retry` precisa do id em claro, que o pedido não guarda. Ele vem de quem está pedindo ou do dado que ainda existe: a exclusão que falhou deixou linhas com o id, e o sha256 inteiro igual garante que é a mesma pessoa (`find_subject_ids`). Sem nada achado, a rota responde 422 e aceita o id digitado, conferido com o hash.
@@ -132,6 +134,7 @@ Uma vez por dia, com prazo maior que zero:
 - em `agent_run` e `usage_event`, troca o id por `retencao-expirada` e limpa o conteúdo;
 - apaga mensagens de canal e conversas vazias;
 - apaga as perguntas sem resposta que não se repetiram no prazo;
+- apaga as visitas paradas de links de teste;
 - nas avaliações, limpa a pessoa e o comentário e mantém a nota.
 
 ### Redação
@@ -151,6 +154,7 @@ Uma vez por dia, com prazo maior que zero:
 | Formato dos ids e busca do id pelo hash | `api/app/data_subject_ids.py` |
 | Comprovante de exclusão | `api/app/erasure_receipt.py` |
 | Canais no titular e "sair" | `api/app/channels/subject.py`, `channels/service.py` (`wants_out`) |
+| Visitante de link de teste no titular | `api/app/share/subject.py` |
 | Modelo | `api/app/models/data_subject.py` |
 | Retenção | `api/app/retention.py` |
 | Redação | `api/app/privacy.py`, `runtime_privacy.py`, `logging_config.py`, `trace_storage.py`, `telemetry.py` |
@@ -264,6 +268,7 @@ O limite por pessoa segue a mesma regra: a exclusão apaga o `person_key` dos me
 - **Refazer sem o id** depende de ainda haver dado com ele em claro. Usuário final de integração sem memória gravada só tem hash na instância: o painel pede o id.
 - **Comprovante** relata o que a instância registrou. Não é assinado nem afirma conformidade com a lei.
 - **Clientes finais de uma integração:** apagar `integration:<id>` apaga as conversas de todos os clientes daquela integração; a memória `integration:<id>:<end_user>` só sai pelo owner.
+- **Visitante de link de teste** só é achado pelo código que a página mostrou a ele: sem conta, não há outro jeito de ligar a pessoa à conversa.
 - **Pseudônimo e hash** são sha256 sem sal; um telefone é reversível por força bruta, e o hash fica para sempre no histórico de pedidos.
 - **A exportação não é cópia integral:** diagnósticos saem mascarados e a trilha de ações da pessoa não entra.
 - **Arquivo exportado** fica 7 dias no banco, só comprimido.
@@ -284,4 +289,5 @@ Com `CONVERSATION_RETENTION_DAYS` configurado, a retenção também expira os de
 | `api/tests/test_titular_e_trilha.py` | Volume acima do limite do Postgres, autor da conta ativa, prazo de pedido que falhou, arquivo e id limpos pelo poller |
 | `api/tests/test_retencao.py` | Apaga o vencido e mantém as métricas; desligada por padrão; lote OTLP não volta |
 | `api/tests/test_runtime_privacy.py`, `test_viewer_sem_conteudo.py` | Logs, OTLP, Postgres e SSE filtrados; leitor sem conteúdo |
+| `api/tests/test_link_de_teste.py` | Visitante exporta e apaga só a própria conversa, exclusão no meio de uma resposta e retenção |
 | `web/src/test/data-subjects.test.tsx`, `titular-token.test.tsx` | Exclusão só com os ids digitados; vários ids; refazer; conferir o comprovante; origem e prazo; Meus dados com o e-mail |

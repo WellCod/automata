@@ -37,9 +37,22 @@ def _problem(user_id: str) -> str | None:
         return "use whatsapp: e o número só com dígitos, com código do país"
     if prefix == "slack" and not _SLACK.fullmatch(value):
         return "use slack: e o id do usuário no Slack"
+    if prefix == "share" and not _is_visitor(value):
+        return "use o código share:… que a página do link de teste mostra"
     if prefix == "integration":
         return _integration_problem(value)
     return None
+
+
+def _is_visitor(value: str) -> bool:
+    """Se o texto é `<link>:<visitante>`, os dois UUIDs do código do link de teste."""
+    link_id, _, visitor_id = value.partition(":")
+    try:
+        UUID(link_id)
+        UUID(visitor_id)
+    except ValueError:
+        return False
+    return True
 
 
 def _integration_problem(value: str) -> str | None:
@@ -80,6 +93,7 @@ def _id_columns(session: Session) -> Iterable[ColumnElement[Any]]:
     from app.models.feedback import RunFeedback
     from app.models.knowledge_usage import KnowledgeGap
     from app.models.run import AgentRun
+    from app.models.share import ShareVisitor
     from app.models.usage import UsageEvent
     from app.models.user import User
 
@@ -90,6 +104,8 @@ def _id_columns(session: Session) -> Iterable[ColumnElement[Any]]:
             yield table.c.user_id
     yield ChannelConversation.user_id.expression
     yield ChannelMessage.meta["sender"].astext
+    # quem abriu o link de teste e não escreveu só existe aqui
+    yield func.concat("share:", ShareVisitor.link_id, ":", ShareVisitor.id, type_=String)
     yield AgentRun.user_id.expression
     yield RunFeedback.rated_by.expression
     yield KnowledgeGap.user_id.expression

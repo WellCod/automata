@@ -58,7 +58,7 @@ from app.pricing import answered_by, billing_costs, run_cost
 from app.privacy import EXECUTION_ERROR
 from app.repositories.run import RunRepository
 from app.repositories.usage import UsageRepository
-from app.spend_scope import attribution, current_workflow_config
+from app.spend_scope import attribution, current_share_link, current_workflow_config
 from app.workflow_budget import WorkflowBudget, current_workflow_budget
 
 logger = logging.getLogger(__name__)
@@ -127,6 +127,8 @@ class RunRecord:
     # thread que não herda o contexto
     person_key: str | None = None
     workflow_config_id: UUID | None = None
+    # link de teste em que o visitante falou (ADR-0059)
+    share_link_id: UUID | None = None
     # documentos usados e perguntas que as bases não responderam (ADR-0054)
     sources: list[UsedSource] = field(default_factory=list)
     gaps: list[tuple[UUID, str]] = field(default_factory=list)
@@ -188,6 +190,7 @@ def persist(record: RunRecord) -> None:
             block_detail=record.block_detail,
             parent_run_id=record.parent_run_id,
             eval_run_id=record.eval_run_id,
+            share_link_id=record.share_link_id,
             pending_steps=record.pending_steps,
             screened_tools=record.screened_tools,
             observed_by=record.observed_by,
@@ -211,6 +214,7 @@ def persist(record: RunRecord) -> None:
                 eval_run_id=record.eval_run_id,
                 person_key=record.person_key,
                 workflow_config_id=record.workflow_config_id,
+                share_link_id=record.share_link_id,
             )
         if record.run_id and record.sources:
             try:
@@ -713,8 +717,8 @@ class RunTracking:
             used, missed = log.drain()
             sources += used
             gaps += missed
-        if evaluation is not None:
-            # a pergunta da suíte é inventada: não diz o que falta na base
+        if evaluation is not None or current_share_link.get() is not None:
+            # a pergunta da suíte e a de quem testa pelo link não dizem o que falta na base
             sources, gaps = [], []
         leader_cost = run_cost(metrics, self.automata_model_id)
         by_source = billing_costs(metrics, self.automata_model_id, leader_cost)
@@ -1051,6 +1055,7 @@ class TrackedWorkflow(Workflow):
             error_type=error_type,
             session_id=kwargs.get("session_id") or (output.session_id if output else None),
             eval_run_id=evaluation.eval_run_id if evaluation else None,
+            share_link_id=current_share_link.get(),
             pending_steps=pending if status == "paused" else None,
         )
 

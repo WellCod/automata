@@ -94,6 +94,7 @@ class UsageRepository:
         billing_costs: BillingCosts | None = None,
         person_key: str | None = None,
         workflow_config_id: UUID | None = None,
+        share_link_id: UUID | None = None,
     ) -> UsageEvent:
         """Grava o consumo de uma chamada; sem `period`, o mês corrente em UTC."""
         if period is None:
@@ -112,6 +113,7 @@ class UsageRepository:
             billing_costs=billing_costs,
             person_key=person_key,
             workflow_config_id=workflow_config_id,
+            share_link_id=share_link_id,
         )
         self._session.add(event)
         self._session.flush()
@@ -129,7 +131,7 @@ class UsageRepository:
         """Consumo das conversas da instância; sem `since`, os últimos `period_days` dias."""
         if since is None:
             since = datetime.now(UTC) - timedelta(days=period_days)
-        where_clauses = [UsageEvent.created_at >= since, UsageEvent.eval_run_id.is_(None)]
+        where_clauses = [UsageEvent.created_at >= since, UsageEvent.is_conversation]
         if until is not None:
             where_clauses.append(UsageEvent.created_at < until)
         if agent_config_id is not None:
@@ -160,7 +162,7 @@ class UsageRepository:
         include_workflow_steps: bool = False,
     ) -> UsageSummary:
         """Consumo das suítes de teste (ADR-0015), fora do total das conversas."""
-        where_clauses = [UsageEvent.created_at >= since, UsageEvent.eval_run_id.is_not(None)]
+        where_clauses = [UsageEvent.created_at >= since, ~UsageEvent.is_conversation]
         if until is not None:
             where_clauses.append(UsageEvent.created_at < until)
         if agent_config_id is not None:
@@ -186,7 +188,7 @@ class UsageRepository:
         """Consumo das conversas por config no período."""
         if since is None:
             since = datetime.now(UTC) - timedelta(days=period_days)
-        where_clauses = [UsageEvent.created_at >= since, UsageEvent.eval_run_id.is_(None)]
+        where_clauses = [UsageEvent.created_at >= since, UsageEvent.is_conversation]
         if until is not None:
             where_clauses.append(UsageEvent.created_at < until)
         rows = self._session.execute(
@@ -221,7 +223,7 @@ class UsageRepository:
     ) -> list[DailyUsage]:
         """Consumo por dia (UTC), da instância ou de um config; dias sem consumo não aparecem."""
         day = cast(func.timezone("UTC", UsageEvent.created_at), Date).label("day")
-        where_clauses = [UsageEvent.created_at >= since, UsageEvent.eval_run_id.is_(None)]
+        where_clauses = [UsageEvent.created_at >= since, UsageEvent.is_conversation]
         if until is not None:
             where_clauses.append(UsageEvent.created_at < until)
         if agent_config_id is not None:

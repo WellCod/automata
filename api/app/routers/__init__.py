@@ -42,6 +42,7 @@ from app.routers.operations import router as operations_router
 from app.routers.results import router as results_router
 from app.routers.runs import router as runs_router
 from app.routers.sessions import router as sessions_router
+from app.routers.share_links import router as share_links_router
 from app.routers.templates import router as templates_router
 from app.routers.traces import router as traces_router
 from app.routers.usage import router as usage_router
@@ -93,6 +94,7 @@ PROTECTED_ROUTERS: list[APIRouter] = [
     results_router,
     runs_router,
     sessions_router,
+    share_links_router,
     templates_router,
     traces_router,
     usage_router,

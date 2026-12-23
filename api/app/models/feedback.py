@@ -34,7 +34,7 @@ class RunFeedback(Base):
     reason: Mapped[str | None] = mapped_column(String(24), nullable=True)
     # já mascarado: dado pessoal e credencial saem antes de gravar
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # panel | integration | channel
+    # panel | integration | channel | share (visitante do link de teste)
     source: Mapped[str] = mapped_column(String(16), nullable=False)
     # hora do evento na origem: decide entre reações que chegam fora de ordem
     event_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

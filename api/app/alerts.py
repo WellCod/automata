@@ -252,7 +252,7 @@ def recent_runs(session: Session, now: datetime, window_minutes: int) -> list[Re
         .where(
             AgentRun.created_at >= now - timedelta(minutes=window_minutes),
             AgentRun.status.in_(("success", "error")),
-            AgentRun.eval_run_id.is_(None),
+            AgentRun.is_conversation,
         )
         .group_by(AgentRun.agent_config_id)
     )

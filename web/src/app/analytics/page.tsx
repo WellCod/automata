@@ -142,7 +142,7 @@ export default function AnalyticsPage() {
                 ["Duração p50", formatDuration(data.p50_ms)],
                 ["Tokens de execução", numberLabel(data.total_tokens)],
                 ["Embeddings", costLabel(data.embedding_cost ?? null, data.embedding_coverage)],
-                ["Suítes de teste", costLabel(data.eval_cost ?? null, data.eval_coverage)],
+                ["Suítes e links de teste", costLabel(data.eval_cost ?? null, data.eval_coverage)],
               ].map(([label, value]) => (
                 <div key={label}>
                   <dt className="text-muted-foreground text-xs">{label}</dt>

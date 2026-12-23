@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Text, cast, func, or_, select, tuple_
+from sqlalchemy import SQLColumnExpression, Text, cast, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
@@ -43,12 +43,12 @@ class Totals:
     consumption: Consumption
 
 
-def _turn_filter(session_id: str, user_id: str | None) -> list[ColumnElement[bool]]:
+def _turn_filter(session_id: str, user_id: str | None) -> list[SQLColumnExpression[bool]]:
     """Turnos da conversa: sem etapa interna, sem teste e, com `user_id`, só os da pessoa."""
     conditions = [
         AgentRun.session_id == session_id,
         AgentRun.parent_run_id.is_(None),
-        AgentRun.eval_run_id.is_(None),
+        AgentRun.is_conversation,
     ]
     if user_id is not None:
         conditions.append(AgentRun.user_id == user_id)

@@ -102,7 +102,7 @@ class ResultsRepository:
         top_level = (
             _within(AgentRun.created_at, self._window),
             AgentRun.parent_run_id.is_(None),
-            AgentRun.eval_run_id.is_(None),
+            AgentRun.is_conversation,
         )
         volume = select(
             AgentRun.agent_config_id, func.count(distinct(conversation)), func.count()
@@ -165,18 +165,23 @@ class ResultsRepository:
                 ),
             )
             .outerjoin(parent, parent.run_id == step.parent_run_id)
-            .where(_within(UsageEvent.created_at, self._window), UsageEvent.eval_run_id.is_(None))
+            .where(_within(UsageEvent.created_at, self._window), UsageEvent.is_conversation)
         )
         return self._session.execute(self._only(statement, owner).group_by(owner))
 
     def _ratings(self) -> Iterable[Any]:
+        """Notas das conversas; a do link de teste é de homologação e fica no painel do link."""
         statement = select(
             RunFeedback.agent_config_id,
             RunFeedback.own,
             RunFeedback.rating,
             RunFeedback.reason,
             func.count(),
-        ).where(_within(RunFeedback.created_at, self._window), RunFeedback.rating.is_not(None))
+        ).where(
+            _within(RunFeedback.created_at, self._window),
+            RunFeedback.rating.is_not(None),
+            RunFeedback.source != "share",
+        )
         return self._session.execute(
             self._only(statement, RunFeedback.agent_config_id).group_by(
                 RunFeedback.agent_config_id,

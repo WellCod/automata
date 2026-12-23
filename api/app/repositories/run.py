@@ -76,6 +76,7 @@ class RunRepository:
         block_detail: dict[str, Any] | None = None,
         parent_run_id: str | None = None,
         eval_run_id: UUID | None = None,
+        share_link_id: UUID | None = None,
         pending_steps: list[dict[str, Any]] | None = None,
         screened_tools: list[dict[str, Any]] | None = None,
         observed_by: list[str] | None = None,
@@ -99,6 +100,7 @@ class RunRepository:
             block_detail=block_detail,
             parent_run_id=parent_run_id,
             eval_run_id=eval_run_id,
+            share_link_id=share_link_id,
             pending_steps=pending_steps,
             screened_tools=screened_tools,
             observed_by=observed_by,
@@ -120,7 +122,7 @@ class RunRepository:
         stmt = select(AgentRun).where(
             AgentRun.agent_config_id == config_id,
             AgentRun.run_id == run_id,
-            AgentRun.eval_run_id.is_(None),
+            AgentRun.is_conversation,
         )
         return self._session.scalars(stmt).first()
 
@@ -146,7 +148,7 @@ class RunRepository:
                 (UsageEvent.run_id == run_id) & (UsageEvent.agent_config_id == config_id),
                 UsageEvent.run_id.in_(children),
             ),
-            UsageEvent.eval_run_id.is_(None),
+            UsageEvent.is_conversation,
         )
         row = self._session.execute(stmt).one()
         return float(row.total) if row.total is not None and row.events == row.priced else None
@@ -187,6 +189,7 @@ class RunRepository:
         block_detail: dict[str, Any] | None = None,
         parent_run_id: str | None = None,
         eval_run_id: UUID | None = None,
+        share_link_id: UUID | None = None,
         pending_steps: list[dict[str, Any]] | None = None,
         screened_tools: list[dict[str, Any]] | None = None,
         observed_by: list[str] | None = None,
@@ -219,6 +222,7 @@ class RunRepository:
                 block_detail=block_detail,
                 parent_run_id=parent_run_id,
                 eval_run_id=eval_run_id,
+                share_link_id=share_link_id,
                 pending_steps=pending_steps,
                 screened_tools=screened_tools,
                 observed_by=observed_by,
@@ -303,7 +307,7 @@ class RunRepository:
                     func.jsonb_typeof(AgentRun.pending_tools) == "array",
                     func.jsonb_typeof(AgentRun.pending_steps) == "array",
                 ),
-                AgentRun.eval_run_id.is_(None),
+                AgentRun.is_conversation,
             )
             .order_by(AgentRun.created_at.desc())
         )
@@ -329,7 +333,7 @@ class RunRepository:
     ) -> tuple[list[AgentRun], int]:
         """Página de runs do config, mais recentes primeiro, com o total para a paginação."""
         base = select(AgentRun).where(
-            AgentRun.agent_config_id == config_id, AgentRun.eval_run_id.is_(None)
+            AgentRun.agent_config_id == config_id, AgentRun.is_conversation
         )
         if record_id is not None:
             base = base.where(AgentRun.id == record_id)
@@ -379,7 +383,7 @@ class RunRepository:
         base_filter = [
             AgentRun.agent_config_id == config_id,
             AgentRun.created_at >= since,
-            AgentRun.eval_run_id.is_(None),
+            AgentRun.is_conversation,
         ]
         if until is not None:
             base_filter.append(AgentRun.created_at <= until)
@@ -427,7 +431,7 @@ class RunRepository:
         """Contagens por config no período, do que mais rodou ao que menos rodou."""
         if since is None:
             since = datetime.now(UTC) - timedelta(days=period_days)
-        where_clauses = [AgentRun.created_at >= since, AgentRun.eval_run_id.is_(None)]
+        where_clauses = [AgentRun.created_at >= since, AgentRun.is_conversation]
         if until is not None:
             where_clauses.append(AgentRun.created_at < until)
         if config_id is not None:
@@ -478,7 +482,7 @@ class RunRepository:
         """Métricas da instância ou de um recurso; sem `since`, os últimos `period_days` dias."""
         if since is None:
             since = datetime.now(UTC) - timedelta(days=period_days)
-        where_clauses = [AgentRun.created_at >= since, AgentRun.eval_run_id.is_(None)]
+        where_clauses = [AgentRun.created_at >= since, AgentRun.is_conversation]
         if until is not None:
             where_clauses.append(AgentRun.created_at < until)
 
@@ -530,7 +534,7 @@ class RunRepository:
     ) -> list[DailyRunStats]:
         """Runs por dia (UTC); dias sem run não aparecem."""
         day = cast(func.timezone("UTC", AgentRun.created_at), Date).label("day")
-        where_clauses = [AgentRun.created_at >= since, AgentRun.eval_run_id.is_(None)]
+        where_clauses = [AgentRun.created_at >= since, AgentRun.is_conversation]
         if until is not None:
             where_clauses.append(AgentRun.created_at < until)
         if top_level:
@@ -576,7 +580,7 @@ class RunRepository:
         where = [
             AgentRun.status == "blocked",
             AgentRun.created_at >= since,
-            AgentRun.eval_run_id.is_(None),
+            AgentRun.is_conversation,
         ]
         if until is not None:
             where.append(AgentRun.created_at < until)
@@ -606,7 +610,7 @@ class RunRepository:
         where = [
             AgentRun.observed_by.is_not(None),
             AgentRun.created_at >= since,
-            AgentRun.eval_run_id.is_(None),
+            AgentRun.is_conversation,
         ]
         if until is not None:
             where.append(AgentRun.created_at < until)

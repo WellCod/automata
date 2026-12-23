@@ -39,6 +39,7 @@ ERASED_LABELS: dict[str, str] = {
     "integration_deliveries": "Avisos a sistemas integrados",
     "knowledge_gaps": "Perguntas sem resposta",
     "channel_conversations": "Conversas do WhatsApp e do Slack",
+    "share_visitors": "Visitas a links de teste",
     "user_sessions": "Sessões no painel (as abertas ficam, sem navegador nem rede)",
 }
 ANONYMIZED_LABELS: dict[str, str] = {

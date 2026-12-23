@@ -1,6 +1,6 @@
 ---
 tags: [módulo, acesso, segurança]
-adrs: [0005, 0026, 0041, 0042, 0045, 0058]
+adrs: [0005, 0026, 0041, 0042, 0045, 0058, 0059]
 ---
 
 # 11 · Acesso e segurança
@@ -149,6 +149,18 @@ Login, esqueci a senha, redefinição e SSO têm limite por IP; o login também 
 
 O IP do cliente só é lido de proxy confiável (`TRUSTED_PROXIES` na API, `CLIENT_IP_HEADER` no painel). Sem IP conhecido, o limite por IP é pulado para não virar um balde único para todos.
 
+### Link de teste (rota sem conta)
+
+`/share/{id}`, no app externo, é a única conversa sem JWT. O painel a repassa em `/api/share/{id}`, sem nunca mandar a sessão de quem estiver logado.
+
+- O segredo vai depois do `#` do endereço e só viaja no corpo da abertura. O banco guarda o sha256, e a senha opcional, o argon2.
+- A abertura devolve a credencial do visitante, que o painel guarda num cookie `httpOnly` e `SameSite=Strict`, com `Path` só daquele link. Ela não vale em nenhuma outra rota.
+- Link inexistente, vencido, revogado ou com segredo errado responde igual.
+- Por minuto: por IP, 20 aberturas, 5 senhas e 20 mensagens; por link, 30, 15 e 30, contados só depois de o segredo conferir.
+- A página sai com `noindex` e `Referrer-Policy: no-referrer`. CSP e a conferência de `Origin` são as do painel.
+
+Criar, revogar e ler as conversas exige `configs:write` e entra na trilha, sem o segredo ([módulo 07](../07-testes-e-evals/README.md#link-de-teste)).
+
 ### Trilha de auditoria
 
 O `AuditMiddleware` (`api/app/audit.py`) grava depois da resposta, sem o corpo da requisição:
@@ -182,6 +194,7 @@ Do mais externo para o mais interno: bloqueio de WebSocket → request-id → he
 | Rotas | `api/app/routers/auth.py`, `users.py`, `audit.py`, `key_rotation.py` |
 | Revogação e ator | `api/app/integrations.py` (`RevokedTokens`, `RevocationMiddleware`) |
 | Trilha | `api/app/audit.py` |
+| Link de teste | `api/app/routers/share_public.py`, `api/app/share/links.py`, `web/src/lib/bff/share.ts` |
 | IP, limites e WebSocket | `api/app/proxy.py`, `rate_limit.py`, `run_limit.py`, `websocket_guard.py` |
 | Segredos e rotação | `api/app/secrets.py`, `rotate_secrets.py` |
 | Headers e ordem dos middlewares | `api/app/main.py` |
@@ -198,6 +211,7 @@ Do mais externo para o mais interno: bloqueio de WebSocket → request-id → he
 | [0042](../../adr/0042-login-por-oidc.md) | OIDC genérico com PKCE feito pela API, um provedor, papel pelo grupo | SDK do Clerk; SAML; fluxo no Node; SCIM |
 | [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | Senha própria, troca obrigatória, recuperação por e-mail; MFA pelo SSO | — |
 | [0058](../../adr/0058-convite-e-sessoes.md) | Convite por link de uso único, renovação com uso até 12 horas e sessões que se encerram uma a uma | Token longo; sessão opaca no lugar do JWT |
+| [0059](../../adr/0059-link-de-teste.md) | Link de teste com segredo no fragmento e credencial própria do visitante | Conta provisória |
 
 ## 7. Problemas e bugs que resolvemos
 
@@ -336,6 +350,7 @@ A trilha registra as leituras de traces, revisões e aprovações pendentes. A r
 | `api/tests/test_logout.py` | Revogação só da sessão, token sem prefixo, WebSocket fechado |
 | `api/tests/test_senha_do_usuario.py` | Senha provisória, link de uso único e vencido, sem SMTP |
 | `api/tests/test_convite.py` | Uso único com dois aceites ao mesmo tempo, vencido, cancelado, reenviado, assentos, SSO, limite por IP, trilha sem segredo |
+| `api/tests/test_link_de_teste.py` | Segredo e senha fora de banco, log e trilha; credencial que não vale em outra rota; tentativas de senha e limite por IP |
 | `api/tests/test_sessoes.py` | Prazo de 12 horas, folga, abas ao mesmo tempo, recusas, encerrar uma, as outras e pelo owner, retenção, titular |
 | `api/tests/test_oidc.py`, `test_evals_sso.py` | Provedor falso, ES256, troca de chave do provedor, `azp`, provedor na rede interna barrado |
 | `api/tests/test_key_rotation*.py`, `test_secrets_rotation.py`, `test_evals_rotacao.py` | Troca com e sem a chave anterior; toda coluna cifrada está na lista do comando |

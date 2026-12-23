@@ -94,7 +94,7 @@ def version_stats(
     run_filters: list[Any] = [
         AgentRun.agent_config_id == config_id,
         AgentRun.version_id == version.id,
-        AgentRun.eval_run_id.is_(None),
+        AgentRun.is_conversation,
         # run filho (etapa de workflow) não é conversa do agente
         AgentRun.parent_run_id.is_(None),
     ]

@@ -8,6 +8,8 @@ import { compareVersion, type ComparisonResult } from "@/lib/run-comparison";
 vi.mock("@/lib/api/client", () => ({
   default: { GET: vi.fn(), POST: vi.fn() },
 }));
+// tem o próprio teste; aqui o GET falso devolve versões para qualquer rota
+vi.mock("@/components/share-links", () => ({ ShareLinks: () => null }));
 vi.mock("@/lib/run-comparison", () => ({ compareVersion: vi.fn() }));
 
 import client from "@/lib/api/client";

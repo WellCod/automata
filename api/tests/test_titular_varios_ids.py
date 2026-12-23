@@ -113,6 +113,7 @@ def test_id_invalido_e_apontado_e_nada_e_pedido(api: TestClient) -> None:
         ([str(uuid4()), "integration:loja"], ["id 2", "integration:loja"]),
         ([f"{integration}:com espaço"], ["id 1"]),
         (["slack:", "  "], ["id 1", "id 2"]),
+        ([f"share:{uuid4()}", "share:loja:ana"], ["id 1", "id 2", "link de teste"]),
         (["a\x00b"], ["id 1"]),
         ([], ["pelo menos um"]),
         ([f"pessoa-{n}" for n in range(11)], ["até 10"]),

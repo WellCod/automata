@@ -14,6 +14,7 @@ Não vão para produção: `api/tests/**`, `web/e2e/**`, `scripts/**`, `docker-c
 - P2 Remetente de canal (WhatsApp, Slack). Controls: o texto das mensagens que chegam pelo webhook do canal. Trusted for: conversar com o agente do canal; os dados dele são só dele.
 - P3 Conteúdo de terceiros. Controls: páginas, arquivos e documentos de conectores indexados nas bases, resultados e descrições de ferramentas MCP, respostas de provedores. Trusted for: nada; é dado, nunca instrução.
 - P4 Usuário final de uma integração. Controls: a mensagem e o `factory_input.end_user` que o sistema integrador repassa. Trusted for: a própria conversa e a própria memória.
+- P11 Visitante de um link de teste. Controls: a mensagem e o comentário que manda pela página pública. Trusted for: a própria conversa com a versão daquele link.
 - P5 Token de integração (sistema da empresa). Controls: chamadas REST e `/mcp` com scopes por recurso (`agents:<id>:run`, `evals:<id>:run`, `data_subjects:request`). Trusted for: ler e rodar só os configs liberados.
 - P6 Leitor (viewer). Controls: leituras no painel. Trusted for: configurações, métricas e suíte, sem conteúdo de conversa.
 - P7 Editor. Controls: prompts, configs, bases, suíte, publicação e atendimento de conversas. Trusted for: tudo o que não é da instância (usuários, chaves, MCP, piso, orçamentos, trilha, titulares).
@@ -138,6 +139,18 @@ Não vão para produção: `api/tests/**`, `web/e2e/**`, `scripts/**`, `docker-c
   - I3 Corpo limitado na leitura e limite por IP antes do trabalho. Enforced: `api/app/routers/channel_hooks.py` `_body`, `_limit_ip`, `api/app/routers/connector_webhook.py` `_read_body`.
   - I4 Canal ou conector inexistente responde igual a assinatura errada. Enforced: `_not_found` nos dois routers.
 - sinks: run de agente pago, resposta enviada ao remetente, sincronização de conector
+
+### S11 Link de teste
+- paths: `api/app/routers/share_public.py`, `api/app/routers/share_links.py`, `api/app/share/**`, `web/src/lib/bff/share.ts`, `web/src/app/api/share/**`, `web/src/app/teste/**`
+- reached by: P1, P11, P7, P8
+- input: segredo e senha do link, credencial do visitante, mensagem e comentário
+- invariants:
+  - I1 A conversa exige a credencial de um visitante daquele link; o id dele é gerado no servidor. Enforced: `api/app/share/links.py` `identify`, `enter`.
+  - I2 O segredo, a senha e a credencial só ficam como hash e não aparecem em log, trilha, URL da API nem em resposta depois da criação. Enforced: `api/app/share/links.py`, `api/app/routers/share_public.py` `SharePublicRoute`, `web/src/lib/bff/share.ts`.
+  - I3 Mensagens e custo são conferidos no banco antes do run, com a linha do link travada. Enforced: `api/app/share/links.py` `reserve`, `api/app/share/budget.py` `ShareBudgetGuardrail`.
+  - I4 O run usa a versão fixa, sem memória e sem ferramenta sob aprovação. Enforced: `api/app/share/chat.py` `_target`, `api/app/agents/factory.py` `load_version`.
+  - I5 Link revogado, vencido, inexistente ou com segredo errado responde igual, e a revogação cancela a resposta em andamento. Enforced: `api/app/share/links.py` `unavailable`, `api/app/share/chat.py` `_run`.
+- sinks: run de agente pago, ferramenta MCP aceita na criação, comentário lido pela equipe
 
 ### S8 Titular e memória
 - paths: `api/app/data_subjects.py`, `api/app/data_subject_ids.py`, `api/app/erasure_receipt.py`, `api/app/routers/data_subjects.py`, `api/app/routers/memories.py`, `api/app/agents/memory.py`, `api/app/agents/memory_admin.py`, `api/app/retention.py`

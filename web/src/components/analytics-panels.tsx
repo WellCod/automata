@@ -21,7 +21,11 @@ import { formatDuration, formatTotalUsd } from "@/lib/format";
 import { resourceLink } from "@/lib/workspace-url";
 
 type CostQuery = NonNullable<paths["/api/v1/metrics/costs"]["get"]["parameters"]["query"]>;
-const sources = { runs: "Execuções", evals: "Suítes de teste", embeddings: "Embeddings" } as const;
+const sources = {
+  runs: "Execuções",
+  evals: "Suítes e links de teste",
+  embeddings: "Embeddings",
+} as const;
 const billingOrigins = {
   openai: "OpenAI direta",
   azure_openai: "Azure OpenAI",

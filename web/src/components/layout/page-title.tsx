@@ -44,6 +44,8 @@ const DETAIL_PAGES: Record<string, { fallback: string; queryKey: string }> = {
   conhecimento: { fallback: "Base de conhecimento", queryKey: "knowledge-bases" },
   // a conversa não tem nome
   sessoes: { fallback: "Conversa", queryKey: "session" },
+  // link de teste: quem abre é de fora, e o título não diz o que está atrás dele
+  teste: { fallback: "Conversa de teste", queryKey: "share" },
 };
 
 /** Título da aba: a página (ou o item aberto) e o nome da instância. */

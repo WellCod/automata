@@ -696,6 +696,10 @@ export default function AgentEditPage() {
                 hasUnsavedChanges={isDirty}
                 canPublish={canPublish}
                 canRunSuite={canRunSuite}
+                onMakeCase={(runId) => {
+                  setCaseFromRun(runId);
+                  setTab("testes");
+                }}
               />
             </div>
           </TabsContent>
