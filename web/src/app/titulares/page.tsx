@@ -14,8 +14,8 @@ export default function DataSubjectsPage() {
           exclusão. O titular é o id do usuário no run: o id (UUID) de quem usa o painel, que
           aparece na página Usuários, <code>whatsapp:&lt;número&gt;</code> ou{" "}
           <code>slack:&lt;id&gt;</code> nos canais e <code>integration:&lt;id&gt;</code> no sistema
-          integrado. A mesma pessoa pode ter mais de um: faça o pedido para cada id dela (COM-10).
-          Só owners veem esta página.
+          integrado. A mesma pessoa pode ter mais de um: junte até 10 ids dela num pedido só. A
+          exclusão concluída tem um comprovante para baixar. Só owners veem esta página.
         </p>
         <DataSubjectsPanel />
       </main>

@@ -3,6 +3,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
+import {
+  ReceiptActions,
+  RetryButton,
+  type RetryRequest,
+  splitIds,
+  SubjectIdNeededError,
+} from "@/components/data-subject-request-actions";
 import { LimitNotice } from "@/components/ui/limit-notice";
 import { Button } from "@/components/ui/button";
 import client from "@/lib/api/client";
@@ -34,6 +41,14 @@ export const COUNT_LABELS: Record<string, string> = {
   eval_cases_unlinked: "Casos de teste desligados",
   caller_budget: "Orçamento por quem chama",
   user_sessions: "Sessões no painel",
+  goals: "Metas",
+  aggregate_metrics: "Métricas diárias",
+  component_metrics: "Métricas por componente",
+  channel_messages: "Mensagens de canal",
+  channel_conversations: "Conversas de canal",
+  integration_deliveries: "Avisos a integrações",
+  otlp_batches: "Traces na fila de envio",
+  audit_events: "Linhas da trilha",
 };
 
 const STATUS_LABELS: Record<string, string> = {
@@ -42,6 +57,14 @@ const STATUS_LABELS: Record<string, string> = {
   done: "Pronto",
   failed: "Falhou",
   expired: "Arquivo vencido",
+};
+
+const ITEM_STATUS_LABELS: Record<string, string> = {
+  pending: "na fila",
+  running: "rodando",
+  done: "pronto",
+  failed: "falhou",
+  expired: "vencido",
 };
 
 export const SOURCE_LABELS: Record<string, string> = {
@@ -106,21 +129,25 @@ export function InventoryView({ inventory }: { inventory: SubjectInventory }) {
 }
 
 export function SubjectActions({
-  userId,
+  userIds,
   onErase,
 }: {
-  userId: string;
+  userIds: string[];
   onErase: (requestId: string) => void;
 }) {
   const id = useId();
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
   const [typed, setTyped] = useState("");
+  const typedIds = splitIds(typed);
+  const confirmed =
+    userIds.every((userId) => typedIds.includes(userId)) &&
+    typedIds.every((typedId) => userIds.includes(typedId));
 
   const exportData = useMutation({
     mutationFn: async () => {
-      const result = await client.POST("/api/v1/data-subjects/{user_id}/export", {
-        params: { path: { user_id: userId } },
+      const result = await client.POST("/api/v1/data-subject-requests", {
+        body: { kind: "export", user_ids: userIds },
       });
       if (result.error)
         throw new Error(apiErrorMessage(result.error, "Falha ao pedir a exportação"));
@@ -134,9 +161,8 @@ export function SubjectActions({
 
   const erase = useMutation({
     mutationFn: async () => {
-      const result = await client.POST("/api/v1/data-subjects/{user_id}/erase", {
-        params: { path: { user_id: userId } },
-        body: { confirm: typed },
+      const result = await client.POST("/api/v1/data-subject-requests", {
+        body: { kind: "erase", user_ids: userIds, confirm: typedIds },
       });
       if (result.error) throw new Error(apiErrorMessage(result.error, "Falha ao pedir a exclusão"));
       return result.data.id;
@@ -174,11 +200,14 @@ export function SubjectActions({
             modelo guardam.
           </p>
           <label htmlFor={`${id}-confirm`} className="text-muted-foreground text-[12px]">
-            Digite {userId} para confirmar
+            {userIds.length === 1
+              ? `Digite ${userIds[0]} para confirmar`
+              : `Digite os ${userIds.length} ids, um por linha, para confirmar`}
           </label>
-          <input
+          <textarea
             id={`${id}-confirm`}
             className={inputCls}
+            rows={userIds.length}
             value={typed}
             autoComplete="off"
             onChange={(e) => setTyped(e.target.value)}
@@ -186,7 +215,7 @@ export function SubjectActions({
           <div className="flex gap-2">
             <Button
               variant="destructive"
-              disabled={typed !== userId || erase.isPending}
+              disabled={!confirmed || erase.isPending}
               onClick={() => erase.mutate()}
             >
               Apagar definitivamente
@@ -217,13 +246,45 @@ function requestTotal(r: DataSubjectRequest): number {
   );
 }
 
+/** Os ids do pedido; com mais de um, cada um traz a própria situação. */
+function RequestSubjects({ request }: { request: DataSubjectRequest }) {
+  const subjects = request.subjects;
+  return (
+    <ul className="flex flex-col gap-0.5">
+      {subjects.map((subject) => (
+        <li key={subject.subject_hash} className="break-all">
+          {subject.subject ?? (
+            <span
+              className="text-muted-foreground font-mono text-[12px]"
+              title={subject.subject_hash}
+            >
+              hash {subject.subject_hash.slice(0, 12)}
+            </span>
+          )}
+          {subjects.length > 1 && (
+            <span
+              className={`text-[11px] ${subject.status === "failed" ? "text-destructive" : "text-muted-foreground"}`}
+            >
+              {" "}
+              · {ITEM_STATUS_LABELS[subject.status] ?? subject.status}
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function RequestsTable({
   requests,
-  downloadHref = (id) => `/api/api/v1/data-subject-requests/${id}/download`,
+  fileBase = "/api/api/v1/data-subject-requests",
+  retry,
   showRequester = true,
 }: {
   requests: DataSubjectRequest[];
-  downloadHref?: (id: string) => string;
+  /** Rota dos arquivos do pedido: a do owner ou a do próprio usuário. */
+  fileBase?: string;
+  retry?: RetryRequest;
   showRequester?: boolean;
 }) {
   if (requests.length === 0)
@@ -251,19 +312,29 @@ export function RequestsTable({
             <tr key={request.id} className="border-border border-t align-top">
               <td className="py-1.5 pr-3">
                 {request.kind === "erase" ? "Exclusão" : "Exportação"}
-              </td>
-              <td className="py-1.5 pr-3">
-                {request.subject ?? (
-                  <span
-                    className="text-muted-foreground font-mono text-[12px]"
-                    title={request.subject_hash}
-                  >
-                    hash {request.subject_hash.slice(0, 12)}
+                <span
+                  className="text-muted-foreground block font-mono text-[11px]"
+                  title={request.id}
+                >
+                  {request.id.slice(0, 8)}
+                </span>
+                {request.retry_of_id && (
+                  <span className="text-muted-foreground block text-[11px]">
+                    refaz {request.retry_of_id.slice(0, 8)}
                   </span>
                 )}
               </td>
               <td className="py-1.5 pr-3">
+                <RequestSubjects request={request} />
+              </td>
+              <td className="py-1.5 pr-3">
                 {STATUS_LABELS[request.status] ?? request.status}
+                {request.retried_by_id && (
+                  <span className="text-muted-foreground">
+                    {" "}
+                    · refeito em {request.retried_by_id.slice(0, 8)}
+                  </span>
+                )}
                 {request.status === "done" && request.counts && (
                   <span className="text-muted-foreground">
                     {" "}
@@ -294,12 +365,16 @@ export function RequestsTable({
                 {request.kind === "export" && request.status === "done" && (
                   <a
                     className="text-accent underline"
-                    href={downloadHref(request.id)}
+                    href={`${fileBase}/${request.id}/download`}
                     title={`Vale até ${when(request.expires_at)}`}
                   >
                     Baixar
                   </a>
                 )}
+                {request.kind === "erase" && request.status === "done" && (
+                  <ReceiptActions request={request} href={`${fileBase}/${request.id}/receipt`} />
+                )}
+                {retry && request.can_retry && <RetryButton request={request} retry={retry} />}
               </td>
             </tr>
           ))}
@@ -312,18 +387,25 @@ export function RequestsTable({
   );
 }
 
+// teto da API para os ids de um pedido
+const MAX_SUBJECT_IDS = 10;
+
 export function DataSubjectsPanel() {
   const id = useId();
-  const [query, setQuery] = useState("");
-  const [userId, setUserId] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const [typedIds, setTypedIds] = useState([""]);
+  const [userIds, setUserIds] = useState<string[]>([]);
   const inventory = useQuery({
-    queryKey: ["data-subject", userId],
-    enabled: userId !== null,
+    queryKey: ["data-subject", userIds],
+    enabled: userIds.length > 0,
     queryFn: async () => {
-      const result = await client.GET("/api/v1/data-subjects/{user_id}", {
-        params: { path: { user_id: userId ?? "" } },
+      const result = await client.POST("/api/v1/data-subjects/inventory", {
+        body: { user_ids: userIds },
       });
-      if (result.error) throw new Error("Falha ao consultar o titular. Apenas owners têm acesso.");
+      if (result.error)
+        throw new Error(
+          apiErrorMessage(result.error, "Falha ao consultar o titular. Apenas owners têm acesso."),
+        );
       return result.data;
     },
   });
@@ -339,48 +421,109 @@ export function DataSubjectsPanel() {
     if (finished) void refetch();
   }, [finished, refetch]);
 
+  const retry: RetryRequest = async (requestId, retryIds) => {
+    const result = await client.POST("/api/v1/data-subject-requests/{request_id}/retry", {
+      params: { path: { request_id: requestId } },
+      body: { user_ids: retryIds },
+    });
+    if (result.error) {
+      const message = apiErrorMessage(result.error, "Falha ao refazer o pedido");
+      throw result.response.status === 422 ? new SubjectIdNeededError(message) : new Error(message);
+    }
+    await queryClient.invalidateQueries({ queryKey: REQUESTS });
+  };
+
   return (
     <div className="flex flex-col gap-4">
       <form
         className="flex flex-col gap-1.5"
         onSubmit={(e) => {
           e.preventDefault();
-          if (query.trim()) setUserId(query.trim());
+          const filled = typedIds.map((value) => value.trim()).filter(Boolean);
+          if (filled.length > 0) setUserIds([...new Set(filled)]);
         }}
       >
-        <label htmlFor={`${id}-user`} className="text-foreground text-[13px]">
-          Id do titular
-        </label>
-        <div className="flex gap-2">
-          <input
-            id={`${id}-user`}
-            className={inputCls}
-            value={query}
-            placeholder="ana@cliente.com"
-            autoComplete="off"
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <Button type="submit" variant="strong" disabled={!query.trim()}>
+        {typedIds.map((typedId, index) => (
+          <div key={index} className="flex flex-col gap-1.5">
+            <label htmlFor={`${id}-user-${index}`} className="text-foreground text-[13px]">
+              {index === 0 ? "Id do titular" : `Outro id da mesma pessoa (${index + 1})`}
+            </label>
+            <div className="flex gap-2">
+              <input
+                id={`${id}-user-${index}`}
+                className={inputCls}
+                value={typedId}
+                placeholder={index === 0 ? "ana@cliente.com" : "whatsapp:5511999990000"}
+                autoComplete="off"
+                onChange={(e) =>
+                  setTypedIds(
+                    typedIds.map((value, position) =>
+                      position === index ? e.target.value : value,
+                    ),
+                  )
+                }
+              />
+              {index > 0 && (
+                <Button
+                  type="button"
+                  aria-label={`Remover o id ${index + 1}`}
+                  onClick={() => setTypedIds(typedIds.filter((_, position) => position !== index))}
+                >
+                  Remover
+                </Button>
+              )}
+            </div>
+          </div>
+        ))}
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="submit"
+            variant="strong"
+            disabled={typedIds.every((value) => !value.trim())}
+          >
             Consultar
+          </Button>
+          <Button
+            type="button"
+            disabled={typedIds.length >= MAX_SUBJECT_IDS}
+            onClick={() => setTypedIds([...typedIds, ""])}
+          >
+            Adicionar outro id
           </Button>
         </div>
       </form>
 
-      {userId !== null && (
+      {userIds.length > 0 && (
         <section
           aria-labelledby={`${id}-found`}
           className="border-border flex flex-col gap-3 rounded border px-4 py-3"
         >
           <h2 id={`${id}-found`} className="text-foreground text-sm font-medium break-all">
-            {userId}
+            {userIds.length === 1 ? userIds[0] : `${userIds.length} ids da mesma pessoa`}
           </h2>
           {inventory.isLoading && <p className="text-muted-foreground text-[13px]">Consultando…</p>}
           {inventory.error && (
-            <p className="text-destructive text-[13px]">{inventory.error.message}</p>
+            <p role="alert" className="text-destructive text-[13px]">
+              {inventory.error.message}
+            </p>
           )}
-          {inventory.data && <InventoryView inventory={inventory.data} />}
+          {inventory.data?.subjects.map((subject) => (
+            <div key={subject.user_id} className="flex flex-col gap-1">
+              {userIds.length > 1 && subject.total > 0 && (
+                <h3 className="text-foreground text-[13px] font-medium break-all">
+                  {subject.user_id}
+                </h3>
+              )}
+              <InventoryView inventory={subject} />
+            </div>
+          ))}
           {inventory.data && inventory.data.total > 0 && (
-            <SubjectActions userId={userId} onErase={setErasing} />
+            <SubjectActions
+              // outra pessoa consultada não herda a confirmação digitada
+              key={userIds.join("\n")}
+              userIds={userIds}
+              onErase={setErasing}
+            />
           )}
         </section>
       )}
@@ -391,10 +534,10 @@ export function DataSubjectsPanel() {
         </h2>
         <p className="text-muted-foreground text-[12px]">
           O arquivo exportado fica 7 dias e depois sai do banco junto com o id em claro. A exclusão
-          nunca guarda o id, só o hash.
+          nunca guarda o id, só o hash. Pedido que falhou e arquivo vencido podem ser refeitos.
         </p>
         {requests.error && <p className="text-destructive text-[13px]">{requests.error.message}</p>}
-        {requests.data && <RequestsTable requests={requests.data} />}
+        {requests.data && <RequestsTable requests={requests.data} retry={retry} />}
       </section>
     </div>
   );
