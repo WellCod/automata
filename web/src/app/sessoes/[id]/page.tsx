@@ -19,7 +19,7 @@ const STATUS_LABEL: Record<string, string> = {
   cancelled: "Cancelada",
   blocked: "Bloqueada",
 };
-const CHANNEL_LABEL: Record<string, string> = { whatsapp: "WhatsApp", slack: "Slack" };
+const CHANNEL_LABEL: Record<string, string> = { whatsapp: "WhatsApp", slack: "Slack", web: "site" };
 
 const when = (iso: string) =>
   new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });

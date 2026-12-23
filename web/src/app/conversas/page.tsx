@@ -197,6 +197,12 @@ function Conversation({
           <label className="text-foreground text-[12px] font-medium" htmlFor="resposta">
             Responder pelo canal
           </label>
+          {conversation.visitor_reachable === false && (
+            <span className="text-[11px] text-amber-600 dark:text-amber-400">
+              A sessão do visitante no site terminou. A resposta fica gravada, mas só aparece para
+              ele se o site o identificar de novo.
+            </span>
+          )}
           {conversation.window_closes_at && (
             <span className="text-muted-foreground text-[11px]">
               Texto livre até {when(conversation.window_closes_at)}, pela janela de 24 horas do
@@ -241,8 +247,8 @@ export default function ConversationsPage() {
       </header>
       <main className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 py-6">
         <p className="text-muted-foreground text-[13px]">
-          Conversas do WhatsApp e do Slack. As que passaram para uma pessoa esperam em &quot;Com
-          atendente&quot;: o agente não responde até alguém devolver a conversa.
+          Conversas do WhatsApp, do Slack e do chat do site. As que passaram para uma pessoa esperam
+          em &quot;Com atendente&quot;: o agente não responde até alguém devolver a conversa.
         </p>
         <div role="tablist" aria-label="Situação" className="flex flex-wrap gap-2">
           {TABS.map((tabOption) => (

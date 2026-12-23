@@ -42,6 +42,7 @@ export const COUNT_LABELS: Record<string, string> = {
   caller_budget: "Orçamento por quem chama",
   user_sessions: "Sessões no painel",
   share_visitors: "Visitas a links de teste",
+  widget_visitors: "Sessões do chat do site",
   goals: "Metas",
   aggregate_metrics: "Métricas diárias",
   component_metrics: "Métricas por componente",

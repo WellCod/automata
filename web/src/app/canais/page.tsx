@@ -5,6 +5,12 @@ import { Plus } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { PersonLimitField, PersonLimitText } from "@/components/person-limit";
+import {
+  parseSiteChat,
+  SiteChatFields,
+  SiteChatInstall,
+  siteChatForm,
+} from "@/components/site-chat-settings";
 import { Button } from "@/components/ui/button";
 import { PasswordInput } from "@/components/ui/password-input";
 import { Badge } from "@/components/ui/status-badge";
@@ -17,13 +23,17 @@ import {
   useChannels,
   useSaveChannel,
   useTranscriptionModels,
+  type WebSettings,
 } from "@/lib/api/channels";
 import { apiErrorMessage } from "@/lib/api/errors";
 import { parseUsd, usdText } from "@/lib/usd-input";
 
 const inputCls =
   "w-full rounded border border-border bg-[var(--input)] px-3 py-1.5 text-[13px] text-foreground placeholder:text-muted-foreground focus:border-accent focus:outline-none";
-type ChannelKind = "whatsapp" | "slack";
+type ChannelKind = "whatsapp" | "slack" | "web";
+const KINDS: ChannelKind[] = ["whatsapp", "slack", "web"];
+const channelKind = (value: string | undefined): ChannelKind =>
+  KINDS.find((kind) => kind === value) ?? "whatsapp";
 
 const labelCls = "text-foreground flex flex-col gap-1 text-[12px] font-medium";
 
@@ -66,7 +76,7 @@ interface FormProps {
 function ChannelForm({ channel, onDone }: FormProps) {
   const { data: responders = [] } = useResponders();
   const save = useSaveChannel();
-  const [kind, setKind] = useState<ChannelKind>(channel?.kind === "slack" ? "slack" : "whatsapp");
+  const [kind, setKind] = useState<ChannelKind>(channelKind(channel?.kind));
   const [name, setName] = useState(channel?.name ?? "");
   const [configId, setConfigId] = useState(channel?.config_id ?? "");
   const [creds, setCreds] = useState<Record<string, string>>({});
@@ -91,10 +101,15 @@ function ChannelForm({ channel, onDone }: FormProps) {
   const [personLimit, setPersonLimit] = useState(usdText(channel?.person_monthly_usd));
   const [limitError, setLimitError] = useState<string | null>(null);
 
+  // endereços, aparência, limites e teto do chat do site (ADR-0060)
+  const [siteChat, setSiteChat] = useState(() => siteChatForm(channel?.web_settings));
+
   function submit() {
     let personMonthlyUsd: number | null;
+    let webSettings: WebSettings | null;
     try {
       personMonthlyUsd = parseUsd(personLimit);
+      webSettings = kind === "web" ? parseSiteChat(siteChat) : null;
     } catch (error) {
       setLimitError((error as Error).message);
       return;
@@ -116,6 +131,7 @@ function ChannelForm({ channel, onDone }: FormProps) {
       person_monthly_usd: personMonthlyUsd,
       transcription_model: (kind === "whatsapp" && transcriptionModel) || null,
       business_account_id: (kind === "whatsapp" && accountId.trim()) || null,
+      web_settings: webSettings,
     };
     const args =
       channel === null
@@ -153,10 +169,11 @@ function ChannelForm({ channel, onDone }: FormProps) {
             className={inputCls}
             value={kind}
             disabled={channel !== null}
-            onChange={(e) => setKind(e.target.value === "slack" ? "slack" : "whatsapp")}
+            onChange={(e) => setKind(channelKind(e.target.value))}
           >
             <option value="whatsapp">WhatsApp</option>
             <option value="slack">Slack</option>
+            <option value="web">Chat no site</option>
           </select>
         </label>
         <label className={labelCls}>
@@ -189,7 +206,11 @@ function ChannelForm({ channel, onDone }: FormProps) {
         </label>
       </div>
 
-      <fieldset className="flex flex-col gap-2">
+      {kind === "web" && (
+        <SiteChatFields value={siteChat} onChange={setSiteChat} className={inputCls} />
+      )}
+
+      <fieldset className={kind === "web" ? "hidden" : "flex flex-col gap-2"}>
         <legend className="text-foreground mb-1 text-[12px] font-medium">
           Credencial {channel ? "(vazio mantém a atual)" : ""}
         </legend>
@@ -410,13 +431,21 @@ function ChannelRow({ channel, onEdit }: { channel: Channel; onEdit: () => void 
         </Badge>
         <span className="text-muted-foreground">responde: {channel.config_name}</span>
       </div>
-      <p className="text-muted-foreground text-[12px] break-all">
-        Webhook: <code className="text-foreground">{webhookUrl(channel)}</code>
-      </p>
+      {channel.kind === "web" ? (
+        <SiteChatInstall channel={channel} />
+      ) : (
+        <p className="text-muted-foreground text-[12px] break-all">
+          Webhook: <code className="text-foreground">{webhookUrl(channel)}</code>
+        </p>
+      )}
       <PersonLimitText value={channel.person_monthly_usd} />
       <div className="flex flex-wrap gap-2">
         <Button size="xs" onClick={() => test.mutate()} disabled={test.isPending}>
-          {test.isPending ? "Testando…" : "Testar credencial"}
+          {test.isPending
+            ? "Testando…"
+            : channel.kind === "web"
+              ? "Conferir canal"
+              : "Testar credencial"}
         </Button>
         <Button size="xs" onClick={onEdit}>
           Editar
@@ -460,9 +489,10 @@ export default function ChannelsPage() {
       </header>
       <main className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-6 py-6">
         <p className="text-muted-foreground text-[13px]">
-          Um canal liga um agente, time ou workflow a um número de WhatsApp ou a um app de Slack.
-          Cadastre no provedor o endereço do webhook mostrado aqui; a credencial fica cifrada e não
-          volta para a tela. Só owners veem esta página.
+          Um canal liga um agente, time ou workflow a um número de WhatsApp, a um app de Slack ou ao
+          chat de um site. No WhatsApp e no Slack, cadastre no provedor o endereço do webhook
+          mostrado aqui; a credencial fica cifrada e não volta para a tela. No site, cole o trecho
+          mostrado aqui. Só owners veem esta página.
         </p>
         {editing !== null && (
           <ChannelForm

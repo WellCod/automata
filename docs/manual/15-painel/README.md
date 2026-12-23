@@ -73,6 +73,7 @@ O `gen:api` roda `api/scripts/export_openapi.py` com o Python do venv da API (pr
 | `web/src/app/api/**` | O BFF: `[...proxy]` genérico, `auth/*`, `health` |
 | `web/src/app/hooks/channels/[id]` | Webhook público dos canais ([módulo 08](../08-conversas/README.md)) |
 | `web/src/app/teste/[id]`, `web/src/app/api/share/[id]` | Página do link de teste, sem sessão nem menu, e o BFF dela ([módulo 11](../11-acesso-e-seguranca/README.md#link-de-teste-rota-sem-conta)) |
+| `web/src/app/widget/[id]`, `web/src/app/api/widget/[id]`, `web/public/widget*` | Chat do site: página do `iframe` em HTML próprio, sem React, o BFF dela e o script que o cliente cola ([módulo 11](../11-acesso-e-seguranca/README.md#chat-do-site-rota-sem-conta-em-outro-site)). Os arquivos de `public/` não passam pelo build: têm de rodar como estão no navegador |
 | `web/src/proxy.ts` | Confere a sessão antes de toda página e rota ([módulo 11](../11-acesso-e-seguranca/README.md#o-bff-do-painel)) |
 | `web/src/components/` | Componentes por funcionalidade; `ui/` tem os de base; `layout/` tem casca, menu, tema e busca |
 | `web/src/lib/api/` | Client gerado (`client.ts`, `schema.d.ts`), erros e hooks por área |

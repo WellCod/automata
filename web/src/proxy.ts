@@ -2,6 +2,7 @@ import { type JWTPayload } from "jose";
 import { NextRequest, NextResponse } from "next/server";
 
 import { csrfCheck, verifyToken } from "@/lib/bff/request-auth";
+import { DENY_FRAME, isWidgetPage, WIDGET_FILES } from "@/lib/bff/widget-frame";
 
 export { verifyToken };
 
@@ -16,6 +17,13 @@ export async function proxy(req: NextRequest) {
 
   const csrfError = csrfCheck(req);
   if (csrfError) return csrfError;
+
+  // chat do site (ADR-0060): a página decide os próprios cabeçalhos de enquadramento, então
+  // só o endereço exato chega nela. O resto do prefixo, em qualquer caixa, para aqui
+  if (/^\/widget(\/|$)/i.test(pathname) && !isWidgetPage(pathname)) {
+    return new NextResponse("Não encontrado", { status: 404, headers: DENY_FRAME });
+  }
+  if (isWidgetPage(pathname) || WIDGET_FILES.includes(pathname)) return NextResponse.next();
 
   if (
     PUBLIC_PAGES.some((page) => pathname.startsWith(page)) ||
