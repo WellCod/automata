@@ -1,5 +1,5 @@
 from app.models.alert import AlertDestination, AlertEpisode, AlertSent, AlertThreshold
-from app.models.audit import AuditEvent
+from app.models.audit import AuditEvent, AuditExport
 from app.models.caller_budget import CallerBudget
 from app.models.channel import Channel, ChannelConversation, ChannelMessage
 from app.models.channel_activity import ChannelActivity
@@ -34,6 +34,7 @@ from app.models.widget import WidgetVisitor
 
 __all__ = [
     "AuditEvent",
+    "AuditExport",
     "AlertDestination",
     "AlertEpisode",
     "AlertSent",

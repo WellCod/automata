@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { ModelOption } from "@/components/model-option";
 import client from "@/lib/api/client";
 import type { components } from "@/lib/api/schema.d.ts";
 
@@ -112,9 +113,7 @@ export function ConversationEditor({
             >
               <option value="">O mesmo do agente</option>
               {models.map((modelId) => (
-                <option key={modelId} value={modelId}>
-                  {modelId}
-                </option>
+                <ModelOption key={modelId} id={modelId} current={value.summary_model} />
               ))}
             </select>
           </label>

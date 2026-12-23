@@ -52,6 +52,8 @@ class Scope:
     INSTANCE_ADMIN = "instance:admin"
     # trilha de auditoria (ADR-0041): só owner
     AUDIT_READ = "audit:read"
+    # destino externo da trilha (ADR-0062): define para onde ela sai, só owner
+    AUDIT_ADMIN = "audit:admin"
     # canais de conversa (ADR-0044): a credencial fala pela empresa, só owner
     CHANNELS_ADMIN = "channels:admin"
     # quem atende as conversas passadas pelo agente (ADR-0044): owner e editor

@@ -1,6 +1,6 @@
 ---
 tags: [módulo, agentes]
-adrs: [0002, 0004, 0006, 0008, 0011, 0019, 0027, 0029, 0031, 0034, 0040, 0041, 0045]
+adrs: [0002, 0004, 0006, 0008, 0011, 0019, 0027, 0029, 0031, 0034, 0040, 0041, 0045, 0068]
 ---
 
 # 01 · Agentes
@@ -175,13 +175,20 @@ A matriz fica no código:
 
 | Modelo | Pensamento estendido | Saída estruturada | Visão |
 |---|---|---|---|
+| claude-fable-5-2, claude-opus-5-6, claude-sonnet-5-6, claude-haiku-5-5 | sim (sempre pensa) | sim | sim |
+| gpt-6.3-astra, gpt-6.2-sol, gpt-6.1-terra, gpt-6-luna | não | sim | sim |
 | claude-opus-4-7 | sim (adaptativo) | sim | sim |
 | claude-sonnet-4-6 | sim (adaptativo) | sim | sim |
 | claude-haiku-4-5 | não | sim | sim |
-| gpt-4o | não | sim | sim |
-| gpt-4o-mini | não | sim | sim |
-| o3 | não | sim | não |
-| o3-mini | não | sim | não |
+| gpt-4o (sai em 14/01/2027) | não | sim | sim |
+| gpt-4o-mini (sai em 14/01/2027) | não | sim | sim |
+| o3 (desligado em 11/12/2026) | não | sim | não |
+| o3-mini (desligado em 23/10/2026) | não | sim | não |
+
+- **Claude 5:** pensa sempre. "Pensamento estendido" só decide se o resumo do raciocínio aparece. Cada chamada pede `drop_block`: quando a janela, a compactação ou a memória mudam o histórico, a Anthropic descarta o raciocínio antigo em vez de responder 400. A saída vai até 16 mil tokens, com o raciocínio incluído.
+- **GPT-6:** vai pela Responses API com `store=False`, para a conversa não ficar guardada na OpenAI.
+- **Modelo com data para sair:** `GET /api/v1/models/shutdowns` devolve a data e o substituto. O painel não oferece o desligado e avisa quem o usa; a versão antiga continua abrindo.
+- **Recusa do provedor:** vira uma frase na resposta, em vez de texto vazio.
 
 - **Modelo fora da matriz** (lançamento novo, Azure OpenAI, endpoint compatível) entra pela variável `EXTRA_MODELS`, sem nova versão do Automata.
 - **Prazo do provedor:** 120 s e uma nova tentativa do SDK.
@@ -201,7 +208,7 @@ A matriz fica no código:
 | Factory e montagem do agente | `api/app/agents/factory.py` |
 | Gravação de run e consumo | `api/app/agents/tracking.py` |
 | Lista de agentes sem restart | `api/app/agents/registry.py`, `api/app/main.py` |
-| Modelos, capabilities e extras | `api/app/agents/models_map.py`, `capabilities.py`, `extra_models.py` |
+| Modelos, capabilities e extras | `api/app/agents/models_map.py`, `capabilities.py`, `provider_models.py`, `shutdowns.py`, `extra_models.py` |
 | Respostas gravadas (replay) | `api/app/agents/replay.py`, `api/fixtures/` |
 | Preço e teto de custo | `api/app/pricing.py`, `api/app/agents/run_cost.py` |
 | Saída estruturada | `api/app/agents/output_schema.py` |
@@ -232,6 +239,13 @@ A matriz fica no código:
 | [0055](../../adr/0055-ciclo-de-vida-da-configuracao.md) | Arquivar em vez de apagar; importação que só grava rascunho | Apagar de vez; importar por id |
 
 ## 7. Problemas e bugs que resolvemos
+
+### Agente em modelo desligado, sem aviso
+
+- **Sintoma:** agentes em `o3` e `o3-mini` falhavam em toda conversa, e o painel continuava oferecendo os dois.
+- **Causa:** a matriz é escrita à mão, e a data de desligamento do provedor não estava em lugar nenhum.
+- **Solução:** datas e substitutos no código, aviso no seletor e em **Saúde da instância**, e os modelos atuais na matriz.
+- **Onde:** [ADR-0068](../../adr/0068-modelos-atuais-e-desligamento.md).
 
 ### Nenhum agente aparecia no AgentOS
 
@@ -357,7 +371,7 @@ A matriz fica no código:
 
 ## 8. Limitações conhecidas
 
-- **Matriz de modelos no código.** Modelo novo exige `EXTRA_MODELS` ou uma versão nova do Automata, e o mesmo vale para os preços.
+- **Matriz de modelos no código.** Modelo novo exige `EXTRA_MODELS` ou uma versão nova do Automata, e o mesmo vale para os preços e as datas de desligamento. GPT-6 por `EXTRA_MODELS` vai pela Chat Completions, que não combina ferramenta com raciocínio.
 - **Linter só avisa.** Não roda ao salvar nem ao publicar, e casa por pedaço de palavra: "claude" dentro de um nome próprio também dispara o aviso.
 - **Teto de custo aproximado.** Usa o preço do modelo principal e deixa de fora reserva, compressão, classificador e membros de time. Pode passar do teto pelo custo de uma chamada.
 - **Canário:**

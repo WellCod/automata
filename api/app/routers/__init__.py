@@ -4,6 +4,7 @@ from app.routers.alert_thresholds import router as alert_thresholds_router
 from app.routers.alerts import router as alerts_router
 from app.routers.approvals import router as approvals_router
 from app.routers.audit import router as audit_router
+from app.routers.audit_destination import router as audit_destination_router
 from app.routers.budget import router as budget_router
 from app.routers.caller_budgets import router as caller_budgets_router
 from app.routers.canary import router as canary_router
@@ -56,6 +57,7 @@ PROTECTED_ROUTERS: list[APIRouter] = [
     alert_thresholds_router,
     approvals_router,
     audit_router,
+    audit_destination_router,
     budget_router,
     canary_router,
     channels_router,

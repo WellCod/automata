@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.agents.capabilities import validate_capabilities
 from app.agents.models_map import has_provider_key
+from app.agents.shutdowns import is_retired
 from app.evals.runner import execute
 from app.evals.service import EvalRunRefused, prepare_run, snapshot
 from app.models.config import AgentConfig
@@ -22,11 +23,13 @@ from app.schemas.eval import EvalRunCreate, ModelComparisonCreate
 
 
 def _model_problems(model_id: str, payload: ConfigPayload) -> list[str]:
-    """Por que o modelo não serve a esta versão: fora da matriz, sem capability ou sem chave."""
+    """Por que o modelo não serve: fora da matriz, sem capability, desligado ou sem chave."""
     try:
         problems = validate_capabilities(model_id, payload.capabilities)
     except ValueError as exc:
         return [str(exc)]
+    if is_retired(model_id):
+        problems.append(f"'{model_id}' foi desligado pelo provedor")
     if not has_provider_key(model_id):
         problems.append(f"'{model_id}' está sem chave do provedor na instância")
     return problems

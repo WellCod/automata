@@ -16,11 +16,13 @@ from typing import Literal
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from app import job_queue, mailer
+from app import audit_export, job_queue, mailer
 from app.agents.models_map import demo_replay, key_env_of, supported_models
+from app.agents.shutdowns import is_retired, shutdown_of
 from app.alerts import CHANNEL_MIN_FAILURES
 from app.channels.health import failing_channels
 from app.heartbeat import POLLER_STALE_S
+from app.instance_budget import published_models
 from app.models.alert import AlertDestination
 from app.models.channel import Channel, ChannelMessage
 from app.models.config import AgentConfig
@@ -31,7 +33,17 @@ from app.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
-PartKey = Literal["database", "poller", "ingest_worker", "retention", "backup", "queue", "channels"]
+PartKey = Literal[
+    "database",
+    "poller",
+    "ingest_worker",
+    "retention",
+    "backup",
+    "queue",
+    "channels",
+    "audit_export",
+    "models",
+]
 # attention: ainda não dá para dizer que funciona. off: desligada na configuração
 PartStatus = Literal["ok", "attention", "failing", "off"]
 SetupKey = Literal[
@@ -238,6 +250,73 @@ def _channels(session: Session, now: datetime) -> PartHealth:
     )
 
 
+def _audit_export(session: Session, now: datetime) -> PartHealth:
+    """Envio da trilha: último lote aceito, atraso e motivo da última falha (ADR-0062)."""
+    state = audit_export.read_state(session)
+    if state is None:
+        return PartHealth("audit_export", "off", "Nenhum destino configurado em Auditoria.")
+    backlog = state.backlog
+    waiting = "Nada na fila."
+    late = False
+    if backlog.oldest_at is not None:
+        delay = max(now - backlog.oldest_at, timedelta())
+        # quem começou do início manda eventos antigos por um tempo: com lote aceito há pouco,
+        # é fila andando, não atraso
+        last_progress = state.last_sent_at or state.start_from
+        late = (
+            delay > audit_export.LATE_AFTER
+            and last_progress is not None
+            and now - last_progress > audit_export.LATE_AFTER
+        )
+        waiting = f"{backlog.count_text()} na fila, o mais antigo há {_delay_text(delay)}."
+    # perda antiga continua na página Auditoria; aqui ela não pode acusar atenção para sempre
+    recent_loss = state.lost_at is not None and now - state.lost_at <= timedelta(days=30)
+    lost = f" A retenção apagou sem o destino receber: {state.lost_events}." if recent_loss else ""
+    status: PartStatus
+    if not state.enabled:
+        status, message = "attention", f"Pausado. {waiting}"
+    elif not poller_enabled():
+        status, message = "failing", f"O poller, que envia, está desligado. {waiting}"
+    elif state.failures:
+        persistent = late or state.failures >= audit_export.ALERT_AFTER_FAILURES
+        status = "failing" if persistent else "attention"
+        message = f"A última tentativa falhou ({state.last_error}). {waiting}"
+    else:
+        status, message = ("failing" if late else "attention" if lost else "ok"), waiting
+    return PartHealth("audit_export", status, f"{message}{lost}", state.last_sent_at)
+
+
+def _models(session: Session, now: datetime) -> PartHealth:
+    """Modelo publicado que o provedor já desligou ou marcou para desligar (ADR-0068)."""
+    if demo_replay():
+        return PartHealth("models", "off", "O modo demo não chama provedor.")
+    retired: list[str] = []
+    leaving: list[str] = []
+    for model_id in sorted(published_models(session)):
+        shutdown = shutdown_of(model_id)
+        if shutdown is None:
+            continue
+        is_gone = is_retired(model_id, now.date())
+        verb = "saiu" if is_gone else "sai"
+        (retired if is_gone else leaving).append(
+            f"{model_id} {verb} em {shutdown.shutdown_on:%d/%m/%Y}, troque por {shutdown.successor}"
+        )
+    if not retired and not leaving:
+        return PartHealth("models", "ok", "Nenhum modelo publicado com data para sair.")
+    status: PartStatus = "failing" if retired else "attention"
+    return PartHealth("models", status, f"{'; '.join([*retired, *leaving])}.")
+
+
+def _delay_text(delay: timedelta) -> str:
+    """Atraso na maior unidade que couber: minutos, horas ou dias."""
+    minutes = int(delay.total_seconds() // 60)
+    if minutes < 60:
+        return _count_text(max(minutes, 1), "minuto", "minutos")
+    if minutes < 48 * 60:
+        return _count_text(minutes // 60, "hora", "horas")
+    return _count_text(minutes // (24 * 60), "dia", "dias")
+
+
 _CHECKS: tuple[tuple[PartKey, Callable[[Session, datetime], PartHealth]], ...] = (
     ("database", _database),
     ("poller", _poller),
@@ -246,6 +325,8 @@ _CHECKS: tuple[tuple[PartKey, Callable[[Session, datetime], PartHealth]], ...] =
     ("backup", _backup),
     ("queue", _queue),
     ("channels", _channels),
+    ("audit_export", _audit_export),
+    ("models", _models),
 )
 
 

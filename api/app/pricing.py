@@ -5,10 +5,10 @@ Anthropic e OpenAI devolvem tokens, não custo. Sem a tabela, o custo de um run
 real ficava vazio, e com ele o analytics e o orçamento.
 
 Preços de referência em dólar por milhão de tokens, da lista pública de cada
-provedor em 2026-10. `MODEL_PRICES` sobrescreve modelo a modelo, para contrato
+provedor em 2026-12. `MODEL_PRICES` sobrescreve modelo a modelo, para contrato
 com desconto ou preço que mudou:
 
-    MODEL_PRICES='{"claude-sonnet-4-6": {"input": 2.5, "output": 12}}'
+    MODEL_PRICES='{"claude-sonnet-5-6": {"input": 1.8, "output": 9}}'
 """
 
 import json
@@ -27,13 +27,41 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
-class ModelPrice:
-    # dólar por milhão de tokens
+class LongPromptPrice:
+    """Preço da chamada inteira quando o prompt passa do limite do provedor (ADR-0068)."""
+
+    above_tokens: int
     input: float
     output: float
 
 
+@dataclass(frozen=True)
+class ModelPrice:
+    # dólar por milhão de tokens
+    input: float
+    output: float
+    long_prompt: LongPromptPrice | None = None
+
+    def cost(self, input_tokens: int, output_tokens: int) -> float:
+        """Custo de uma chamada, na faixa do tamanho do prompt dela."""
+        rate = self.long_prompt
+        if rate is None or input_tokens <= rate.above_tokens:
+            return (input_tokens * self.input + output_tokens * self.output) / 1_000_000
+        return (input_tokens * rate.input + output_tokens * rate.output) / 1_000_000
+
+
+_GPT_6_LONG_PROMPT = 272_000
+
+
 _PRICES: dict[str, ModelPrice] = {
+    "claude-fable-5-2": ModelPrice(input=8.0, output=40.0),
+    "claude-opus-5-6": ModelPrice(input=4.0, output=20.0),
+    "claude-sonnet-5-6": ModelPrice(input=2.0, output=10.0),
+    "claude-haiku-5-5": ModelPrice(0.10, 0.50, LongPromptPrice(100_000, 0.50, 2.50)),
+    "gpt-6.3-astra": ModelPrice(8.0, 40.0, LongPromptPrice(_GPT_6_LONG_PROMPT, 16.0, 60.0)),
+    "gpt-6.2-sol": ModelPrice(2.0, 10.0, LongPromptPrice(_GPT_6_LONG_PROMPT, 4.0, 15.0)),
+    "gpt-6.1-terra": ModelPrice(1.0, 5.0, LongPromptPrice(_GPT_6_LONG_PROMPT, 2.0, 7.5)),
+    "gpt-6-luna": ModelPrice(0.10, 0.50, LongPromptPrice(_GPT_6_LONG_PROMPT, 0.20, 0.75)),
     "claude-opus-4-7": ModelPrice(input=5.0, output=25.0),
     "claude-sonnet-4-6": ModelPrice(input=3.0, output=15.0),
     "claude-haiku-4-5": ModelPrice(input=1.0, output=5.0),
@@ -104,13 +132,17 @@ def missing_prices(model_ids: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def estimate_cost(model_id: str | None, input_tokens: int, output_tokens: int) -> float | None:
-    """Custo pelos tokens; None para modelo sem preço (não inventa um valor)."""
+    """Custo pelos tokens; None para modelo sem preço (não inventa um valor).
+
+    Com preço por faixa, os tokens contam como uma chamada só. Total somado de várias pode
+    cair na faixa de cima: o orçamento erra para mais, nunca para menos.
+    """
     if model_id is None:
         return None
     price = prices().get(model_id)
     if price is None:
         return None
-    return (input_tokens * price.input + output_tokens * price.output) / 1_000_000
+    return price.cost(input_tokens, output_tokens)
 
 
 def _field(entry: Any, name: str) -> Any:
@@ -123,16 +155,17 @@ def run_cost(metrics: Any, default_model_id: str | None) -> float | None:
 
     Com modelo reserva, parte do consumo pode ser de outro modelo: cada entrada de
     `RunMetrics.details` é precificada pelo próprio id. Sem detalhe, vale o total no
-    modelo configurado, como antes.
+    modelo configurado, como antes. O detalhe vem primeiro porque o custo do total só soma
+    as chamadas que já vieram com valor: a de um modelo sem ele ficaria de fora.
     """
     if metrics is None:
         return None
     reported = _field(metrics, "cost")
-    if reported is not None:
-        return float(reported)
     details = _field(metrics, "details") or {}
     entries = [entry for group in details.values() for entry in group or []]
     if not entries:
+        if reported is not None:
+            return float(reported)
         return estimate_cost(
             default_model_id,
             int(_field(metrics, "input_tokens") or 0),

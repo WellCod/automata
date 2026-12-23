@@ -69,6 +69,10 @@ const LABELS: [RegExp, string][] = [
   [/^(POST|PUT|DELETE) \/api\/v1\/knowledge-/, "Mexeu em base de conhecimento"],
   [/^(POST|PUT|DELETE) \/api\/v1\/alert-destinations/, "Mexeu em destino de aviso"],
   [/^PUT \/api\/v1\/alert-thresholds/, "Mudou limite de aviso"],
+  [/^PUT \/api\/v1\/audit\/destination$/, "Mudou destino da trilha"],
+  [/^PATCH \/api\/v1\/audit\/destination$/, "Pausou ou retomou o envio da trilha"],
+  [/^POST \/api\/v1\/audit\/destination\/test$/, "Testou destino da trilha"],
+  [/^DELETE \/api\/v1\/audit\/destination$/, "Removeu destino da trilha"],
   [/^DELETE \/api\/v1\/alert-thresholds/, "Tirou limite próprio de aviso"],
   [/\/runs\/\{[a-z_]+\}\/continue$/, "Decidiu aprovação"],
 ];
@@ -101,6 +105,7 @@ export const ACTION_FILTERS: { value: string; label: string }[] = [
   { value: "budget", label: "Orçamentos" },
   { value: "/continue", label: "Aprovações" },
   { value: "/alert-", label: "Alertas" },
+  { value: "/audit/destination", label: "Envio da trilha" },
 ];
 
 type Detail = Record<string, unknown>;

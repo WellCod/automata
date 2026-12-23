@@ -46,12 +46,12 @@ Acesse `http://localhost:3000` e faça login com as credenciais acima.
 
 | Agente | Modelo | Uso esperado |
 |--------|--------|-------------|
-| Analista Financeiro | claude-opus-4-7 | Análises de balanço, valuation, due diligence |
-| Redator de Conteúdo | claude-sonnet-4-6 | Posts LinkedIn, e-mail marketing, scripts |
-| Atendimento ao Cliente | claude-haiku-4-5 | Dúvidas, reclamações, solicitações |
-| Suporte Técnico | claude-haiku-4-5 | Incidentes de software e infraestrutura |
-| Assistente de Código | claude-sonnet-4-6 | Revisão, debugging, implementação |
-| Pedidos e Trocas | claude-haiku-4-5 | Consulta um pedido e abre a troca, com aprovação de uma pessoa |
+| Analista Financeiro | claude-opus-5-6 | Análises de balanço, valuation, due diligence |
+| Redator de Conteúdo | claude-sonnet-5-6 | Posts LinkedIn, e-mail marketing, scripts |
+| Atendimento ao Cliente | claude-haiku-5-5 | Dúvidas, reclamações, solicitações |
+| Suporte Técnico | claude-haiku-5-5 | Incidentes de software e infraestrutura |
+| Assistente de Código | claude-sonnet-5-6 | Revisão, debugging, implementação |
+| Pedidos e Trocas | claude-haiku-5-5 | Consulta um pedido e abre a troca, com aprovação de uma pessoa |
 
 O **Pedidos e Trocas** só existe com `DEMO_REPLAY=true`: a ferramenta dele vem de um servidor MCP de mentira, dentro da própria API (`api/app/mcp/demo.py`), cadastrado como **Pedidos da loja**. Os pedidos são inventados e abrir a troca não grava nada.
 
@@ -88,9 +88,9 @@ As respostas pré-gravadas estão em `api/fixtures/`:
 
 | Arquivo | Usado por |
 |---------|-----------|
-| `claude-opus-4-7.json` | Analista Financeiro |
-| `claude-sonnet-4-6.json` | Redator de Conteúdo, Assistente de Código |
-| `claude-haiku-4-5.json` | Atendimento ao Cliente, Suporte Técnico |
+| `claude-opus-5-6.json` | Analista Financeiro |
+| `claude-sonnet-5-6.json` | Redator de Conteúdo, Assistente de Código |
+| `claude-haiku-5-5.json` | Atendimento ao Cliente, Suporte Técnico |
 | `default.json` | Fallback para qualquer outro modelo |
 | `roteiro.json` | Perguntas casadas com a resposta e a ferramenta |
 

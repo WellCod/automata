@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from app import audit
 from app.authz import Scope, require_scopes
+from app.csv_cells import safe_cell
 from app.db import SessionDep
 from app.models.config import AgentConfig, AgentConfigVersion
 from app.models.integration import Integration
@@ -169,6 +170,17 @@ def list_events(
 
 
 _EXPORT_MAX = 50_000
+# campo de `audit.exported` -> cabeçalho da coluna
+_CSV_COLUMNS = {
+    "created_at": "quando",
+    "actor": "quem",
+    "action": "acao",
+    "config_id": "config",
+    "status_code": "status",
+    "ip": "ip",
+    "request_id": "request_id",
+    "detail": "detalhe",
+}
 
 
 @router.get("/export", response_class=Response)
@@ -197,27 +209,13 @@ def export_events(
     )
     csv_buffer = io.StringIO()
     writer = csv.writer(csv_buffer, delimiter=";")
-    writer.writerow(["quando", "quem", "acao", "config", "status", "ip", "request_id", "detalhe"])
+    writer.writerow(_CSV_COLUMNS.values())
     for event in rows:
-        values = [
-            event.created_at.isoformat(),
-            event.actor or "",
-            event.action,
-            str(event.config_id or ""),
-            event.status_code,
-            event.ip or "",
-            event.request_id or "",
-            json.dumps(event.detail, ensure_ascii=False) if event.detail else "",
-        ]
-        # célula começando com = + - @ vira fórmula no Excel
-        writer.writerow(
-            [
-                "'" + value
-                if isinstance(value, str) and value[:1] in ("=", "+", "-", "@")
-                else value
-                for value in values
-            ]
-        )
+        values = audit.exported(event)
+        if values["detail"] is not None:
+            values["detail"] = json.dumps(values["detail"], ensure_ascii=False)
+        # neutralizar fórmula é do CSV: o envio contínuo manda o valor como ele é
+        writer.writerow([safe_cell(values[field]) for field in _CSV_COLUMNS])
     return Response(
         content="\ufeff" + csv_buffer.getvalue(),
         media_type="text/csv; charset=utf-8",

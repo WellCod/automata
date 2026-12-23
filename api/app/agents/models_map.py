@@ -6,12 +6,26 @@ from agno.models.base import Model
 from agno.models.openai import OpenAIChat
 
 from app.agents.extra_models import ExtraModel, extra_models
+from app.agents.provider_models import (
+    CurrentClaude,
+    CurrentOpenAI,
+    current_claude,
+    current_openai,
+)
 from app.billing_source import model_billing_label
 from app.schemas.config import CapabilityFlags
 from app.settings import demo_replay as demo_replay
 
 # matriz fixa: id do painel e classe do Agno que fala com o provedor
 _SUPPORTED: dict[str, type[Model]] = {
+    "claude-fable-5-2": CurrentClaude,
+    "claude-opus-5-6": CurrentClaude,
+    "claude-sonnet-5-6": CurrentClaude,
+    "claude-haiku-5-5": CurrentClaude,
+    "gpt-6.3-astra": CurrentOpenAI,
+    "gpt-6.2-sol": CurrentOpenAI,
+    "gpt-6.1-terra": CurrentOpenAI,
+    "gpt-6-luna": CurrentOpenAI,
     "claude-opus-4-7": Claude,
     "claude-sonnet-4-6": Claude,
     "claude-haiku-4-5": Claude,
@@ -74,7 +88,23 @@ def resolve_model(model_id: str, capabilities: CapabilityFlags | None = None) ->
     model_class = _SUPPORTED.get(model_id)
     if model_class is None:
         raise ValueError(f"model_id '{model_id}' não suportado. Suportados: {supported_models()}")
-    if capabilities is not None and capabilities.extended_thinking and model_class is Claude:
+    show_thinking = capabilities is not None and capabilities.extended_thinking
+    if model_class is CurrentClaude:
+        return current_claude(
+            model_id,
+            show_thinking=show_thinking,
+            provider=model_billing_label("anthropic"),
+            timeout=PROVIDER_TIMEOUT_SECONDS,
+            client_params={"max_retries": PROVIDER_SDK_RETRIES},
+        )
+    if model_class is CurrentOpenAI:
+        return current_openai(
+            model_id,
+            provider=model_billing_label("openai"),
+            timeout=PROVIDER_TIMEOUT_SECONDS,
+            max_retries=PROVIDER_SDK_RETRIES,
+        )
+    if show_thinking and model_class is Claude:
         return Claude(
             id=model_id,
             thinking=_thinking(model_id),
@@ -138,7 +168,7 @@ def provider_of(model_id: str) -> str:
     extra = extra_models().get(model_id)
     if extra is not None:
         return extra.provider
-    return "anthropic" if _SUPPORTED.get(model_id) is Claude else "openai"
+    return "anthropic" if issubclass(_SUPPORTED.get(model_id, Model), Claude) else "openai"
 
 
 def key_env_of(model_id: str) -> str:

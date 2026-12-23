@@ -75,7 +75,7 @@ Num segundo clone, com outro nome de projeto, outra faixa de rede e o painel em 
 
 Feito em 2026-11-16 com o banco do ambiente de prints (migration 0058): três backups seguidos com `BACKUP_KEEP_DAILY=2` deixaram os dois mais novos no bucket; o último foi restaurado num `pgvector/pgvector:pg17` vazio. A versão do Alembic, as contagens de `agent_config`, `agent_run`, `ai.agno_sessions`, `knowledge_content` e `audit_event` e os vetores da base bateram com a origem, e `python -m app.migrate` da imagem da API rodou sem nada a aplicar.
 
-### Ensaio da Fase 55
+### Ensaio isolado
 
 O ensaio usou o checkout `0e8a690`, Postgres 17 com pgvector, dados fictícios e um emulador S3 na rede do projeto Compose. O painel de ensaio ficou acessível apenas em loopback, com TLS local.
 

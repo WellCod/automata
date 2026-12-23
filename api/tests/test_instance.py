@@ -108,6 +108,7 @@ def test_parte_desligada_aparece_como_desligada_e_nao_como_falha(
         "backup",
         "queue",
         "channels",
+        "audit_export",
     }
     body = client.get("/api/v1/instance/health").json()
     # a ponta sai do alembic: com o número fixo, toda migration nova quebraria este teste

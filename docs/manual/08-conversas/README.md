@@ -268,6 +268,13 @@ Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso
 
 ## 7. Problemas e bugs que resolvemos
 
+### Erro interno do modelo enviado como resposta
+
+- **Sintoma:** com o provedor do modelo fora do ar, a pessoa recebia no WhatsApp ou no Slack o texto do erro, e não o aviso para tentar de novo.
+- **Causa:** o Agno não levanta exceção quando o modelo falha: devolve o erro como texto do run, e o canal o tratava como resposta.
+- **Solução:** run que termina em erro vira o aviso de falha, em agente, time e workflow. A mensagem de guardrail e a de orçamento continuam saindo, porque são escritas para quem lê.
+- **Onde:** `_answer`, em `api/app/channels/service.py`, com teste nos três canais.
+
 ### Rajada de mensagens respondida fora de ordem
 
 - **Sintoma:** quem escrevia "oi", "meu pedido" e "é o 4421" recebia três respostas, às vezes trocadas, e cada uma sem ver as outras.

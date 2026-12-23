@@ -21,7 +21,7 @@ from uuid import UUID
 from agno.scheduler.cron import compute_next_run, validate_cron_expr, validate_timezone
 from sqlalchemy.orm import Session
 
-from app import alerts, outbound
+from app import alerts, audit_export, outbound
 from app.agents import memory_admin
 from app.channels import reviews as channel_reviews
 from app.channels import service as channel_service
@@ -228,6 +228,8 @@ async def run_forever(poll_seconds: int = POLL_SECONDS) -> None:
         # orçamento e pico de erro dos destinos de aviso (ADR-0021), no mesmo minuto
         await asyncio.to_thread(alerts.poll_once)
         await asyncio.to_thread(_resume_deliveries)
+        # trilha para o destino externo (ADR-0062), em thread própria: não espera a rede aqui
+        audit_export.wake()
         # mensagem de canal que ficou sem resposta num deploy (OPS-07)
         # em tarefa própria: esperar os agentes responderem atrasaria os avisos e a suíte
         if resuming is None or resuming.done():

@@ -202,6 +202,58 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/audit/destination": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read Destination
+     * @description Destino, atraso e última falha; nulo quando não há destino.
+     */
+    get: operations["read_destination_api_v1_audit_destination_get"];
+    /**
+     * Save Destination
+     * @description Liga o envio ou troca a URL; o segredo de assinatura é devolvido uma vez.
+     */
+    put: operations["save_destination_api_v1_audit_destination_put"];
+    post?: never;
+    /**
+     * Delete Destination
+     * @description Tira o destino; a trilha fica, e a retenção volta ao prazo normal.
+     */
+    delete: operations["delete_destination_api_v1_audit_destination_delete"];
+    options?: never;
+    head?: never;
+    /**
+     * Set Destination Status
+     * @description Pausa ou retoma o envio, sem perder o ponto em que parou.
+     */
+    patch: operations["set_destination_status_api_v1_audit_destination_patch"];
+    trace?: never;
+  };
+  "/api/v1/audit/destination/test": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Test Destination
+     * @description Manda uma linha de teste e mostra a resposta; aceita, adianta a próxima tentativa.
+     */
+    post: operations["test_destination_api_v1_audit_destination_test_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/configs/{config_id}/budget": {
     parameters: {
       query?: never;
@@ -2472,6 +2524,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/models/shutdowns": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Shutdowns
+     * @description Modelos com data de desligamento no provedor, e o substituto que ele indica (ADR-0068).
+     */
+    get: operations["list_shutdowns_api_v1_models_shutdowns_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/models/price-table": {
     parameters: {
       query?: never;
@@ -4387,6 +4459,8 @@ export interface components {
         | "knowledge.stale"
         | "knowledge.sync_failing"
         | "mcp.changed"
+        | "audit_export.failing"
+        | "audit_export.recovered"
       )[];
     };
     /** AlertDestinationIssued */
@@ -4433,6 +4507,8 @@ export interface components {
         | "knowledge.stale"
         | "knowledge.sync_failing"
         | "mcp.changed"
+        | "audit_export.failing"
+        | "audit_export.recovered"
       )[];
       /** Created By */
       created_by: string;
@@ -4492,6 +4568,8 @@ export interface components {
         | "knowledge.stale"
         | "knowledge.sync_failing"
         | "mcp.changed"
+        | "audit_export.failing"
+        | "audit_export.recovered"
       )[];
       /** Created By */
       created_by: string;
@@ -4532,6 +4610,8 @@ export interface components {
         | "knowledge.stale"
         | "knowledge.sync_failing"
         | "mcp.changed"
+        | "audit_export.failing"
+        | "audit_export.recovered"
       )[];
     };
     /** AlertLimits */
@@ -4672,6 +4752,88 @@ export interface components {
       name: string;
       /** Kind */
       kind: string;
+    };
+    /** AuditDestination */
+    AuditDestination: {
+      /** Host */
+      host: string;
+      /** Enabled */
+      enabled: boolean;
+      /**
+       * Start
+       * @enum {string}
+       */
+      start: "now" | "beginning";
+      /** Start From */
+      start_from: string | null;
+      /** Last Sent At */
+      last_sent_at: string | null;
+      /** Last Sent Seq */
+      last_sent_seq: number;
+      /** Pending Events */
+      pending_events: number;
+      /** Oldest Pending At */
+      oldest_pending_at: string | null;
+      /** Failures */
+      failures: number;
+      /** Last Error */
+      last_error: string | null;
+      /** Last Error At */
+      last_error_at: string | null;
+      /** Next Attempt At */
+      next_attempt_at: string | null;
+      /** Lost Events */
+      lost_events: number;
+      /** Lost At */
+      lost_at: string | null;
+    };
+    /** AuditDestinationInput */
+    AuditDestinationInput: {
+      /** Url */
+      url: string;
+      /** Start */
+      start?: ("now" | "beginning") | null;
+    };
+    /** AuditDestinationSaved */
+    AuditDestinationSaved: {
+      /** Host */
+      host: string;
+      /** Enabled */
+      enabled: boolean;
+      /**
+       * Start
+       * @enum {string}
+       */
+      start: "now" | "beginning";
+      /** Start From */
+      start_from: string | null;
+      /** Last Sent At */
+      last_sent_at: string | null;
+      /** Last Sent Seq */
+      last_sent_seq: number;
+      /** Pending Events */
+      pending_events: number;
+      /** Oldest Pending At */
+      oldest_pending_at: string | null;
+      /** Failures */
+      failures: number;
+      /** Last Error */
+      last_error: string | null;
+      /** Last Error At */
+      last_error_at: string | null;
+      /** Next Attempt At */
+      next_attempt_at: string | null;
+      /** Lost Events */
+      lost_events: number;
+      /** Lost At */
+      lost_at: string | null;
+      /** Secret */
+      secret: string;
+    };
+    /** AuditDestinationStatus */
+    AuditDestinationStatus: {
+      /** Enabled */
+      enabled: boolean;
     };
     /** AuditEventResponse */
     AuditEventResponse: {
@@ -6579,7 +6741,16 @@ export interface components {
        * Key
        * @enum {string}
        */
-      key: "database" | "poller" | "ingest_worker" | "retention" | "backup" | "queue" | "channels";
+      key:
+        | "database"
+        | "poller"
+        | "ingest_worker"
+        | "retention"
+        | "backup"
+        | "queue"
+        | "channels"
+        | "audit_export"
+        | "models";
       /**
        * Status
        * @enum {string}
@@ -7463,6 +7634,18 @@ export interface components {
       priced: boolean;
       /** In Use */
       in_use: boolean;
+    };
+    /** ModelShutdown */
+    ModelShutdown: {
+      /**
+       * Shutdown On
+       * Format: date
+       */
+      shutdown_on: string;
+      /** Successor */
+      successor: string;
+      /** Retired */
+      retired: boolean;
     };
     /**
      * ObservedRule
@@ -9792,6 +9975,130 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  read_destination_api_v1_audit_destination_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AuditDestination"] | null;
+        };
+      };
+    };
+  };
+  save_destination_api_v1_audit_destination_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AuditDestinationInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AuditDestinationSaved"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  delete_destination_api_v1_audit_destination_delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  set_destination_status_api_v1_audit_destination_patch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AuditDestinationStatus"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AuditDestination"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  test_destination_api_v1_audit_destination_test_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AlertTestResult"];
         };
       };
     };
@@ -14211,6 +14518,28 @@ export interface operations {
             [key: string]: {
               [key: string]: number;
             };
+          };
+        };
+      };
+    };
+  };
+  list_shutdowns_api_v1_models_shutdowns_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: components["schemas"]["ModelShutdown"];
           };
         };
       };

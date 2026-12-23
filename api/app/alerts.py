@@ -442,6 +442,7 @@ def poll_once(now: datetime | None = None) -> None:
     moment = now or datetime.now(UTC)
     from app.agents.review_timeout import expire_reviews
     from app.audit import purge_daily
+    from app.audit_export import check_audit_export
     from app.caller_budget import check_caller_budgets
     from app.data_subjects import check_requests
     from app.evals.notify import warn_waiting_acceptance
@@ -474,6 +475,7 @@ def poll_once(now: datetime | None = None) -> None:
         check_jobs,
         check_divergence,
         check_otlp_rejections,
+        check_audit_export,
         purge_daily,
         check_retention,
         purge_sessions_daily,

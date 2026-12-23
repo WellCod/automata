@@ -15,6 +15,7 @@ export const SECRET_TABLES: Record<string, string> = {
   knowledge_connector_webhook: "Webhook dos conectores",
   channel: "Canais (WhatsApp, Slack e site)",
   integration_webhook: "Webhook das integrações",
+  audit_export: "Destino da trilha de auditoria",
 };
 
 export function useKeyRotation() {

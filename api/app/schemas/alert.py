@@ -36,6 +36,9 @@ AlertEvent = Literal[
     "knowledge.stale",
     "knowledge.sync_failing",
     "mcp.changed",
+    # envio da trilha a um destino externo parou e voltou (ADR-0062)
+    "audit_export.failing",
+    "audit_export.recovered",
 ]
 
 
