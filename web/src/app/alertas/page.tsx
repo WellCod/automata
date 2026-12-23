@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell } from "lucide-react";
 import { useState } from "react";
+import { InstanceAlertLimitsSection } from "@/components/alert-limits";
 import { Button } from "@/components/ui/button";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
@@ -206,9 +207,10 @@ export default function AlertsPage() {
         </h1>
         <p className="text-muted-foreground text-[13px]">
           Destinos da instância que recebem avisos de todos os agentes, times e workflows:
-          orçamento, pico de erro, suítes agendadas, pedidos de titular, runs em background e
-          conciliação de custo. O webhook cola direto no de entrada do Slack, Teams ou Discord; o
-          e-mail sai pelo SMTP configurado na API.
+          orçamento, erro e lentidão, suítes agendadas, bases desatualizadas, servidores MCP que
+          mudaram, pedidos de titular, runs em background e conciliação de custo. O webhook cola
+          direto no de entrada do Slack, Teams ou Discord; o e-mail sai pelo SMTP configurado na
+          API.
         </p>
       </div>
 
@@ -313,6 +315,8 @@ export default function AlertsPage() {
           ))}
         </ul>
       )}
+
+      <InstanceAlertLimitsSection />
     </div>
   );
 }

@@ -78,6 +78,70 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/alert-thresholds": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read Limits
+     * @description Limites em uso na instância e os agentes, times e workflows com limites próprios.
+     */
+    get: operations["read_limits_api_v1_alert_thresholds_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/alert-thresholds/instance": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Update Instance Limits
+     * @description Troca os limites que valem para todos os que não têm os próprios.
+     */
+    put: operations["update_instance_limits_api_v1_alert_thresholds_instance_put"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/alert-thresholds/configs/{config_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Update Config Limits
+     * @description Dá limites próprios a um config; eles substituem todos os da instância.
+     */
+    put: operations["update_config_limits_api_v1_alert_thresholds_configs__config_id__put"];
+    post?: never;
+    /**
+     * Delete Config Limits
+     * @description Tira os limites próprios: o config volta a seguir os da instância.
+     */
+    delete: operations["delete_config_limits_api_v1_alert_thresholds_configs__config_id__delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/approvals": {
     parameters: {
       query?: never;
@@ -2124,6 +2188,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/models/price-table": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Price Table
+     * @description Preço que o custo estimado usa em cada modelo, com os que estão em uso sem preço.
+     */
+    get: operations["list_price_table_api_v1_models_price_table_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/models/capabilities": {
     parameters: {
       query?: never;
@@ -2173,7 +2257,10 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Run Linter */
+    /**
+     * Run Linter
+     * @description Avisos sobre as instruções e, no time, sobre os membros que o líder escolhe.
+     */
     post: operations["run_linter_api_v1_linter_post"];
     delete?: never;
     options?: never;
@@ -3381,6 +3468,33 @@ export interface components {
       /** New Password */
       new_password: string;
     };
+    /** AgentAlertLimits */
+    AgentAlertLimits: {
+      /** Error Rate Percent */
+      error_rate_percent: number | null;
+      /** P95 Ms */
+      p95_ms: number | null;
+      /** Min Runs */
+      min_runs: number;
+      /** Window Minutes */
+      window_minutes: number;
+      /**
+       * Config Id
+       * Format: uuid
+       */
+      config_id: string;
+      /** Config Name */
+      config_name: string;
+      /** Config Kind */
+      config_kind: string;
+      /** Updated By */
+      updated_by: string;
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+    };
     /** AgentBreakdownItem */
     AgentBreakdownItem: {
       /**
@@ -3635,6 +3749,11 @@ export interface components {
       /** Cost */
       cost?: number | null;
       /**
+       * Member Usage
+       * @default []
+       */
+      member_usage: components["schemas"]["MemberUsage"][];
+      /**
        * Feedback
        * @default []
        */
@@ -3699,6 +3818,7 @@ export interface components {
         | "caller_budget.warning"
         | "caller_budget.exceeded"
         | "errors.spike"
+        | "latency.high"
         | "channel.failing"
         | "suite.regressed"
         | "suite.failing"
@@ -3711,6 +3831,9 @@ export interface components {
         | "approval.waiting"
         | "conversation.waiting"
         | "integration.expiring"
+        | "knowledge.stale"
+        | "knowledge.sync_failing"
+        | "mcp.changed"
       )[];
     };
     /** AlertDestinationIssued */
@@ -3741,6 +3864,7 @@ export interface components {
         | "caller_budget.warning"
         | "caller_budget.exceeded"
         | "errors.spike"
+        | "latency.high"
         | "channel.failing"
         | "suite.regressed"
         | "suite.failing"
@@ -3753,6 +3877,9 @@ export interface components {
         | "approval.waiting"
         | "conversation.waiting"
         | "integration.expiring"
+        | "knowledge.stale"
+        | "knowledge.sync_failing"
+        | "mcp.changed"
       )[];
       /** Created By */
       created_by: string;
@@ -3796,6 +3923,7 @@ export interface components {
         | "caller_budget.warning"
         | "caller_budget.exceeded"
         | "errors.spike"
+        | "latency.high"
         | "channel.failing"
         | "suite.regressed"
         | "suite.failing"
@@ -3808,6 +3936,9 @@ export interface components {
         | "approval.waiting"
         | "conversation.waiting"
         | "integration.expiring"
+        | "knowledge.stale"
+        | "knowledge.sync_failing"
+        | "mcp.changed"
       )[];
       /** Created By */
       created_by: string;
@@ -3832,6 +3963,7 @@ export interface components {
         | "caller_budget.warning"
         | "caller_budget.exceeded"
         | "errors.spike"
+        | "latency.high"
         | "channel.failing"
         | "suite.regressed"
         | "suite.failing"
@@ -3844,7 +3976,27 @@ export interface components {
         | "approval.waiting"
         | "conversation.waiting"
         | "integration.expiring"
+        | "knowledge.stale"
+        | "knowledge.sync_failing"
+        | "mcp.changed"
       )[];
+    };
+    /** AlertLimits */
+    AlertLimits: {
+      /** Error Rate Percent */
+      error_rate_percent: number | null;
+      /** P95 Ms */
+      p95_ms: number | null;
+      /** Min Runs */
+      min_runs: number;
+      /** Window Minutes */
+      window_minutes: number;
+    };
+    /** AlertLimitsResponse */
+    AlertLimitsResponse: {
+      instance: components["schemas"]["InstanceAlertLimits"];
+      /** Agents */
+      agents: components["schemas"]["AgentAlertLimits"][];
     };
     /** AlertTestResult */
     AlertTestResult: {
@@ -4255,6 +4407,8 @@ export interface components {
       welcome_message: string;
       /** Exit Keywords */
       exit_keywords?: string[];
+      /** Person Monthly Usd */
+      person_monthly_usd?: number | null;
     };
     /** ChannelResponse */
     ChannelResponse: {
@@ -4286,6 +4440,8 @@ export interface components {
       welcome_message: string;
       /** Exit Keywords */
       exit_keywords: string[];
+      /** Person Monthly Usd */
+      person_monthly_usd?: number | null;
       /**
        * Warnings
        * @default []
@@ -4332,6 +4488,8 @@ export interface components {
       welcome_message: string;
       /** Exit Keywords */
       exit_keywords?: string[];
+      /** Person Monthly Usd */
+      person_monthly_usd?: number | null;
       /** Credentials */
       credentials?: {
         [key: string]: string;
@@ -5725,6 +5883,23 @@ export interface components {
        */
       objective: string;
     };
+    /** InstanceAlertLimits */
+    InstanceAlertLimits: {
+      /** Error Rate Percent */
+      error_rate_percent: number | null;
+      /** P95 Ms */
+      p95_ms: number | null;
+      /** Min Runs */
+      min_runs: number;
+      /** Window Minutes */
+      window_minutes: number;
+      /** Is Default */
+      is_default: boolean;
+      /** Updated By */
+      updated_by?: string | null;
+      /** Updated At */
+      updated_at?: string | null;
+    };
     /** InstanceBudgetInput */
     InstanceBudgetInput: {
       /** Monthly Usd */
@@ -5854,6 +6029,8 @@ export interface components {
        * @default false
        */
       data_subjects: boolean;
+      /** Person Monthly Usd */
+      person_monthly_usd?: number | null;
       /**
        * Expires In Days
        * @default 30
@@ -5880,6 +6057,8 @@ export interface components {
        * @default false
        */
       data_subjects: boolean;
+      /** Person Monthly Usd */
+      person_monthly_usd?: number | null;
       /** Created By */
       created_by: string;
       /**
@@ -5914,6 +6093,8 @@ export interface components {
        * @default false
        */
       data_subjects: boolean;
+      /** Person Monthly Usd */
+      person_monthly_usd?: number | null;
     };
     /** InviteInput */
     InviteInput: {
@@ -5998,6 +6179,8 @@ export interface components {
        * @default false
        */
       data_subjects: boolean;
+      /** Person Monthly Usd */
+      person_monthly_usd?: number | null;
       /** Created By */
       created_by: string;
       /**
@@ -6100,6 +6283,8 @@ export interface components {
       chunk_size: number;
       retrieval?: components["schemas"]["RetrievalSettings"] | null;
       chunking?: components["schemas"]["ChunkingSettings"] | null;
+      /** Stale After Days */
+      stale_after_days?: number | null;
       /**
        * Slug
        * @description Nome da tool de busca; não muda depois
@@ -6134,6 +6319,8 @@ export interface components {
       chunk_size: number;
       retrieval: components["schemas"]["RetrievalSettings"];
       chunking: components["schemas"]["ChunkingSettings"];
+      /** Stale After Days */
+      stale_after_days?: number | null;
       /**
        * Embedding Tokens
        * @default 0
@@ -6172,6 +6359,8 @@ export interface components {
       chunk_size: number;
       retrieval?: components["schemas"]["RetrievalSettings"] | null;
       chunking?: components["schemas"]["ChunkingSettings"] | null;
+      /** Stale After Days */
+      stale_after_days?: number | null;
     };
     /**
      * KnowledgeBinding
@@ -6510,6 +6699,23 @@ export interface components {
        */
       scopes: string[];
     };
+    /** MemberUsage */
+    MemberUsage: {
+      /** Agent Id */
+      agent_id: string | null;
+      /** Name */
+      name: string;
+      /** Runs */
+      runs: number;
+      /** Input Tokens */
+      input_tokens: number;
+      /** Output Tokens */
+      output_tokens: number;
+      /** Total Tokens */
+      total_tokens: number;
+      /** Cost */
+      cost: number | null;
+    };
     /** MemoryItem */
     MemoryItem: {
       /** Memory Id */
@@ -6600,6 +6806,21 @@ export interface components {
       models: string[];
       /** Judge Model */
       judge_model?: string | null;
+    };
+    /** ModelPriceRow */
+    ModelPriceRow: {
+      /** Model Id */
+      model_id: string;
+      /** Input */
+      input: number | null;
+      /** Output */
+      output: number | null;
+      /** Source */
+      source: ("table" | "extra_models" | "model_prices") | null;
+      /** Priced */
+      priced: boolean;
+      /** In Use */
+      in_use: boolean;
     };
     /**
      * ObservedRule
@@ -8130,6 +8351,125 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AlertTestResult"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  read_limits_api_v1_alert_thresholds_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AlertLimitsResponse"];
+        };
+      };
+    };
+  };
+  update_instance_limits_api_v1_alert_thresholds_instance_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AlertLimits"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AlertLimitsResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  update_config_limits_api_v1_alert_thresholds_configs__config_id__put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        config_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AlertLimits"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AlertLimitsResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  delete_config_limits_api_v1_alert_thresholds_configs__config_id__delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        config_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AlertLimitsResponse"];
         };
       };
       /** @description Validation Error */
@@ -12170,6 +12510,26 @@ export interface operations {
               [key: string]: number;
             };
           };
+        };
+      };
+    };
+  };
+  list_price_table_api_v1_models_price_table_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ModelPriceRow"][];
         };
       };
     };

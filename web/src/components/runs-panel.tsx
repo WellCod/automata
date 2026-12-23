@@ -23,12 +23,14 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
+import { formatTotalUsd } from "@/lib/format";
 import { useCan } from "@/lib/api/users";
 import { setWorkspaceParam, useWorkspaceParam } from "@/lib/workspace-url";
 import { blockLabel, observedText, screenedText, stopLabel } from "@/lib/guardrail-labels";
 import type { components } from "@/lib/api/schema.d.ts";
 
 type AgentRunResponse = components["schemas"]["AgentRunResponse"];
+type MemberShare = components["schemas"]["MemberUsage"];
 
 interface Props {
   agentId: string;
@@ -82,6 +84,24 @@ export function workflowUsage(run: AgentRunResponse): string {
     );
   }
   return parts.join(" · ");
+}
+
+/** Parte de cada membro no run do time; já está dentro do consumo do time (ADR-0065). */
+function MemberShares({ shares }: { shares: MemberShare[] }) {
+  if (shares.length === 0) return null;
+  return (
+    <div className="text-muted-foreground text-[11px]">
+      <p className="text-foreground font-medium">Consumo por membro</p>
+      <ul aria-label="Consumo por membro">
+        {shares.map((share, position) => (
+          <li key={share.agent_id ?? position}>
+            {share.name}: {share.runs} {share.runs === 1 ? "chamada" : "chamadas"} ·{" "}
+            {share.total_tokens.toLocaleString("pt-BR")} tokens · {formatTotalUsd(share.cost)}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 const REVIEW_LABEL = { correct: "bloqueio certo", undue: "bloqueio indevido" } as const;
@@ -238,6 +258,7 @@ function RunItem({
           {run.can_rate && (
             <RateRun runId={run.run_id} current={feedback.find((entry) => entry.mine)} />
           )}
+          <MemberShares shares={run.member_usage ?? []} />
           <FeedbackList entries={feedback} />
           <RunSources sources={run.sources ?? []} />
           {run.session_id && (

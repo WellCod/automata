@@ -27,6 +27,14 @@ const budget = {
   level: "warning",
 } as const;
 
+const limits = {
+  error_rate_percent: 50,
+  p95_ms: null,
+  min_runs: 5,
+  window_minutes: 15,
+  is_default: true,
+} as const;
+
 const destination = {
   id: "d1",
   name: "#operacao",
@@ -100,7 +108,12 @@ describe("BudgetSection", () => {
 describe("página de alertas", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(client.GET).mockResolvedValue({ data: [destination], error: undefined } as never);
+    vi.mocked(client.GET).mockImplementation(((path: string) =>
+      Promise.resolve(
+        path === "/api/v1/alert-thresholds"
+          ? { data: { instance: limits, agents: [] } }
+          : { data: [destination] },
+      )) as never);
     vi.mocked(client.PUT).mockResolvedValue({ data: destination, error: undefined } as never);
     vi.mocked(client.POST).mockResolvedValue({
       data: { ...destination, id: "d2", name: "#financeiro", secret: "segredo-uma-vez" },

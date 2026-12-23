@@ -188,6 +188,7 @@ describe("workflowUsage", () => {
       duration_ms: 10,
       error: null,
       screened_tools: [],
+      member_usage: [],
       reviewable: false,
       feedback: [],
       sources: [],
