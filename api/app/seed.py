@@ -25,6 +25,7 @@ from app.models.mcp_server import McpServer
 from app.models.run import AgentRun
 from app.models.usage import UsageEvent
 from app.models.user import UserRole
+from app.pricing import estimate_cost
 from app.repositories.config import ConfigRepository
 from app.repositories.knowledge_base import KnowledgeBaseRepository
 from app.repositories.mcp_server import McpServerRepository
@@ -49,7 +50,7 @@ _DEMO_AGENTS: list[dict] = [  # type: ignore[type-arg]
         "name": "Analista Financeiro",
         "description": "Análise de balanços, valuation, projeções financeiras e due diligence",
         "payload": ConfigPayload(
-            model_id="claude-opus-4-7",
+            model_id="claude-opus-5-6",
             instructions=InstructionSections(
                 persona=(
                     "Analista financeiro sênior com 15 anos de experiência em M&A, "
@@ -76,7 +77,7 @@ _DEMO_AGENTS: list[dict] = [  # type: ignore[type-arg]
         "name": "Redator de Conteúdo",
         "description": "Criação de conteúdo B2B: blogs, LinkedIn, e-mail marketing e scripts",
         "payload": ConfigPayload(
-            model_id="claude-sonnet-4-6",
+            model_id="claude-sonnet-5-6",
             instructions=InstructionSections(
                 persona=(
                     "Especialista em marketing de conteúdo com foco em B2B SaaS e tecnologia."
@@ -98,7 +99,7 @@ _DEMO_AGENTS: list[dict] = [  # type: ignore[type-arg]
         "name": "Atendimento ao Cliente",
         "description": "Resolução de dúvidas, reclamações e solicitações de clientes em tempo real",
         "payload": ConfigPayload(
-            model_id="claude-haiku-4-5",
+            model_id="claude-haiku-5-5",
             instructions=InstructionSections(
                 persona=(
                     "Especialista de atendimento ao cliente treinado nas políticas, "
@@ -122,7 +123,7 @@ _DEMO_AGENTS: list[dict] = [  # type: ignore[type-arg]
         "name": "Suporte Técnico",
         "description": "Diagnóstico e resolução de incidentes técnicos de software e infra",
         "payload": ConfigPayload(
-            model_id="claude-haiku-4-5",
+            model_id="claude-haiku-5-5",
             instructions=InstructionSections(
                 persona=(
                     "Engenheiro de suporte técnico especialista em diagnóstico "
@@ -148,7 +149,7 @@ _DEMO_AGENTS: list[dict] = [  # type: ignore[type-arg]
         "name": "Assistente de Código",
         "description": "Revisão de código, debugging e implementação em Python, TypeScript e Go",
         "payload": ConfigPayload(
-            model_id="claude-sonnet-4-6",
+            model_id="claude-sonnet-5-6",
             instructions=InstructionSections(
                 persona=(
                     "Engenheiro de software sênior especialista em Python, TypeScript "
@@ -194,13 +195,6 @@ _WORKFLOW_STEPS: list[dict[str, Any]] = [
         "steps": [{"type": "step", "name": "revisão", "agent": "Analista Financeiro"}],
     },
 ]
-
-# dólar por mil tokens (entrada, saída), só para o histórico sintético do analytics
-_MODEL_PRICING: dict[str, tuple[float, float]] = {
-    "claude-opus-4-7": (0.015, 0.075),
-    "claude-sonnet-4-6": (0.003, 0.015),
-    "claude-haiku-4-5": (0.00025, 0.00125),
-}
 
 _AGENT_PROFILE: dict[str, dict] = {  # type: ignore[type-arg]
     "Analista Financeiro": {
@@ -347,7 +341,7 @@ def seed_approval_agent(session: Session) -> None:
         description="Consulta pedidos e abre trocas, com aprovação de uma pessoa",
     )
     payload = ConfigPayload(
-        model_id="claude-haiku-4-5",
+        model_id="claude-haiku-5-5",
         instructions=InstructionSections(
             persona="Atendente de pós-venda de uma loja de artigos esportivos.",
             objective="Informar a situação do pedido e abrir a troca quando o cliente pedir.",
@@ -594,7 +588,7 @@ def seed_analytics(session: Session, n_runs: int = 500) -> None:
         # workflow não tem modelo: o consumo dele é o das etapas (ADR-0014)
         if config.kind == ConfigKind.workflow:
             continue
-        model_id = config.current_version.payload.get("model_id", "claude-haiku-4-5")
+        model_id = config.current_version.payload.get("model_id", "claude-haiku-5-5")
         agent_info.append({"config_id": config.id, "name": config.name, "model_id": model_id})
 
     if not agent_info:
@@ -612,7 +606,6 @@ def seed_analytics(session: Session, n_runs: int = 500) -> None:
         period = created_at.strftime("%Y%m")
         name = agent["name"]
         model_id = agent["model_id"]
-        price_in, price_out = _MODEL_PRICING.get(model_id, (0.001, 0.005))
         profile = _AGENT_PROFILE.get(
             name,
             {
@@ -644,7 +637,7 @@ def seed_analytics(session: Session, n_runs: int = 500) -> None:
             out_min, out_max = profile["out_tok"]
             input_tokens = random.randint(in_min, in_max)
             output_tokens = random.randint(out_min, out_max)
-            cost = round((input_tokens / 1000) * price_in + (output_tokens / 1000) * price_out, 8)
+            cost = round(estimate_cost(model_id, input_tokens, output_tokens) or 0.0, 8)
             events.append(
                 UsageEvent(
                     id=uuid.uuid4(),

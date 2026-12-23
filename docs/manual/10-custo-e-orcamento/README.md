@@ -61,7 +61,7 @@ flowchart LR
 ```
 
 - **Custo informado vence:** se o provedor mandou custo, inclusive 0, vale o informado. Senão, tokens × preço da tabela (`api/app/pricing.py`).
-- **Tabela de preços:** lista pública em dólar por milhão de tokens, com `EXTRA_MODELS` e `MODEL_PRICES` (JSON) por cima. Modelo sem preço não ganha valor inventado.
+- **Tabela de preços:** lista pública em dólar por milhão de tokens, com `EXTRA_MODELS` e `MODEL_PRICES` (JSON) por cima. Modelo sem preço não ganha valor inventado. Haiku 5.5 e GPT-6 custam mais em prompt longo (acima de 100 mil e 272 mil tokens): o custo é calculado a cada chamada, na faixa dela, e `MODEL_PRICES` vale para qualquer tamanho.
 - **Por modelo:** cada entrada do `RunMetrics.details` é precificada pelo próprio modelo, então a reserva, a compressão e o resumo da compactação entram pelo preço certo. O `usage_event` guarda o modelo que respondeu.
 - **Custos laterais:** chamadas fora do run do Agno (HyDE, cross-encoder, classificadores, exame de ferramenta, juiz da suíte) gravam um `usage_event` do agente com o mesmo `run_id` (`api/app/side_usage.py`). O cross-encoder custa por busca, não por token, e a transcrição de áudio do WhatsApp, por minuto ([módulo 08](../08-conversas/README.md#áudio-vira-texto)); os tetos do agente, de quem chama, da pessoa e da instância são conferidos antes dela.
 - **Embedding** vai para uma tabela própria e fica fora do orçamento ([módulo 04](../04-conhecimento/README.md)).

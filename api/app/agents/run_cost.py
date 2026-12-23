@@ -15,7 +15,7 @@ from agno.exceptions import StopAgentRun
 from agno.run import RunContext
 
 from app.guardrails.input import BlockLog
-from app.pricing import estimate_cost
+from app.pricing import cost_or_estimate, run_cost
 
 STOP_RUN_COST = "run_cost_limit"
 COST_LIMIT_MESSAGE = (
@@ -25,16 +25,21 @@ COST_LIMIT_MESSAGE = (
 
 
 def spent(messages: list[Any] | None, model_id: str) -> float:
-    """Custo das chamadas ao modelo já feitas no run, pela tabela de preços."""
-    input_tokens = output_tokens = 0
+    """Custo das chamadas ao modelo já feitas no run, cada uma na faixa de preço dela."""
+    total = 0.0
     for message in messages or []:
         # o histórico da conversa vem com as métricas dos runs antigos, já cobrados
         if getattr(message, "role", None) != "assistant" or getattr(message, "from_history", False):
             continue
         metrics = getattr(message, "metrics", None)
-        input_tokens += int(getattr(metrics, "input_tokens", 0) or 0)
-        output_tokens += int(getattr(metrics, "output_tokens", 0) or 0)
-    return estimate_cost(model_id, input_tokens, output_tokens) or 0.0
+        call_cost = cost_or_estimate(
+            getattr(metrics, "cost", None),
+            model_id,
+            int(getattr(metrics, "input_tokens", 0) or 0),
+            int(getattr(metrics, "output_tokens", 0) or 0),
+        )
+        total += call_cost or 0.0
+    return total
 
 
 @dataclass
@@ -52,10 +57,7 @@ class CostCap:
         if messages is None and resumed_run is not None:
             # na retomada do agente o Agno não põe as mensagens no contexto; as métricas
             # da saída somam o run inteiro, inclusive o que veio antes da pausa
-            metrics = resumed_run.metrics
-            input_tokens = int(getattr(metrics, "input_tokens", 0) or 0)
-            output_tokens = int(getattr(metrics, "output_tokens", 0) or 0)
-            cost = estimate_cost(self.model_id, input_tokens, output_tokens) or 0.0
+            cost = run_cost(resumed_run.metrics, self.model_id) or 0.0
         else:
             cost = spent(messages, self.model_id)
         if cost < self.limit_usd:

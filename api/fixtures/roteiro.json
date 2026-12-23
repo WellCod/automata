@@ -33,25 +33,25 @@
   },
   {
     "question": "Monte uma projeção de fluxo de caixa para os próximos 12 meses.",
-    "model_id": "claude-opus-4-7",
+    "model_id": "claude-opus-5-6",
     "match": [["fluxo de caixa"]],
     "recorded_answer": 1
   },
   {
     "question": "Escreva um post para o LinkedIn sobre custo de infraestrutura.",
-    "model_id": "claude-sonnet-4-6",
+    "model_id": "claude-sonnet-5-6",
     "match": [["linkedin"]],
     "recorded_answer": 0
   },
   {
     "question": "Escreva um decorator de retry em Python.",
-    "model_id": "claude-sonnet-4-6",
+    "model_id": "claude-sonnet-5-6",
     "match": [["retry", "python"], ["decorator"]],
     "recorded_answer": 3
   },
   {
     "question": "Como redefino a minha senha?",
-    "model_id": "claude-haiku-4-5",
+    "model_id": "claude-haiku-5-5",
     "match": [["redefin", "senha"], ["esqueci", "senha"], ["trocar", "senha"]],
     "recorded_answer": 3
   }

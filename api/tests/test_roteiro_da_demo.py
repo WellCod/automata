@@ -183,16 +183,16 @@ def _user(text: str) -> list[Message]:
 
 def test_fora_do_roteiro_continua_no_ciclo() -> None:
     replay._COUNTERS.clear()
-    model = ReplayModel(id="claude-haiku-4-5")
+    model = ReplayModel(id="claude-haiku-5-5")
     first = model.invoke(messages=_user("Bom dia"))
     second = model.invoke(messages=_user("Bom dia"))
-    recorded = replay._load_fixture("claude-haiku-4-5")
+    recorded = replay._load_fixture("claude-haiku-5-5")
     assert [first.content, second.content] == recorded[:2]
 
 
 def test_sem_a_ferramenta_ou_com_texto_longo_nao_entra_no_roteiro() -> None:
-    model = ReplayModel(id="claude-haiku-4-5")
-    recorded = replay._load_fixture("claude-haiku-4-5")
+    model = ReplayModel(id="claude-haiku-5-5")
+    recorded = replay._load_fixture("claude-haiku-5-5")
     question = _question("buscar_politicas_atendimento")
     # agente sem a base não pode citar uma fonte que não consultou
     assert model.invoke(messages=_user(question)).content in recorded
@@ -211,5 +211,5 @@ def test_sem_a_ferramenta_ou_com_texto_longo_nao_entra_no_roteiro() -> None:
 def test_busca_vazia_ou_com_erro_nao_vira_resposta_com_fonte(result: Message) -> None:
     result.tool_name = "buscar_politicas_atendimento"
     question = _question("buscar_politicas_atendimento")
-    response = ReplayModel(id="claude-haiku-4-5").invoke(messages=[*_user(question), result])
+    response = ReplayModel(id="claude-haiku-5-5").invoke(messages=[*_user(question), result])
     assert "Não consegui consultar" in str(response.content)

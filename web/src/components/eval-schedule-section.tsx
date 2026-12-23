@@ -5,6 +5,7 @@ import { useEvalMutations, useEvalSchedule, useSuiteTools } from "@/lib/api/eval
 import { useCan } from "@/lib/api/users";
 import { type EvalRunSummary, SCHEDULE_PRESETS } from "@/lib/eval-checks";
 import { EvalWebhook } from "@/components/eval-webhook";
+import { ModelOption } from "@/components/model-option";
 import { Button } from "@/components/ui/button";
 
 const selectCls =
@@ -135,9 +136,7 @@ export function EvalScheduleSection({ configId, needsJudge, judgeModels, lastRun
           >
             <option value="">Modelo do juiz</option>
             {judgeModels.map((modelId) => (
-              <option key={modelId} value={modelId}>
-                {modelId}
-              </option>
+              <ModelOption key={modelId} id={modelId} current={judgeModel} />
             ))}
           </select>
         )}

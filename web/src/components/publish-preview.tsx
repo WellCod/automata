@@ -16,6 +16,7 @@ import {
 import { CompareRuns } from "@/components/compare-runs";
 import { DependencyGroup } from "@/components/dependencies-panel";
 import { RealToolsNotice } from "@/components/suite-tools";
+import { ModelOption } from "@/components/model-option";
 import { Button } from "@/components/ui/button";
 import { Badge, type BadgeTone } from "@/components/ui/status-badge";
 import client from "@/lib/api/client";
@@ -1175,9 +1176,7 @@ function DraftSuiteControls({
                 {judgeModels.isPending ? "Carregando modelos…" : "Escolher modelo"}
               </option>
               {judgeModels.data?.map((id) => (
-                <option key={id} value={id}>
-                  {id}
-                </option>
+                <ModelOption key={id} id={id} current={judge} />
               ))}
             </select>
           </label>

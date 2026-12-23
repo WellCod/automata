@@ -2,7 +2,9 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useId, type Ref } from "react";
+import { ModelOption } from "@/components/model-option";
 import client from "@/lib/api/client";
+import { shutdownDate, useModelShutdowns } from "@/lib/api/models";
 
 export type CapabilityFlags = {
   extended_thinking: boolean;
@@ -61,6 +63,7 @@ export function ModelSelector({
       return result.data as Record<string, boolean>;
     },
   });
+  const shutdown = useModelShutdowns().data?.[value];
   const ready = (id: string) => available?.[id] !== false;
 
   const supported: CapabilityFlags | null = (value && models?.[value]) || null;
@@ -98,11 +101,27 @@ export function ModelSelector({
         >
           <option value="">{isPending ? "Carregando modelos…" : "Selecione um modelo"}</option>
           {Object.keys(models ?? {}).map((id) => (
-            <option key={id} value={id} disabled={!ready(id) && id !== value}>
-              {ready(id) ? id : `${id} (sem chave do provedor)`}
-            </option>
+            <ModelOption
+              key={id}
+              id={id}
+              current={value}
+              blockedBy={ready(id) ? undefined : "sem chave do provedor"}
+            />
           ))}
         </select>
+        {shutdown?.shutdown_on && (
+          <p
+            className={
+              shutdown.retired
+                ? "text-destructive text-[11px]"
+                : "text-[11px] text-amber-700 dark:text-amber-400"
+            }
+          >
+            {shutdown.retired
+              ? `O provedor desligou este modelo em ${shutdownDate(shutdown)}: o agente não responde. Troque por ${shutdown.successor}.`
+              : `O provedor desliga este modelo em ${shutdownDate(shutdown)}, e o agente para de responder. Troque por ${shutdown.successor} antes disso.`}
+          </p>
+        )}
         {value && !ready(value) && (
           <p className="text-[11px] text-amber-700 dark:text-amber-400">
             Este modelo não tem a chave do provedor configurada na instância: o agente não vai

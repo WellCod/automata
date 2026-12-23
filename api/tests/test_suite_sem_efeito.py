@@ -571,6 +571,7 @@ def test_modelo_que_a_comparacao_recusa(
         return str(response.json()["detail"])
 
     assert "vision" in refused(SONNET, "o3")
+    assert "desligado" in refused(SONNET, "o3")
     assert "não suportado" in refused(SONNET, "modelo-que-nao-existe")
     refused(SONNET)
     refused(SONNET, SONNET)

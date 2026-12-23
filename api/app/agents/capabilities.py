@@ -13,6 +13,23 @@ class ModelCapabilities:
 
 
 _CAPABILITIES: dict[str, ModelCapabilities] = {
+    "claude-fable-5-2": ModelCapabilities(
+        extended_thinking=True, structured_output=True, vision=True
+    ),
+    "claude-opus-5-6": ModelCapabilities(
+        extended_thinking=True, structured_output=True, vision=True
+    ),
+    "claude-sonnet-5-6": ModelCapabilities(
+        extended_thinking=True, structured_output=True, vision=True
+    ),
+    "claude-haiku-5-5": ModelCapabilities(
+        extended_thinking=True, structured_output=True, vision=True
+    ),
+    # a OpenAI não devolve o raciocínio em texto, só cifrado
+    "gpt-6.3-astra": ModelCapabilities(structured_output=True, vision=True),
+    "gpt-6.2-sol": ModelCapabilities(structured_output=True, vision=True),
+    "gpt-6.1-terra": ModelCapabilities(structured_output=True, vision=True),
+    "gpt-6-luna": ModelCapabilities(structured_output=True, vision=True),
     "claude-opus-4-7": ModelCapabilities(
         extended_thinking=True, structured_output=True, vision=True
     ),
