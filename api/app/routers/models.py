@@ -1,10 +1,14 @@
 from dataclasses import asdict
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Response
+from pydantic import BaseModel
 
 from app.agents.capabilities import all_capabilities
 from app.authz import Scope, require_scopes
-from app.pricing import prices
+from app.db import SessionDep
+from app.instance_budget import models_in_use
+from app.pricing import missing_prices, price_source, prices
 
 router = APIRouter(
     prefix="/api/v1/models",
@@ -18,6 +22,38 @@ def list_prices(response: Response) -> dict[str, dict[str, float]]:
     """Dólar por milhão de tokens, com os ajustes de MODEL_PRICES (ADR-0021)."""
     response.headers["Cache-Control"] = "private, max-age=300"
     return {model_id: asdict(price) for model_id, price in prices().items()}
+
+
+class ModelPriceRow(BaseModel):
+    model_id: str
+    # dólar por milhão de tokens; vazio sem preço
+    input: float | None
+    output: float | None
+    source: Literal["table", "extra_models", "model_prices"] | None
+    # sem preço válido, o custo do run fica vazio e o orçamento com bloqueio recusa o modelo
+    priced: bool
+    # publicado em algum agente ou time, ou com consumo neste mês
+    in_use: bool
+
+
+@router.get("/price-table", response_model=list[ModelPriceRow])
+def list_price_table(session: SessionDep) -> list[ModelPriceRow]:
+    """Preço que o custo estimado usa em cada modelo, com os que estão em uso sem preço."""
+    table = prices()
+    in_use = models_in_use(session)
+    model_ids = sorted({*all_capabilities(), *table, *in_use})
+    unpriced = set(missing_prices(tuple(model_ids)))
+    return [
+        ModelPriceRow(
+            model_id=model_id,
+            input=table[model_id].input if model_id not in unpriced else None,
+            output=table[model_id].output if model_id not in unpriced else None,
+            source=price_source(model_id),
+            priced=model_id not in unpriced,
+            in_use=model_id in in_use,
+        )
+        for model_id in model_ids
+    ]
 
 
 @router.get("/capabilities")

@@ -81,6 +81,18 @@ def prices() -> dict[str, ModelPrice]:
     return {**_PRICES, **extras, **_overrides(_raw_overrides())}
 
 
+def price_source(model_id: str) -> str | None:
+    """De onde vem o preço em uso: `table`, `extra_models` ou `model_prices`."""
+    from app.agents.extra_models import extra_models
+
+    if model_id in _overrides(_raw_overrides()):
+        return "model_prices"
+    extra = extra_models().get(model_id)
+    if extra is not None and extra.input_price is not None and extra.output_price is not None:
+        return "extra_models"
+    return "table" if model_id in _PRICES else None
+
+
 def missing_prices(model_ids: tuple[str, ...]) -> tuple[str, ...]:
     table = prices()
     return tuple(

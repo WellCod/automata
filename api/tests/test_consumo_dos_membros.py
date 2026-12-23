@@ -95,6 +95,16 @@ async def test_run_do_time_soma_o_consumo_do_membro(recorded_runs: list[RunRecor
     assert record.output_tokens == 2 * LEADER_TOKENS_PER_CALL + MEMBER_TOKENS
     # cada parte pelo preço do próprio modelo
     assert record.cost == pytest.approx(_expected_cost())
+    _assert_member_share(record, team)
+
+
+def _assert_member_share(record: RunRecord, team: Any) -> None:
+    """A parte do membro aparece separada e já está dentro do total do run (ADR-0065)."""
+    assert record.member_usage is not None
+    (share,) = record.member_usage
+    assert share["agent_id"] == str(team.members[0].id)
+    assert (share["name"], share["runs"], share["total_tokens"]) == ("Cadastro", 1, MEMBER_TOKENS)
+    assert share["cost"] == pytest.approx(estimate_cost(MEMBER_MODEL, 0, MEMBER_TOKENS))
 
 
 async def test_run_do_time_em_stream_tambem_soma_o_membro(
@@ -107,6 +117,7 @@ async def test_run_do_time_em_stream_tambem_soma_o_membro(
     [record] = recorded_runs
     assert record.total_tokens == 2 * LEADER_TOKENS_PER_CALL + MEMBER_TOKENS
     assert record.cost == pytest.approx(_expected_cost())
+    _assert_member_share(record, team)
 
 
 async def test_coletor_comeca_vazio_no_run_seguinte(recorded_runs: list[RunRecord]) -> None:

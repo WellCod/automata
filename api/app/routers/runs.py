@@ -54,6 +54,15 @@ class ObservedRule(BaseModel):
     reason: str | None = None
 
 
+# qual dos orçamentos barrou: todos gravam `budget_exceeded` (ADR-0065)
+_BUDGET_SCOPES = {
+    "caller": "orçamento de quem chama",
+    "instance": "teto da instância",
+    "person": "limite por pessoa",
+    "workflow": "orçamento do workflow",
+}
+
+
 def rule_reason(detail: dict[str, Any] | None) -> str | None:
     """Termo, tipos ou categoria de um bloqueio, sem o motivo que o classificador escreveu."""
     if not detail:
@@ -63,6 +72,8 @@ def rule_reason(detail: dict[str, Any] | None) -> str | None:
     found = detail.get("term") or detail.get("category")
     if found:
         return str(found)
+    if detail.get("scope") in _BUDGET_SCOPES:
+        return _BUDGET_SCOPES[detail["scope"]]
     return f"{detail['size']} caracteres" if detail.get("size") else None
 
 
@@ -141,6 +152,17 @@ def can_rate(request: Request, kind: str, run: AgentRun) -> bool:
     )
 
 
+class MemberUsage(BaseModel):
+    # vazio quando o agente do membro não foi identificado
+    agent_id: UUID | None
+    name: str
+    runs: int
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    cost: float | None
+
+
 class AgentRunResponse(BaseModel):
     id: UUID
     agent_config_id: UUID
@@ -166,6 +188,8 @@ class AgentRunResponse(BaseModel):
     steps: int | None = None
     total_tokens: int | None = None
     cost: float | None = None
+    # só em run de time: parte de cada membro, já incluída no consumo do run (ADR-0065)
+    member_usage: list[MemberUsage] = []
     feedback: list[RunFeedbackEntry] = []
     can_rate: bool = False
     sources: list[RunSourceEntry] = []
@@ -326,6 +350,9 @@ def list_runs(
                 steps=step_consumption.get(run.run_id or "", (None, None, None))[0],
                 total_tokens=step_consumption.get(run.run_id or "", (None, None, None))[1],
                 cost=step_consumption.get(run.run_id or "", (None, None, None))[2],
+                member_usage=[
+                    MemberUsage.model_validate(share) for share in run.member_usage or []
+                ],
                 feedback=feedback_entries(ratings.get(run.run_id or "", []), request, run),
                 can_rate=can_rate(request, config.kind, run),
                 sources=source_entries(sources.get(run.run_id or "", []), request, run),
