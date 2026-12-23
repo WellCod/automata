@@ -241,7 +241,7 @@ def test_aviso_de_falha_e_de_vencimento_sai_uma_vez(
     import app.alerts as alerts
     from app.data_subjects import DATA_SUBJECT_DUE, DATA_SUBJECT_FAILED, check_requests
     from app.db import get_engine
-    from app.models.data_subject import DataSubjectRequest
+    from app.models.data_subject import DataSubjectRequest, DataSubjectRequestItem
 
     sent: list[tuple[str, str]] = []
     monkeypatch.setattr(alerts, "destinations_for", lambda session, event: [object()])
@@ -252,21 +252,21 @@ def test_aviso_de_falha_e_de_vencimento_sai_uma_vez(
     with Session(get_engine()) as session:
         failed = DataSubjectRequest(
             kind="erase",
-            subject_hash="f" * 64,
+            items=[DataSubjectRequestItem(subject_hash="f" * 64)],
             status="failed",
             requested_by="owner",
             due_at=now + timedelta(days=10),
         )
         stuck = DataSubjectRequest(
             kind="export",
-            subject_hash="e" * 64,
+            items=[DataSubjectRequestItem(subject_hash="e" * 64)],
             status="pending",
             requested_by="owner",
             due_at=now + timedelta(days=1),
         )
         fresh = DataSubjectRequest(
             kind="export",
-            subject_hash="d" * 64,
+            items=[DataSubjectRequestItem(subject_hash="d" * 64)],
             status="pending",
             requested_by="owner",
             due_at=now + timedelta(days=10),
@@ -294,26 +294,32 @@ def test_exportacao_nao_grava_depois_da_exclusao(
     from app.db import get_engine
     from app.models.data_subject import DataSubjectRequest
 
-    def wipe(request_id: UUID) -> None:
-        with Session(get_engine()) as session:
-            row = session.get(DataSubjectRequest, request_id)
-            assert row is not None
-            # o que o create_erase faz com a exportação do mesmo titular
-            row.subject = None
-            row.result = None
-            row.status = "pending"
-            session.commit()
+    zeca = "zeca@cliente.com"
 
-    queued = client.post("/api/v1/data-subjects/zeca@cliente.com/export").json()["id"]
-    wipe(UUID(queued))
+    def queue_again() -> str:
+        """Exportação pronta que volta para a fila, como antes de o background rodar."""
+        request_id = str(client.post(f"/api/v1/data-subjects/{zeca}/export").json()["id"])
+        with Session(get_engine()) as session:
+            row = session.get(DataSubjectRequest, UUID(request_id))
+            assert row is not None
+            row.status, row.result = "pending", None
+            session.commit()
+        return request_id
+
+    def ask_erase() -> None:
+        with Session(get_engine()) as session:
+            data_subjects.new_erase_request(session, zeca, "owner", "panel")
+
+    queued = queue_again()
+    ask_erase()
     data_subjects.run_export(UUID(queued))
 
-    running = client.post("/api/v1/data-subjects/zeca@cliente.com/export").json()["id"]
+    running = queue_again()
     real = data_subjects.build_export
 
     def build_then_erase(user_id: str) -> dict[str, Any]:
         result = real(user_id)
-        wipe(UUID(running))
+        ask_erase()
         return result
 
     monkeypatch.setattr(data_subjects, "build_export", build_then_erase)
@@ -324,6 +330,7 @@ def test_exportacao_nao_grava_depois_da_exclusao(
             row = session.get(DataSubjectRequest, UUID(request_id))
             assert row is not None
             assert (row.status, row.result) == ("expired", None)
+            assert [item.subject for item in row.items] == [None]
 
 
 def test_pedido_interrompido_no_deploy_vira_falha(client: TestClient) -> None:
@@ -333,14 +340,13 @@ def test_pedido_interrompido_no_deploy_vira_falha(client: TestClient) -> None:
 
     from app.data_subjects import check_requests
     from app.db import get_engine
-    from app.models.data_subject import DataSubjectRequest
+    from app.models.data_subject import DataSubjectRequest, DataSubjectRequestItem
 
     now = datetime.now(UTC)
     with Session(get_engine()) as session:
         stuck = DataSubjectRequest(
             kind="erase",
-            subject=None,
-            subject_hash="h" * 64,
+            items=[DataSubjectRequestItem(subject_hash="h" * 64, status="running")],
             status="running",
             requested_by="owner",
             source="panel",
@@ -348,8 +354,7 @@ def test_pedido_interrompido_no_deploy_vira_falha(client: TestClient) -> None:
         )
         fresh = DataSubjectRequest(
             kind="export",
-            subject="x",
-            subject_hash="i" * 64,
+            items=[DataSubjectRequestItem(subject_hash="i" * 64, subject="x", status="running")],
             status="running",
             requested_by="owner",
             source="panel",

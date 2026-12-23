@@ -23,6 +23,11 @@ EXCEPTIONS = {
     # (`_is_admin`, `_own_subject`, ADR-0036), com teste próprio em test_data_subjects
     ("POST", "/api/v1/data-subjects/{user_id}/export"),
     ("POST", "/api/v1/data-subjects/{user_id}/erase"),
+    # vários ids no corpo e pedido refeito: mesma regra, em test_titular_varios_ids
+    ("POST", "/api/v1/data-subjects/inventory"),
+    ("POST", "/api/v1/data-subject-requests"),
+    ("POST", "/api/v1/data-subject-requests/{request_id}/retry"),
+    ("POST", "/api/v1/me/data/requests/{request_id}/retry"),
     ("POST", "/api/v1/me/data/export"),
     ("POST", "/api/v1/me/data/erase"),
 }

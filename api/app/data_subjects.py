@@ -1,4 +1,4 @@
-"""Dados de um titular na instância (ADR-0032): o que há, a cópia e, no PR seguinte, a exclusão.
+"""Dados de um titular na instância (ADR-0032): o que há, a cópia e a exclusão.
 
 O titular é o `user_id` do run. As tabelas do Agno ficam no schema `ai`, com os nomes
 do próprio `PostgresDb`; tabela que o Agno ainda não criou não tem nada a mostrar.
@@ -8,6 +8,8 @@ import gzip
 import hashlib
 import json
 import logging
+from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from typing import Any
@@ -15,6 +17,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     ColumnElement,
+    Select,
     Table,
     and_,
     case,
@@ -32,7 +35,7 @@ from sqlalchemy.sql.schema import MetaData
 
 from app import user_sessions
 from app.db import get_engine, one_of
-from app.models.data_subject import DataSubjectRequest
+from app.models.data_subject import DataSubjectRequest, DataSubjectRequestItem
 from app.models.feedback import RunFeedback
 from app.models.integration import IntegrationDelivery
 from app.models.knowledge_usage import KnowledgeGap
@@ -93,15 +96,23 @@ def _lock_erase_admission(session: Session, digest: str) -> None:
     session.execute(select(func.pg_advisory_xact_lock(lock_id)))
 
 
+def _active_erase_items() -> Select[tuple[UUID]]:
+    """Ids com exclusão na fila ou rodando; o que já saiu não segura mais ninguém."""
+    return (
+        select(DataSubjectRequestItem.request_id)
+        .join(DataSubjectRequest, DataSubjectRequest.id == DataSubjectRequestItem.request_id)
+        .where(
+            DataSubjectRequest.kind == "erase",
+            DataSubjectRequestItem.status.in_(("pending", "running")),
+        )
+    )
+
+
 def erase_in_progress(session: Session, user_id: str) -> bool:
     """Consulta a exclusão sob trava, mantida até o commit ou rollback da admissão."""
     digest = subject_hash(user_id)
     _lock_erase_admission(session, digest)
-    active = select(DataSubjectRequest.id).where(
-        DataSubjectRequest.subject_hash == digest,
-        DataSubjectRequest.kind == "erase",
-        DataSubjectRequest.status.in_(("pending", "running")),
-    )
+    active = _active_erase_items().where(DataSubjectRequestItem.subject_hash == digest)
     return bool(session.scalar(select(active.exists())))
 
 
@@ -113,13 +124,11 @@ def aggregate_export_blocked(session: Session, user_id: str) -> bool:
         return False
     digest = subject_hash(user_id)
     _lock_erase_admission(session, digest)
-    active = select(DataSubjectRequest.id).where(
-        DataSubjectRequest.kind == "erase",
-        DataSubjectRequest.status.in_(("pending", "running")),
+    active = _active_erase_items().where(
         or_(
-            DataSubjectRequest.subject_hash == digest,
+            DataSubjectRequestItem.subject_hash == digest,
             # A migração marca os pedidos ativos antigos cuja integração é desconhecida.
-            DataSubjectRequest.integration_hash.in_((digest, "unknown")),
+            DataSubjectRequestItem.integration_hash.in_((digest, "unknown")),
         ),
     )
     return bool(session.scalar(select(active.exists())))
@@ -347,16 +356,21 @@ def build_export(user_id: str) -> dict[str, Any]:
     return export_data
 
 
-def _finish(request_id: UUID, **values: Any) -> None:
-    """Grava os campos dados no pedido e a hora do fim; pedido já apagado é ignorado."""
-    with Session(get_engine()) as session:
-        request = session.get(DataSubjectRequest, request_id)
-        if request is None:
-            return
-        for key, value in values.items():
-            setattr(request, key, value)
-        request.finished_at = datetime.now(UTC)
-        session.commit()
+def _set_export_state(
+    session: Session, export_request: DataSubjectRequest, status: str, error: str | None = None
+) -> None:
+    """Encerra a exportação sem arquivo: o id em claro sai do pedido junto."""
+    export_request.status = status
+    export_request.error = error
+    export_request.result = None
+    export_request.expires_at = None
+    export_request.finished_at = datetime.now(UTC)
+    for item in export_request.items:
+        item.status = status
+        item.error = error
+        item.subject = None
+        item.finished_at = export_request.finished_at
+    session.commit()
 
 
 def sanitized_export_archive(payload: bytes) -> bytes:
@@ -364,9 +378,9 @@ def sanitized_export_archive(payload: bytes) -> bytes:
     data = json.loads(payload)
     if not isinstance(data, dict):
         raise ValueError("Exportação inválida")
-    runs = data.get("agent_runs")
-    if isinstance(runs, list):
-        for run in runs:
+    # pedido com vários ids: um bloco por id, no formato do arquivo de um id só
+    for block in (data, *(data.get("subjects") or [])):
+        for run in block.get("agent_runs") or []:
             if isinstance(run, dict) and isinstance(run.get("screened_tools"), list):
                 run["screened_tools"] = [
                     {key: value for key, value in screen.items() if key in {"tool", "rule", "at"}}
@@ -377,59 +391,86 @@ def sanitized_export_archive(payload: bytes) -> bytes:
     return gzip.compress(json.dumps(safe, ensure_ascii=False).encode())
 
 
+def _export_counts(export_data: dict[str, Any]) -> dict[str, int]:
+    """Quantas linhas o arquivo leva de cada lugar."""
+    counts = {key: len(rows) for key, rows in export_data["agno"].items()}
+    for key in ("agent_runs", "run_feedback", "knowledge_gaps", "user_sessions"):
+        counts[key] = len(export_data[key])
+    counts["usage_periods"] = len(export_data["usage"])
+    return counts
+
+
+def sum_counts(all_counts: Iterable[dict[str, Any] | None]) -> dict[str, int]:
+    """Contagens dos ids de um pedido somadas por categoria."""
+    total: dict[str, int] = {}
+    for counts in all_counts:
+        for key, value in (counts or {}).items():
+            total[key] = total.get(key, 0) + int(value or 0)
+    return total
+
+
 def run_export(request_id: UUID) -> None:
-    """Background: gera o arquivo e guarda por 7 dias. Nunca levanta."""
+    """Background: gera um arquivo com todos os ids do pedido e guarda por 7 dias. Nunca levanta.
+
+    Um id que falha derruba o arquivo inteiro: uma cópia incompleta passaria por completa.
+    """
     with Session(get_engine()) as session:
-        request = session.get(DataSubjectRequest, request_id)
+        request = session.get(DataSubjectRequest, request_id, with_for_update=True)
         if request is None:
             return
-        if request.subject is None:
-            # a exclusão do mesmo titular chegou antes: não há o que exportar (Fase 43)
-            request.status = "expired"
-            request.finished_at = datetime.now(UTC)
-            session.commit()
+        user_ids = [item.subject for item in request.items if item.subject is not None]
+        if request.status != "pending" or len(user_ids) < len(request.items):
+            # a exclusão de um dos ids chegou antes: não há o que exportar (Fase 43)
+            if request.status == "pending":
+                _set_export_state(session, request, "expired")
             return
-        user_id = request.subject
         request.status = "running"
+        for item in request.items:
+            item.status = "running"
         session.commit()
     try:
-        export_data = build_export(user_id)
+        blocks = [build_export(user_id) for user_id in user_ids]
+        # com um id só, o arquivo continua no formato que o integrador já lê
+        export_data = (
+            blocks[0]
+            if len(blocks) == 1
+            else {"generated_at": datetime.now(UTC).isoformat(), "subjects": blocks}
+        )
         payload = json.dumps(export_data, ensure_ascii=False, default=str).encode()
-        counts = {key: len(rows) for key, rows in export_data["agno"].items()}
-        counts["agent_runs"] = len(export_data["agent_runs"])
-        counts["run_feedback"] = len(export_data["run_feedback"])
-        counts["knowledge_gaps"] = len(export_data["knowledge_gaps"])
-        counts["user_sessions"] = len(export_data["user_sessions"])
-        counts["usage_periods"] = len(export_data["usage"])
+        counts_by_hash = {
+            subject_hash(user_id): _export_counts(block)
+            for user_id, block in zip(user_ids, blocks, strict=True)
+        }
+        archive = sanitized_export_archive(payload)
         with Session(get_engine()) as session:
+            request = session.get(DataSubjectRequest, request_id, with_for_update=True)
+            if request is None:
+                return
             # só grava se a exclusão não zerou o pedido enquanto o arquivo era montado
-            stored = session.execute(
-                update(DataSubjectRequest)
-                .where(
-                    DataSubjectRequest.id == request_id,
-                    DataSubjectRequest.subject.is_not(None),
-                )
-                .values(
-                    status="done",
-                    counts=counts,
-                    result=sanitized_export_archive(payload),
-                    expires_at=datetime.now(UTC) + EXPORT_TTL,
-                    finished_at=datetime.now(UTC),
-                )
-            )
+            if request.status != "running" or any(item.subject is None for item in request.items):
+                if request.status in ("pending", "running"):
+                    _set_export_state(session, request, "expired")
+                return
+            finished_at = datetime.now(UTC)
+            for item in request.items:
+                item.status = "done"
+                item.counts = counts_by_hash.get(item.subject_hash)
+                item.finished_at = finished_at
+            request.status = "done"
+            request.counts = sum_counts(counts_by_hash.values())
+            request.result = archive
+            request.expires_at = finished_at + EXPORT_TTL
+            request.finished_at = finished_at
             session.commit()
-        if _affected(stored):
-            logger.info("exportação do titular pronta", extra={"request_id": str(request_id)})
-        else:
-            _finish(request_id, status="expired")
+        logger.info("exportação do titular pronta", extra={"request_id": str(request_id)})
     except Exception:
         logger.warning("exportação do titular falhou", extra={"request_id": str(request_id)})
-        _finish(
-            request_id,
-            status="failed",
-            error="Não foi possível preparar a exportação.",
-            subject=None,
-        )
+        with Session(get_engine()) as session:
+            request = session.get(DataSubjectRequest, request_id, with_for_update=True)
+            if request is not None and request.status == "running":
+                _set_export_state(
+                    session, request, "failed", "Não foi possível preparar a exportação."
+                )
 
 
 def purge_expired(session: Session, now: datetime | None = None) -> int:
@@ -442,9 +483,11 @@ def purge_expired(session: Session, now: datetime | None = None) -> int:
     ).all()
     for request in expired:
         request.result = None
-        request.subject = None
         request.expires_at = None
         request.status = "expired"
+        for item in request.items:
+            item.subject = None
+            item.status = "expired"
     if expired:
         session.commit()
     return len(expired)
@@ -452,7 +495,12 @@ def purge_expired(session: Session, now: datetime | None = None) -> int:
 
 def pseudonym(user_id: str) -> str:
     """O id que fica no consumo e nos runs depois da exclusão: conta, mas não identifica."""
-    return f"apagado:{subject_hash(user_id)[:16]}"
+    return pseudonym_of_hash(subject_hash(user_id))
+
+
+def pseudonym_of_hash(digest: str) -> str:
+    """O mesmo pseudônimo, a partir do hash que o pedido guarda."""
+    return f"apagado:{digest[:16]}"
 
 
 def _affected(result: Any) -> int:
@@ -497,6 +545,11 @@ def _forget_trail(session: Session, user_id: str, alias: str) -> int:
             .where(DataSubjectRequest.requested_by == user_id)
             .values(requested_by=alias)
         )
+        session.execute(
+            update(DataSubjectRequest)
+            .where(DataSubjectRequest.retried_by == user_id)
+            .values(retried_by=alias)
+        )
     return forget_subject(session, user_id, alias)
 
 
@@ -508,9 +561,10 @@ def forget_removed_account(session: Session, user_id: str) -> str | None:
     """
     asked = session.scalar(
         select(DataSubjectRequest.id)
+        .join(DataSubjectRequestItem, DataSubjectRequestItem.request_id == DataSubjectRequest.id)
         .where(
             DataSubjectRequest.kind == "erase",
-            DataSubjectRequest.subject_hash == subject_hash(user_id),
+            DataSubjectRequestItem.subject_hash == subject_hash(user_id),
         )
         .limit(1)
     )
@@ -695,50 +749,232 @@ def erase(user_id: str) -> dict[str, int]:
     return counts
 
 
-def new_erase_request(session: Session, user_id: str, actor: str, source: str) -> UUID:
-    """Grava o pedido de exclusão sem o id em claro e derruba as exportações do titular.
+@dataclass(frozen=True)
+class Retry:
+    """Pedido que está sendo refeito e quem clicou (ADR-0067)."""
 
-    Quem chama roda `run_erase(id, user_id)` em seguida, com o id só no argumento.
+    original: DataSubjectRequest
+    retried_by: str
+
+
+def build_request(
+    kind: str, user_ids: list[str], actor: str, source: str, retry: Retry | None = None
+) -> DataSubjectRequest:
+    """Monta o pedido com um item por id; a exclusão nunca leva o id em claro.
+
+    O pedido refeito mantém o dono, a origem e o prazo do original, e traz pronto o id que já
+    tinha saído, com as contagens e a data de quando saiu.
     """
     from app.integration_sessions import split_integration_subject
 
-    integration_subject = split_integration_subject(user_id)
-    integration_digest = subject_hash(integration_subject[0]) if integration_subject else None
-    if integration_digest is not None:
-        _lock_erase_admission(session, integration_digest)
-    digest = subject_hash(user_id)
-    _lock_erase_admission(session, digest)
-    erase_request = DataSubjectRequest(
-        kind="erase",
-        subject=None,
-        subject_hash=digest,
-        integration_hash=integration_digest,
-        status="pending",
-        requested_by=actor,
-        source=source,
-        due_at=due_date(),
+    request = DataSubjectRequest(
+        kind=kind, status="pending", requested_by=actor, source=source, due_at=due_date()
     )
+    carried: list[DataSubjectRequestItem] = []
+    if retry is not None:
+        original = retry.original
+        request.requested_by = original.requested_by
+        request.source = original.source
+        request.due_at = original.due_at or due_date(original.created_at)
+        request.retry_of_id = original.id
+        request.retried_by = retry.retried_by
+        reopened = {subject_hash(user_id) for user_id in user_ids}
+        carried = [item for item in original.items if item.subject_hash not in reopened]
+    items = [
+        DataSubjectRequestItem(
+            subject_hash=item.subject_hash,
+            integration_hash=item.integration_hash,
+            status=item.status,
+            counts=item.counts,
+            finished_at=item.finished_at,
+        )
+        for item in carried
+    ]
+    for user_id in dict.fromkeys(user_ids):
+        end_user = split_integration_subject(user_id)
+        items.append(
+            DataSubjectRequestItem(
+                subject_hash=subject_hash(user_id),
+                integration_hash=subject_hash(end_user[0]) if end_user else None,
+                subject=user_id if kind == "export" else None,
+                status="pending",
+            )
+        )
+    for position, item in enumerate(items):
+        item.position = position
+    request.items = items
+    return request
+
+
+class RetryNotAllowed(ValueError):
+    """O pedido não está numa situação que se refaz."""
+
+
+class SubjectIdNeeded(ValueError):
+    """O id em claro não está mais em lugar nenhum: só quem pede pode informar."""
+
+
+def can_retry(request: DataSubjectRequest) -> bool:
+    """Exclusão que falhou, ou exportação que falhou ou cujo arquivo saiu."""
+    return request.status == "failed" or (request.kind == "export" and request.status == "expired")
+
+
+def retried_by_request(session: Session, request_id: UUID) -> DataSubjectRequest | None:
+    """O pedido que refez este, se alguém já refez."""
+    return session.scalar(
+        select(DataSubjectRequest).where(DataSubjectRequest.retry_of_id == request_id)
+    )
+
+
+def ids_to_retry(session: Session, original: DataSubjectRequest, known: Iterable[str]) -> list[str]:
+    """Ids em claro do que falta fazer: na exclusão, só o que não saiu; no arquivo, todos.
+
+    O pedido não guarda o id depois que termina, então ele vem de quem pede (`known`) ou do
+    dado que ainda existe na instância.
+    """
+    from app.data_subject_ids import find_subject_ids
+
+    if not can_retry(original):
+        raise RetryNotAllowed(
+            "Só dá para refazer um pedido que falhou ou uma exportação com o arquivo vencido"
+        )
+    pending = [
+        item.subject_hash
+        for item in original.items
+        if original.kind == "export" or item.status != "done"
+    ]
+    found = find_subject_ids(session, pending, known)
+    lost = [digest for digest in pending if digest not in found]
+    if lost:
+        names = ", ".join(pseudonym_of_hash(digest) for digest in lost)
+        raise SubjectIdNeeded(
+            "O id em claro não fica guardado no pedido e não há mais dado com ele na instância. "
+            f"Informe o id para refazer: {names}"
+        )
+    return [found[digest] for digest in pending]
+
+
+def new_erase_request(
+    session: Session,
+    user_ids: str | list[str],
+    actor: str,
+    source: str,
+    retry: Retry | None = None,
+) -> UUID:
+    """Grava o pedido de exclusão sem o id em claro e derruba as exportações do titular.
+
+    Quem chama roda `run_erase(id, *user_ids)` em seguida, com os ids só no argumento.
+    """
+    from app.integration_sessions import split_integration_subject
+
+    if isinstance(user_ids, str):
+        user_ids = [user_ids]
+    integrations = [
+        end_user[0] for user_id in user_ids if (end_user := split_integration_subject(user_id))
+    ]
+    # O arquivo da integração inteira também pode conter o histórico do titular. A ordem é a
+    # mesma de quem trava mais de um id nos canais, para dois pedidos não se esperarem.
+    locked_digests = [subject_hash(name) for name in sorted({*user_ids, *integrations})]
+    for digest in locked_digests:
+        _lock_erase_admission(session, digest)
+    erase_request = build_request("erase", user_ids, actor, source, retry)
     session.add(erase_request)
-    # O arquivo da integração inteira também pode conter o histórico do titular.
-    export_digests = [digest]
-    if integration_digest is not None:
-        export_digests.append(integration_digest)
-    session.execute(
+    # o arquivo de um pedido com vários ids sai inteiro quando um deles é apagado
+    expired_ids = session.scalars(
         update(DataSubjectRequest)
         .where(
             DataSubjectRequest.kind == "export",
-            DataSubjectRequest.subject_hash.in_(export_digests),
+            DataSubjectRequest.id.in_(
+                select(DataSubjectRequestItem.request_id).where(
+                    DataSubjectRequestItem.subject_hash.in_(locked_digests)
+                )
+            ),
             DataSubjectRequest.status.in_(("pending", "running", "done")),
         )
-        .values(result=None, subject=None, expires_at=None, status="expired")
+        .values(result=None, expires_at=None, status="expired")
+        .returning(DataSubjectRequest.id)
+        .execution_options(synchronize_session=False)
+    ).all()
+    session.execute(
+        update(DataSubjectRequestItem)
+        .where(one_of(DataSubjectRequestItem.request_id, expired_ids))
+        .values(subject=None, status="expired")
+        .execution_options(synchronize_session=False)
     )
     session.commit()
     return erase_request.id
 
 
-def run_erase(request_id: UUID, user_id: str) -> None:
-    """Background: o id em claro só existe nesta chamada, nunca no pedido gravado."""
-    _finish(request_id, status="running")
+def _set_item(request_id: UUID, user_id: str, **values: Any) -> None:
+    """Grava a situação de um id do pedido."""
+    with Session(get_engine()) as session:
+        session.execute(
+            update(DataSubjectRequestItem)
+            .where(
+                DataSubjectRequestItem.request_id == request_id,
+                DataSubjectRequestItem.subject_hash == subject_hash(user_id),
+            )
+            .values(**values)
+        )
+        session.commit()
+
+
+def _close_erase(session: Session, request: DataSubjectRequest) -> None:
+    """Fecha o pedido pela situação dos ids: um que falhou basta para o pedido falhar."""
+    left = [item for item in request.items if item.status != "done"]
+    request.counts = sum_counts(item.counts for item in request.items)
+    request.finished_at = datetime.now(UTC)
+    if not left:
+        request.status = "done"
+        request.error = None
+    else:
+        request.status = "failed"
+        request.error = (
+            "Não foi possível concluir a exclusão."
+            if len(request.items) == 1
+            else f"{len(left)} de {len(request.items)} ids não foram apagados. "
+            "Refazer cobre só o que falta."
+        )
+    session.commit()
+
+
+def run_erase(request_id: UUID, *user_ids: str) -> None:
+    """Background: apaga um id por vez; o id em claro só existe nesta chamada.
+
+    Cada id é uma transação própria. O que saiu fica registrado, e a falha de um não impede
+    os outros.
+    """
+    with Session(get_engine()) as session:
+        request = session.get(DataSubjectRequest, request_id)
+        if request is None:
+            return
+        request.status = "running"
+        session.commit()
+    for user_id in user_ids:
+        _erase_item(request_id, user_id)
+    with Session(get_engine()) as session:
+        request = session.get(DataSubjectRequest, request_id, with_for_update=True)
+        if request is None:
+            return
+        _close_erase(session, request)
+        if request.status != "done":
+            return
+        logger.info("titular apagado", extra={"request_id": str(request_id)})
+        try:
+            from app.erasure_receipt import issue
+
+            issue(session, request)
+        except Exception as exc:
+            # os dados já saíram: o comprovante é emitido no primeiro download
+            logger.warning(
+                "comprovante da exclusão não emitido",
+                extra={"request_id": str(request_id), "error_type": type(exc).__name__},
+            )
+
+
+def _erase_item(request_id: UUID, user_id: str) -> None:
+    """Apaga um id do pedido e grava o resultado dele. Não levanta por falha da exclusão."""
+    _set_item(request_id, user_id, status="running")
     try:
         if user_id.startswith(("slack:", "whatsapp:")):
             from app.channels.service import request_cancellation
@@ -748,8 +984,14 @@ def run_erase(request_id: UUID, user_id: str) -> None:
         from app import caller_budget
 
         caller_budget.forget(user_id)
-        _finish(request_id, status="done", counts=counts)
-        logger.info("titular apagado", extra={"request_id": str(request_id)})
+        _set_item(
+            request_id,
+            user_id,
+            status="done",
+            counts=counts,
+            error=None,
+            finished_at=datetime.now(UTC),
+        )
     except Exception as exc:
         logger.warning(
             "exclusão do titular falhou",
@@ -757,7 +999,13 @@ def run_erase(request_id: UUID, user_id: str) -> None:
         )
         # a mensagem da exceção (SQLAlchemy inclui os parâmetros) pode trazer o id em claro,
         # que o pedido gravado nunca guarda; a API devolve este campo
-        _finish(request_id, status="failed", error="Não foi possível concluir a exclusão.")
+        _set_item(
+            request_id,
+            user_id,
+            status="failed",
+            error="Não foi possível concluir a exclusão.",
+            finished_at=datetime.now(UTC),
+        )
 
 
 DATA_SUBJECT_FAILED = "data_subject.failed"
@@ -785,6 +1033,40 @@ def _claim(session: Session, request_id: UUID, column: str, now: datetime) -> bo
     return _affected(updated) > 0
 
 
+def _fail_stale_requests(session: Session, now: datetime) -> None:
+    """Encerra o pedido parado; na exclusão, o id que já tinha saído continua como feito."""
+    interrupted = "interrompido antes de terminar"
+    stale = session.scalars(
+        select(DataSubjectRequest)
+        .where(
+            DataSubjectRequest.status.in_(["pending", "running"]),
+            DataSubjectRequest.created_at < now - STALE_REQUEST,
+        )
+        .with_for_update(skip_locked=True)
+    ).all()
+    for request in stale:
+        for item in request.items:
+            if item.status in ("pending", "running"):
+                item.status = "failed"
+                item.error = interrupted
+                item.finished_at = now
+            # a exportação guarda o id em claro só enquanto trabalha
+            item.subject = None
+        # o processo pode ter caído depois do último id e antes de fechar o pedido
+        finished = all(item.status == "done" for item in request.items)
+        request.status = "done" if finished and request.kind == "erase" else "failed"
+        request.error = None if request.status == "done" else interrupted
+        request.counts = sum_counts(item.counts for item in request.items) or None
+        request.finished_at = now
+    session.commit()
+
+
+def _subject_label(request: DataSubjectRequest) -> str:
+    """Titular no texto do aviso: o começo do primeiro hash e quantos ids vão com ele."""
+    first, *others = [item.subject_hash[:12] for item in request.items]
+    return f"{first} (e mais {len(others)})" if others else first
+
+
 def check_requests(session: Session, now: datetime) -> list[tuple[UUID, str]]:
     """Rodada do poller de avisos (ADR-0036): pedido que falhou e pedido perto do prazo."""
     from app.alerts import broadcast, destinations_for
@@ -794,21 +1076,7 @@ def check_requests(session: Session, now: datetime) -> list[tuple[UUID, str]]:
     purge_expired(session, now)
     # pedido que roda em background e parou no meio de um deploy (OPS-07): vira falha, e
     # o aviso de falha abaixo pede para refazer
-    session.execute(
-        update(DataSubjectRequest)
-        .where(
-            DataSubjectRequest.status.in_(["pending", "running"]),
-            DataSubjectRequest.created_at < now - STALE_REQUEST,
-        )
-        .values(
-            status="failed",
-            error="interrompido antes de terminar",
-            finished_at=now,
-            # a exportação guarda o id em claro só enquanto trabalha
-            subject=None,
-        )
-    )
-    session.commit()
+    _fail_stale_requests(session, now)
     if destinations_for(session, DATA_SUBJECT_FAILED):
         failed = session.scalars(
             select(DataSubjectRequest).where(
@@ -819,29 +1087,34 @@ def check_requests(session: Session, now: datetime) -> list[tuple[UUID, str]]:
         for row in failed:
             if not _claim(session, row.id, "failed_alerted_at", now):
                 continue
-            # a exclusão não guarda o id: o aviso pede para refazer o pedido
-            retry_hint = "Refaça o pedido com o id do titular." if row.kind == "erase" else ""
             broadcast(
                 session,
                 DATA_SUBJECT_FAILED,
                 {"request_id": str(row.id), "kind": row.kind, "source": row.source},
-                f"Pedido de {_KIND[row.kind]} do titular {row.subject_hash[:12]} falhou. "
-                f"{retry_hint}",
+                f"Pedido de {_KIND[row.kind]} do titular {_subject_label(row)} falhou. "
+                "Refaça o pedido na página Titulares.",
             )
             sent.append((row.id, DATA_SUBJECT_FAILED))
     if destinations_for(session, DATA_SUBJECT_DUE):
         # pedido que falhou também está sem resposta, a não ser que alguém o tenha refeito
-        newer = aliased(DataSubjectRequest)
+        newer, newer_item = aliased(DataSubjectRequest), aliased(DataSubjectRequestItem)
         remade = exists().where(
+            newer_item.request_id == newer.id,
+            newer_item.subject_hash == DataSubjectRequestItem.subject_hash,
             newer.kind == DataSubjectRequest.kind,
-            newer.subject_hash == DataSubjectRequest.subject_hash,
             newer.created_at > DataSubjectRequest.created_at,
+        )
+        # com vários ids, basta um que falhou e ninguém refez
+        unanswered = exists().where(
+            DataSubjectRequestItem.request_id == DataSubjectRequest.id,
+            DataSubjectRequestItem.status != "done",
+            ~remade.correlate(DataSubjectRequest, DataSubjectRequestItem),
         )
         late = session.scalars(
             select(DataSubjectRequest).where(
                 or_(
                     DataSubjectRequest.status.in_(["pending", "running"]),
-                    and_(DataSubjectRequest.status == "failed", ~remade),
+                    and_(DataSubjectRequest.status == "failed", unanswered),
                 ),
                 DataSubjectRequest.due_at.is_not(None),
                 DataSubjectRequest.due_at <= now + DUE_NOTICE,
@@ -859,7 +1132,7 @@ def check_requests(session: Session, now: datetime) -> list[tuple[UUID, str]]:
                     "kind": row.kind,
                     "due_at": row.due_at.isoformat(),
                 },
-                f"Pedido de {_KIND[row.kind]} do titular {row.subject_hash[:12]} segue sem "
+                f"Pedido de {_KIND[row.kind]} do titular {_subject_label(row)} segue sem "
                 f"resposta; o prazo é {row.due_at:%d/%m/%Y}.",
             )
             sent.append((row.id, DATA_SUBJECT_DUE))

@@ -4,7 +4,7 @@ from app.models.caller_budget import CallerBudget
 from app.models.channel import Channel, ChannelConversation, ChannelMessage
 from app.models.channel_activity import ChannelActivity
 from app.models.config import AgentConfig, AgentConfigVersion, Base
-from app.models.data_subject import DataSubjectRequest
+from app.models.data_subject import DataSubjectRequest, DataSubjectRequestItem
 from app.models.embedding_usage import EmbeddingUsage
 from app.models.eval import EvalCase, EvalResult, EvalRun, EvalSchedule
 from app.models.feedback import RunFeedback
@@ -46,6 +46,7 @@ __all__ = [
     "AgentRun",
     "Base",
     "DataSubjectRequest",
+    "DataSubjectRequestItem",
     "IngestJob",
     "KnowledgeGap",
     "RunSource",

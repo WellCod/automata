@@ -140,13 +140,14 @@ Não vão para produção: `api/tests/**`, `web/e2e/**`, `scripts/**`, `docker-c
 - sinks: run de agente pago, resposta enviada ao remetente, sincronização de conector
 
 ### S8 Titular e memória
-- paths: `api/app/data_subjects.py`, `api/app/routers/data_subjects.py`, `api/app/routers/memories.py`, `api/app/agents/memory.py`, `api/app/agents/memory_admin.py`, `api/app/retention.py`
+- paths: `api/app/data_subjects.py`, `api/app/data_subject_ids.py`, `api/app/erasure_receipt.py`, `api/app/routers/data_subjects.py`, `api/app/routers/memories.py`, `api/app/agents/memory.py`, `api/app/agents/memory_admin.py`, `api/app/retention.py`
 - reached by: P4, P5, P7, P8
 - input: id do titular, pedido de exportação ou exclusão, pedido pelo token de integração
 - invariants:
   - I1 Token de integração só pede pelo próprio `integration:<id>`. Enforced: `api/app/routers/data_subjects.py`.
   - I2 A exportação lê só as sessões do titular. Enforced: `api/app/data_subjects.py` `_subject_session_ids`, `build_export`.
   - I3 A exclusão troca o id por hash no consumo e nos runs. Enforced: `api/app/data_subjects.py` `erase`, `pseudonym`.
+  - I4 Cada id de um pedido com vários passa pela mesma regra do pedido de um id, e o pedido só aparece para o token quando todos os ids são dele. Enforced: `api/app/routers/data_subjects.py` `_checked_ids`, `_visible`.
 - sinks: arquivo de exportação guardado por 7 dias; exclusão em massa
 
 ### S9 Segredos e chaves

@@ -109,6 +109,25 @@ POST /api/v1/data-subjects/{user_id}/erase   {"confirm": "<o mesmo user_id>"}
 
 Para um `end_user`, a consulta, a exportação e a exclusão incluem somente as sessões vinculadas a esse titular. Use `X-Automata-End-User` ao listar os pedidos e baixar a exportação dele. O mesmo cabeçalho pode acompanhar a criação do pedido e deve corresponder ao titular indicado na rota. Sem o cabeçalho, a lista e o download usam o titular do próprio token.
 
+As rotas acima não mudaram. Para juntar ids da sua integração num pedido só, mande até 10 no corpo:
+
+```
+POST /api/v1/data-subjects/inventory      {"user_ids": ["integration:<id>:ana", "integration:<id>:ana-app"]}
+POST /api/v1/data-subject-requests        {"kind": "export", "user_ids": [...]}                    → 202
+POST /api/v1/data-subject-requests        {"kind": "erase", "user_ids": [...], "confirm": [...]}   → 202
+GET  /api/v1/data-subject-requests                                                                  → pedidos e situação
+GET  /api/v1/data-subject-requests/{request_id}/download                                            → .json.gz
+POST /api/v1/data-subject-requests/{request_id}/retry                                               → 202
+GET  /api/v1/data-subject-requests/{request_id}/receipt                                             → comprovante em HTML
+```
+
+- Um id fora da sua integração recusa a lista inteira com 403; um id com formato errado, com 422 e o motivo.
+- O pedido só fica `done` quando todos os ids terminaram. `subjects` traz a situação de cada um.
+- O arquivo de um pedido com vários ids tem `subjects`, com um bloco por id no formato do arquivo de um id só.
+- `retry` vale para pedido `failed` e exportação `expired`. O pedido novo traz `retry_of_id` e o mesmo prazo. Repetir a chamada devolve o mesmo pedido. Se a resposta for 422, a instância não tem mais o id: mande-o em `{"user_ids": [...]}` ou use `X-Automata-End-User`.
+- O comprovante sai só da exclusão `done`. O SHA-256 do arquivo é igual a `receipt_sha256`.
+- Com `X-Automata-End-User`, só aparecem pedidos em que todos os ids são daquela pessoa. Pedido com vários ids se consulta sem o cabeçalho.
+
 ## MCP
 
 O endpoint `/mcp` usa Streamable HTTP. Instalações com OAuth configurado anunciam o provedor no desafio `WWW-Authenticate` e em `/.well-known/oauth-protected-resource/mcp`. Com as três URLs vazias e sem clientes OAuth configurados, o MCP legado continua aceitando o token de integração. Uma configuração OAuth parcial impede a inicialização.
