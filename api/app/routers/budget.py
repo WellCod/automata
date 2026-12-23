@@ -47,8 +47,9 @@ def _payloads_in_use(
     linked = [(m.agent_id, m.version_id) for m in payload.team.members] if payload.team else []
     if payload.workflow is not None:
         linked += [
-            (step.agent_id or step.team_id, step.version_id)
+            (executor_id, step.version_id)
             for step in step_nodes(payload.workflow.steps)
+            if (executor_id := step.agent_id or step.team_id) is not None
         ]
     return [
         payload,

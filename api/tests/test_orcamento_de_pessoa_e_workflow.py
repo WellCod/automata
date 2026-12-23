@@ -111,8 +111,8 @@ def test_estouro_no_meio_para_o_fluxo(client: TestClient, kind: str, stream: boo
     first_agent = _agent(client, f"primeira {label}", "claude-haiku-4-5")
     second_agent = _agent(client, f"segunda {label}", "claude-sonnet-4-6")
     # "se falhar, segue" não vale para o orçamento do fluxo
-    first = _step("primeira", first_agent, on_error="skip")
-    second = _step("segunda", second_agent, on_error="skip")
+    first = _step("primeira", first_agent, on_error="continue")
+    second = _step("segunda", second_agent, on_error="continue")
     steps = [first, second] if kind == "sequence" else [_container(kind, first, second)]
     workflow = _publish(client, "workflow", f"fluxo {label}", {"workflow": {"steps": steps}})
     _spend(first_agent, ALMOST_A_CENT, workflow_config_id=UUID(workflow))
@@ -219,7 +219,7 @@ def test_pessoa_no_teto_nao_barra_as_outras(client: TestClient) -> None:
     assert not any(char.isdigit() for char in PERSON_BUDGET_MESSAGE)
     [run] = _items(client, agent)
     assert (run["status"], run["blocked_by"]) == ("blocked", "budget_exceeded")
-    assert run["block_detail"] == {"scope": "person"}
+    assert run["block_reason"] == "limite por pessoa"
 
     assert _ask(client, agent, integration, "bruno-ficticio") == "triagem concluída"
     assert _person_total(integration, "bruno-ficticio") > 0
