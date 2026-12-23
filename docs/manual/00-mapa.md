@@ -53,7 +53,7 @@ Cada módulo é uma funcionalidade do produto, não uma pasta de código. A orde
 | 05 | [Guardrails](05-guardrails/README.md) | O que barra ou mascara antes e depois do modelo | escrito |
 | 06 | [Ferramentas MCP e aprovações](06-ferramentas-mcp-e-aprovacoes/README.md) | Ferramentas externas e confirmação humana antes de agir | escrito |
 | 07 | [Testes e evals](07-testes-e-evals/README.md) | Suíte de casos por agente, gate de publicação, testes agendados e link de teste para quem não tem conta | escrito |
-| 08 | [Conversas](08-conversas/README.md) | Memória da conversa e do usuário, compactação, WhatsApp, Slack e atendente | escrito |
+| 08 | [Conversas](08-conversas/README.md) | Memória da conversa e do usuário, compactação, WhatsApp, Slack, chat do site e atendente | escrito |
 | 09 | [Execução e observabilidade](09-execucao-e-observabilidade/README.md) | Runs, fila em background, árvore de execução, traces e analytics | escrito |
 | 10 | [Custo e orçamento](10-custo-e-orcamento/README.md) | Preço por modelo, orçamentos, teto por run, conciliação e alertas | escrito |
 | 11 | [Acesso e segurança](11-acesso-e-seguranca/README.md) | Login, papéis, SSO, troca de chaves e trilha de auditoria | escrito |

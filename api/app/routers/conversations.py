@@ -20,6 +20,7 @@ from app.db import SessionDep
 from app.models.channel import Channel, ChannelConversation, ChannelMessage
 from app.repositories.user import emails_by_id
 from app.secrets import decrypt_json
+from app.widget.visitors import is_listening
 
 router = APIRouter(
     prefix="/api/v1/conversations",
@@ -65,10 +66,13 @@ class ConversationDetail(ConversationSummary):
     messages: list[MessageResponse]
     # falso no WhatsApp com a janela de 24 horas fechada: só modelo de mensagem sai
     free_text_allowed: bool
-    # fim da janela; vazio no Slack, que não tem uma, e com ela fechada
+    # fim da janela; vazio no Slack e no site, que não têm uma, e com ela fechada
     window_closes_at: datetime | None
     # o canal tem a conta do WhatsApp Business, de onde os modelos são lidos
     templates_available: bool
+    # no chat do site a resposta só é vista com a página do visitante ainda aberta na sessão;
+    # nos outros canais ela chega ao aplicativo da pessoa
+    visitor_reachable: bool
 
 
 class ReplyInput(BaseModel):
@@ -210,6 +214,7 @@ def _detail(
         free_text_allowed=not is_whatsapp or closes_at is not None,
         window_closes_at=closes_at,
         templates_available=is_whatsapp and channel.business_account_id is not None,
+        visitor_reachable=channel.kind != "web" or is_listening(session, conversation.user_id),
         messages=[
             MessageResponse(
                 id=message.id,

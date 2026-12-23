@@ -63,7 +63,7 @@ class SessionTurn(BaseModel):
 
 class SessionDetail(BaseModel):
     session_id: str
-    # whatsapp ou slack: as falas do atendente ficam na fila de conversas
+    # whatsapp, slack ou web: as falas do atendente ficam na fila de conversas
     channel_kind: str | None
     total_turns: int
     started_at: datetime

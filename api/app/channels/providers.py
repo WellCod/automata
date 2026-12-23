@@ -48,6 +48,8 @@ SLACK_MAX_TEXT = 3900
 CREDENTIAL_FIELDS: dict[str, tuple[str, ...]] = {
     "whatsapp": ("access_token", "phone_number_id", "app_secret", "verify_token"),
     "slack": ("bot_token", "signing_secret"),
+    # não há provedor: a página do visitante busca a resposta (ADR-0060)
+    "web": (),
 }
 
 
@@ -403,6 +405,9 @@ def send(kind: str, creds: dict[str, str], reply_to: dict[str, str], text: str) 
     """Envia pelo provedor do canal; devolve o id da mensagem no provedor."""
     if kind == "whatsapp":
         return whatsapp_send(creds, reply_to, text)
+    if kind == "web":
+        # gravar a mensagem já é entregar: a página a lê do banco
+        return None
     return slack_send(creds, reply_to, text)
 
 

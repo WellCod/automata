@@ -129,6 +129,8 @@ class RunRecord:
     workflow_config_id: UUID | None = None
     # link de teste em que o visitante falou (ADR-0059)
     share_link_id: UUID | None = None
+    # canal em que a pessoa falou, para o teto do chat do site (ADR-0060)
+    channel_id: UUID | None = None
     # documentos usados e perguntas que as bases não responderam (ADR-0054)
     sources: list[UsedSource] = field(default_factory=list)
     gaps: list[tuple[UUID, str]] = field(default_factory=list)
@@ -215,6 +217,7 @@ def persist(record: RunRecord) -> None:
                 person_key=record.person_key,
                 workflow_config_id=record.workflow_config_id,
                 share_link_id=record.share_link_id,
+                channel_id=record.channel_id,
             )
         if record.run_id and record.sources:
             try:

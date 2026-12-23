@@ -21,20 +21,21 @@ DEFAULT_EXIT_KEYWORDS = ["sair", "apagar meus dados"]
 
 
 class Channel(Base):
-    """Canal de conversa (ADR-0044): um número de WhatsApp ou um app de Slack ligado a
-    um agente, time ou workflow."""
+    """Canal de conversa (ADR-0044): um número de WhatsApp, um app de Slack ou o chat de
+    um site (ADR-0060) ligado a um agente, time ou workflow."""
 
     __tablename__ = "channel"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    # whatsapp | slack
+    # whatsapp | slack | web
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
     name: Mapped[str] = mapped_column(String(80), nullable=False)
     config_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("agent_config.id", ondelete="CASCADE"), nullable=False
     )
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    # credencial do provedor em JSON cifrado com Fernet (ADR-0026)
+    # credencial do provedor em JSON cifrado com Fernet (ADR-0026); no canal do site, a chave
+    # com que o servidor dele assina o id da pessoa, quando há uma
     credentials_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
     handoff_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     handoff_keywords: Mapped[list[str]] = mapped_column(
@@ -56,6 +57,10 @@ class Channel(Base):
     transcription_model: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # conta do WhatsApp Business, de onde saem os modelos de mensagem; não é segredo
     business_account_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # endereços, aparência, limites e teto do chat do site (`WebSettings`); vazio nos outros
+    web_settings: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
     created_by: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -79,9 +84,10 @@ class ChannelConversation(Base):
     channel_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("channel.id", ondelete="CASCADE"), nullable=False
     )
-    # número no WhatsApp; no Slack, canal e thread
+    # número no WhatsApp; no Slack, canal e thread; no site, o id do visitante
     external_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    # whatsapp:<número> ou slack:<usuário>: o user_id do run, da memória e do titular
+    # whatsapp:<número>, slack:<usuário> ou web:<canal>:<v|u>:<id>: o user_id do run, da
+    # memória e do titular
     user_id: Mapped[str] = mapped_column(String(255), nullable=False)
     # bot | human | closed
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="bot")

@@ -39,7 +39,8 @@ def _channel(channel_id: UUID) -> tuple[str, dict[str, str]] | None:
     """Tipo e credencial do canal ligado; roda em thread porque a sessão é síncrona."""
     with Session(get_engine()) as session:
         channel = session.get(Channel, channel_id)
-        if channel is None or not channel.enabled:
+        # o chat do site não tem provedor que assine: a entrada dele é outra (ADR-0060)
+        if channel is None or not channel.enabled or channel.kind == "web":
             return None
         return channel.kind, decrypt_json(channel.credentials_encrypted)
 

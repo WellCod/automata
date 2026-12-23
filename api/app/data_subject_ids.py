@@ -16,6 +16,8 @@ MAX_ID_LENGTH = 255
 
 _WHATSAPP = re.compile(r"[0-9]{8,15}")
 _SLACK = re.compile(r"[A-Za-z0-9]{2,64}")
+# o mesmo formato que `app.widget.visitors` aceita na assinatura
+_SITE_PERSON = re.compile(r"[A-Za-z0-9_.@+-]{1,128}")
 
 
 class InvalidSubjectIds(ValueError):
@@ -39,6 +41,8 @@ def _problem(user_id: str) -> str | None:
         return "use slack: e o id do usuário no Slack"
     if prefix == "share" and not _is_visitor(value):
         return "use o código share:… que a página do link de teste mostra"
+    if prefix == "web" and not _is_site_person(value):
+        return "use o código web:… que o chat do site mostra"
     if prefix == "integration":
         return _integration_problem(value)
     return None
@@ -53,6 +57,19 @@ def _is_visitor(value: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _is_site_person(value: str) -> bool:
+    """Se o texto é `<canal>:v:<visitante>` ou `<canal>:u:<id do site>`."""
+    channel_id, _, rest = value.partition(":")
+    kind, _, person = rest.partition(":")
+    try:
+        UUID(channel_id)
+        if kind == "v":
+            UUID(person)
+    except ValueError:
+        return False
+    return kind == "v" or (kind == "u" and _SITE_PERSON.fullmatch(person) is not None)
 
 
 def _integration_problem(value: str) -> str | None:
@@ -96,6 +113,7 @@ def _id_columns(session: Session) -> Iterable[ColumnElement[Any]]:
     from app.models.share import ShareVisitor
     from app.models.usage import UsageEvent
     from app.models.user import User
+    from app.models.widget import WidgetVisitor
 
     yield cast(User.id, String)
     for key in AGNO_BY_USER:
@@ -106,6 +124,8 @@ def _id_columns(session: Session) -> Iterable[ColumnElement[Any]]:
     yield ChannelMessage.meta["sender"].astext
     # quem abriu o link de teste e não escreveu só existe aqui
     yield func.concat("share:", ShareVisitor.link_id, ":", ShareVisitor.id, type_=String)
+    # o mesmo de quem abriu o chat do site e não escreveu
+    yield WidgetVisitor.user_id.expression
     yield AgentRun.user_id.expression
     yield RunFeedback.rated_by.expression
     yield KnowledgeGap.user_id.expression

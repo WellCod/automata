@@ -43,6 +43,8 @@ _SKIP_PREFIXES = (
     # conversa do visitante do link de teste (ADR-0059): não é ação de administração, e a
     # criação e a revogação do link entram pela rota do painel
     "/share/",
+    # conversa do chat do site (ADR-0060), pelo mesmo motivo
+    "/widget/",
 )
 # conversa não é ação de administração: já está em agent_run, com quem chamou
 _RUN = re.compile(r"^/(agents|teams|workflows)/[^/]+/runs/?$")

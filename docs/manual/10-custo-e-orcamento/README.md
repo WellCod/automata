@@ -115,6 +115,16 @@ O `CostCap` é o primeiro gancho de ferramenta. Antes de cada ferramenta, soma o
 
 O link de teste ([módulo 07](../07-testes-e-evals/README.md#link-de-teste)) tem teto próprio, somado em `usage_event.share_link_id`. O saldo vira o teto do run, e um guardrail confere antes de cada agente, membro ou etapa. O mesmo gasto conta no orçamento do agente e no da instância. No **Detalhamento de custos** ele aparece junto do das suítes, e o CSV mensal exclui os dois.
 
+### Teto do chat do site
+
+O canal `web` ([módulo 08](../08-conversas/README.md#chat-do-site)) tem teto mensal obrigatório, somado em `usage_event.channel_id`, com membros, etapas e custos laterais. São três barreiras:
+
+1. **Reserva.** Antes de responder, com a linha do canal travada, a resposta reserva 1/8 do saldo livre, já descontadas as reservas das outras. Juntas, as reservas nunca passam do saldo.
+2. **Teto do run.** O reservado vira o teto por run daquela resposta, conferido antes de cada ferramenta. Vale o menor entre ele e o do agente.
+3. **`ChannelBudgetGuardrail`.** Soma o banco de novo antes de cada agente, membro e etapa. No teto, a pessoa recebe uma frase sem valores.
+
+Modelo sem preço cadastrado é barrado, porque entraria como zero. O gasto conta também no orçamento do agente, no da instância e no por pessoa.
+
 ### Avisos
 
 O poller roda a cada minuto e checa orçamentos, orçamentos de quem chama, erro e lentidão, bases e servidores MCP, jobs falhos, divergência de custo e pendência esperando uma pessoa ([aprovações](../06-ferramentas-mcp-e-aprovacoes/README.md#prazo-e-aviso) e [conversas](../08-conversas/README.md)). Cada aviso sai **uma vez por janela** (mês no orçamento, hora no pico), travado em `alert_sent`. Sem destino que assine o evento, nada é calculado.
@@ -273,6 +283,7 @@ Ver [módulo 02](../02-times/README.md#o-run-do-time-contava-só-o-líder) (#437
 - **Teto da instância não corta run em andamento**, e o bloqueio com modelo sem preço para os agentes que usam esse modelo.
 - **Cobertura de preço.** O valor parcial do detalhamento representa a soma disponível. Confira os eventos sem preço antes de usar o valor como total do recorte.
 - **Limite por pessoa e orçamento de workflow não reservam valor:** execuções simultâneas leem o mesmo gasto e passam juntas. O excesso é, no máximo, o que já estava rodando, como nos outros orçamentos.
+- **Teto do chat do site:** pode passar por uma chamada ao modelo por resposta em andamento, até `CHANNEL_MAX_CONCURRENT` (8) em cada processo. Em time e workflow, o teto do run vale para cada agente, membro ou etapa, e a soma do banco é refeita entre eles. Resposta à espera de revisão solta a reserva.
 - **Teto do link de teste:** pode passar pelo custo das chamadas em andamento, até 3 respostas por link.
 - **Integração que pausa antes de gastar:** o consumo depois da aprovação conta no agente e na integração, mas não no limite da pessoa, porque nada gravado até ali diz quem ela é. No canal isso não acontece.
 - **Limite por pessoa depende do integrador:** se ele trocar o `end_user` da mesma pessoa, ela vira outra.
