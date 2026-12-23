@@ -29,7 +29,7 @@ Todo agente novo já nasce com limite de 20 mil caracteres por mensagem, exame d
 
 ## Canais
 
-Em **Canais** (owner), ligue um agente publicado a um número de WhatsApp ou app de Slack. Cada conversa começa com o aviso de primeiro contato, e quem manda "sair" encerra e tem os dados apagados. Quem pede atendente cai na fila de **Conversas**.
+Em **Canais** (owner), ligue um agente publicado a um número de WhatsApp ou app de Slack. Cada conversa começa com o aviso de primeiro contato, e quem manda "sair" encerra e tem os dados apagados. Quem pede atendente cai na fila de **Conversas**. No WhatsApp, o canal também pode transcrever áudio e guardar o ID da conta, que libera os modelos aprovados quando a janela de 24 horas fecha.
 
 ## Acompanhar
 

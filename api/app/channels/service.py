@@ -8,8 +8,8 @@ chegou enquanto o agente pensava vira um turno só.
 
 import asyncio
 import logging
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Coroutine, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -23,7 +23,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app import outbound
-from app.channels import activity, locks, providers
+from app.channels import activity, audio, locks, providers
 from app.data_subjects import erase_in_progress
 from app.db import get_db, get_engine
 from app.models.channel import Channel, ChannelConversation, ChannelMessage
@@ -37,6 +37,11 @@ logger = logging.getLogger(__name__)
 
 # respostas e motivos gravados nas mensagens e nas conversas do canal
 ONLY_TEXT = "Por enquanto eu só entendo mensagens de texto."
+# vai junto do aviso de primeiro contato, ou sozinha para quem já o tinha recebido (ADR-0061)
+AUDIO_NOTICE = (
+    "Os áudios que você enviar são transcritos por um serviço de inteligência artificial da "
+    "OpenAI. Não guardamos a gravação, só o texto."
+)
 REASON_KEYWORD = "pedido do cliente"
 REASON_PAUSED = "confirmação de tool pendente"
 HANDOFF_TOOL = "transferir_para_atendente"
@@ -54,6 +59,8 @@ PER_SENDER_LIMIT = 20
 ANSWERED = "answered"
 WAITING_ATTENDANT = "attendant"
 PROCESSING = "processing"
+# áudio a caminho de virar texto: segura a fila da conversa (ADR-0061)
+TRANSCRIBING = "transcribing"
 # o workflow parou numa revisão humana: a resposta sai depois da decisão (ADR-0057)
 IN_REVIEW = "review"
 CANCEL_REQUESTED = "cancel_requested"
@@ -161,7 +168,13 @@ def _save_inbound(
                 meta={
                     "reply_to": inbound.reply_to,
                     "sender": sender,
+                    **({"sent_at": inbound.sent_at.timestamp()} if inbound.sent_at else {}),
                     **({"command": command} if command else {}),
+                    **(
+                        {"audio": {"id": inbound.audio.media_id}, "from_audio": True}
+                        if inbound.audio
+                        else {}
+                    ),
                 },
             )
             .on_conflict_do_nothing(
@@ -270,37 +283,57 @@ def deliver(
     return True, None
 
 
-def _claim_welcome(conversation_id: UUID) -> bool:
-    """Reserva o aviso de primeiro contato; False quando ele já saiu nesta conversa."""
+def _claim_notices(conversation_id: UUID, transcribes: bool) -> tuple[bool, bool]:
+    """Reserva o aviso de primeiro contato e o da transcrição, os que ainda não saíram."""
     with Session(get_engine()) as session:
         conversation = session.get(ChannelConversation, conversation_id, with_for_update=True)
-        if conversation is None or conversation.welcomed_at is not None:
-            return False
-        conversation.welcomed_at = datetime.now(UTC)
+        if conversation is None:
+            return False, False
+        first_contact = conversation.welcomed_at is None
+        about_audio = transcribes and conversation.audio_notice_at is None
+        now = datetime.now(UTC)
+        if first_contact:
+            conversation.welcomed_at = now
+        if about_audio:
+            conversation.audio_notice_at = now
         session.commit()
-        return True
+        return first_contact, about_audio
 
 
-def _forget_welcome(conversation_id: UUID) -> None:
+def _forget_notices(conversation_id: UUID, first_contact: bool, about_audio: bool) -> None:
     with Session(get_engine()) as session:
         conversation = session.get(ChannelConversation, conversation_id)
         if conversation is not None:
-            conversation.welcomed_at = None
+            if first_contact:
+                conversation.welcomed_at = None
+            if about_audio:
+                conversation.audio_notice_at = None
             session.commit()
 
 
-def _welcome(channel: Channel, conversation_id: UUID, reply_to: dict[str, str]) -> None:
+def _welcome(channel: Channel, conversation_id: UUID, reply_to: dict[str, str]) -> bool:
     """Avisa que é um assistente automático antes da primeira resposta, seja ela qual for.
+
+    Com a transcrição ligada, diz também que o áudio é transcrito, uma vez por conversa, a
+    quem já conversava antes inclusive (ADR-0061). False quando um aviso devido não saiu.
 
     Antes o aviso contava como dado na gravação da mensagem: se a primeira fosse um áudio
     ou batesse no limite, ele nunca saía. Envio recusado libera o aviso para a próxima.
     """
-    text = channel.welcome_message.strip()
-    if not text or not _claim_welcome(conversation_id):
-        return
-    delivered, _ = deliver(channel, conversation_id, reply_to, text, "system")
+    welcome = channel.welcome_message.strip()
+    if not welcome:
+        # o owner apagou o aviso e assumiu a transparência (ADR-0045), áudio incluído
+        return True
+    first_contact, about_audio = _claim_notices(
+        conversation_id, transcribes=audio.model_of(channel) is not None
+    )
+    parts = [welcome] * first_contact + [AUDIO_NOTICE] * about_audio
+    if not parts:
+        return True
+    delivered, _ = deliver(channel, conversation_id, reply_to, "\n\n".join(parts), "system")
     if not delivered:
-        _forget_welcome(conversation_id)
+        _forget_notices(conversation_id, first_contact, about_audio)
+    return delivered
 
 
 def mark_undelivered(channel_id: UUID, failures: dict[str, str]) -> None:
@@ -565,6 +598,20 @@ def _slot() -> asyncio.Semaphore:
     return _slots[loop]
 
 
+async def finish_if_cancelled[Result](work: Coroutine[Any, Any, Result]) -> Result:
+    """Espera o trabalho terminar mesmo se quem aguarda for cancelado.
+
+    Uma gravação em outra thread continua depois do cancelamento, e a trava não pode ser
+    solta antes dela.
+    """
+    worker = asyncio.create_task(work)
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        await asyncio.shield(worker)
+        raise
+
+
 async def answer(
     channel: Channel,
     config: AgentConfig,
@@ -593,13 +640,7 @@ async def answer(
                 return False
             return await _answer(channel, config, saved, text, reply, user_id, subjects, others)
 
-    # Uma tarefa de gravação em outra thread pode continuar após cancelar quem aguarda.
-    worker = asyncio.create_task(process())
-    try:
-        return await asyncio.shield(worker)
-    except asyncio.CancelledError:
-        await asyncio.shield(worker)
-        raise
+    return await finish_if_cancelled(process())
 
 
 def _begin_turn(message_ids: tuple[UUID, ...], user_id: str) -> bool:
@@ -826,6 +867,11 @@ def _over_limit(limiter: Any, channel_id: UUID, sender: str) -> str | None:
     return None
 
 
+def without_media_id(message: ChannelMessage) -> dict[str, Any]:
+    """O id dá acesso ao áudio na Meta: some assim que ele deixa de ser preciso (ADR-0061)."""
+    return {key: value for key, value in (message.meta or {}).items() if key != "audio"}
+
+
 def _ignore_over_limit(message_id: UUID, reason: str) -> None:
     """Descarta a mensagem acima do limite, se nenhum turno já a levou.
 
@@ -836,6 +882,7 @@ def _ignore_over_limit(message_id: UUID, reason: str) -> None:
         if message is not None and message.status == "received":
             message.status = "ignored"
             message.error = reason
+            message.meta = without_media_id(message)
             session.commit()
 
 
@@ -846,7 +893,11 @@ def accept(channel_id: UUID, messages: Sequence[providers.Inbound]) -> list[Acce
         return []
     channel, _ = loaded
     accepted: list[Accepted] = []
+    transcribes = audio.model_of(channel) is not None
     for inbound in messages:
+        if inbound.audio and not (transcribes and audio.accepts(inbound.audio.mime_type)):
+            # desligado ou em formato que não medimos: segue como qualquer mídia
+            inbound = replace(inbound, audio=None)
         command = _command(channel, inbound.text)
         saved = _save_inbound(channel.id, channel.kind, inbound, command)
         if saved is not None:
@@ -873,6 +924,8 @@ async def handle(
 
 async def process(channel_id: UUID, accepted: Sequence[Accepted], limiter: Any = None) -> None:
     """Trata as mensagens já gravadas: pedidos na hora, o resto pela fila da conversa."""
+    from app.channels import voice
+
     loaded = await asyncio.to_thread(_load, channel_id)
     if loaded is None:
         return
@@ -896,7 +949,13 @@ async def process(channel_id: UUID, accepted: Sequence[Accepted], limiter: Any =
             limit_reason = await asyncio.to_thread(_over_limit, limiter, channel.id, inbound.sender)
             if limit_reason is not None:
                 await asyncio.to_thread(_ignore_over_limit, saved.message_id, limit_reason)
+                if inbound.audio is not None:
+                    # o que chegou depois do áudio esperava por ele na fila
+                    await drain(channel, config, saved.conversation_id)
                 continue
+        if inbound.audio is not None:
+            await voice.handle(channel, config, saved, inbound.reply_to, sender)
+            continue
         if inbound.text is None:
             await asyncio.to_thread(_mark, saved.message_id, "ignored", "não é texto")
             await asyncio.to_thread(_welcome, channel, saved.conversation_id, inbound.reply_to)
@@ -939,7 +998,8 @@ def _next_turn(conversation_id: UUID) -> Turn | None:
     """Mensagens na fila da conversa, as seguidas da mesma pessoa juntas num turno.
 
     Com uma pessoa atendendo, a fila vai para ela: marcada à parte, a mensagem não é
-    respondida pelo agente quando a conversa voltar a ele.
+    respondida pelo agente quando a conversa voltar a ele. O áudio ainda sem texto segura o
+    que veio depois dele.
     """
     with Session(get_engine()) as session:
         conversation = session.get(ChannelConversation, conversation_id)
@@ -950,13 +1010,18 @@ def _next_turn(conversation_id: UUID) -> Turn | None:
             .where(
                 ChannelMessage.conversation_id == conversation_id,
                 ChannelMessage.direction == "in",
-                ChannelMessage.status.in_(["received", RETRYING]),
+                ChannelMessage.status.in_(["received", RETRYING, TRANSCRIBING]),
                 ChannelMessage.meta["command"].astext.is_(None),
-                ChannelMessage.text != "",
+                or_(ChannelMessage.text != "", ChannelMessage.meta["audio"].astext.is_not(None)),
             )
             .order_by(ChannelMessage.created_at, ChannelMessage.id)
             .limit(MAX_BATCH)
         ).all()
+        # quem escreveu depois do áudio espera a transcrição, que volta a esta fila no fim
+        untranscribed = next(
+            (index for index, message in enumerate(waiting) if not message.text), len(waiting)
+        )
+        waiting = waiting[:untranscribed]
         if not waiting:
             return None
         if conversation.status != "bot":
@@ -1019,7 +1084,7 @@ def _claim_stuck(now: datetime) -> list[UUID]:
                 or_(
                     (ChannelMessage.status == "received")
                     & (ChannelMessage.created_at < now - STUCK_AFTER),
-                    ChannelMessage.status.in_([PROCESSING, RETRYING])
+                    ChannelMessage.status.in_([PROCESSING, RETRYING, TRANSCRIBING])
                     & (
                         func.coalesce(
                             ChannelMessage.meta["processing_since"].astext.cast(Float),
@@ -1050,6 +1115,7 @@ def _claim_stuck(now: datetime) -> list[UUID]:
             if meta.get("model_started") or expired:
                 message.status = "failed"
                 message.error = "interrompida antes da resposta"
+                message.meta = without_media_id(message)
             else:
                 message.status = RETRYING
                 message.meta = {**(message.meta or {}), "processing_since": now.timestamp()}
@@ -1074,6 +1140,12 @@ def _stuck_context(message_id: UUID) -> tuple[Channel, AgentConfig, Accepted] | 
             sender=str(meta.get("sender") or conversation.user_id),
             text=message.text,
             reply_to=dict(meta.get("reply_to") or {}),
+            # o tipo já foi aceito na entrada
+            audio=(
+                providers.AudioRef(str(meta["audio"]["id"]), audio.ACCEPTED_MIME)
+                if meta.get("audio")
+                else None
+            ),
         )
         saved = Saved(conversation.id, conversation.user_id, conversation.status, message.id)
         channel_id = conversation.channel_id
@@ -1085,6 +1157,8 @@ def _stuck_context(message_id: UUID) -> tuple[Channel, AgentConfig, Accepted] | 
 
 async def retry_stuck(now: datetime | None = None) -> int:
     """Rodada do poller: responde de novo a mensagem que ficou sem resposta (OPS-07)."""
+    from app.channels import voice
+
     claimed = await asyncio.to_thread(_claim_stuck, now or datetime.now(UTC))
 
     async def resume(message_id: UUID) -> None:
@@ -1097,6 +1171,10 @@ async def retry_stuck(now: datetime | None = None) -> int:
             await _exit(channel, item.saved, item.inbound.reply_to, item.inbound.sender)
         elif item.command == HUMAN:
             await _to_human(channel, item.saved, item.inbound.reply_to)
+        elif item.inbound.audio is not None:
+            await voice.handle(
+                channel, config, item.saved, item.inbound.reply_to, item.inbound.sender
+            )
         elif not item.inbound.text:
             await asyncio.to_thread(_mark, message_id, "ignored", "não é texto")
         else:

@@ -52,6 +52,8 @@ Qualquer pessoa do painel consulta, exporta e apaga os próprios dados de conver
 
 O cliente escreve só a palavra de saída ("sair" ou "apagar meus dados", configuráveis no canal). A conversa fecha e os dados dele são apagados. A palavra no meio de uma frase ("quero sair do plano") não conta.
 
+Com a transcrição ligada no canal do WhatsApp, a voz do cliente vai para a OpenAI. A pessoa é avisada antes, a gravação não é guardada, e o texto entra na consulta, na exportação e na exclusão como qualquer mensagem ([módulo 08](../08-conversas/README.md#áudio-vira-texto)).
+
 ### Retenção
 
 `CONVERSATION_RETENTION_DAYS` (0 = desligada). Prazo legal: `DATA_SUBJECT_DEADLINE_DAYS` (15).

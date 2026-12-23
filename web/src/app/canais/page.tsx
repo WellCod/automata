@@ -16,6 +16,7 @@ import {
   KIND_LABEL,
   useChannels,
   useSaveChannel,
+  useTranscriptionModels,
 } from "@/lib/api/channels";
 import { apiErrorMessage } from "@/lib/api/errors";
 import { parseUsd, usdText } from "@/lib/usd-input";
@@ -82,6 +83,11 @@ function ChannelForm({ channel, onDone }: FormProps) {
     (channel?.exit_keywords ?? ["sair", "apagar meus dados"]).join(", "),
   );
 
+  // áudio e modelos de mensagem, só no WhatsApp (ADR-0061)
+  const { data: transcriptionModels = [] } = useTranscriptionModels();
+  const [transcriptionModel, setTranscriptionModel] = useState(channel?.transcription_model ?? "");
+  const [accountId, setAccountId] = useState(channel?.business_account_id ?? "");
+
   const [personLimit, setPersonLimit] = useState(usdText(channel?.person_monthly_usd));
   const [limitError, setLimitError] = useState<string | null>(null);
 
@@ -108,6 +114,8 @@ function ChannelForm({ channel, onDone }: FormProps) {
       welcome_message: welcome,
       exit_keywords: words(exitWords),
       person_monthly_usd: personMonthlyUsd,
+      transcription_model: (kind === "whatsapp" && transcriptionModel) || null,
+      business_account_id: (kind === "whatsapp" && accountId.trim()) || null,
     };
     const args =
       channel === null
@@ -262,6 +270,64 @@ function ChannelForm({ channel, onDone }: FormProps) {
           </span>
         </label>
       </fieldset>
+
+      {kind === "whatsapp" && (
+        <fieldset className="flex flex-col gap-2">
+          <legend className="text-foreground text-[13px] font-medium">
+            Áudio e modelos de mensagem
+          </legend>
+          <label className={labelCls}>
+            Transcrição de áudio
+            <select
+              className={inputCls}
+              value={transcriptionModel}
+              onChange={(e) => setTranscriptionModel(e.target.value)}
+            >
+              <option value="">Desligada: pede que a pessoa escreva</option>
+              {/* ligado e sem chave agora: continua à vista para o owner poder desligar */}
+              {transcriptionModel &&
+                !transcriptionModels.some((model) => model.id === transcriptionModel) && (
+                  <option value={transcriptionModel}>{transcriptionModel} (indisponível)</option>
+                )}
+              {transcriptionModels.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.id} · US${" "}
+                  {model.usd_per_minute.toLocaleString("pt-BR", { maximumFractionDigits: 6 })} por
+                  minuto
+                </option>
+              ))}
+            </select>
+            <span className="text-muted-foreground text-[11px]">
+              {transcriptionModels.length === 0
+                ? "Precisa da OPENAI_API_KEY na API. "
+                : "A voz vai para a OpenAI, a gravação é descartada e só o texto fica na conversa. "}
+              A pessoa é avisada junto da mensagem de primeiro contato, ou na próxima resposta se já
+              conversava.
+            </span>
+            {transcriptionModel && !welcome.trim() && (
+              <span className="text-[11px] text-amber-600 dark:text-amber-400">
+                Sem mensagem de primeiro contato, ninguém é avisado de que o áudio é transcrito.
+              </span>
+            )}
+          </label>
+          <label className={labelCls}>
+            ID da conta do WhatsApp Business (opcional)
+            <input
+              className={inputCls}
+              value={accountId}
+              inputMode="numeric"
+              pattern="\s*[0-9]{5,32}\s*"
+              title="Só números, de 5 a 32 dígitos"
+              onChange={(e) => setAccountId(e.target.value)}
+            />
+            <span className="text-muted-foreground text-[11px]">
+              Libera os modelos aprovados em Conversas quando a janela de 24 horas fecha. Fica no
+              Gerenciador do WhatsApp, em Configurações da conta; não é o ID do número. O token de
+              acesso precisa da permissão whatsapp_business_management.
+            </span>
+          </label>
+        </fieldset>
+      )}
 
       <PersonLimitField
         audience="channel"

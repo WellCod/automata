@@ -485,7 +485,7 @@ def test_atendente_assume_responde_devolve_e_encerra(
     fake.fail_status = 400
     client.post(f"/api/v1/conversations/{conv}/take").raise_for_status()
     refused = client.post(f"/api/v1/conversations/{conv}/reply", json={"text": "fora da janela"})
-    assert refused.status_code == 502
+    assert refused.status_code == 409
     assert "24 horas" in refused.json()["detail"]
 
 

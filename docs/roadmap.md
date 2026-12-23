@@ -2248,7 +2248,7 @@ Vem da análise módulo por módulo de 2026-12-22: correções primeiro, porque 
 
 ## Fase 65 — Canais para o cliente final
 
-- [ ] Áudio e modelos de mensagem no WhatsApp ([ADR-0061](adr/0061-audio-e-modelos-no-whatsapp.md)). Falta conferir com uma conta real da Meta.
+- [x] Áudio e modelos de mensagem no WhatsApp ([ADR-0061](adr/0061-audio-e-modelos-no-whatsapp.md)). Falta conferir com uma conta real da Meta.
 - [ ] Widget de chat ([ADR-0060](adr/0060-widget-de-chat.md)).
 
 ## Fase 66 — Trilha para fora
