@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
+import { TemplateSender } from "@/components/template-sender";
 import { Button } from "@/components/ui/button";
 import { LimitNotice } from "@/components/ui/limit-notice";
 import { Badge } from "@/components/ui/status-badge";
@@ -114,17 +115,27 @@ function Conversation({
           >
             <span className="text-muted-foreground text-[11px]">
               {who(message.author, message.author_label)} · {when(message.created_at)}
+              {message.from_audio && " · Áudio transcrito"}
+              {message.template && ` · Modelo ${message.template}`}
             </span>
             <span className="text-foreground whitespace-pre-wrap">
-              {message.text || "(sem texto)"}
+              {message.text || (message.from_audio ? "(áudio sem texto)" : "(sem texto)")}
             </span>
             {message.status === "review" && (
               <span className="text-[11px] text-amber-600 dark:text-amber-400">
                 Resposta à espera de revisão em Aprovações
               </span>
             )}
+            {message.status === "sending" && (
+              <span className="text-muted-foreground text-[11px]">Envio sem confirmação</span>
+            )}
+            {message.status === "transcribing" && (
+              <span className="text-muted-foreground text-[11px]">Transcrevendo…</span>
+            )}
             {(message.status === "failed" || message.status === "ignored") && message.error && (
-              <span className="text-destructive text-[11px]">Não enviada: {message.error}</span>
+              <span className="text-destructive text-[11px]">
+                {message.direction === "in" ? "Não respondida" : "Não enviada"}: {message.error}
+              </span>
             )}
           </li>
         ))}
@@ -160,7 +171,22 @@ function Conversation({
           conversa.
         </p>
       )}
-      {human && !withSomeoneElse && (
+      {human && !withSomeoneElse && !conversation.free_text_allowed && (
+        <div className="flex flex-col gap-2">
+          <p className="text-muted-foreground text-[12px]">
+            A janela de 24 horas do WhatsApp fechou. Até a pessoa escrever de novo, a Meta só aceita
+            um modelo de mensagem aprovado.
+          </p>
+          {conversation.templates_available ? (
+            <TemplateSender conversationId={conversation.id} />
+          ) : (
+            <p className="text-muted-foreground text-[12px]">
+              Este canal não tem o ID da conta do WhatsApp Business. O owner preenche em Canais.
+            </p>
+          )}
+        </div>
+      )}
+      {human && !withSomeoneElse && conversation.free_text_allowed && (
         <form
           className="flex flex-col gap-2"
           onSubmit={(event) => {
@@ -171,6 +197,12 @@ function Conversation({
           <label className="text-foreground text-[12px] font-medium" htmlFor="resposta">
             Responder pelo canal
           </label>
+          {conversation.window_closes_at && (
+            <span className="text-muted-foreground text-[11px]">
+              Texto livre até {when(conversation.window_closes_at)}, pela janela de 24 horas do
+              WhatsApp.
+            </span>
+          )}
           <textarea
             id="resposta"
             rows={3}

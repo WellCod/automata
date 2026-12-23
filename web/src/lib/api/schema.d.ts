@@ -287,6 +287,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/channels/transcription-models": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Transcription Models
+     * @description Modelos de transcrição com chave configurada; lista vazia quando não há nenhum.
+     */
+    get: operations["list_transcription_models_api_v1_channels_transcription_models_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/channels/{channel_id}": {
     parameters: {
       query?: never;
@@ -806,6 +826,48 @@ export interface paths {
      * @description Resposta do atendente ao cliente pelo canal; só com a conversa assumida.
      */
     post: operations["reply_api_v1_conversations__conversation_id__reply_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/conversations/{conversation_id}/templates": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Templates
+     * @description Modelos de mensagem aprovados na Meta, lidos agora da conta do canal.
+     */
+    get: operations["list_templates_api_v1_conversations__conversation_id__templates_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/conversations/{conversation_id}/template": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Send Template
+     * @description Manda um modelo aprovado com as variáveis preenchidas; só com a conversa assumida.
+     *
+     *     Vale dentro e fora da janela de 24 horas. Repetir o mesmo `request_id` não manda de novo.
+     */
+    post: operations["send_template_api_v1_conversations__conversation_id__template_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -4781,6 +4843,10 @@ export interface components {
       exit_keywords?: string[];
       /** Person Monthly Usd */
       person_monthly_usd?: number | null;
+      /** Transcription Model */
+      transcription_model?: string | null;
+      /** Business Account Id */
+      business_account_id?: string | null;
     };
     /** ChannelResponse */
     ChannelResponse: {
@@ -4814,6 +4880,10 @@ export interface components {
       exit_keywords: string[];
       /** Person Monthly Usd */
       person_monthly_usd?: number | null;
+      /** Transcription Model */
+      transcription_model?: string | null;
+      /** Business Account Id */
+      business_account_id?: string | null;
       /**
        * Warnings
        * @default []
@@ -4862,6 +4932,10 @@ export interface components {
       exit_keywords?: string[];
       /** Person Monthly Usd */
       person_monthly_usd?: number | null;
+      /** Transcription Model */
+      transcription_model?: string | null;
+      /** Business Account Id */
+      business_account_id?: string | null;
       /** Credentials */
       credentials?: {
         [key: string]: string;
@@ -5187,6 +5261,12 @@ export interface components {
       last_message_at: string;
       /** Messages */
       messages: components["schemas"]["MessageResponse"][];
+      /** Free Text Allowed */
+      free_text_allowed: boolean;
+      /** Window Closes At */
+      window_closes_at: string | null;
+      /** Templates Available */
+      templates_available: boolean;
     };
     /**
      * ConversationSettings
@@ -7170,6 +7250,34 @@ export interface components {
        * Format: date-time
        */
       created_at: string;
+      /**
+       * From Audio
+       * @default false
+       */
+      from_audio: boolean;
+      /** Template */
+      template?: string | null;
+    };
+    /** MessageTemplate */
+    MessageTemplate: {
+      /** Name */
+      name: string;
+      /** Language */
+      language: string;
+      /** Category */
+      category: string;
+      /** Header */
+      header: string | null;
+      /** Body */
+      body: string;
+      /** Footer */
+      footer: string | null;
+      /** Buttons */
+      buttons: string[];
+      /** Variables */
+      variables: components["schemas"]["TemplateVariable"][];
+      /** Unsupported */
+      unsupported: string | null;
     };
     /** ModelComparison */
     ModelComparison: {
@@ -8573,6 +8681,43 @@ export interface components {
        */
       share_member_interactions: boolean;
     };
+    /** TemplateInput */
+    TemplateInput: {
+      /**
+       * Request Id
+       * Format: uuid
+       */
+      request_id: string;
+      /** Name */
+      name: string;
+      /** Language */
+      language: string;
+      /** Values */
+      values?: {
+        [key: string]: string;
+      };
+    };
+    /** TemplateList */
+    TemplateList: {
+      /** Templates */
+      templates: components["schemas"]["MessageTemplate"][];
+      /** Truncated */
+      truncated: boolean;
+    };
+    /** TemplateVariable */
+    TemplateVariable: {
+      /** Key */
+      key: string;
+      /**
+       * Part
+       * @enum {string}
+       */
+      part: "header" | "body";
+      /** Name */
+      name: string;
+      /** Example */
+      example: string | null;
+    };
     /** TestCallInput */
     TestCallInput: {
       /**
@@ -8727,6 +8872,13 @@ export interface components {
       error?: string | null;
       /** Spans */
       spans?: components["schemas"]["TraceSpan"][];
+    };
+    /** TranscriptionModel */
+    TranscriptionModel: {
+      /** Id */
+      id: string;
+      /** Usd Per Minute */
+      usd_per_minute: number;
     };
     /** UpdateUserInput */
     UpdateUserInput: {
@@ -9642,6 +9794,26 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_transcription_models_api_v1_channels_transcription_models_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TranscriptionModel"][];
         };
       };
     };
@@ -10580,6 +10752,72 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["ReplyInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ConversationDetail"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_templates_api_v1_conversations__conversation_id__templates_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        conversation_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TemplateList"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  send_template_api_v1_conversations__conversation_id__template_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        conversation_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["TemplateInput"];
       };
     };
     responses: {
