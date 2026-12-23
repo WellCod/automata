@@ -54,6 +54,10 @@ Na aba **Versões**, escolha uma versão publicada antiga e clique em **Voltar p
 
 Cada conversa fica numa versão só do começo ao fim: o sorteio é pela sessão, não por mensagem.
 
+### Mostrar uma versão para quem não tem conta
+
+A aba **Versões** cria um **link de teste**: um endereço com validade, limite de mensagens e teto de custo para alguém de fora conversar com o rascunho ou com uma versão publicada e comentar as respostas. O passo a passo está no [módulo 07](../07-testes-e-evals/README.md#link-de-teste-para-quem-não-tem-conta).
+
 ### Duplicar, arquivar e levar para outra instância
 
 Os botões ficam no topo da página do agente, do time e do workflow.
@@ -365,6 +369,7 @@ A matriz fica no código:
 - **Publicar revalida só o MCP.** Modelo e capabilities são conferidos ao salvar o rascunho, não de novo ao publicar.
 - **Conflito de rascunho só para quem informa a base.** Cliente da API que não manda `base_version_id` ainda sobrescreve sem aviso.
 - **Arquivar não interrompe** uma conversa em andamento: o run que já começou termina.
+- **Arquivar tira os links de teste do ar**, e desarquivar devolve os que ainda valem.
 - **Autor da versão.** As rotas gravam `panel` como autor; quem fez de fato fica na trilha de auditoria.
 
 ## 9. Como testar

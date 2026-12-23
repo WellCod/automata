@@ -29,9 +29,13 @@ def _payload(session: Session, version_id: UUID | None) -> ConfigPayload | None:
     return ConfigPayload.model_validate(version.payload) if version is not None else None
 
 
-def _payloads(session: Session, payload: ConfigPayload) -> Iterator[ConfigPayload]:
-    """O payload e os de quem ele cita, na versão fixada ou na vigente, como no run."""
-    yield payload
+def cited_versions(
+    session: Session, payload: ConfigPayload
+) -> list[tuple[UUID, UUID | None, bool]]:
+    """Membros e etapas do payload: config, versão que roda hoje e se ela é fixa.
+
+    Sem versão fixa vale a vigente do citado, que é None quando ele nunca foi publicado.
+    """
     cited: list[tuple[UUID, UUID | None]] = []
     if payload.team is not None:
         cited += [(member.agent_id, member.version_id) for member in payload.team.members]
@@ -41,13 +45,23 @@ def _payloads(session: Session, payload: ConfigPayload) -> Iterator[ConfigPayloa
             for step in step_nodes(payload.workflow.steps)
             if (config_id := step.agent_id or step.team_id) is not None
         ]
+    found: list[tuple[UUID, UUID | None, bool]] = []
     for config_id, version_id in cited:
+        fixed = version_id is not None
         if version_id is None:
             config = ConfigRepository(session).get_config(config_id)
             version_id = config.current_version_id if config is not None else None
+        found.append((config_id, version_id, fixed))
+    return found
+
+
+def payloads(session: Session, payload: ConfigPayload) -> Iterator[ConfigPayload]:
+    """O payload e os de quem ele cita, na versão fixada ou na vigente, como no run."""
+    yield payload
+    for _, version_id, _ in cited_versions(session, payload):
         nested = _payload(session, version_id)
         if nested is not None:
-            yield from _payloads(session, nested)
+            yield from payloads(session, nested)
 
 
 def _reachable(session: Session, version_id: UUID | None) -> dict[str, _Reach]:
@@ -55,7 +69,7 @@ def _reachable(session: Session, version_id: UUID | None) -> dict[str, _Reach]:
     payload = _payload(session, version_id)
     if payload is None:
         return {}
-    bindings = [binding for each in _payloads(session, payload) for binding in each.mcp_servers]
+    bindings = [binding for each in payloads(session, payload) for binding in each.mcp_servers]
     servers = {
         server.id: server
         for server in McpServerRepository(session).get_many(
@@ -77,6 +91,19 @@ def _reachable(session: Session, version_id: UUID | None) -> dict[str, _Reach]:
             # basta um agente chamar sem pedir aprovação para a ferramenta executar
             reach.requires_confirmation = reach.requires_confirmation and confirms
     return reachable
+
+
+def exposed_tools(session: Session, version_id: UUID) -> tuple[list[str], list[str]]:
+    """Para o link de teste (ADR-0059): as que alteram dados e rodam, e as que ficam de fora.
+
+    Ficam de fora as que pedem aprovação. Sem dica do servidor, a ferramenta conta como quem
+    altera dados, como no relatório da suíte.
+    """
+    reachable = sorted(_reachable(session, version_id).items())
+    writes = [
+        name for name, reach in reachable if not reach.requires_confirmation and not reach.read_only
+    ]
+    return writes, [name for name, reach in reachable if reach.requires_confirmation]
 
 
 def report(session: Session, version_id: UUID | None, cases: list[EvalCase]) -> SuiteToolsReport:

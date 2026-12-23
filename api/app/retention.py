@@ -28,6 +28,7 @@ from app.models.knowledge_usage import KnowledgeGap
 from app.models.run import AgentRun
 from app.models.usage import UsageEvent
 from app.otlp_queue import erase_queued_traces
+from app.share import subject as share_subject
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +184,8 @@ def purge(now: datetime, days: int) -> dict[str, int]:
             )
             .values(person_key=None)
         )
+        # a conversa do visitante do link de teste já saiu acima, com as sessões
+        counts["share_visitors"] = share_subject.expire(session, cutoff)
         counts["channel_messages"] = _affected(
             session.execute(delete(ChannelMessage).where(ChannelMessage.created_at < cutoff))
         )

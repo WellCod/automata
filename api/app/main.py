@@ -44,6 +44,7 @@ from app.routers.auth import router as auth_router
 from app.routers.channel_hooks import router as channel_hooks_router
 from app.routers.connector_webhook import router as connector_webhook_router
 from app.routers.health import router as health_router
+from app.routers.share_public import router as share_public_router
 from app.run_limit import RunRateLimitMiddleware
 from app.runtime_privacy import RuntimePrivacyMiddleware
 from app.session_id import SessionIdMiddleware
@@ -290,6 +291,8 @@ def create_app(
     outer.include_router(connector_webhook_router)
     # webhook dos canais de conversa (ADR-0044): público, protegido pela assinatura
     outer.include_router(channel_hooks_router)
+    # visitante do link de teste (ADR-0059): público, com o segredo do link no lugar do JWT
+    outer.include_router(share_public_router)
     outer.mount("/", protected)
     return outer
 

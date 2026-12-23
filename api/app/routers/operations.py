@@ -66,7 +66,7 @@ def failed_runs(request: Request, session: SessionDep) -> list[FailedRun]:
         .join(AgentConfig, AgentConfig.id == AgentRun.agent_config_id)
         .where(
             AgentRun.status == "error",
-            AgentRun.eval_run_id.is_(None),
+            AgentRun.is_conversation,
             ~failed_parent,
             AgentRun.created_at >= datetime.now(UTC) - timedelta(days=7),
         )

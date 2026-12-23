@@ -224,7 +224,7 @@ O middleware do AgentOS valida a assinatura em todas as rotas, mas só exige sco
 
 `GET /api/v1/me` também devolve os `scopes` do token: o painel esconde o que o papel não permite (`useCan`, UX-06).
 
-São públicos `GET /health`, `POST /api/v1/auth/login` e as rotas `/api/v1/auth/oidc*`, `/api/v1/auth/password/*`, `/api/v1/auth/invite/accept` e `/api/v1/auth/instance`. O `/health` (OPS-04, OPS-05) devolve `status`, `version` e `revision` da imagem (`AUTOMATA_VERSION`/`AUTOMATA_REVISION`, gravadas no build do `publish.yml`), a `migration` do banco, `db`, `redis` (`ok`, `unreachable` ou `off` sem Redis) e `poller_age_s`, a idade da última rodada do poller de avisos neste processo. Responde 503 só com o banco fora; Redis fora ou poller parado há mais de 10 minutos dão `degraded` com 200. O painel repassa tudo em `/api/health`, sem sessão, para o monitor externo. A migração do boot (`python -m app.migrate`) segura um `pg_advisory_lock` e recusa subir, com mensagem clara, quando o banco está numa revisão que a imagem não conhece (volta de versão sem downgrade); `tests/test_migracoes_ida_e_volta.py` roda `downgrade base` e `upgrade head`. `GET /api/v1/me` vale para qualquer token e devolve id, e-mail e papel (token de integração volta só o `sub`). `/api/v1/me/memories` também: lista e apaga as memórias que os agentes guardaram sobre quem está logado (ADR-0025). `/api/v1/me/sessions` lista e encerra as sessões da própria pessoa e recusa token de integração (ADR-0058).
+São públicos `GET /health`, `POST /api/v1/auth/login` e as rotas `/api/v1/auth/oidc*`, `/api/v1/auth/password/*`, `/api/v1/auth/invite/accept` e `/api/v1/auth/instance`. `/share/{id}/*` (link de teste, ADR-0059) usa o segredo do link no lugar do JWT. O `/health` (OPS-04, OPS-05) devolve `status`, `version` e `revision` da imagem (`AUTOMATA_VERSION`/`AUTOMATA_REVISION`, gravadas no build do `publish.yml`), a `migration` do banco, `db`, `redis` (`ok`, `unreachable` ou `off` sem Redis) e `poller_age_s`, a idade da última rodada do poller de avisos neste processo. Responde 503 só com o banco fora; Redis fora ou poller parado há mais de 10 minutos dão `degraded` com 200. O painel repassa tudo em `/api/health`, sem sessão, para o monitor externo. A migração do boot (`python -m app.migrate`) segura um `pg_advisory_lock` e recusa subir, com mensagem clara, quando o banco está numa revisão que a imagem não conhece (volta de versão sem downgrade); `tests/test_migracoes_ida_e_volta.py` roda `downgrade base` e `upgrade head`. `GET /api/v1/me` vale para qualquer token e devolve id, e-mail e papel (token de integração volta só o `sub`). `/api/v1/me/memories` também: lista e apaga as memórias que os agentes guardaram sobre quem está logado (ADR-0025). `/api/v1/me/sessions` lista e encerra as sessões da própria pessoa e recusa token de integração (ADR-0058).
 
 ### Revisão do contrato MCP
 
@@ -691,6 +691,23 @@ echo "suíte: $VERDICT"
 - `judge_model` só é preciso quando algum caso tem juiz.
 - Execução já em andamento responde 409: o pipeline pode esperar e tentar de novo.
 - O token fica em um segredo do CI (`AUTOMATA_TOKEN`) e vale até 90 dias. Revogar no painel corta na hora.
+
+### Link de teste
+
+ADR-0059, `app/share/`, migration 0089. Um link abre uma versão fixa para quem não tem conta. Todas as rotas da equipe exigem `configs:write`.
+
+- `GET /api/v1/configs/{id}/share-links/preview?version_id=` devolve `writes` (ferramentas que alteram dados), `removed` (as que pedem aprovação e ficam fora) e `problem` (motivo de a versão não poder ter link).
+- `POST /api/v1/configs/{id}/share-links` recebe `version_id`, `title`, `expires_in_days` (1 a 30), `max_messages` (1 a 1.000), `max_cost_usd` (0,01 a 100), `password` (opcional, 8 ou mais) e `accepted_tools`. Falta ferramenta de `writes` no aceite: 409 com os nomes. O `link` com o segredo só existe nesta resposta; sem `PUBLIC_URL` ele vem relativo.
+- `GET` lista com situação (`active`, `expired`, `revoked`, `exhausted`), gasto, visitantes e comentários. `DELETE /{link_id}` revoga.
+- `GET /{link_id}/turns` pagina as mensagens com `before` e `limit`; `commented=true` traz só as comentadas. Dado pessoal sai mascarado, e a leitura entra na trilha. O `run_id` serve no `GET /eval-cases/suggestion`.
+
+O visitante usa `/share/{link_id}`, no app externo, sempre pelo painel (`/api/share/{link_id}`):
+
+- `POST /open` com `secret` e `password` devolve a `credential`, que o painel guarda num cookie `httpOnly`. As outras rotas a recebem em `X-Share-Visitor`.
+- `GET /conversation`, `POST /messages` com `text` (até 8.000 caracteres) e `PUT /messages/{run_id}/feedback` com `rating`, `reason` e `comment`.
+- Recusa em `{"detail": {"code", "message"}}`: `unavailable` (404, igual para inexistente, vencido, revogado e segredo errado), `password_required`, `wrong_password` e `open_again` (401), `busy` (409), `limit_reached` e `slow_down` (429), `invalid` (422) e `too_long` (413).
+
+O run fica com `share_link_id` e fora das conversas (`AgentRun.is_conversation`). O gasto conta no link, no agente e na instância.
 
 ### Webhook de aviso
 

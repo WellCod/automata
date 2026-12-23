@@ -1,6 +1,6 @@
 import asyncio
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import UUID
 
@@ -53,6 +53,7 @@ from app.repositories.knowledge_base import KnowledgeBaseRepository
 from app.repositories.mcp_server import McpServerRepository
 from app.schemas.config import ConfigPayload
 from app.secrets import SecretsKeyMissing
+from app.share.budget import ShareBudgetGuardrail
 from app.spend_scope import current_person, person_of_integration
 
 
@@ -100,16 +101,25 @@ class ResolvedVersion:
 
 @dataclass(frozen=True)
 class SuiteOverrides:
-    """O que a suíte troca na versão testada (ADR-0064); conversa real nunca recebe isto."""
+    """O que a suíte (ADR-0064) e o link de teste (ADR-0059) trocam na versão testada.
+
+    Conversa real nunca recebe isto.
+    """
 
     # nome da ferramenta MCP com o prefixo do servidor → resposta fixa do caso
     tool_responses: Mapping[str, str] = field(default_factory=dict)
     # modelo da comparação, no lugar do que a versão tem
     model_id: str | None = None
+    # versão em que cada membro ou etapa sem versão fixa estava quando o link foi criado
+    pinned_versions: Mapping[UUID, UUID] = field(default_factory=dict)
+    # deixa de fora a ferramenta que pede aprovação: ninguém aprovaria a do visitante
+    without_confirmation_tools: bool = False
+    # quanto o run ainda pode gastar; soma-se ao teto por run da versão, o que for menor
+    max_run_cost_usd: float | None = None
 
     def for_members(self) -> SuiteOverrides:
-        """Membros e etapas simulam as mesmas ferramentas e ficam com o próprio modelo."""
-        return SuiteOverrides(self.tool_responses)
+        """Membros e etapas recebem o mesmo, menos o modelo da comparação: ficam com o próprio."""
+        return replace(self, model_id=None)
 
 
 def load_version(
@@ -136,6 +146,8 @@ def load_version(
         if config.archived_at is not None:
             raise FactoryValidationError(f"'{config.name}' está arquivado e não responde")
 
+        if version_id is None and suite is not None:
+            version_id = suite.pinned_versions.get(config_id)
         selected_version_id = version_id or config.current_version_id
         # liberação gradual (ADR-0040): sem versão pedida, a sessão pode cair no canário
         if (
@@ -167,6 +179,15 @@ def load_version(
             payload.model_id = suite.model_id
             # a reserva responderia no lugar do modelo comparado
             payload.run.fallback_models = []
+        if suite is not None and suite.without_confirmation_tools:
+            for binding in payload.mcp_servers:
+                confirmed = set(binding.require_confirmation)
+                binding.tools = [name for name in binding.tools or [] if name not in confirmed]
+                binding.require_confirmation = []
+        if suite is not None and suite.max_run_cost_usd is not None:
+            payload.run.max_cost_usd = min(
+                suite.max_run_cost_usd, payload.run.max_cost_usd or suite.max_run_cost_usd
+            )
         bases_with_limits = _bases_for(session, payload)
         knowledge_log = KnowledgeLog()
         return ResolvedVersion(
@@ -304,6 +325,7 @@ def pre_hooks_for(
         hooks.append(CallerBudgetGuardrail(blocks, model_ids=ids))
         hooks.append(PersonBudgetGuardrail(blocks, model_ids=ids))
         hooks.append(InstanceBudgetGuardrail(blocks, model_ids=ids))
+        hooks.append(ShareBudgetGuardrail(blocks, model_ids=ids))
     hooks.extend(input_guardrails(resolved.payload.guardrails, blocks, config_id))
     return hooks or None
 

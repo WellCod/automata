@@ -58,10 +58,15 @@ current_workflow_config: ContextVar[UUID | None] = ContextVar(
 )
 
 
+# link de teste em que o visitante está falando (ADR-0059): marca o run e o consumo como teste
+current_share_link: ContextVar[UUID | None] = ContextVar("current_share_link", default=None)
+
+
 def attribution() -> dict[str, Any]:
     """Colunas do `usage_event` que dizem de quem é o gasto deste contexto."""
     person = current_person.get()
     return {
         "person_key": person.key if person else None,
         "workflow_config_id": current_workflow_config.get(),
+        "share_link_id": current_share_link.get(),
     }

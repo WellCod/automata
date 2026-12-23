@@ -153,7 +153,7 @@ def cost_rows(session: Session, window: AnalyticsRange, filters: CostFilters) ->
     event_cost = case((multiple_origins, billing.c.cost), else_=UsageEvent.cost)
     models = (
         select(
-            case((UsageEvent.eval_run_id.is_not(None), "evals"), else_="runs").label("source"),
+            case((~UsageEvent.is_conversation, "evals"), else_="runs").label("source"),
             workflow_config.label("config_id"),
             UsageEvent.model_id.label("model"),
             workflow_version.label("version"),
@@ -182,9 +182,9 @@ def cost_rows(session: Session, window: AnalyticsRange, filters: CostFilters) ->
         EmbeddingUsage.cost.is_(None).label("unpriced"),
     ).where(EmbeddingUsage.created_at >= window.since, EmbeddingUsage.created_at < window.until)
     if filters.source == "runs":
-        models = models.where(UsageEvent.eval_run_id.is_(None))
+        models = models.where(UsageEvent.is_conversation)
     if filters.source == "evals":
-        models = models.where(UsageEvent.eval_run_id.is_not(None))
+        models = models.where(~UsageEvent.is_conversation)
     if filters.source == "embeddings":
         events = embeddings.subquery()
     elif filters.source or filters.version is not None:

@@ -1,8 +1,20 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, Numeric, String, func, text
+from sqlalchemy import (
+    ColumnElement,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    and_,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.billing_source import BillingCosts
@@ -42,6 +54,13 @@ class UsageEvent(Base):
             postgresql_include=["cost"],
             postgresql_where=text("workflow_config_id IS NOT NULL"),
         ),
+        # teto de custo do link de teste (ADR-0059)
+        Index(
+            "ix_usage_event_share_cost",
+            "share_link_id",
+            postgresql_include=["cost"],
+            postgresql_where=text("share_link_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -69,6 +88,18 @@ class UsageEvent(Base):
     # workflow em que a etapa rodou. Sem chave estrangeira: o consumo é do agente e fica
     # mesmo sem o workflow
     workflow_config_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    # link de teste que gerou o gasto (ADR-0059); sem chave estrangeira, como no agent_run
+    share_link_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+    @hybrid_property
+    def is_conversation(self) -> bool:
+        """Se o gasto é de conversa real, e não da suíte nem de um link de teste."""
+        return self.eval_run_id is None and self.share_link_id is None
+
+    @is_conversation.inplace.expression
+    @classmethod
+    def _is_conversation_expression(cls) -> ColumnElement[bool]:
+        return and_(cls.eval_run_id.is_(None), cls.share_link_id.is_(None))

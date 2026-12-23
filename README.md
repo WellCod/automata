@@ -95,6 +95,8 @@ O editor oferece o **linter de prompt**. Na aba Versões, a **prévia de publica
 
 Em **Testes do rascunho**, o botão **Rodar suíte** executa os casos contra a versão exibida e atualiza o resultado e a regra de publicação na própria prévia. Se houver falhas, abra um caso para ver o resultado esperado, a resposta do rascunho e os motivos da falha. Use **Rodar só este teste** para repetir aquele caso no mesmo rascunho e comparar a resposta e o status do reteste com os da execução original. A regra de publicação continua usando o resultado da suíte completa.
 
+Para homologar com quem não tem conta, a aba **Versões** cria um **link de teste** de uma versão publicada ou rascunho, com validade de até 30 dias, limite de mensagens, teto de custo e senha opcional. A pessoa conversa e comenta cada resposta; os comentários aparecem no painel e viram caso de teste. As conversas do link ficam fora das métricas, e revogar corta na hora ([ADR-0059](docs/adr/0059-link-de-teste.md)).
+
 Ao publicar um agente ou time, a prévia também mostra quais times e workflows em produção passam a usar a nova versão, inclusive por meio de um time.
 
 Com uma versão ativa e um rascunho salvo, o **modo teste** e a **prévia de publicação** comparam as duas com a mesma mensagem em sessões independentes. O painel mostra respostas, ferramentas chamadas, tempo e custo registrado.

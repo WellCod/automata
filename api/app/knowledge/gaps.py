@@ -196,7 +196,7 @@ def save_gaps(run_id: str, config_id: UUID, gaps: Sequence[tuple[UUID, str]]) ->
                 .where(AgentRun.run_id == run_id, AgentRun.agent_config_id == config_id)
                 .with_for_update(read=True)
             ).first()
-            if run is None or _anonymized(run.user_id) or run.eval_run_id is not None:
+            if run is None or _anonymized(run.user_id) or not run.is_conversation:
                 return
             custom = config_patterns(session, config_id)
             now = datetime.now(UTC)

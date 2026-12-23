@@ -1,6 +1,6 @@
 ---
 tags: [módulo, evals, testes]
-adrs: [0015, 0016, 0018, 0021, 0022, 0027, 0038, 0040, 0043, 0064]
+adrs: [0015, 0016, 0018, 0021, 0022, 0027, 0038, 0040, 0043, 0059, 0064]
 ---
 
 # 07 · Testes e evals
@@ -27,6 +27,7 @@ Os casos podem ser escritos à mão, nascer de conversas reais (com dados pessoa
 - **Testar mexe em sistema de verdade.** Um caso de cancelamento cancelaria um pedido a cada execução. O caso pode fixar a resposta da ferramenta, e aí o servidor não é chamado.
 - **Escolher modelo no palpite.** A mesma suíte roda em até 4 modelos e mostra acerto, custo e tempo de cada um.
 - **Casos de teste realistas dão trabalho.** Transformar uma conversa real problemática em caso leva um clique.
+- **O cliente precisa experimentar antes de ter conta.** Um link de teste abre uma versão para quem está fora, e o comentário dele vira caso.
 
 ## 3. Como usar
 
@@ -50,6 +51,17 @@ Os casos podem ser escritos à mão, nascer de conversas reais (com dados pessoa
 6. Em **Agendamento**, escolha um horário (a cada 6 horas, todo dia às 8h…) e, se quiser, um **webhook** de aviso. O segredo do webhook aparece uma vez. Se a suíte chamar de verdade alguma ferramenta que pode alterar dados, o proprietário precisa aceitar a lista antes.
 7. Para criar casos de conversas: no histórico de execuções, abra um run e clique em **Virar caso de teste**, ou use **Sugerir das conversas** na aba de testes para receber até 10 sugestões de uma vez. Nada é salvo sem revisão.
 8. Para planilha: **Exportar CSV** e **Importar CSV**, com prévia antes de gravar.
+
+### Link de teste para quem não tem conta
+
+1. Na aba **Versões**, clique em **Criar link de teste** (owner e editor).
+2. Escolha a versão, o título que o visitante vai ver, a validade (até 30 dias), o limite de mensagens, o teto de custo e, se quiser, uma senha.
+3. A tela lista as ferramentas que alteram dados de verdade e pede a confirmação. As que precisam de aprovação ficam fora do link.
+4. Copie o endereço: ele não aparece de novo. A senha vai por outro canal.
+5. **Ver conversas** mostra as mensagens, e **Só com comentário** filtra as comentadas. **Virar caso de teste** leva a mensagem à suíte.
+6. **Revogar** corta na hora, inclusive a resposta que estava sendo escrita.
+
+O link fica na versão escolhida. Se o rascunho mudar depois, crie outro.
 
 ## 4. Como funciona por dentro
 
@@ -142,6 +154,23 @@ A sugestão lê a conversa no Agno, mascara a entrada e o contexto com todos os 
 
 Uma linha por caso, separador `;` ou `,` detectado, UTF-8 ou cp1252. A importação é **tudo ou nada**: com `dry_run` devolve o relatório; sem ele, qualquer erro recusa o arquivo inteiro. Repetição do juiz e respostas simuladas têm colunas próprias (`repeticoes` e `simulacoes`, esta em JSON). A exportação põe apóstrofo em célula que começa com `=`, `+`, `-` ou `@`, para o Excel não executar fórmula.
 
+### Link de teste
+
+```mermaid
+flowchart LR
+    V["Página /teste/ID<br/>segredo depois do #"] -->|cookie só do link| B["BFF /api/share/ID"]
+    B -->|X-Share-Visitor| P["API /share/ID<br/>fora do JWT"]
+    P --> L[("share_link<br/>trava e desconta")]
+    P --> A["Versão fixa montada pela factory<br/>sem memória e sem aprovação"]
+    A --> R[("agent_run e usage_event<br/>com share_link_id")]
+```
+
+- **Versão fixa.** O link guarda o id da versão, e membros e etapas que seguem a vigente são fixados na criação. Piso de guardrails, bases e orçamentos continuam os atuais.
+- **Visitante.** A abertura troca o segredo do endereço por um id e um token gerados no servidor. O run usa `share:<link>:<visitante>` como usuário e uma sessão por visitante.
+- **Limites.** A mensagem é descontada com a linha do link travada, antes do run. O custo é o consumo gravado, conferido ao receber a mensagem, antes de cada agente, membro ou etapa e entre as chamadas de ferramenta.
+- **Corte.** Durante a resposta, a API relê o link a cada meio segundo. Revogado, cancela o run e não entrega o texto.
+- **Fora dos números.** `is_conversation`, em `AgentRun` e `UsageEvent`, tira suíte e link das conversas, da satisfação, dos alertas e dos resultados. Consulta nova sobre conversas usa essa condição, e não `eval_run_id`.
+
 ## 5. Onde está o código
 
 | O quê | Arquivo |
@@ -156,9 +185,12 @@ Uma linha por caso, separador `;` ou `,` detectado, UTF-8 ou cp1252. A importaç
 | Modelo, schema e repositório | `api/app/models/eval.py`, `schemas/eval.py`, `repositories/eval.py` |
 | Comparação de modelos | `api/app/evals/models.py` |
 | Ferramentas reais e nomes simulados | `api/app/evals/real_tools.py`; troca da resposta em `api/app/mcp/client.py` |
-| Marca dos runs de teste | `api/app/agents/tracking.py` (`current_eval_run`) |
-| Migrations | `0019` a `0027`, `0029` (webhook), `0053` (batimento), `0062` (reteste), `0084` (simulação, comparação e aceite) |
-| Painel | `web/src/components/eval-suite-panel.tsx`, `eval-case-form.tsx`, `eval-schedule-section.tsx`, `eval-webhook.tsx`, `eval-csv.tsx`, `eval-model-comparison.tsx`, `suite-tools.tsx`, `publish-preview.tsx`, `runs-panel.tsx`; `web/src/lib/eval-checks.ts` |
+| Marca dos runs de teste | `api/app/agents/tracking.py` (`current_eval_run`), `api/app/spend_scope.py` (`current_share_link`) |
+| Link de teste: criação, segredo e limites | `api/app/share/links.py`, `budget.py` |
+| Link de teste: resposta ao visitante e titular | `api/app/share/chat.py`, `subject.py` |
+| Link de teste: rotas | `api/app/routers/share_links.py` (equipe), `share_public.py` (visitante) |
+| Migrations | `0019` a `0027`, `0029` (webhook), `0053` (batimento), `0062` (reteste), `0084` (simulação, comparação e aceite), `0089` (link de teste) |
+| Painel | `web/src/components/eval-suite-panel.tsx`, `eval-case-form.tsx`, `eval-schedule-section.tsx`, `eval-webhook.tsx`, `eval-csv.tsx`, `eval-model-comparison.tsx`, `suite-tools.tsx`, `publish-preview.tsx`, `runs-panel.tsx`, `share-links.tsx`, `share-chat.tsx`; `web/src/lib/eval-checks.ts` |
 
 ## 6. Decisões
 
@@ -170,6 +202,7 @@ Uma linha por caso, separador `;` ou `,` detectado, UTF-8 ou cp1252. A importaç
 | [0022](../../adr/0022-suite-de-workflow-e-bloqueio.md) | Checagem de bloqueio lida do registro do run; workflow por um adaptador | Bloqueio pelo texto da mensagem; runner próprio para workflow |
 | [0038](../../adr/0038-workflow-e-suite.md) | Turnos anteriores em workflow, texto numa etapa, sugestões em lote | Gravar o lote direto |
 | [0043](../../adr/0043-traces-por-otlp-e-casos-por-csv.md) | CSV tudo ou nada, com prévia | Gravação parcial; JSON |
+| [0059](../../adr/0059-link-de-teste.md) | Link para uma versão fixa, com validade, limites e identidade própria do visitante | Conta provisória; link que segue a vigente |
 | [0064](../../adr/0064-suite-sem-efeito-e-varios-modelos.md) | Resposta simulada por caso, aceite da agenda, até 4 modelos e repetição do juiz | Servidor MCP falso geral; gravar e repetir respostas reais |
 | [0021](../../adr/0021-orcamento-e-alertas.md), [0027](../../adr/0027-controle-do-run.md), [0040](../../adr/0040-liberacao-gradual-de-versao.md) | Avisos nos destinos da instância; checagem de schema; gate também no canário | — |
 
@@ -271,6 +304,12 @@ Antes de chamar o modelo do juiz, a suíte verifica o limite bloqueante da confi
 - **O reteste de um caso** vale só para o rascunho e só aparece na tela de publicação.
 - **Retenção:** se `CONVERSATION_RETENTION_DAYS` estiver ligado, os detalhes das execuções encerradas expiram. A limpeza remove entradas, respostas, mensagens de erro e detalhes livres das checagens. Preserva os vereditos, contagens, tempos, tokens e custos. Para retestar depois da expiração, execute a suíte novamente.
 - **Os casos não vão no arquivo exportado do agente** nem na cópia; use o CSV.
+- **Link de teste:**
+  - até 3 respostas ao mesmo tempo por link, e o teto de custo pode passar pelo valor das chamadas em andamento;
+  - o endereço vale para quem o tiver, então repassar o link repassa o acesso (a senha e a revogação limitam);
+  - uma conversa por navegador, sem recomeçar, e a resposta chega inteira;
+  - workflow com revisão humana não tem link, e o comentário de workflow não vira caso;
+  - sem `CLIENT_IP_HEADER` no painel não há limite por IP, só por link.
 - **Nome de caso:** o formulário diferencia maiúscula de minúscula, a importação CSV não.
 - A máscara troca o valor por um rótulo (`[CPF removido]`): caso que dependia do valor exato precisa de ajuste à mão.
 
@@ -287,6 +326,8 @@ Antes de chamar o modelo do juiz, a suíte verifica o limite bloqueante da confi
 | `api/tests/test_evals_suite_workflow.py`, `test_evals_workflow_e_suite.py` | Checagens por tipo, etapas, turnos e texto numa etapa |
 | `api/tests/test_suite_sem_efeito.py` | Servidor MCP falso que conta as chamadas: simulada não chega nele no agente, no membro e na etapa; aceite, bloqueio e aviso da agenda; comparação fora da trava; maioria, empate e custo das repetições |
 | `api/tests/test_csv_cases.py`, `test_evals_otel_e_csv.py` | Formato do CSV; ida e volta; planilha com erros não grava nada |
+| `api/tests/test_link_de_teste.py` | Papéis, segredo fora do banco, do log e da trilha, versão fixa em agente, time e workflow, isolamento entre visitantes e links, limites com pedidos simultâneos, corte no meio da resposta, fora dos números, comentário que vira caso, titular e retenção |
+| `web/src/test/share-links.test.tsx`, `share-chat.test.tsx`, `share-route.test.ts` | Aceite das ferramentas, endereço mostrado uma vez, página do visitante, cookie só do link e nada interno na resposta |
 | `web/src/test/eval-suite.test.tsx`, `eval-csv.test.tsx`, `workflow-suite.test.tsx`, `suite-sem-efeito.test.tsx` | Painel da suíte, CSV, suíte de workflow, simulação, aceite e comparação |
 
 O seed da demo cria 4 casos no agente "Atendimento ao Cliente" e 2 no workflow de exemplo.

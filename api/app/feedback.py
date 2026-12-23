@@ -23,7 +23,7 @@ from app.retention import EXPIRED_USER
 
 Rating = Literal["good", "bad"]
 Reason = Literal["incorrect", "incomplete", "off_topic", "tone", "slow", "other"]
-Source = Literal["panel", "integration", "channel"]
+Source = Literal["panel", "integration", "channel", "share"]
 
 REASON_LABELS: dict[str, str] = {
     "incorrect": "informação errada",
@@ -65,7 +65,7 @@ def rateable_run(session: Session, run_id: str) -> AgentRun | None:
     run = session.scalars(
         select(AgentRun).where(
             AgentRun.run_id == run_id,
-            AgentRun.eval_run_id.is_(None),
+            AgentRun.is_conversation,
             AgentRun.parent_run_id.is_(None),
         )
     ).first()

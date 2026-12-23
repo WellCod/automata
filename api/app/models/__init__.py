@@ -27,6 +27,7 @@ from app.models.otlp_batch import OtlpBatch, OtlpDeliveryStats, OtlpErasedTrace
 from app.models.provider_cost import ProviderCost
 from app.models.revoked_token import RevokedToken
 from app.models.run import AgentRun
+from app.models.share import ShareLink, ShareVisitor
 from app.models.usage import UsageEvent
 from app.models.user import User, UserInvite, UserRole, UserSession
 
@@ -74,6 +75,8 @@ __all__ = [
     "ProviderCost",
     "RunFeedback",
     "RevokedToken",
+    "ShareLink",
+    "ShareVisitor",
     "UsageEvent",
     "User",
     "UserInvite",

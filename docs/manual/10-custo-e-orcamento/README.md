@@ -1,6 +1,6 @@
 ---
 tags: [módulo, custo, orçamento]
-adrs: [0021, 0027, 0031, 0037, 0045, 0053, 0065]
+adrs: [0021, 0027, 0031, 0037, 0045, 0053, 0059, 0065]
 ---
 
 # 10 · Custo e orçamento
@@ -110,6 +110,10 @@ flowchart LR
 ### Teto por run
 
 O `CostCap` é o primeiro gancho de ferramenta. Antes de cada ferramenta, soma os tokens das respostas do modelo até ali (o histórico da conversa não conta: já foi cobrado nos runs dele) e precifica pelo modelo principal. Passou do teto: a ferramenta não roda, o run para com `stop_reason = run_cost_limit` e a resposta vazia ganha uma mensagem fixa.
+
+### Teto do link de teste
+
+O link de teste ([módulo 07](../07-testes-e-evals/README.md#link-de-teste)) tem teto próprio, somado em `usage_event.share_link_id`. O saldo vira o teto do run, e um guardrail confere antes de cada agente, membro ou etapa. O mesmo gasto conta no orçamento do agente e no da instância. No **Detalhamento de custos** ele aparece junto do das suítes, e o CSV mensal exclui os dois.
 
 ### Avisos
 
@@ -269,6 +273,7 @@ Ver [módulo 02](../02-times/README.md#o-run-do-time-contava-só-o-líder) (#437
 - **Teto da instância não corta run em andamento**, e o bloqueio com modelo sem preço para os agentes que usam esse modelo.
 - **Cobertura de preço.** O valor parcial do detalhamento representa a soma disponível. Confira os eventos sem preço antes de usar o valor como total do recorte.
 - **Limite por pessoa e orçamento de workflow não reservam valor:** execuções simultâneas leem o mesmo gasto e passam juntas. O excesso é, no máximo, o que já estava rodando, como nos outros orçamentos.
+- **Teto do link de teste:** pode passar pelo custo das chamadas em andamento, até 3 respostas por link.
 - **Integração que pausa antes de gastar:** o consumo depois da aprovação conta no agente e na integração, mas não no limite da pessoa, porque nada gravado até ali diz quem ela é. No canal isso não acontece.
 - **Limite por pessoa depende do integrador:** se ele trocar o `end_user` da mesma pessoa, ela vira outra.
 - **Consumo anterior à migração `0088`:** o do workflow foi atribuído no mês corrente. O por pessoa começa do zero.

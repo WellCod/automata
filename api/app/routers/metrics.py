@@ -384,7 +384,7 @@ def day_runs(
         AgentRun.created_at >= window.since,
         AgentRun.created_at < window.until,
         AgentRun.status == "error",
-        AgentRun.eval_run_id.is_(None),
+        AgentRun.is_conversation,
         (
             AgentRun.parent_run_id.is_(None)
             if agent_id is None
