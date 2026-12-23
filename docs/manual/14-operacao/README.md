@@ -269,7 +269,7 @@ Se a chave mudar, valide a nova chave antes de atualizar o secret.
 
 ## 8. Limitações conhecidas
 
-O [ensaio da Fase 55](../../restauracao.md#ensaio-da-fase-55) registra o build local e a verificação da instalação e da recuperação antes da primeira release.
+O [ensaio isolado](../../restauracao.md#ensaio-isolado) registra o build local e a verificação da instalação e da recuperação antes da primeira release.
 
 - **Nenhuma tag `v*` publicada ainda:** a publicação nunca rodou, e `AUTOMATA_VERSION=latest` depende de uma imagem que provavelmente não existe no GHCR.
 - **O `doctor` não vê o firewall do provedor nem se o DNS aponta para esta máquina:** ele mostra o endereço, e o certificado só é conferido com o Caddy no ar.
