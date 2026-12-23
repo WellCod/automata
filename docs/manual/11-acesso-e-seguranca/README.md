@@ -154,7 +154,7 @@ O IP do cliente só é lido de proxy confiável (`TRUSTED_PROXIES` na API, `CLIE
 O `AuditMiddleware` (`api/app/audit.py`) grava depois da resposta, sem o corpo da requisição:
 
 - toda escrita, inclusive as nativas do AgentOS, e o continue das aprovações;
-- leituras sensíveis (titulares, memórias, conversas, traces), no máximo uma linha por pessoa e rota a cada 10 minutos;
+- leituras sensíveis (titulares, memórias, conversas, traces), no máximo uma linha por pessoa e rota a cada 10 minutos. O download da exportação e do comprovante de um titular entra sempre;
 - login, SSO e renovação, pela própria rota. Da renovação entram a troca de token e a recusa, com o motivo, e não cada aviso de uso.
 
 Nas ações de produção (publicar, rollback, canário, usuários, piso), a rota acrescenta o antes e o depois. A retenção é de 365 dias (`AUDIT_RETENTION_DAYS`; zero guarda sem limite), e só o owner lê.

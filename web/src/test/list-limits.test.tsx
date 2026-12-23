@@ -82,6 +82,7 @@ describe("listas que a API corta", () => {
       status: "done",
       counts: {},
       subject_hash: "abcdefabcdef",
+      subjects: [{ subject: null, subject_hash: "abcdefabcdef", status: "done" }],
       created_at: "2026-11-13T12:00:00Z",
     })) as unknown as DataSubjectRequest[];
     const { rerender } = render(<RequestsTable requests={requests.slice(0, 99)} />);

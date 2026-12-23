@@ -598,11 +598,11 @@ def test_palavra_de_saida_encerra_e_apaga(client: TestClient, fake: FakeProvider
         assert left == []
         request = session.scalars(
             select(DataSubjectRequest).where(
-                DataSubjectRequest.subject_hash == subject_hash(f"whatsapp:{sender}")
+                DataSubjectRequest.items.any(subject_hash=subject_hash(f"whatsapp:{sender}"))
             )
         ).one()
         assert (request.kind, request.source, request.status) == ("erase", "channel", "done")
-        assert request.subject is None
+        assert [item.subject for item in request.items] == [None]
 
 
 def test_thread_do_slack_roda_como_quem_mandou(client: TestClient, fake: FakeProviders) -> None:

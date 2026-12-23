@@ -264,7 +264,7 @@ def test_comentario_e_gravado_com_a_mascara_do_agente(client: TestClient) -> Non
 def test_exportacao_e_exclusao_do_titular_alcancam_a_avaliacao(client: TestClient) -> None:
     from app.data_subjects import build_export, erase, inventory, subject_hash
     from app.db import get_engine
-    from app.models.data_subject import DataSubjectRequest
+    from app.models.data_subject import DataSubjectRequest, DataSubjectRequestItem
 
     agent, titular = _agent(client), f"titular-{uuid4().hex[:6]}"
     run = _run(client, agent, _panel(titular))
@@ -283,7 +283,7 @@ def test_exportacao_e_exclusao_do_titular_alcancam_a_avaliacao(client: TestClien
     with Session(get_engine()) as session:
         pending = DataSubjectRequest(
             kind="erase",
-            subject_hash=subject_hash(titular),
+            items=[DataSubjectRequestItem(subject_hash=subject_hash(titular))],
             status="pending",
             requested_by=OWNER,
             source="panel",

@@ -1,38 +1,52 @@
-"""Direitos do titular (ADR-0032 e ADR-0036).
+"""Direitos do titular (ADR-0032, ADR-0036 e ADR-0067).
 
 O owner pede por qualquer titular. Um token de integração com `data_subjects:request`
 usa as mesmas rotas só pelo próprio titular, `integration:<id>`, e só vê os pedidos que ele
 fez. Quem usa o painel pede os próprios dados em `/me/data`.
+
+As rotas com o id no path servem a um id só, e são as que os integradores usam. O pedido com
+vários ids vai no corpo, para nenhum id ficar em URL.
 """
 
 import contextlib
 import gzip
+from collections.abc import Sequence
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from uuid import UUID
 
 from agno.os.scopes import has_required_scopes
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import Response
-from pydantic import BaseModel
-from sqlalchemy import select
+from pydantic import BaseModel, Field
+from sqlalchemy import ColumnElement, and_, exists, or_, select, true
 from sqlalchemy.orm import Session
 
+from app import audit, erasure_receipt
 from app.authz import Scope, scopes_enforced
+from app.data_subject_ids import MAX_SUBJECT_IDS, InvalidSubjectIds, clean_subject_ids
 from app.data_subjects import (
+    Retry,
+    RetryNotAllowed,
+    SubjectIdNeeded,
     aggregate_export_blocked,
-    due_date,
+    build_request,
+    can_retry,
+    ids_to_retry,
     inventory,
     new_erase_request,
+    pseudonym_of_hash,
     purge_expired,
+    retried_by_request,
     run_erase,
     run_export,
     sanitized_export_archive,
     subject_hash,
+    sum_counts,
 )
 from app.db import SessionDep
 from app.integration_sessions import END_USER_HEADER, end_user_id
-from app.models.data_subject import DataSubjectRequest
+from app.models.data_subject import DataSubjectRequest, DataSubjectRequestItem
 from app.models.user import User
 
 Source = Literal["panel", "integration", "self", "channel"]
@@ -114,12 +128,32 @@ class SubjectInventory(BaseModel):
     total: int
 
 
-class DataSubjectRequestResponse(BaseModel):
-    id: UUID
-    kind: str
+class SubjectsInventory(BaseModel):
+    subjects: list[SubjectInventory]
+    counts: dict[str, int]
+    total: int
+
+
+class RequestSubject(BaseModel):
+    """Um dos ids do pedido, com a própria situação."""
+
     # id em claro só enquanto o arquivo da exportação vale
     subject: str | None
     subject_hash: str
+    pseudonym: str
+    status: str
+    counts: dict[str, Any] | None
+    error: str | None
+    finished_at: datetime | None
+
+
+class DataSubjectRequestResponse(BaseModel):
+    id: UUID
+    kind: str
+    # do primeiro id do pedido; a lista completa está em `subjects`
+    subject: str | None
+    subject_hash: str
+    subjects: list[RequestSubject]
     status: str
     requested_by: str
     # panel (owner), integration (token) ou self (o próprio usuário do painel)
@@ -131,6 +165,12 @@ class DataSubjectRequestResponse(BaseModel):
     expires_at: datetime | None
     created_at: datetime
     finished_at: datetime | None
+    # pedido que este refaz, e o que refez este (ADR-0067)
+    retry_of_id: UUID | None = None
+    retried_by_id: UUID | None = None
+    can_retry: bool = False
+    # sha256 do comprovante da exclusão, para conferir o arquivo baixado
+    receipt_sha256: str | None = None
 
 
 def _emails(session: Session, user_ids: set[str]) -> dict[str, str]:
@@ -146,14 +186,29 @@ def _emails(session: Session, user_ids: set[str]) -> dict[str, str]:
 
 
 def _response(
-    subject_request: DataSubjectRequest, emails: dict[str, str] | None = None
+    subject_request: DataSubjectRequest,
+    emails: dict[str, str] | None = None,
+    retried_by_id: UUID | None = None,
 ) -> DataSubjectRequestResponse:
     """Pedido com o e-mail de quem pediu no lugar do id, quando é usuário do painel."""
+    first = subject_request.items[0]
     return DataSubjectRequestResponse(
         id=subject_request.id,
         kind=subject_request.kind,
-        subject=subject_request.subject,
-        subject_hash=subject_request.subject_hash,
+        subject=first.subject,
+        subject_hash=first.subject_hash,
+        subjects=[
+            RequestSubject(
+                subject=item.subject,
+                subject_hash=item.subject_hash,
+                pseudonym=pseudonym_of_hash(item.subject_hash),
+                status=item.status,
+                counts=item.counts,
+                error=item.error,
+                finished_at=item.finished_at,
+            )
+            for item in subject_request.items
+        ],
         status=subject_request.status,
         requested_by=(emails or {}).get(subject_request.requested_by, subject_request.requested_by),
         source=subject_request.source,
@@ -163,7 +218,26 @@ def _response(
         expires_at=subject_request.expires_at,
         created_at=subject_request.created_at,
         finished_at=subject_request.finished_at,
+        retry_of_id=subject_request.retry_of_id,
+        retried_by_id=retried_by_id,
+        can_retry=retried_by_id is None and can_retry(subject_request),
+        receipt_sha256=subject_request.receipt_sha256,
     )
+
+
+def _responses(
+    session: Session, rows: Sequence[DataSubjectRequest], emails: dict[str, str] | None = None
+) -> list[DataSubjectRequestResponse]:
+    """Lista de pedidos, cada um com o pedido que o refez."""
+    retried: dict[UUID | None, UUID] = {
+        original_id: retry_id
+        for original_id, retry_id in session.execute(
+            select(DataSubjectRequest.retry_of_id, DataSubjectRequest.id).where(
+                DataSubjectRequest.retry_of_id.in_([row.id for row in rows])
+            )
+        )
+    }
+    return [_response(row, emails, retried.get(row.id)) for row in rows]
 
 
 def _actor(request: Request) -> str:
@@ -176,23 +250,26 @@ def _source(actor: str) -> Source:
     return "integration" if actor.startswith("integration:") else "panel"
 
 
+def _note(request: Request, kind: str, digests: list[str]) -> None:
+    """Detalhe da trilha: o tipo do pedido e os pseudônimos, nunca o id em claro."""
+    audit.note(request, kind=kind, subjects=[pseudonym_of_hash(digest) for digest in digests])
+
+
 def create_export(
-    session: Session, user_id: str, actor: str, source: Source, background: BackgroundTasks
+    session: Session,
+    user_ids: list[str],
+    actor: str,
+    source: Source,
+    background: BackgroundTasks,
+    retry: Retry | None = None,
 ) -> DataSubjectRequest:
     """Registra o pedido de exportação e monta o arquivo em background."""
-    if aggregate_export_blocked(session, user_id):
+    # em ordem: cada integração inteira segura uma trava até o commit
+    if any(aggregate_export_blocked(session, user_id) for user_id in sorted(user_ids)):
         raise HTTPException(
             status_code=409, detail="Aguarde a exclusão em andamento para exportar a integração."
         )
-    subject_request = DataSubjectRequest(
-        kind="export",
-        subject=user_id,
-        subject_hash=subject_hash(user_id),
-        status="pending",
-        requested_by=actor,
-        source=source,
-        due_at=due_date(),
-    )
+    subject_request = build_request("export", user_ids, actor, source, retry)
     session.add(subject_request)
     session.commit()
     session.refresh(subject_request)
@@ -201,26 +278,91 @@ def create_export(
 
 
 def create_erase(
-    session: Session, user_id: str, actor: str, source: Source, background: BackgroundTasks
+    session: Session,
+    user_ids: list[str],
+    actor: str,
+    source: Source,
+    background: BackgroundTasks,
+    retry: Retry | None = None,
 ) -> DataSubjectRequest:
     """Registra o pedido de exclusão e apaga os dados do titular em background."""
     # exportação do mesmo titular também perde o arquivo e o id em claro
-    request_id = new_erase_request(session, user_id, actor, source)
+    request_id = new_erase_request(session, user_ids, actor, source, retry)
     subject_request = session.get(DataSubjectRequest, request_id)
     assert subject_request is not None
     # o id em claro só existe no argumento do background
-    background.add_task(run_erase, subject_request.id, user_id)
+    background.add_task(run_erase, subject_request.id, *user_ids)
     return subject_request
 
 
-def _download(export_request: DataSubjectRequest | None) -> Response:
+def _retry(
+    session: Session,
+    request: Request,
+    original: DataSubjectRequest | None,
+    known: list[str],
+    background: BackgroundTasks,
+) -> DataSubjectRequest:
+    """Refaz o pedido uma vez só; o segundo clique recebe o pedido que o primeiro criou.
+
+    `original` chega travado: o clique simultâneo espera e já encontra o pedido novo.
+    """
+    if original is None:
+        raise HTTPException(status_code=404, detail="Pedido não encontrado")
+    _note(request, original.kind, [item.subject_hash for item in original.items])
+    existing = retried_by_request(session, original.id)
+    if existing is not None:
+        return existing
+    try:
+        user_ids = ids_to_retry(session, original, known)
+    except RetryNotAllowed as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except SubjectIdNeeded as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    create = create_export if original.kind == "export" else create_erase
+    source = cast(Source, original.source)
+    retry = Retry(original, _actor(request))
+    return create(session, user_ids, original.requested_by, source, background, retry)
+
+
+def _receipt(
+    session: Session, request: Request, erase_request: DataSubjectRequest | None
+) -> Response:
+    """Comprovante da exclusão concluída, sempre com os mesmos bytes."""
+    if erase_request is None or erase_request.kind != "erase":
+        raise HTTPException(status_code=404, detail="Comprovante não encontrado")
+    _note(request, "erase", [item.subject_hash for item in erase_request.items])
+    if erase_request.status != "done":
+        raise HTTPException(
+            status_code=409, detail="O comprovante só sai quando todos os ids foram apagados"
+        )
+    request_id = erase_request.id
+    try:
+        document = erasure_receipt.load(session, erase_request)
+    except erasure_receipt.ReceiptAltered as exc:
+        raise HTTPException(
+            status_code=409, detail="O comprovante guardado não confere com o hash do pedido"
+        ) from exc
+    return Response(
+        content=document.encode(),
+        media_type="text/html; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="comprovante-{request_id}.html"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+        },
+    )
+
+
+def _download(request: Request, export_request: DataSubjectRequest | None) -> Response:
     """Arquivo da exportação pronta; o nome leva só o hash do titular, nunca o id."""
     if export_request is None or export_request.kind != "export":
         raise HTTPException(status_code=404, detail="Exportação não encontrada")
+    _note(request, "export", [item.subject_hash for item in export_request.items])
     if export_request.status != "done" or export_request.result is None:
         raise HTTPException(status_code=409, detail="Exportação ainda não pronta ou vencida")
     date_stamp = (export_request.finished_at or datetime.now(UTC)).strftime("%Y%m%d")
-    filename = f"titular-{export_request.subject_hash[:12]}-{date_stamp}.json.gz"
+    filename = f"titular-{export_request.items[0].subject_hash[:12]}-{date_stamp}.json.gz"
     try:
         content = sanitized_export_archive(gzip.decompress(export_request.result))
     except (OSError, EOFError, ValueError) as exc:
@@ -253,7 +395,8 @@ def export_subject(
 ) -> DataSubjectRequestResponse:
     _own_subject(request, user_id)
     actor = _actor(request)
-    return _response(create_export(session, user_id, actor, _source(actor), background))
+    _note(request, "export", [subject_hash(user_id)])
+    return _response(create_export(session, [user_id], actor, _source(actor), background))
 
 
 class EraseInput(BaseModel):
@@ -277,22 +420,143 @@ def erase_subject(
     if body.confirm != user_id:
         raise HTTPException(status_code=422, detail="Repita o id do titular para confirmar")
     actor = _actor(request)
-    return _response(create_erase(session, user_id, actor, _source(actor), background))
+    _note(request, "erase", [subject_hash(user_id)])
+    return _response(create_erase(session, [user_id], actor, _source(actor), background))
+
+
+def _checked_ids(request: Request, user_ids: list[str]) -> list[str]:
+    """Ids do corpo conferidos um a um: formato, e se quem pede pode pedir por cada um."""
+    try:
+        cleaned = clean_subject_ids(user_ids)
+    except InvalidSubjectIds as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    for user_id in cleaned:
+        _own_subject(request, user_id)
+    return cleaned
+
+
+class SubjectIdsInput(BaseModel):
+    user_ids: list[str]
+
+
+@router.post("/data-subjects/inventory", response_model=SubjectsInventory)
+def get_subjects(body: SubjectIdsInput, request: Request) -> SubjectsInventory:
+    """Consulta de vários ids da mesma pessoa, cada um com as próprias contagens."""
+    user_ids = _checked_ids(request, body.user_ids)
+    _note(request, "inventory", [subject_hash(user_id) for user_id in user_ids])
+    subjects = []
+    for user_id in user_ids:
+        counts = inventory(user_id)
+        subjects.append(
+            SubjectInventory(user_id=user_id, counts=counts, total=sum(counts.values()))
+        )
+    counts = sum_counts(subject.counts for subject in subjects)
+    return SubjectsInventory(subjects=subjects, counts=counts, total=sum(counts.values()))
+
+
+class SubjectRequestInput(BaseModel):
+    kind: Literal["export", "erase"]
+    user_ids: list[str]
+    # exclusão: os mesmos ids repetidos, porque apagar não tem volta
+    confirm: list[str] | None = None
+
+
+@router.post("/data-subject-requests", response_model=DataSubjectRequestResponse, status_code=202)
+def create_request(
+    body: SubjectRequestInput, session: SessionDep, request: Request, background: BackgroundTasks
+) -> DataSubjectRequestResponse:
+    """Um pedido para todos os ids da mesma pessoa."""
+    user_ids = _checked_ids(request, body.user_ids)
+    _note(request, body.kind, [subject_hash(user_id) for user_id in user_ids])
+    if body.kind == "erase" and {item.strip() for item in body.confirm or []} != set(user_ids):
+        raise HTTPException(status_code=422, detail="Repita todos os ids do titular para confirmar")
+    actor = _actor(request)
+    create = create_export if body.kind == "export" else create_erase
+    return _response(create(session, user_ids, actor, _source(actor), background))
+
+
+def _visible(request: Request) -> ColumnElement[bool]:
+    """Pedidos que quem chama pode ver, refazer e baixar.
+
+    O token vê só os que ele fez e em que todos os ids são do titular da chamada. Sem o
+    cabeçalho do usuário final, o titular é a integração: entram também os pedidos com vários
+    ids, desde que todos sejam dela. Com o cabeçalho, um pedido que misture outra pessoa não
+    aparece, porque o arquivo traria os dados dela.
+    """
+    if _is_admin(request):
+        return true()
+    actor, subject = _actor(request), _request_subject(request)
+    digest = subject_hash(subject)
+    of_request = DataSubjectRequestItem.request_id == DataSubjectRequest.id
+    other_id = exists().where(of_request, DataSubjectRequestItem.subject_hash != digest)
+    allowed = ~other_id
+    if subject == actor:
+        outside = exists().where(
+            of_request,
+            DataSubjectRequestItem.subject_hash != digest,
+            DataSubjectRequestItem.integration_hash.is_distinct_from(digest),
+        )
+        has_many = exists().where(of_request, DataSubjectRequestItem.position > 0)
+        allowed = or_(allowed, and_(has_many, ~outside))
+    return and_(DataSubjectRequest.requested_by == actor, allowed)
+
+
+def _find(
+    session: Session, request_id: UUID, visible: ColumnElement[bool], *, lock: bool = False
+) -> DataSubjectRequest | None:
+    """Pedido, ou None quando não existe ou é de outro: a resposta é a mesma."""
+    query = select(DataSubjectRequest).where(DataSubjectRequest.id == request_id, visible)
+    return session.scalar(query.with_for_update() if lock else query)
 
 
 @router.get("/data-subject-requests", response_model=list[DataSubjectRequestResponse])
 def list_requests(session: SessionDep, request: Request) -> list[DataSubjectRequestResponse]:
     """Últimos 100 pedidos, depois de apagar os arquivos de exportação vencidos."""
     purge_expired(session)
-    query = select(DataSubjectRequest)
-    if not _is_admin(request):
-        query = query.where(
-            DataSubjectRequest.requested_by == _actor(request),
-            DataSubjectRequest.subject_hash == subject_hash(_request_subject(request)),
-        )
-    rows = session.scalars(query.order_by(DataSubjectRequest.created_at.desc()).limit(100)).all()
+    rows = session.scalars(
+        select(DataSubjectRequest)
+        .where(_visible(request))
+        .order_by(DataSubjectRequest.created_at.desc())
+        .limit(100)
+    ).all()
     emails = _emails(session, {subject_request.requested_by for subject_request in rows})
-    return [_response(subject_request, emails) for subject_request in rows]
+    return _responses(session, rows, emails)
+
+
+class RetryInput(BaseModel):
+    # só quando a instância não tem mais o id: cada um é conferido com o hash do pedido
+    user_ids: list[str] = Field(default=[], max_length=MAX_SUBJECT_IDS)
+
+
+@router.post(
+    "/data-subject-requests/{request_id}/retry",
+    response_model=DataSubjectRequestResponse,
+    status_code=202,
+)
+def retry_request(
+    request_id: UUID,
+    session: SessionDep,
+    request: Request,
+    background: BackgroundTasks,
+    body: RetryInput | None = None,
+) -> DataSubjectRequestResponse:
+    """Refaz o pedido que falhou ou a exportação vencida, sem digitar o id de novo."""
+    purge_expired(session)
+    original = _find(session, request_id, _visible(request), lock=True)
+    known = [user_id.strip() for user_id in (body.user_ids if body else [])]
+    known.append(_request_subject(request))
+    retried = _retry(session, request, original, known, background)
+    return _response(retried, _emails(session, {retried.requested_by}))
+
+
+@router.get(
+    "/data-subject-requests/{request_id}/receipt",
+    responses={200: {"content": {"text/html": {}}}},
+    response_class=Response,
+)
+def receipt(request_id: UUID, session: SessionDep, request: Request) -> Response:
+    """Comprovante da exclusão; pedido de outro autor responde como inexistente."""
+    return _receipt(session, request, _find(session, request_id, _visible(request)))
 
 
 @router.get(
@@ -302,17 +566,7 @@ def list_requests(session: SessionDep, request: Request) -> list[DataSubjectRequ
 def download(request_id: UUID, session: SessionDep, request: Request) -> Response:
     """Baixa a exportação; pedido de outro autor responde como inexistente."""
     purge_expired(session)
-    export_request = session.get(DataSubjectRequest, request_id)
-    if (
-        export_request is not None
-        and not _is_admin(request)
-        and (
-            export_request.requested_by != _actor(request)
-            or export_request.subject_hash != subject_hash(_request_subject(request))
-        )
-    ):
-        export_request = None
-    return _download(export_request)
+    return _download(request, _find(session, request_id, _visible(request)))
 
 
 # --- o próprio usuário do painel (ADR-0036) ---
@@ -343,7 +597,7 @@ def my_export(
     session: SessionDep, request: Request, background: BackgroundTasks
 ) -> DataSubjectRequestResponse:
     user_id = _me(request)
-    return _response(create_export(session, user_id, user_id, "self", background))
+    return _response(create_export(session, [user_id], user_id, "self", background))
 
 
 @me_router.post("/erase", response_model=DataSubjectRequestResponse, status_code=202)
@@ -354,7 +608,7 @@ def my_erase(
     user = session.get(User, UUID(user_id)) if _is_uuid(user_id) else None
     if user is None or body.confirm.strip().lower() != user.email.lower():
         raise HTTPException(status_code=422, detail="Repita o seu e-mail para confirmar")
-    return _response(create_erase(session, user_id, user_id, "self", background))
+    return _response(create_erase(session, [user_id], user_id, "self", background))
 
 
 def _is_uuid(value: str) -> bool:
@@ -365,20 +619,46 @@ def _is_uuid(value: str) -> bool:
     return True
 
 
+def _own_requests(user_id: str) -> ColumnElement[bool]:
+    """Pedidos que a própria pessoa fez em Meus dados."""
+    return and_(DataSubjectRequest.requested_by == user_id, DataSubjectRequest.source == "self")
+
+
 @me_router.get("/requests", response_model=list[DataSubjectRequestResponse])
 def my_requests(session: SessionDep, request: Request) -> list[DataSubjectRequestResponse]:
     user_id = _me(request)
     purge_expired(session)
     rows = session.scalars(
         select(DataSubjectRequest)
-        .where(
-            DataSubjectRequest.requested_by == user_id,
-            DataSubjectRequest.source == "self",
-        )
+        .where(_own_requests(user_id))
         .order_by(DataSubjectRequest.created_at.desc())
         .limit(50)
     ).all()
-    return [_response(subject_request) for subject_request in rows]
+    return _responses(session, rows)
+
+
+@me_router.post(
+    "/requests/{request_id}/retry", response_model=DataSubjectRequestResponse, status_code=202
+)
+def my_retry(
+    request_id: UUID, session: SessionDep, request: Request, background: BackgroundTasks
+) -> DataSubjectRequestResponse:
+    """Refaz um pedido da própria pessoa; o id é o da sessão dela."""
+    user_id = _me(request)
+    purge_expired(session)
+    original = _find(session, request_id, _own_requests(user_id), lock=True)
+    return _response(_retry(session, request, original, [user_id], background))
+
+
+@me_router.get(
+    "/requests/{request_id}/receipt",
+    responses={200: {"content": {"text/html": {}}}},
+    response_class=Response,
+)
+def my_receipt(request_id: UUID, session: SessionDep, request: Request) -> Response:
+    """Comprovante da exclusão que a própria pessoa pediu."""
+    visible = _own_requests(_me(request))
+    return _receipt(session, request, _find(session, request_id, visible))
 
 
 @me_router.get(
@@ -387,11 +667,6 @@ def my_requests(session: SessionDep, request: Request) -> list[DataSubjectReques
 )
 def my_download(request_id: UUID, session: SessionDep, request: Request) -> Response:
     """Baixa a exportação que o próprio usuário pediu; a de outro responde como inexistente."""
-    user_id = _me(request)
+    visible = _own_requests(_me(request))
     purge_expired(session)
-    export_request = session.get(DataSubjectRequest, request_id)
-    if export_request is not None and (
-        export_request.requested_by != user_id or export_request.source != "self"
-    ):
-        export_request = None
-    return _download(export_request)
+    return _download(request, _find(session, request_id, visible))
