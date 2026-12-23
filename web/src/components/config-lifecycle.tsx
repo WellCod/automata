@@ -86,7 +86,7 @@ export function ConfigLifecycle({
           <a
             href={`/api/api/v1/configs/${config.id}/export`}
             download
-            title="O arquivo leva as instruções, sem segredos nem o conteúdo das bases"
+            title="O arquivo leva as instruções, sem segredos, sem o conteúdo das bases e sem os casos da suíte, que saem em CSV na aba Testes"
             className={buttonVariants({ size: "sm", variant: "muted" })}
           >
             <Download aria-hidden />

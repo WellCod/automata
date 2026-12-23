@@ -10,6 +10,8 @@ import {
   CHECK_LABEL,
   caseErrors,
   MAX_CONTEXT,
+  MAX_JUDGE_REPEATS,
+  MAX_TOOL_RESPONSES,
   type EvalCaseInput,
   type EvalCheck,
   type SuiteKind,
@@ -210,8 +212,100 @@ function CheckFields({
             ou mais
           </label>
         )}
+        <label className="text-muted-foreground flex items-center gap-1">
+          roda
+          <select
+            aria-label={`Repetições do juiz da checagem ${index + 1}`}
+            value={check.repeat}
+            onChange={(e) => onChange({ ...check, repeat: Number(e.target.value) })}
+            className={`${inputCls} w-auto`}
+          >
+            {Array.from({ length: MAX_JUDGE_REPEATS }, (_, i) => i + 1).map((times) => (
+              <option key={times} value={times}>
+                {times === 1 ? "1 vez" : `${times} vezes`}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
+      {check.repeat > 1 && (
+        <p className="text-muted-foreground text-[11px]">
+          O caso inteiro roda {check.repeat} vezes, com o custo de todas, e passa com mais da
+          metade.{check.repeat % 2 === 0 && " Empate não passa: prefira um número ímpar."}
+        </p>
+      )}
     </div>
+  );
+}
+
+/** Respostas fixas das ferramentas MCP neste caso (ADR-0064). */
+function ToolResponses({
+  responses,
+  tools,
+  onChange,
+}: {
+  responses: Record<string, string>;
+  tools: string[];
+  onChange: (responses: Record<string, string>) => void;
+}) {
+  const names = Object.keys(responses);
+  const offered = tools.filter((name) => !names.includes(name));
+  if (names.length === 0 && offered.length === 0) return null;
+  return (
+    <fieldset className="flex flex-col gap-1.5">
+      <legend className="text-foreground mb-1 text-[12px] font-medium">
+        Respostas simuladas (opcional)
+      </legend>
+      <p className="text-muted-foreground text-[11px]">
+        Com a resposta aqui, a suíte não chama o servidor. As outras ferramentas são executadas de
+        verdade. Não cole dado real de cliente.
+      </p>
+      {names.map((name) => (
+        <div key={name} className="flex items-start gap-1.5">
+          <label className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="text-muted-foreground font-mono text-[11px] break-all">{name}</span>
+            <textarea
+              aria-label={`Resposta simulada de ${name}`}
+              value={responses[name]}
+              rows={2}
+              maxLength={4000}
+              placeholder="O texto que a ferramenta devolveria"
+              onChange={(e) => onChange({ ...responses, [name]: e.target.value })}
+              className={`${inputCls} resize-y`}
+            />
+          </label>
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            aria-label={`Parar de simular ${name}`}
+            onClick={() =>
+              onChange(
+                Object.fromEntries(Object.entries(responses).filter(([key]) => key !== name)),
+              )
+            }
+          >
+            <Trash2 aria-hidden />
+          </Button>
+        </div>
+      ))}
+      {names.length < MAX_TOOL_RESPONSES && offered.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {offered.map((name) => (
+            <Button
+              key={name}
+              type="button"
+              size="xs"
+              variant="muted"
+              onClick={() => onChange({ ...responses, [name]: "" })}
+            >
+              <Plus aria-hidden />
+              Simular {name}
+            </Button>
+          ))}
+        </div>
+      )}
+    </fieldset>
   );
 }
 
@@ -222,6 +316,8 @@ interface Props {
   // vindo de uma conversa real: avisos (dados mascarados, contexto cortado) e critério sugerido
   notes?: string[];
   judgeSuggestion?: string | null;
+  // ferramentas MCP que a versão alcança, para simular a resposta
+  mcpTools?: string[];
   saving: boolean;
   error?: string | null;
   onSave: (value: EvalCaseInput) => void;
@@ -233,6 +329,7 @@ export function EvalCaseForm({
   initial,
   notes,
   judgeSuggestion,
+  mcpTools = [],
   saving,
   error,
   onSave,
@@ -349,6 +446,12 @@ export function EvalCaseForm({
         />
       </div>
 
+      <ToolResponses
+        responses={value.tool_responses ?? {}}
+        tools={mcpTools}
+        onChange={(responses) => setValue({ ...value, tool_responses: responses })}
+      />
+
       <fieldset className="flex flex-col gap-2">
         <legend className="text-foreground mb-1 text-[12px] font-medium">
           O que precisa ser verdade na resposta
@@ -396,7 +499,13 @@ export function EvalCaseForm({
                   ...value,
                   checks: [
                     ...value.checks,
-                    { type: "judge", criteria: judgeSuggestion!, mode: "binary", threshold: 7 },
+                    {
+                      type: "judge",
+                      criteria: judgeSuggestion!,
+                      mode: "binary",
+                      threshold: 7,
+                      repeat: 1,
+                    },
                   ],
                 })
               }

@@ -116,6 +116,7 @@ describe("suíte", () => {
       if (path.endsWith("/eval-cases/suggestions")) return { data: [suggestion], error: undefined };
       if (path.endsWith("/eval-cases")) return { data: [], error: undefined };
       if (path.endsWith("/eval-runs")) return { data: [], error: undefined };
+      if (path.endsWith("/eval-model-comparisons")) return { data: [], error: undefined };
       return { data: null, error: undefined };
     }) as never);
     vi.mocked(client.POST).mockResolvedValue({ data: { id: "c1" }, error: undefined } as never);

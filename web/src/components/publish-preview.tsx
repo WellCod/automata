@@ -15,6 +15,7 @@ import {
 } from "react";
 import { CompareRuns } from "@/components/compare-runs";
 import { DependencyGroup } from "@/components/dependencies-panel";
+import { RealToolsNotice } from "@/components/suite-tools";
 import { Button } from "@/components/ui/button";
 import { Badge, type BadgeTone } from "@/components/ui/status-badge";
 import client from "@/lib/api/client";
@@ -1458,6 +1459,9 @@ export function PublishPreview({
                   disabled={busy || stale || waiting}
                   running={runActive(run ?? undefined)}
                 />
+              )}
+              {suiteAction && !runActive(run ?? undefined) && (
+                <RealToolsNotice configId={configId} target="draft" />
               )}
               {run?.content_expired_at && (
                 <p className="text-muted-foreground text-xs">
