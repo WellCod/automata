@@ -1,6 +1,6 @@
 ---
 tags: [módulo, privacidade, lgpd]
-adrs: [0032, 0036, 0041, 0043, 0044, 0045]
+adrs: [0032, 0036, 0041, 0043, 0044, 0045, 0058]
 ---
 
 # 12 · Privacidade e LGPD
@@ -97,6 +97,8 @@ Ao pedir os dados de um usuário final de integração, a exportação e a exclu
 Sessões antigas sem vínculo continuam atribuídas ao token. Para separar o histórico por titular, a integração deve começar uma sessão nova com `factory_input.end_user`.
 
 O pseudônimo é `apagado:<16 primeiros caracteres do sha256 do id>`.
+
+Quem tem conta no painel tem também as **sessões** ([módulo 11](../11-acesso-e-seguranca/README.md#sessão-e-renovação)): entram na consulta e na exportação, sem o identificador do token. A exclusão apaga as acabadas e limpa navegador e rede das abertas, sem derrubar quem está usando. Remover a conta apaga todas.
 
 ### Prazo e avisos
 

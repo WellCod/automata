@@ -8,7 +8,7 @@ Para quem vai criar e operar agentes no painel, sem precisar ler o código.
 - **Editor:** cria, edita, testa e publica agentes, times e workflows; alimenta as bases de conhecimento; atende conversas dos canais.
 - **Viewer:** consulta agentes, execuções e métricas, sem o conteúdo das conversas.
 
-A senha criada pelo owner é provisória: no primeiro login a pessoa escolhe outra. Cada um troca a própria senha em "Trocar senha" e recupera pelo "Esqueci minha senha" do login.
+O owner convida por link em **Usuários → Convidar**, e a pessoa escolhe a própria senha. Conta criada por ele com senha começa com uma provisória: no primeiro login a pessoa escolhe outra. Cada um troca a própria senha em "Trocar senha" e recupera pelo "Esqueci minha senha" do login. "Minhas sessões" mostra onde a conta está aberta e encerra as outras.
 
 ## Primeiro agente
 

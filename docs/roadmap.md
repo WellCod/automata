@@ -2242,7 +2242,7 @@ Vem da análise módulo por módulo de 2026-12-22: correções primeiro, porque 
 
 ## Fase 64 — Pessoas e homologação
 
-- [ ] Convite, renovação e sessões ativas ([ADR-0058](adr/0058-convite-e-sessoes.md)).
+- [x] Convite, renovação e sessões ativas ([ADR-0058](adr/0058-convite-e-sessoes.md)).
 - [ ] Link de teste com comentários ([ADR-0059](adr/0059-link-de-teste.md)).
 - [ ] Titular: refazer pedido, vários ids num pedido e comprovante de exclusão.
 
