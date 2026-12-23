@@ -25,7 +25,7 @@ O canal responde áudio com um pedido para escrever, e o atendente não consegue
 
 ## Detalhes da implementação
 
-Migration 0092. Código em `api/app/channels/`: `audio.py`, `voice.py`, `window.py` e `templates.py`.
+Migration 0091. Código em `api/app/channels/`: `audio.py`, `voice.py`, `window.py` e `templates.py`.
 
 ### Áudio
 

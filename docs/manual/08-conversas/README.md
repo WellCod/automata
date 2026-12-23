@@ -219,7 +219,7 @@ Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso
 | Canal: janela de 24 horas e modelos | `api/app/channels/window.py`, `templates.py` |
 | Reações como avaliação | `api/app/channels/reactions.py`, `api/app/feedback.py` |
 | Webhook, cadastro e fila do atendente | `api/app/routers/channel_hooks.py`, `channels.py`, `conversations.py` |
-| Modelos e migrations | `api/app/models/channel.py`; `0058` (canais), `0060` (aviso e saída), `0092` (áudio e modelos) |
+| Modelos e migrations | `api/app/models/channel.py`; `0058` (canais), `0060` (aviso e saída), `0091` (áudio e modelos) |
 | Painel | `conversation-editor.tsx`, `memory-editor.tsx`, `memories-panel.tsx`, `template-sender.tsx`, `web/src/app/{canais,conversas,minhas-memorias}/`, `web/src/app/hooks/channels/[id]/route.ts` |
 
 ## 6. Decisões
