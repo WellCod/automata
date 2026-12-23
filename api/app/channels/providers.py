@@ -240,10 +240,21 @@ def _whatsapp_reason(prefix: str, code: int | None) -> str:
     return f"{reason}. {_KNOWN_CODES[code]}" if code in _KNOWN_CODES else reason
 
 
+# **negrito** ou ***negrito*** do Markdown, na mesma linha e sem espaço junto dos asteriscos
+_MARKDOWN_BOLD = re.compile(r"\*{2,3}(?=\S)([^*\n]+)(?<=\S)\*{2,3}")
+
+
+def _single_star_bold(text: str) -> str:
+    """Troca o negrito do Markdown, que o modelo escreve, pelo do WhatsApp e do Slack."""
+    return _MARKDOWN_BOLD.sub(r"*\1*", text)
+
+
 def whatsapp_send(creds: dict[str, str], reply_to: dict[str, str], text: str) -> str | None:
     """Envia texto pela Cloud API; devolve o id da mensagem no WhatsApp."""
     return _whatsapp_post(
-        creds, reply_to["to"], {"type": "text", "text": {"body": text[:WHATSAPP_MAX_TEXT]}}
+        creds,
+        reply_to["to"],
+        {"type": "text", "text": {"body": _single_star_bold(text)[:WHATSAPP_MAX_TEXT]}},
     )
 
 
@@ -389,7 +400,7 @@ def slack_send(creds: dict[str, str], reply_to: dict[str, str], text: str) -> st
         with _http() as client:
             response = client.post(
                 f"{SLACK_URL}/chat.postMessage",
-                json={**reply_to, "text": text[:SLACK_MAX_TEXT]},
+                json={**reply_to, "text": _single_star_bold(text)[:SLACK_MAX_TEXT]},
                 headers={"Authorization": f"Bearer {creds['bot_token']}"},
             )
     except (httpx.HTTPError, ValueError) as exc:
