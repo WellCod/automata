@@ -150,6 +150,7 @@ describe("limite por pessoa", () => {
     name: "loja",
     agent_ids: ["a1"],
     team_ids: [],
+    workflow_ids: [],
     eval_ids: [],
     data_subjects: false,
     person_monthly_usd: 2.5,
@@ -163,6 +164,7 @@ describe("limite por pessoa", () => {
         integration={integration as never}
         agents={[{ id: "a1", name: "Atendimento" }]}
         teams={[]}
+        workflows={[]}
         testable={[]}
         onClose={vi.fn()}
       />,
