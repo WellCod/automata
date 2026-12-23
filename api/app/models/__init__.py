@@ -2,6 +2,7 @@ from app.models.alert import AlertDestination, AlertSent
 from app.models.audit import AuditEvent
 from app.models.caller_budget import CallerBudget
 from app.models.channel import Channel, ChannelConversation, ChannelMessage
+from app.models.channel_activity import ChannelActivity
 from app.models.config import AgentConfig, AgentConfigVersion, Base
 from app.models.data_subject import DataSubjectRequest
 from app.models.embedding_usage import EmbeddingUsage
@@ -30,6 +31,7 @@ __all__ = [
     "AlertSent",
     "CallerBudget",
     "Channel",
+    "ChannelActivity",
     "ChannelConversation",
     "ChannelMessage",
     "AgentConfig",

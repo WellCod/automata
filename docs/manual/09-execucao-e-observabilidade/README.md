@@ -38,9 +38,10 @@ Pedidos em segundo plano entram numa **fila** no banco que sobrevive a reinício
    - **Ver a conversa inteira:** abre todos os turnos da mesma conversa, com a versão que respondeu, o custo e a avaliação de cada um.
 2. **Desempenho** (agente e time): execuções, taxa de erro, p50, p95, bloqueios por motivo, o que regras em observação teriam barrado (à parte) e gráficos diários.
 3. **Analytics** (menu): a instância inteira, com comparação com o período anterior, falhas por dia, custos ([módulo 10](../10-custo-e-orcamento/README.md)) e a saúde da fila OTLP.
-4. **Operação** (menu): falhas dos últimos 7 dias e sincronizações de conector com erro.
-5. **Fila** (owner): jobs em segundo plano por estado, e o botão para repetir um que falhou.
-6. **Repetição automática:** em **Controle do run**, `background_retries` de 0 a 2. Ligue só em agente cuja ação pode repetir sem efeito duplicado.
+4. **Resultados** (menu): conversas, conversas de canal resolvidas sem atendente, custo por conversa, satisfação e temas do período, por recurso e no total, com CSV.
+5. **Operação** (menu): falhas dos últimos 7 dias e sincronizações de conector com erro.
+6. **Fila** (owner): jobs em segundo plano por estado, e o botão para repetir um que falhou.
+7. **Repetição automática:** em **Controle do run**, `background_retries` de 0 a 2. Ligue só em agente cuja ação pode repetir sem efeito duplicado.
 
 ## 4. Como funciona por dentro
 
@@ -102,6 +103,22 @@ O poller relança, a cada minuto, os jobs que falharam nas últimas 24 horas enq
 
 Quando uma execução reúne custos de várias origens, o detalhamento separa os valores se puder conferir a soma com o custo total registrado. Os tokens ficam em branco nas linhas em que só existe a contagem da execução inteira. Veja no [manual de custos](../10-custo-e-orcamento/README.md#conciliação) como a origem registrada também é usada na conciliação.
 
+### Resultados
+
+`GET /api/v1/results` e `/results/export` somam o período (dias UTC, até 366), sem nenhum texto de conversa.
+
+| Número | Como é contado |
+|---|---|
+| Conversas | Sessões distintas com execução no período; o total não repete a sessão que passou por dois recursos |
+| Custo por conversa | Consumo do recurso dividido pelas conversas, com o das etapas somado ao workflow. Com chamada sem preço, sai como **parcial** |
+| Satisfação | Boas sobre o total de avaliações de **quem perguntou**. A revisão da equipe aparece à parte |
+| Sem atendente | Conversas de canal em que ninguém assumiu e o agente não pediu atendente. Não existe fora do canal |
+| Temas | Bases de conhecimento usadas nas respostas, com as perguntas que cada uma não respondeu |
+
+- **Número pequeno:** com menos de 10 avaliações ou conversas de canal, a taxa some e fica só a contagem.
+- **`channel_activity`** guarda, por conversa e dia, se houve atendente, sem dado pessoal: a conversa apagada pela retenção continua contada.
+- **Temas** não usam modelo: são as bases, porque classificar cada conversa custaria por conversa. Instância sem base não tem temas.
+
 ### OTLP
 
 ```mermaid
@@ -135,6 +152,7 @@ flowchart LR
 | Conversa inteira | `api/app/routers/sessions.py`, `api/app/repositories/conversation.py`; `web/src/app/sessoes/[id]/` |
 | Árvore | `api/app/routers/traces.py`, `api/app/trace_storage.py` |
 | Analytics | `api/app/routers/metrics.py`, `api/app/analytics_range.py`, `api/app/repositories/analytics_costs.py` |
+| Resultados | `api/app/routers/results.py`, `api/app/repositories/results.py`, `api/app/channels/activity.py`; `web/src/app/resultados/` |
 | Operação e saúde do OTLP | `api/app/routers/operations.py` |
 | Fila | `api/app/background.py`, `job_queue.py`, `routers/job_queue.py` |
 | OTLP | `api/app/telemetry.py`, `otlp_queue.py`; migrations `0063` a `0065` |
@@ -221,6 +239,8 @@ A fila do OTLP no banco, o isolamento por destino e o tratamento de recusas est�
 - **O poller depende da suíte agendada:** sem `EVAL_SCHEDULER_ENABLED`, não há repetição da fila, aviso de falha ou de pendência, cancelamento de decisão vencida nem retenção, e o `/health` não acusa.
 - **OTLP:** o painel mostra lotes isolados; trocar a `JWT_PRIVATE_KEY` isola os pendentes; sem retenção ligada, as tabelas da fila crescem sem limite.
 - **Fila:** só o owner vê; mostra os últimos 50 jobs.
+- **Resultados de antes da Fase 62:** a conversa de canal que teve atendente conta assim em todos os dias dela, porque o dia da passagem não era guardado.
+- **Sem atendente não é o mesmo que resolvido:** o cliente que desistiu também conta. A avaliação dele é o que diz se a resposta serviu.
 - **Conversa inteira:** a fala do atendente não é um turno do agente e fica em **Conversas**. Conversa apagada pela retenção ou pelo titular perde o texto e deixa de abrir por aqui.
 - **Execuções** por polling de 5 segundos, sem SSE. Workflow não tem aba Desempenho.
 - **Duas janelas na aba Desempenho:** os cards usam janela móvel; os gráficos, dias UTC.
@@ -235,6 +255,7 @@ A fila do OTLP no banco, o isolamento por destino e o tratamento de recusas est�
 | `api/tests/test_metrics_timeseries.py` | Dias UTC, dias vazios, teto do período, comparação, filtro por recurso |
 | `api/tests/test_avaliacao.py` | Troca e corrida da avaliação, quem pode avaliar, máscara do comentário, titular e retenção |
 | `api/tests/test_conversa_inteira.py`, `web/src/test/conversa-inteira.test.tsx` | Turnos em páginas, quem pode ver, texto mascarado e com teto, totais |
+| `api/tests/test_resultados.py`, `test_atividade_de_canal.py`, `web/src/test/resultados.test.tsx` | Contas do período, número pequeno sem taxa, passagem para atendente, CSV sem fórmula |
 | `api/tests/test_runs_blocked.py` | `blocked` com motivo e sem o dado |
 | `api/tests/test_telemetry.py`, `test_evals_otel_e_csv.py` | Sem conteúdo por padrão, coletor fora não para o agente, reenvio depois de reiniciar, isolamento por conta |
 | `api/tests/test_runtime_privacy.py`, `test_retencao.py` | Log e OTLP filtrados; lote de trace apagado não volta |

@@ -120,6 +120,10 @@ flowchart TB
 8. Mensagem presa (API caiu depois do 200): o poller retoma a partir de 2 minutos, com `SKIP LOCKED`; depois de 1 hora vira falha, menos o pedido de saída ou de atendente, que é cumprido. Por isso toda mensagem tratada sai de `received`: `answered` (o agente respondeu), `attendant` (ficou para uma pessoa), `ignored` com o motivo ou `failed`.
 9. O WhatsApp aceita o envio e pode recusar a entrega depois. O webhook de status marca a mensagem como `failed` com o motivo, e o atendente vê na conversa.
 
+### Conversas sem atendente
+
+Cada mensagem do cliente e cada passagem para atendente marcam o dia da conversa em `channel_activity`. A página **Resultados** conta dali as conversas que o agente levou sozinho ([módulo 09](../09-execucao-e-observabilidade/README.md#resultados)).
+
 ### Reação vira avaliação
 
 A reação é lida à parte das mensagens (`whatsapp_reactions`, `slack_reactions`) e vai direto para `run_feedback` ([módulo 09](../09-execucao-e-observabilidade/README.md)). Não entra na conversa, não chama o agente e não gasta modelo.
@@ -146,6 +150,7 @@ Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso
 | Schemas | `api/app/schemas/config.py` (`ConversationSettings`, `MemorySettings`) |
 | Canal: provedores e envio | `api/app/channels/providers.py` |
 | Canal: processamento, passagem, saída | `api/app/channels/service.py` |
+| Dias de conversa e atendente | `api/app/channels/activity.py`, `api/app/models/channel_activity.py` |
 | Reações como avaliação | `api/app/channels/reactions.py`, `api/app/feedback.py` |
 | Webhook, cadastro e fila do atendente | `api/app/routers/channel_hooks.py`, `channels.py`, `conversations.py` |
 | Modelos e migrations | `api/app/models/channel.py`; `0058` (canais), `0060` (aviso e saída) |

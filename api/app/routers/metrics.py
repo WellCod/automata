@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from app.analytics_range import MAX_SERIES_DAYS as MAX_SERIES_DAYS
 from app.analytics_range import AnalyticsRange, analytics_range, parse_period
 from app.authz import Scope, require_scopes, sees_everyone
+from app.csv_cells import safe_cell
 from app.db import SessionDep
 from app.models.config import AgentConfig
 from app.models.run import AgentRun
@@ -468,10 +469,6 @@ def export_costs(session: SessionDep, window: RangeDep, filters: CostFiltersDep)
             "origem_do_custo",
         ]
     )
-
-    def safe_cell(value: str | None) -> str:
-        text = value or ""
-        return "'" + text if text.lstrip()[:1] in ("=", "+", "-", "@") else text
 
     for row in cost_rows(session, window, filters):
         writer.writerow(

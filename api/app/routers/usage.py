@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel
 
 from app.authz import Scope, require_scopes
+from app.csv_cells import safe_cell
 from app.db import SessionDep
 from app.repositories.embedding_usage import EmbeddingTotals, EmbeddingUsageRepository
 from app.repositories.usage import UsageRepository, UsageRollup
@@ -92,13 +93,6 @@ _CSV_HEADER = [
 ]
 
 
-def _cell(value: object) -> str:
-    """Valor da célula do CSV, neutralizado contra fórmula."""
-    text = "" if value is None else str(value)
-    # célula começando com = + - @ vira fórmula no Excel (mesma regra do CSV de casos)
-    return "'" + text if text.lstrip()[:1] in ("=", "+", "-", "@") else text
-
-
 @router.get("/export", response_class=Response)
 def export_usage(
     session: SessionDep,
@@ -144,7 +138,9 @@ def export_usage(
     # Mantém as colunas anteriores e acrescenta identidade e cobertura do custo.
     for row in rows:
         cost = "" if row[7] is None else format(row[7], "f")
-        writer.writerow([_cell(row[0]), _cell(row[1]), _cell(row[2]), *row[3:7], cost, *row[8:]])
+        writer.writerow(
+            [safe_cell(row[0]), safe_cell(row[1]), safe_cell(row[2]), *row[3:7], cost, *row[8:]]
+        )
     return Response(
         # BOM: o Excel em português abre o arquivo com acento certo
         content="\ufeff" + csv_buffer.getvalue(),

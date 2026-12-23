@@ -36,6 +36,7 @@ from app.routers.memories import router as memories_router
 from app.routers.metrics import router as metrics_router
 from app.routers.models import router as models_router
 from app.routers.operations import router as operations_router
+from app.routers.results import router as results_router
 from app.routers.runs import router as runs_router
 from app.routers.sessions import router as sessions_router
 from app.routers.templates import router as templates_router
@@ -83,6 +84,7 @@ PROTECTED_ROUTERS: list[APIRouter] = [
     my_memories_router,
     metrics_router,
     operations_router,
+    results_router,
     runs_router,
     sessions_router,
     templates_router,

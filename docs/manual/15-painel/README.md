@@ -113,7 +113,7 @@ O cookie dura 1 hora. Quando uma chamada volta 401, `lib/session.ts` a segura e 
 
 ### Menu
 
-Grupos **Criação** (agentes, times, workflows, conhecimento), **Operação** (caixa de entrada, aprovações, conversas, analytics, alertas, fila, saúde da instância), **Configurações** (conexões; acesso e segurança) e **Minha conta**. O filtro por papel no menu é só visual: a página abre pela URL e quem barra é a API. **Integrações** só aparece para o owner, e aberta pela URL explica por que os outros papéis não emitem token.
+Grupos **Criação** (agentes, times, workflows, conhecimento), **Operação** (caixa de entrada, aprovações, conversas, resultados, analytics, alertas, fila, saúde da instância), **Configurações** (conexões; acesso e segurança) e **Minha conta**. O filtro por papel no menu é só visual: a página abre pela URL e quem barra é a API. **Integrações** só aparece para o owner, e aberta pela URL explica por que os outros papéis não emitem token.
 
 ### Saúde da instância
 

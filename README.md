@@ -213,6 +213,12 @@ Um agente ou time publicado atende no **WhatsApp** (Cloud API da Meta) e no **Sl
 
 Quando o cliente pede uma pessoa ("quero falar com um atendente"), quando o agente decide transferir ou quando o run para esperando uma aprovação, a conversa passa para a fila da página **Conversas**. Ali o atendente assume, responde pelo próprio canal com o nome gravado e devolve ao agente quando terminar. As conversas entram nos pedidos do titular pelo número ([ADR-0044](docs/adr/0044-canais-de-conversa-e-atendente.md)).
 
+### Avaliação e resultados
+
+Quem conversou marca a resposta como boa ou ruim no painel, pela API ou reagindo com 👍 e 👎 no WhatsApp e no Slack. A resposta ruim vira caso de teste em um clique, e a **conversa inteira** mostra os turnos com a versão, o custo e a avaliação de cada um.
+
+Cada base de conhecimento lista as **perguntas sem resposta** que os clientes fizeram, e cada resposta guarda a versão dos documentos que usou. A página **Resultados** junta conversas, atendimentos sem atendente, custo por conversa, satisfação e temas do período, com CSV ([ADR-0054](docs/adr/0054-avaliacao-e-resultados.md)).
+
 ### Analytics e rastreamento
 
 Conversas, taxa de falha, bloqueios, latência p50 e p95, tokens e custo, com gráficos diários e uso por agente. Cada execução abre como **árvore**, com time, agentes, chamadas de modelo e tools, e mostra duração, entrada, saída e erro de cada nó. Os mesmos traces também podem sair por **OpenTelemetry (OTLP)** para o Datadog, o Grafana ou o Honeycomb da empresa, sem o texto da conversa por padrão e com a sessão em hash ([ADR-0043](docs/adr/0043-traces-por-otlp-e-casos-por-csv.md)).

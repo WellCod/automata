@@ -103,6 +103,36 @@ def upgrade() -> None:
     )
     op.create_index("ix_run_source_created_at", "run_source", ["created_at"])
     op.create_index("ix_run_source_config", "run_source", ["agent_config_id", "created_at"])
+    op.create_table(
+        "channel_activity",
+        # id da conversa, sem chave estrangeira: a conversa sai, o número do período fica
+        sa.Column("session_id", postgresql.UUID(as_uuid=True), primary_key=True),
+        sa.Column("day", sa.Date(), primary_key=True),
+        sa.Column(
+            "config_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("agent_config.id", ondelete="CASCADE"),
+            primary_key=True,
+        ),
+        sa.Column("channel_id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("handed_off", sa.Boolean(), nullable=False, server_default=sa.text("false")),
+    )
+    op.create_index("ix_channel_activity_day", "channel_activity", ["day"])
+    # o que ainda dá para saber das conversas antigas: o dia da passagem não foi guardado,
+    # então a conversa que teve atendente conta como tal em todos os dias dela
+    op.execute("""
+        INSERT INTO channel_activity (session_id, day, config_id, channel_id, handed_off)
+        SELECT m.conversation_id, (m.created_at AT TIME ZONE 'UTC')::date, ch.config_id, ch.id,
+               c.status = 'human' OR EXISTS (
+                   SELECT 1 FROM channel_message a
+                   WHERE a.conversation_id = c.id AND a.author LIKE 'attendant:%'
+               )
+        FROM channel_message m
+        JOIN channel_conversation c ON c.id = m.conversation_id
+        JOIN channel ch ON ch.id = c.channel_id
+        WHERE m.direction = 'in'
+        GROUP BY 1, 2, 3, 4, 5
+    """)
     # tabela grande: fora da transação, para não travar a gravação dos runs
     with op.get_context().autocommit_block():
         op.execute(
@@ -114,6 +144,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     with op.get_context().autocommit_block():
         op.execute("DROP INDEX CONCURRENTLY IF EXISTS ix_agent_run_session_created")
+    op.drop_table("channel_activity")
     op.drop_table("run_source")
     op.drop_table("knowledge_gap")
     op.drop_table("run_feedback")

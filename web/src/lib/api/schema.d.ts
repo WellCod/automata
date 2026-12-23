@@ -2650,6 +2650,46 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/results": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Results
+     * @description Volume, custo, satisfação, atendimento e temas do período, por recurso e no total.
+     */
+    get: operations["get_results_api_v1_results_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/results/export": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Export Results
+     * @description Os mesmos números em CSV, uma linha por recurso e a do total no fim.
+     */
+    get: operations["export_results_api_v1_results_export_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/configs/{config_id}/metrics": {
     parameters: {
       query?: never;
@@ -6628,6 +6668,81 @@ export interface components {
       slug: string;
       /** Name */
       name: string;
+    };
+    /** ResultItem */
+    ResultItem: {
+      /** Config Id */
+      config_id: string | null;
+      /** Name */
+      name: string;
+      /** Kind */
+      kind: string;
+      /** Conversations */
+      conversations: number;
+      /** Runs */
+      runs: number;
+      /** Cost */
+      cost: number | null;
+      /** Cost Per Conversation */
+      cost_per_conversation: number | null;
+      /** Cost Events */
+      cost_events: number;
+      /** Unpriced Events */
+      unpriced_events: number;
+      /** Good */
+      good: number;
+      /** Bad */
+      bad: number;
+      /** Satisfaction */
+      satisfaction: number | null;
+      /** Reasons */
+      reasons: {
+        [key: string]: number;
+      };
+      /** Team Good */
+      team_good: number;
+      /** Team Bad */
+      team_bad: number;
+      /** Channel Conversations */
+      channel_conversations: number;
+      /** Without Attendant */
+      without_attendant: number;
+      /** Resolution */
+      resolution: number | null;
+    };
+    /** ResultTopic */
+    ResultTopic: {
+      /**
+       * Base Id
+       * Format: uuid
+       */
+      base_id: string;
+      /** Name */
+      name: string;
+      /** Answers */
+      answers: number;
+      /** Unanswered */
+      unanswered: number;
+    };
+    /** Results */
+    Results: {
+      /**
+       * Start
+       * Format: date
+       */
+      start: string;
+      /**
+       * End
+       * Format: date
+       */
+      end: string;
+      /** Min For Rate */
+      min_for_rate: number;
+      total: components["schemas"]["ResultItem"];
+      /** Items */
+      items: components["schemas"]["ResultItem"][];
+      /** Topics */
+      topics: components["schemas"]["ResultTopic"][];
     };
     /**
      * RetrievalSettings
@@ -12717,6 +12832,72 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["OtlpQueueHealth"];
+        };
+      };
+    };
+  };
+  get_results_api_v1_results_get: {
+    parameters: {
+      query?: {
+        agent_id?: string | null;
+        period?: string;
+        start?: string | null;
+        end?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Results"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  export_results_api_v1_results_export_get: {
+    parameters: {
+      query?: {
+        agent_id?: string | null;
+        period?: string;
+        start?: string | null;
+        end?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };

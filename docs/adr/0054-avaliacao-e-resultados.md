@@ -19,6 +19,15 @@ Hoje dá para saber quanto custou e quanto demorou uma resposta, não se ela foi
 
 **Página de resultados.** Volume, conversas resolvidas sem atendente, custo por conversa, satisfação e temas, por período, com exportação em CSV. Só números agregados.
 
+## Detalhes da implementação
+
+- **Reação no canal:** 👍 e 👎, só de quem fez a pergunta. O botão do provedor não foi usado: a reação existe nos dois canais e não acrescenta mensagem à conversa.
+- **"Nada relevante"** exige os dois sinais, semelhança abaixo do piso do embedder e termos da pergunta ausentes. Erro da busca não conta.
+- **"Texto parecido"** é o mesmo conjunto de termos normalizados, sem modelo nem embedding.
+- **"Temas"** são as bases de conhecimento usadas nas respostas, com as perguntas sem resposta de cada uma. Classificar por modelo custaria por conversa.
+- **Taxa** só com pelo menos 10 casos; abaixo disso, a contagem.
+- **Satisfação** conta só quem teve a conversa; a revisão da equipe aparece à parte.
+
 ## Alternativas descartadas
 
 - **Nota de 1 a 5:** pouca gente responde, e a média diz menos que a taxa de ruins com motivo.
