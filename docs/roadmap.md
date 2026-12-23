@@ -2232,13 +2232,13 @@ Vem da análise módulo por módulo de 2026-12-22: correções primeiro, porque 
 - [x] Avaliação das respostas, conversa inteira, lacunas da base, versão do conteúdo e página de resultados ([ADR-0054](adr/0054-avaliacao-e-resultados.md)).
 - [x] Simulador e modo observação dos guardrails, com revisão de bloqueios ([ADR-0063](adr/0063-guardrails-em-observacao.md)).
 - [x] Ferramenta simulada, suíte em vários modelos e repetição do juiz ([ADR-0064](adr/0064-suite-sem-efeito-e-varios-modelos.md)).
-- [ ] Alerta de base desatualizada e de servidor MCP com mudança.
+- [x] Alerta de base desatualizada e de servidor MCP com mudança.
 
 ## Fase 63 — Integração e controle de gasto
 
 - [ ] Workflow em integração e canal, webhook de saída e kit do integrador ([ADR-0057](adr/0057-workflow-para-fora-e-webhook-de-saida.md)).
-- [ ] Orçamento por usuário final e por workflow, consumo por membro, tabela de preços e alertas com limite próprio ([ADR-0065](adr/0065-orcamento-por-usuario-final-e-alertas.md)).
-- [ ] Linter de delegação do time.
+- [x] Orçamento por usuário final e por workflow, consumo por membro, tabela de preços e alertas com limite próprio ([ADR-0065](adr/0065-orcamento-por-usuario-final-e-alertas.md)).
+- [x] Linter de delegação do time.
 
 ## Fase 64 — Pessoas e homologação
 

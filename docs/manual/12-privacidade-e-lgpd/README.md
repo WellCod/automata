@@ -180,6 +180,8 @@ Na retenção automática, o consumo de competências encerradas passa a usar o 
 
 Ver [módulo 10](../10-custo-e-orcamento/README.md#exclusão-do-titular-liberava-o-orçamento).
 
+O limite por pessoa segue a mesma regra: a exclusão apaga o `person_key` dos meses fechados e mantém o do mês corrente, que é um hash sem o id. A retenção faz o mesmo com o que venceu.
+
 ### Pedido preso depois de um deploy
 
 - **Causa:** a tarefa roda depois do 202 e não guarda o id para repetir.

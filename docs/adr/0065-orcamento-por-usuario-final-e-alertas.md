@@ -26,3 +26,33 @@ O orçamento por chamador para na integração: um usuário final sozinho gasta 
 
 - Revisa o ADR-0021 e o ADR-0031 onde diziam que workflow não tem orçamento.
 - O limite por pessoa depende de o integrador mandar o mesmo `end_user`.
+
+## Detalhes da implementação
+
+**Pessoa**
+
+- **Identidade.** No canal, o remetente do webhook assinado. Na integração, o `factory_input.end_user` mandado com a credencial do sistema. O valor não sai da conversa nem do modelo.
+- **Sem `end_user`, um balde só.** Vale também para todo o `/mcp`. Recusar a chamada quebraria integrações em uso, e deixar passar sem teto daria um jeito de escapar dele.
+- **Só um hash no consumo.** `usage_event.person_key` resume a integração ou o canal com a pessoa. Exclusão do titular e retenção apagam o dos meses fechados; o do mês corrente fica, para a exclusão não devolver o limite (mesma regra do ADR-0031).
+- **Mensagem sem valores**, para quem conversa e no registro do bloqueio.
+
+**Workflow**
+
+- **O consumo continua no agente da etapa.** `usage_event.workflow_config_id` só diz em qual fluxo ele aconteceu, então analytics e teto da instância não contam em dobro.
+- **Estouro no meio vira `blocked`**, com `budget_exceeded` e a etapa em `block_detail`, mesmo com a etapa marcada para seguir em erro.
+- **A retomada não barra o início:** a decisão da pessoa é registrada, e o fluxo para antes da próxima etapa.
+- **A suíte do workflow também conta e também é barrada**, como já é no agente.
+
+**Corridas.** Os dois tetos leem o gasto no banco a cada conferência, sem o cache de 30 segundos dos outros. Não há reserva: execuções simultâneas podem passar juntas, e o excesso é o que já estava rodando. É o que os tetos atuais aceitam.
+
+**Alertas**
+
+- **A exceção substitui todos os valores**, não só os que mudam: quem lê o agente vê a regra inteira.
+- **O p95 começa desligado** e conta só as respostas. O erro costuma voltar rápido e esconderia a lentidão.
+- **Um aviso por hora, ou por janela quando ela é maior.** Sem aviso de volta ao normal, porque o pico de erro não tinha.
+
+**Base e servidor MCP** (item da Fase 62, sem ADR próprio)
+
+- **Base:** o sinal é a última vez que o conteúdo entrou ou foi conferido na origem (`last_ok_at`), não a última mudança. Sincronização avisa na segunda falha seguida.
+- **MCP:** só ferramenta já aprovada que mudou ou sumiu, pelo catálogo que os runs e o teste de conexão gravam. O poller não conecta por conta própria: servidor fora do ar viraria aviso falso, e a credencial seria usada sem ninguém pedir. A mudança num servidor que ninguém usa só aparece no próximo teste.
+- **`alert_episode`** guarda o que já foi avisado. Só item novo avisa.

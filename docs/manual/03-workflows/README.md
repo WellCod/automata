@@ -93,6 +93,10 @@ flowchart TB
 - Cada etapa grava o próprio run com `parent_run_id` apontando para o do workflow. Os ramos paralelos rodam em tasks que herdam o contexto, então também apontam.
 - O consumo do workflow é a soma das etapas, calculada na leitura. O analytics não conta nada duas vezes.
 
+### Orçamento do fluxo
+
+O workflow tem orçamento mensal próprio, na aba **Métricas**. Com bloqueio, ele é conferido antes do início e antes de cada etapa, em qualquer posição e na retomada. Estourou no meio, o fluxo para ali e o run fica `blocked`, com a etapa gravada. Detalhes no [módulo 10](../10-custo-e-orcamento/README.md#orçamento-de-workflow).
+
 ### Etapa com erro para o fluxo
 
 Dentro de condição, roteador e paralelo vale a mesma regra (`FlowStep`): o Agno engoliria a exceção e o run terminaria como sucesso. Etapa marcada para seguir repassa a resposta anterior, e um desvio em que nada roda (condição falsa sem "senão", roteador sem caminho) também: a resposta é a mesma com e sem stream. Se nenhuma etapa se aplicar à mensagem, a resposta é um aviso fixo.

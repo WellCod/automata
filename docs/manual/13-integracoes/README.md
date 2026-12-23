@@ -101,6 +101,10 @@ A API guarda o `jti`, a validade e o `kid` da chave que assinou, nunca o token. 
 
 `POST /api/v1/integrations` (só owner) recusa agente ou time inexistente, de outro tipo ou não publicado, e suíte de workflow. Com `DEFAULT_INTEGRATION_BUDGET_USD` maior que zero (padrão 50), cria junto um orçamento mensal com bloqueio para `integration:<id>`.
 
+### Limite por pessoa
+
+`person_monthly_usd` limita o gasto mensal de cada usuário final, com um valor só para todos ([módulo 10](../10-custo-e-orcamento/README.md#limite-por-pessoa)). Quem chama sem `end_user`, e todo o `/mcp`, divide um limite único. No `PUT`, campo ausente mantém o valor e `null` tira.
+
 ### Renovação
 
 `POST /api/v1/integrations/{id}/credentials` trava a linha da integração, conta as credenciais ativas, marca o fim da sobreposição na anterior e grava a nova. A trava é a mesma da revogação e da mudança de acesso: renovações simultâneas não passam de duas ativas, e nenhuma credencial nasce depois de a integração ser revogada. O fim da sobreposição vale no segundo exato, não na recarga do cache.
@@ -207,7 +211,7 @@ Ver [módulo 09](../09-execucao-e-observabilidade/README.md#o-lifespan-do-agento
 ## 8. Limitações conhecidas
 
 - **O `/mcp` não repassa `factory_input`:** por MCP não há `end_user` nem versão específica. Uma sessão REST vinculada a um titular também exige o vínculo nas operações de histórico e retomada, portanto não pode ser reutilizada pelo MCP.
-- **OAuth sem revogação por token:** para cortar um cliente, tire-o de `MCP_OAUTH_CLIENT_SCOPES` e reinicie. Clientes OAuth não têm orçamento próprio.
+- **OAuth sem revogação por token:** para cortar um cliente, tire-o de `MCP_OAUTH_CLIENT_SCOPES` e reinicie. Clientes OAuth não têm orçamento próprio nem limite por pessoa.
 - **O limite por minuto** conta todo `POST /mcp`, inclusive a abertura da sessão e a listagem de ferramentas.
 - **No modo legado,** o `/mcp` aceita também o JWT de sessão do painel.
 - **Workflow** não entra em token de integração (o OAuth aceita).

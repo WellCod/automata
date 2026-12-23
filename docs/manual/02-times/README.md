@@ -36,7 +36,8 @@ O time é versionado como o agente: rascunho, publicação, rollback, canário, 
    | **Tarefas** | Monta uma lista de tarefas e acompanha até concluir, com um máximo de iterações. |
 
 5. Acrescente os **membros** (de 1 a 20). Para cada um, deixe "seguir a vigente" ou fixe uma versão publicada.
-6. Salve, converse no modo teste (o rastro de delegação aparece abaixo da resposta) e publique.
+6. Clique em **Verificar**, no **Linter** abaixo do formulário, para conferir se o líder tem como escolher bem.
+7. Salve, converse no modo teste (o rastro de delegação aparece abaixo da resposta) e publique.
 
 Memória do usuário, guardrails, controle do run e canário funcionam no time como no agente e valem **no líder**.
 
@@ -70,6 +71,20 @@ O mesmo time é montado também pela suíte de testes, pelos canais (WhatsApp e 
 - **Schema (422):** de 1 a 20 membros, sem repetição; máximo de iterações de 1 a 50; modo entre os quatro.
 - **Serviço (400):** membro que não existe; membro que é outro time (time dentro de time não é suportado); membro sem versão publicada; versão fixada que não é publicada ou não é daquele agente; compactação de conversa no time.
 - **Ao publicar, voltar versão, ligar canário e promover:** os membros e as ferramentas MCP deles são conferidos de novo, porque podem ter mudado desde o rascunho. E um time com membro que tem ferramenta de confirmação humana não pode ser etapa sem versão fixa de um workflow publicado, nem o membro pode ganhar a confirmação depois.
+
+### Linter de delegação
+
+O líder escolhe o membro pelo nome e pela descrição. Além das regras do [módulo de Agentes](../01-agentes/README.md), o linter lê a versão que o time usaria de cada membro e avisa:
+
+| Código | Quando |
+|---|---|
+| `member-without-description` | Descrição vazia ou que só repete o nome |
+| `member-repeated-name` | Dois membros com o mesmo nome |
+| `member-same-description` | Descrições iguais, sem contar acento, caixa e espaço |
+| `member-similar-description` | 70% ou mais das palavras em comum, com pelo menos 4 palavras em cada |
+| `member-not-mentioned` | As instruções do líder citam outros membros pelo nome, mas não este |
+
+As regras são fixas, sem modelo: o mesmo time dá sempre os mesmos avisos. Como no agente, o linter só avisa.
 
 ## 5. Onde está o código
 
@@ -147,10 +162,10 @@ O teto bloqueante valida os modelos do líder e dos membros antes do run. A chec
 - **Membro que termina em erro ou é cancelado** não anota o consumo parcial no run do time.
 - **Sem time dentro de time.**
 - **Compactação:** o líder mantém a janela de 5 turnos. A configuração de compactação de um agente vale nas conversas diretas dele. Dentro de um time, o membro segue sem compactar a sessão compartilhada.
-- **Membros não têm orçamento, canário, memória nem run próprio** dentro do time.
+- **Membros não têm orçamento, canário, memória nem run próprio** dentro do time. A parte de cada um no consumo aparece na execução do time ([módulo 10](../10-custo-e-orcamento/README.md#consumo-por-membro)).
 - **Configurações do membro valem dentro do time:** limite de ferramentas, teto, reservas e saída estruturada da versão do membro são aplicados quando ele roda no time.
 - **Máximo de iterações** só tem efeito no modo tarefas, mas o painel mostra o campo em todos os modos.
-- **Editor do time** não tem linter, estimativa de custo nem editor de schema de saída (só pela API).
+- **Editor do time** não tem estimativa de custo nem editor de schema de saída (só pela API).
 - **Confirmação humana em ferramenta de membro:** o time inteiro pausa, e a decisão sai em Aprovações ou no modo teste, com o nome do membro. Ver [Ferramentas MCP e aprovações](../06-ferramentas-mcp-e-aprovacoes/README.md#confirmação-e-continue).
 - **Não há time de exemplo** no seed nem nos modelos prontos.
 
