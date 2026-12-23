@@ -1218,7 +1218,9 @@ export interface paths {
     };
     /**
      * Suggest Case
-     * @description Caso a partir de uma conversa real: o formulário abre preenchido e nada é gravado.
+     * @description Caso a partir de uma conversa real ou de um link de teste.
+     *
+     *     O formulário abre preenchido e nada é gravado.
      */
     get: operations["suggest_case_api_v1_configs__config_id__eval_cases_suggestion_get"];
     put?: never;
@@ -2947,6 +2949,92 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/configs/{config_id}/share-links": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Links
+     * @description Links do recurso, do mais novo ao mais antigo, sem o endereço.
+     */
+    get: operations["list_links_api_v1_configs__config_id__share_links_get"];
+    put?: never;
+    /**
+     * Create Link
+     * @description Cria o link de uma versão fixa. O endereço com o segredo só existe nesta resposta.
+     */
+    post: operations["create_link_api_v1_configs__config_id__share_links_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/configs/{config_id}/share-links/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Preview Link
+     * @description Ferramentas que o visitante alcançaria nesta versão, para o aceite antes de criar.
+     */
+    get: operations["preview_link_api_v1_configs__config_id__share_links_preview_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/configs/{config_id}/share-links/{link_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Revoke Link
+     * @description Revoga na hora. As conversas e os comentários continuam para a equipe.
+     */
+    delete: operations["revoke_link_api_v1_configs__config_id__share_links__link_id__delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/configs/{config_id}/share-links/{link_id}/turns": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Turns
+     * @description Mensagens dos visitantes com o comentário de cada uma, da mais nova à mais antiga.
+     *
+     *     O visitante foi avisado de que a equipe lê; dado pessoal sai mascarado.
+     */
+    get: operations["list_turns_api_v1_configs__config_id__share_links__link_id__turns_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/templates": {
     parameters: {
       query?: never;
@@ -3540,6 +3628,86 @@ export interface paths {
      */
     get: operations["instance_info_api_v1_auth_instance_get"];
     put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/share/{link_id}/open": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Open Link
+     * @description Troca o segredo do link, e a senha quando há, por um visitante novo.
+     */
+    post: operations["open_link_share__link_id__open_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/share/{link_id}/conversation": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read Conversation
+     * @description A conversa do próprio visitante, para a página recarregada.
+     */
+    get: operations["read_conversation_share__link_id__conversation_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/share/{link_id}/messages": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Send Message
+     * @description Responde uma mensagem. A reserva sai antes do run e não volta se ele falhar.
+     */
+    post: operations["send_message_share__link_id__messages_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/share/{link_id}/messages/{run_id}/feedback": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Comment Answer
+     * @description Nota e comentário de uma resposta da própria conversa; o novo troca o anterior.
+     */
+    put: operations["comment_answer_share__link_id__messages__run_id__feedback_put"];
     post?: never;
     delete?: never;
     options?: never;
@@ -7807,6 +7975,191 @@ export interface components {
       /** Done */
       done: boolean;
     };
+    /** ShareComment */
+    ShareComment: {
+      /**
+       * Rating
+       * @enum {string}
+       */
+      rating: "good" | "bad";
+      /** Reason */
+      reason: ("incorrect" | "incomplete" | "off_topic" | "tone" | "slow" | "other") | null;
+      /** Comment */
+      comment: string | null;
+    };
+    /** ShareLinkCreated */
+    ShareLinkCreated: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Title */
+      title: string;
+      /**
+       * Version Id
+       * Format: uuid
+       */
+      version_id: string;
+      /** Version Number */
+      version_number: number;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "active" | "expired" | "revoked" | "exhausted";
+      /** Has Password */
+      has_password: boolean;
+      /** Max Messages */
+      max_messages: number;
+      /** Messages Used */
+      messages_used: number;
+      /** Max Cost Usd */
+      max_cost_usd: number;
+      /** Spent Usd */
+      spent_usd: number;
+      /** Visitors */
+      visitors: number;
+      /** Comments */
+      comments: number;
+      /** Accepted Tools */
+      accepted_tools: string[];
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Expires At
+       * Format: date-time
+       */
+      expires_at: string;
+      /** Revoked At */
+      revoked_at: string | null;
+      /** Link */
+      link: string;
+    };
+    /** ShareLinkInput */
+    ShareLinkInput: {
+      /**
+       * Version Id
+       * Format: uuid
+       */
+      version_id: string;
+      /** Title */
+      title: string;
+      /**
+       * Expires In Days
+       * @default 7
+       */
+      expires_in_days: number;
+      /**
+       * Max Messages
+       * @default 50
+       */
+      max_messages: number;
+      /**
+       * Max Cost Usd
+       * @default 1
+       */
+      max_cost_usd: number;
+      /** Password */
+      password?: string | null;
+      /** Accepted Tools */
+      accepted_tools?: string[];
+    };
+    /** ShareLinkPreview */
+    ShareLinkPreview: {
+      /** Writes */
+      writes: string[];
+      /** Removed */
+      removed: string[];
+      /** Problem */
+      problem: string | null;
+    };
+    /** ShareLinkResponse */
+    ShareLinkResponse: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Title */
+      title: string;
+      /**
+       * Version Id
+       * Format: uuid
+       */
+      version_id: string;
+      /** Version Number */
+      version_number: number;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "active" | "expired" | "revoked" | "exhausted";
+      /** Has Password */
+      has_password: boolean;
+      /** Max Messages */
+      max_messages: number;
+      /** Messages Used */
+      messages_used: number;
+      /** Max Cost Usd */
+      max_cost_usd: number;
+      /** Spent Usd */
+      spent_usd: number;
+      /** Visitors */
+      visitors: number;
+      /** Comments */
+      comments: number;
+      /** Accepted Tools */
+      accepted_tools: string[];
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Expires At
+       * Format: date-time
+       */
+      expires_at: string;
+      /** Revoked At */
+      revoked_at: string | null;
+    };
+    /** ShareTurnPage */
+    ShareTurnPage: {
+      /** Turns */
+      turns: components["schemas"]["ShareTurnResponse"][];
+      /** Next Before */
+      next_before: string | null;
+    };
+    /** ShareTurnResponse */
+    ShareTurnResponse: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Run Id */
+      run_id: string | null;
+      /** Visitor */
+      visitor: string | null;
+      /** Status */
+      status: string;
+      /** Message */
+      message: string | null;
+      /** Answer */
+      answer: string | null;
+      feedback: components["schemas"]["ShareComment"] | null;
+      /** Can Become Case */
+      can_become_case: boolean;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+    };
     /** SimulatedRuleResponse */
     SimulatedRuleResponse: {
       /** Rule */
@@ -8292,6 +8645,91 @@ export interface components {
       /** Avg Cost */
       avg_cost: number | null;
       suite: components["schemas"]["SuiteResult"] | null;
+    };
+    /** VisitorConversation */
+    VisitorConversation: {
+      /** Title */
+      title: string;
+      /** Code */
+      code: string;
+      /**
+       * Expires At
+       * Format: date-time
+       */
+      expires_at: string;
+      /** Messages Left */
+      messages_left: number;
+      /** Turns */
+      turns: components["schemas"]["VisitorTurn"][];
+    };
+    /** VisitorFeedbackInput */
+    VisitorFeedbackInput: {
+      /**
+       * Rating
+       * @enum {string}
+       */
+      rating: "good" | "bad";
+      /** Reason */
+      reason?: ("incorrect" | "incomplete" | "off_topic" | "tone" | "slow" | "other") | null;
+      /** Comment */
+      comment?: string | null;
+    };
+    /** VisitorMessageInput */
+    VisitorMessageInput: {
+      /** Text */
+      text: string;
+    };
+    /** VisitorOpenInput */
+    VisitorOpenInput: {
+      /** Secret */
+      secret: string;
+      /** Password */
+      password?: string | null;
+    };
+    /** VisitorOpened */
+    VisitorOpened: {
+      /** Title */
+      title: string;
+      /** Code */
+      code: string;
+      /**
+       * Expires At
+       * Format: date-time
+       */
+      expires_at: string;
+      /** Messages Left */
+      messages_left: number;
+      /** Turns */
+      turns: components["schemas"]["VisitorTurn"][];
+      /** Credential */
+      credential: string;
+    };
+    /** VisitorReply */
+    VisitorReply: {
+      /** Run Id */
+      run_id: string;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "answered" | "blocked" | "failed";
+      /** Text */
+      text: string;
+    };
+    /** VisitorTurn */
+    VisitorTurn: {
+      /** Run Id */
+      run_id: string;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "answered" | "blocked" | "failed";
+      /** Text */
+      text: string;
+      /** Message */
+      message: string;
+      feedback: components["schemas"]["ShareComment"] | null;
     };
     /** WebhookInput */
     WebhookInput: {
@@ -14014,6 +14452,171 @@ export interface operations {
       };
     };
   };
+  list_links_api_v1_configs__config_id__share_links_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        config_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ShareLinkResponse"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  create_link_api_v1_configs__config_id__share_links_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        config_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ShareLinkInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ShareLinkCreated"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  preview_link_api_v1_configs__config_id__share_links_preview_get: {
+    parameters: {
+      query: {
+        version_id: string;
+      };
+      header?: never;
+      path: {
+        config_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ShareLinkPreview"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  revoke_link_api_v1_configs__config_id__share_links__link_id__delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        config_id: string;
+        link_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_turns_api_v1_configs__config_id__share_links__link_id__turns_get: {
+    parameters: {
+      query?: {
+        before?: string | null;
+        commented?: boolean;
+        limit?: number;
+      };
+      header?: never;
+      path: {
+        config_id: string;
+        link_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ShareTurnPage"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   list_templates_api_v1_templates_get: {
     parameters: {
       query?: never;
@@ -14998,6 +15601,147 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["InstanceInfo"];
+        };
+      };
+    };
+  };
+  open_link_share__link_id__open_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        link_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["VisitorOpenInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["VisitorOpened"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  read_conversation_share__link_id__conversation_get: {
+    parameters: {
+      query?: never;
+      header?: {
+        "x-share-visitor"?: string;
+      };
+      path: {
+        link_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["VisitorConversation"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  send_message_share__link_id__messages_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        "x-share-visitor"?: string;
+      };
+      path: {
+        link_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["VisitorMessageInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["VisitorReply"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  comment_answer_share__link_id__messages__run_id__feedback_put: {
+    parameters: {
+      query?: never;
+      header?: {
+        "x-share-visitor"?: string;
+      };
+      path: {
+        link_id: string;
+        run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["VisitorFeedbackInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };

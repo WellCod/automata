@@ -561,6 +561,10 @@ export default function TeamEditPage() {
                 hasUnsavedChanges={isDirty}
                 canPublish={canPublish}
                 canRunSuite={canRunSuite}
+                onMakeCase={(runId) => {
+                  setCaseFromRun(runId);
+                  setActivePanel("suite");
+                }}
               />
             )}
             {activePanel === "runs" && (

@@ -51,8 +51,8 @@ describe("menu no celular", () => {
     expect(menu).toHaveClass("-translate-x-full");
   });
 
-  it("login fica sem menu", () => {
-    nav.pathname = "/login";
+  it.each(["/login", "/teste/aaaa"])("%s fica sem menu", (pathname) => {
+    nav.pathname = pathname;
     render(<AppShell>entrar</AppShell>, { wrapper });
     expect(screen.queryByRole("button", { name: "Abrir menu" })).toBeNull();
   });

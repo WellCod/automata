@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { AuditLog } from "@/components/audit-log";
 import { CanaryPanel, useCanary } from "@/components/canary-panel";
 import { PublishPreview } from "@/components/publish-preview";
+import { ShareLinks } from "@/components/share-links";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/status-badge";
 import client from "@/lib/api/client";
@@ -34,6 +35,8 @@ interface Props {
   suite?: boolean;
   // liberação gradual (ADR-0040): agente e time
   canary?: boolean;
+  // comentário de um link de teste levado à suíte; workflow ainda não tem
+  onMakeCase?: (runId: string) => void;
 }
 
 function OwnerHistory({ configId }: { configId: string }) {
@@ -138,6 +141,7 @@ export function VersionsPanel({
   comparisonKind,
   suite = false,
   canary = false,
+  onMakeCase,
 }: Props) {
   const queryClient = useQueryClient();
   const [preview, setPreview] = useState<PublishInput | null>(null);
@@ -468,6 +472,15 @@ export function VersionsPanel({
             );
           })}
         </ul>
+      )}
+
+      {versions && (
+        <ShareLinks
+          configId={agentId}
+          versions={versions}
+          suggestedVersionId={draft?.id ?? currentVersionId}
+          onMakeCase={onMakeCase}
+        />
       )}
 
       {/* a trilha é só do owner (ADR-0041) */}

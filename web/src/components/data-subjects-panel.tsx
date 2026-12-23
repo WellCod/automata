@@ -34,6 +34,7 @@ export const COUNT_LABELS: Record<string, string> = {
   eval_cases_unlinked: "Casos de teste desligados",
   caller_budget: "Orçamento por quem chama",
   user_sessions: "Sessões no painel",
+  share_visitors: "Visitas a links de teste",
 };
 
 const STATUS_LABELS: Record<string, string> = {
