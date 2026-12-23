@@ -158,17 +158,18 @@ describe("Usuários", () => {
 describe("página do convite", () => {
   it("manda o segredo do fragmento no corpo e some com ele da URL", async () => {
     window.location.hash = "#token=segredo-do-link";
+    const typedByPerson = "MinhaSenha98765";
     const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     show(<InvitePage />);
-    await userEvent.type(await screen.findByLabelText("Nova senha"), "MinhaSenha98765");
-    await userEvent.type(screen.getByLabelText("Repita a nova senha"), "MinhaSenha98765");
+    await userEvent.type(await screen.findByLabelText("Nova senha"), typedByPerson);
+    await userEvent.type(screen.getByLabelText("Repita a nova senha"), typedByPerson);
     await userEvent.click(screen.getByRole("button", { name: "Criar conta" }));
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("/api/auth/invite");
     expect(JSON.parse(init.body)).toEqual({
       token: "segredo-do-link",
-      new_password: "MinhaSenha98765",
+      new_password: typedByPerson,
     });
     // replace: a página com o segredo não fica no histórico
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/"));
