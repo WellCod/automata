@@ -8,7 +8,7 @@ tem prazo no Agno: quem recusa a decisão atrasada é o guard do continue.
 """
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import null, or_, select, update
@@ -49,6 +49,26 @@ def _log_entry(pending: dict[str, Any], decision: str, at: str) -> dict[str, Any
     }
 
 
+# decisão tomada há pouco: o workflow ainda está rodando o que vem depois dela
+DECISION_IN_PROGRESS = timedelta(hours=1)
+
+
+def _being_continued(pending: dict[str, Any], log: list[Any] | None, now: datetime) -> bool:
+    """Se alguém já decidiu esta pausa e o run só não terminou de gravar o desfecho.
+
+    O `agent_run` segue `paused` enquanto o workflow continua: vencer o prazo aí avisaria a
+    pessoa de um cancelamento que não houve (ADR-0057).
+    """
+    if not log or not pending.get("paused_at"):
+        return False
+    try:
+        decided_at = datetime.fromisoformat(str(log[-1].get("at")))
+        paused_at = datetime.fromisoformat(str(pending["paused_at"]))
+    except ValueError:
+        return False
+    return decided_at > paused_at and now - decided_at < DECISION_IN_PROGRESS
+
+
 def expire_reviews(session: Session, now: datetime) -> list[str]:
     """Runs pausados com prazo de decisão vencido viram cancelados; devolve os run_ids."""
     # skip locked: duas rodadas do poller (ou duas réplicas) não cancelam o mesmo run, e uma
@@ -61,7 +81,7 @@ def expire_reviews(session: Session, now: datetime) -> list[str]:
         )
         .with_for_update(skip_locked=True)
     ).all()
-    expired: list[tuple[str, str, list[dict[str, Any]]]] = []
+    expired: list[tuple[AgentRun, str, str, list[dict[str, Any]]]] = []
     for row in rows:
         if not row.run_id:
             continue
@@ -72,12 +92,15 @@ def expire_reviews(session: Session, now: datetime) -> list[str]:
             entries = [
                 _log_entry(pending, decision, now.isoformat())
                 for pending in pendings or []
-                if is_expired(pending, now)
+                if is_expired(pending, now) and not _being_continued(pending, row.review_log, now)
             ]
             if entries:
-                expired.append((row.run_id, stop_reason, entries))
+                expired.append((row, row.run_id, stop_reason, entries))
+    from app import outbound
+
     repo = RunRepository(session)
-    for run_id, stop_reason, entries in expired:
+    has_delivery = False
+    for row, run_id, stop_reason, entries in expired:
         # o status no WHERE evita cancelar run que alguém continuou entre a leitura e aqui
         session.execute(
             update(AgentRun)
@@ -90,7 +113,20 @@ def expire_reviews(session: Session, now: datetime) -> list[str]:
             )
         )
         repo.append_reviews(run_id, entries)
+        with outbound.guarded(session, "run"):
+            has_delivery |= outbound.emit_run(
+                session,
+                config_id=row.agent_config_id,
+                user_id=row.user_id,
+                run_id=run_id,
+                session_id=row.session_id,
+                status="cancelled",
+                parent_run_id=row.parent_run_id,
+                eval_run_id=row.eval_run_id,
+            )
     session.commit()
+    if has_delivery:
+        outbound.wake()
     if expired:
         logger.info("decisões vencidas canceladas", extra={"count": len(expired)})
-    return [run_id for run_id, _, _ in expired]
+    return [run_id for _, run_id, _, _ in expired]

@@ -5,10 +5,11 @@ O `user_id` da conversa é `whatsapp:<número>` ou `slack:<usuário>`, o mesmo d
 
 from typing import Any
 
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import String, and_, cast, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.channel import ChannelConversation, ChannelMessage
+from app.models.integration import IntegrationDelivery
 
 
 def _messages_of(user_id: str) -> Any:
@@ -70,6 +71,15 @@ def export(session: Session, user_id: str) -> list[dict[str, Any]]:
 
 def erase(session: Session, user_id: str) -> int:
     """Apaga as conversas do titular; as mensagens saem em cascata."""
+    # o evento da passagem para atendente cita a conversa (ADR-0057)
+    conversation_ids = select(cast(ChannelConversation.id, String)).where(
+        ChannelConversation.user_id == user_id
+    )
+    session.execute(
+        delete(IntegrationDelivery)
+        .where(IntegrationDelivery.session_id.in_(conversation_ids))
+        .execution_options(synchronize_session=False)
+    )
     session.execute(delete(ChannelMessage).where(ChannelMessage.meta["sender"].astext == user_id))
     result = session.execute(
         delete(ChannelConversation).where(ChannelConversation.user_id == user_id)
