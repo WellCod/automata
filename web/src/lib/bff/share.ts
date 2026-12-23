@@ -1,16 +1,15 @@
 import { type NextRequest, NextResponse } from "next/server";
 
 import { boundedBody } from "@/lib/bff/body";
-import { API_URL, forwardHeaders } from "@/lib/bff/oidc";
 import { csrfCheck } from "@/lib/bff/request-auth";
+import { callAsVisitor, refusal } from "@/lib/bff/visitor-api";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const COOKIE = "automata_share";
 // a maior mensagem aceita pela API, em UTF-8 e com o JSON em volta
 const BODY_LIMIT = 64 * 1024;
 
-const refusal = (status: number, code: string, message: string) =>
-  NextResponse.json({ detail: { code, message } }, { status });
+const OFFLINE = "O teste está fora do ar. Tente de novo em instantes.";
 
 /**
  * Chamada do visitante do link de teste (ADR-0059) à API.
@@ -29,7 +28,7 @@ export async function forwardShare(
   if (!UUID.test(linkId) || (typeof path === "object" && !UUID.test(path.feedbackOf)))
     return refusal(404, "unavailable", "Este link não está disponível.");
 
-  const headers = forwardHeaders(req);
+  const headers: Record<string, string> = {};
   if (path !== "open") {
     const credential = req.cookies.get(COOKIE)?.value;
     if (!credential) return refusal(401, "open_again", "Abra o link de novo.");
@@ -39,27 +38,19 @@ export async function forwardShare(
   if (body === null) return refusal(413, "too_long", "Mensagem grande demais.");
 
   const target = typeof path === "string" ? path : `messages/${path.feedbackOf}/feedback`;
-  let upstream: Response;
-  try {
-    upstream = await fetch(`${API_URL}/share/${linkId}/${target}`, {
-      method: req.method,
-      headers,
-      body,
-      cache: "no-store",
-    });
-  } catch {
-    return refusal(502, "offline", "O teste está fora do ar. Tente de novo em instantes.");
-  }
-  if (upstream.status === 204) return new NextResponse(null, { status: 204 });
-  const answer = (await upstream.json().catch(() => null)) as Record<string, unknown> | null;
-  // erro fora do contrato (500, 503) não chega ao visitante com o texto interno
-  if (!answer || upstream.status >= 500)
-    return refusal(502, "offline", "O teste está fora do ar. Tente de novo em instantes.");
+  const reply = await callAsVisitor(req, {
+    path: `share/${linkId}/${target}`,
+    headers,
+    body,
+    offline: OFFLINE,
+  });
+  if (reply instanceof NextResponse) return reply;
+  if (!reply.answer) return new NextResponse(null, { status: 204 });
 
-  const { credential, ...visible } = answer;
-  const response = NextResponse.json(visible, { status: upstream.status });
+  const { credential, ...visible } = reply.answer;
+  const response = NextResponse.json(visible, { status: reply.status });
   response.headers.set("Cache-Control", "no-store");
-  if (path === "open" && upstream.ok && typeof credential === "string") {
+  if (path === "open" && reply.status === 200 && typeof credential === "string") {
     const expires = new Date(String(visible.expires_at));
     response.cookies.set(COOKIE, credential, {
       httpOnly: true,

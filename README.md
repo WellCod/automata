@@ -106,9 +106,9 @@ As sensíveis param e esperam alguém aprovar, vendo a ação e os argumentos. [
 
 ![Página Aprovações com o resultado de uma etapa aguardando revisão humana](docs/img/aprovacoes.png)
 
-### Conversas, WhatsApp e Slack
+### Conversas, WhatsApp, Slack e chat do site
 
-O agente atende nos canais, lembra de cada pessoa e passa a conversa para um atendente quando precisa.
+O agente atende nos canais e no site da empresa, lembra de cada pessoa e passa a conversa para um atendente quando precisa.
 Os dados de uma pessoa podem ser consultados, exportados e apagados. [Mais](docs/manual/08-conversas/README.md)
 
 ![Memórias do agente fictício organizadas por usuário](docs/img/memoria.png)

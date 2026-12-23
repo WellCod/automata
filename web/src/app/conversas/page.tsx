@@ -13,6 +13,7 @@ import {
   KIND_LABEL,
   MAX_CONVERSATIONS,
   MAX_MESSAGES,
+  personLabel,
   useConversation,
   useConversationAction,
   useConversationActionPending,
@@ -79,7 +80,9 @@ function Conversation({
   return (
     <section aria-label="Conversa" className="flex min-w-0 flex-1 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-foreground text-[14px] font-medium">{conversation.user_id}</span>
+        <span className="text-foreground text-[14px] font-medium">
+          {personLabel(conversation.user_id)}
+        </span>
         <Badge tone="neutral">
           {KIND_LABEL[conversation.channel_kind] ?? conversation.channel_kind} ·{" "}
           {conversation.channel_name}
@@ -95,6 +98,10 @@ function Conversation({
           </Link>
         )}
       </div>
+      {/* o id inteiro é o que a página Titulares pede */}
+      {personLabel(conversation.user_id) !== conversation.user_id && (
+        <p className="text-muted-foreground text-[11px] break-all">Id: {conversation.user_id}</p>
+      )}
       {conversation.handoff_reason && (
         <p className="text-muted-foreground text-[12px]">
           Motivo da passagem: {conversation.handoff_reason}
@@ -197,6 +204,12 @@ function Conversation({
           <label className="text-foreground text-[12px] font-medium" htmlFor="resposta">
             Responder pelo canal
           </label>
+          {conversation.visitor_reachable === false && (
+            <span className="text-[11px] text-amber-600 dark:text-amber-400">
+              A sessão do visitante no site terminou. A resposta fica gravada, mas só aparece para
+              ele se o site o identificar de novo.
+            </span>
+          )}
           {conversation.window_closes_at && (
             <span className="text-muted-foreground text-[11px]">
               Texto livre até {when(conversation.window_closes_at)}, pela janela de 24 horas do
@@ -241,8 +254,8 @@ export default function ConversationsPage() {
       </header>
       <main className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 py-6">
         <p className="text-muted-foreground text-[13px]">
-          Conversas do WhatsApp e do Slack. As que passaram para uma pessoa esperam em &quot;Com
-          atendente&quot;: o agente não responde até alguém devolver a conversa.
+          Conversas do WhatsApp, do Slack e do chat do site. As que passaram para uma pessoa esperam
+          em &quot;Com atendente&quot;: o agente não responde até alguém devolver a conversa.
         </p>
         <div role="tablist" aria-label="Situação" className="flex flex-wrap gap-2">
           {TABS.map((tabOption) => (
@@ -280,7 +293,7 @@ export default function ConversationsPage() {
                     )}
                   >
                     <span className="text-foreground font-medium">
-                      {conversation.user_id}
+                      {personLabel(conversation.user_id)}
                       {drafts[conversation.id]?.trim() && (
                         <span className="text-accent ml-2 text-[11px]">Rascunho</span>
                       )}

@@ -162,6 +162,18 @@ O IP do cliente só é lido de proxy confiável (`TRUSTED_PROXIES` na API, `CLIE
 
 Criar, revogar e ler as conversas exige `configs:write` e entra na trilha, sem o segredo ([módulo 07](../07-testes-e-evals/README.md#link-de-teste)).
 
+### Chat do site (rota sem conta, em outro site)
+
+`/widget/{canal}`, no app externo, atende o chat do site ([módulo 08](../08-conversas/README.md#chat-do-site)). O painel a repassa em `/api/widget/{canal}`.
+
+- **Enquadramento:** só `/widget/<id>`, com o id exato, sai do `X-Frame-Options: DENY`, e a resposta traz `frame-ancestors` só com os sites do canal. Canal inexistente, desligado, site fora da lista, API fora do ar e caminho parecido respondem 404 com a proibição. A exceção está no `next.config.ts` e no `proxy.ts`, pelo mesmo padrão (`widget-frame.ts`).
+- **Sessão do painel:** a página não lê cookie, e o BFF do chat não repassa nenhum. O CSP dela só deixa chamar as rotas daquele canal, sem script inline, dentro de um `sandbox`.
+- **CSRF:** a credencial vai num cabeçalho que outro site não consegue mandar, e toda escrita exige `Origin` igual ao do painel.
+- **Prova de origem** e o que ela não garante: [ADR-0060](../../adr/0060-widget-de-chat.md#detalhes-da-implementação).
+- Por minuto: por IP, 240 páginas, 20 sessões, 60 mensagens e 600 leituras; por visitante, 20 mensagens e 60 leituras; por canal, 300 sessões e 120 mensagens.
+
+O `/widget.js` é público, com cache de 5 minutos.
+
 ### Trilha de auditoria
 
 O `AuditMiddleware` (`api/app/audit.py`) grava depois da resposta, sem o corpo da requisição:
@@ -211,6 +223,7 @@ Do mais externo para o mais interno: bloqueio de WebSocket → request-id → he
 | Trilha | `api/app/audit.py` |
 | Envio da trilha | `api/app/audit_export.py`, `api/app/routers/audit_destination.py`, `web/src/components/audit-destination.tsx` |
 | Link de teste | `api/app/routers/share_public.py`, `api/app/share/links.py`, `web/src/lib/bff/share.ts` |
+| Chat do site | `api/app/public_route.py`, `api/app/routers/widget_public.py`, `web/src/lib/bff/widget.ts`, `widget-frame.ts` |
 | IP, limites e WebSocket | `api/app/proxy.py`, `rate_limit.py`, `run_limit.py`, `websocket_guard.py` |
 | Segredos e rotação | `api/app/secrets.py`, `rotate_secrets.py` |
 | Headers e ordem dos middlewares | `api/app/main.py` |
@@ -228,6 +241,7 @@ Do mais externo para o mais interno: bloqueio de WebSocket → request-id → he
 | [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | Senha própria, troca obrigatória, recuperação por e-mail; MFA pelo SSO | — |
 | [0058](../../adr/0058-convite-e-sessoes.md) | Convite por link de uso único, renovação com uso até 12 horas e sessões que se encerram uma a uma | Token longo; sessão opaca no lugar do JWT |
 | [0059](../../adr/0059-link-de-teste.md) | Link de teste com segredo no fragmento e credencial própria do visitante | Conta provisória |
+| [0060](../../adr/0060-widget-de-chat.md) | Chat do site com credencial em cabeçalho e `frame-ancestors` por canal | Cookie `SameSite=None; Partitioned` |
 | [0062](../../adr/0062-envio-da-trilha.md) | Trilha enviada em ordem a um destino, com cursor no banco e número dado depois do commit | Syslog; conector por SIEM; sequência na inserção |
 
 ## 7. Problemas e bugs que resolvemos

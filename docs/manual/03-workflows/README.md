@@ -57,7 +57,7 @@ A pendência aparece em **Aprovações** e no próprio modo teste. Cada pessoa v
 
 ### Usar fora do painel
 
-O workflow publicado entra num **token de integração** ([módulo 13](../13-integracoes/README.md)) e num **canal** de WhatsApp ou Slack ([módulo 08](../08-conversas/README.md)). Com revisão humana, quem escreveu no canal recebe um aviso de que a resposta depende de uma conferência, e a resposta sai quando a decisão chegar.
+O workflow publicado entra num **token de integração** ([módulo 13](../13-integracoes/README.md)) e num **canal** de WhatsApp, Slack ou chat do site ([módulo 08](../08-conversas/README.md)). Com revisão humana, quem escreveu no canal recebe um aviso de que a resposta depende de uma conferência, e a resposta sai quando a decisão chegar.
 
 ## 4. Como funciona por dentro
 

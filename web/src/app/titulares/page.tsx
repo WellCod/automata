@@ -13,9 +13,10 @@ export default function DataSubjectsPage() {
           Pedidos da LGPD sobre uma pessoa: o que a instância guarda dela, uma cópia de tudo e a
           exclusão. O titular é o id do usuário no run: o id (UUID) de quem usa o painel, que
           aparece na página Usuários, <code>whatsapp:&lt;número&gt;</code> ou{" "}
-          <code>slack:&lt;id&gt;</code> nos canais e <code>integration:&lt;id&gt;</code> no sistema
-          integrado. A mesma pessoa pode ter mais de um: junte até 10 ids dela num pedido só. A
-          exclusão concluída tem um comprovante para baixar. Só owners veem esta página.
+          <code>slack:&lt;id&gt;</code> nos canais, o código <code>web:…</code> que o chat do site
+          mostra e <code>integration:&lt;id&gt;</code> no sistema integrado. A mesma pessoa pode ter
+          mais de um: junte até 10 ids dela num pedido só. A exclusão concluída tem um comprovante
+          para baixar. Só owners veem esta página.
         </p>
         <DataSubjectsPanel />
       </main>

@@ -1,5 +1,7 @@
 import type { NextConfig } from "next";
 
+import { WIDGET_FILES, WIDGET_PAGE_PATTERN } from "./src/lib/bff/widget-frame";
+
 const isDev = process.env.NODE_ENV !== "production";
 
 // 'unsafe-inline' em script-src: o App Router injeta scripts inline de
@@ -41,9 +43,23 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
-        source: "/:path*",
+        // tudo menos a página do chat do site (ADR-0060), que responde com os próprios
+        // cabeçalhos: repetidos aqui, o navegador aplicaria os dois e negaria sempre
+        source: `/((?!${WIDGET_PAGE_PATTERN}$).*)`,
         headers: securityHeaders,
       },
+      ...WIDGET_FILES.map((file) => ({
+        source: file,
+        headers: [
+          // sem hash no nome: o site pega a versão nova em minutos, sem mudar o trecho colado
+          {
+            key: "Cache-Control",
+            value: "public, max-age=300, stale-while-revalidate=86400",
+          },
+          // o site do cliente carrega o script de outra origem
+          { key: "Cross-Origin-Resource-Policy", value: "cross-origin" },
+        ],
+      })),
       {
         // link de teste (ADR-0059): fora dos buscadores, e o endereço não vai no Referer
         source: "/teste/:path*",

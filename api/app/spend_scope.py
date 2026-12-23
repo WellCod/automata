@@ -69,4 +69,5 @@ def attribution() -> dict[str, Any]:
         "person_key": person.key if person else None,
         "workflow_config_id": current_workflow_config.get(),
         "share_link_id": current_share_link.get(),
+        "channel_id": person.scope_id if person and person.scope == "channel" else None,
     }

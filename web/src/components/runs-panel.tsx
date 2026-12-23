@@ -436,7 +436,7 @@ export function RunsPanel({ agentId, onMakeCase }: Props) {
             type="button"
             onClick={() => setPage((current) => Math.max(1, current - 1))}
             disabled={page === 1}
-            className="hover:text-foreground disabled:opacity-40"
+            className="hover:text-foreground min-h-6 px-1 disabled:opacity-40"
           >
             Anterior
           </button>
@@ -447,7 +447,7 @@ export function RunsPanel({ agentId, onMakeCase }: Props) {
             type="button"
             onClick={() => setPage((current) => Math.min(pages, current + 1))}
             disabled={page >= pages}
-            className="hover:text-foreground disabled:opacity-40"
+            className="hover:text-foreground min-h-6 px-1 disabled:opacity-40"
           >
             Próxima
           </button>

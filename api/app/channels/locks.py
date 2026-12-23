@@ -90,7 +90,7 @@ def hold_subject(user_id: str) -> Iterator[bool]:
 
 def wait_for_channel_work(conn: Connection, user_id: str) -> None:
     """Espera as gravações do canal ou do link de teste, ou falha, antes de apagar o titular."""
-    if not user_id.startswith(("slack:", "whatsapp:", "share:")):
+    if not user_id.startswith(("slack:", "whatsapp:", "web:", "share:")):
         return
     previous_timeout = conn.scalar(select(func.current_setting("lock_timeout")))
     conn.execute(select(func.set_config("lock_timeout", ERASE_LOCK_TIMEOUT, True)))

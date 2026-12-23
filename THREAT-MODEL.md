@@ -15,6 +15,7 @@ Não vão para produção: `api/tests/**`, `web/e2e/**`, `scripts/**`, `docker-c
 - P3 Conteúdo de terceiros. Controls: páginas, arquivos e documentos de conectores indexados nas bases, resultados e descrições de ferramentas MCP, respostas de provedores. Trusted for: nada; é dado, nunca instrução.
 - P4 Usuário final de uma integração. Controls: a mensagem e o `factory_input.end_user` que o sistema integrador repassa. Trusted for: a própria conversa e a própria memória.
 - P11 Visitante de um link de teste. Controls: a mensagem e o comentário que manda pela página pública. Trusted for: a própria conversa com a versão daquele link.
+- P12 Visitante do chat do site e a página do site que o mostra. Controls: a mensagem, o `Referer`, a credencial do visitante e, com a chave do canal, a identidade assinada. Trusted for: a própria conversa; a identidade, só com assinatura válida.
 - P5 Token de integração (sistema da empresa). Controls: chamadas REST e `/mcp` com scopes por recurso (`agents:<id>:run`, `evals:<id>:run`, `data_subjects:request`). Trusted for: ler e rodar só os configs liberados.
 - P6 Leitor (viewer). Controls: leituras no painel. Trusted for: configurações, métricas e suíte, sem conteúdo de conversa.
 - P7 Editor. Controls: prompts, configs, bases, suíte, publicação e atendimento de conversas. Trusted for: tudo o que não é da instância (usuários, chaves, MCP, piso, orçamentos, trilha, titulares).
@@ -146,11 +147,25 @@ Não vão para produção: `api/tests/**`, `web/e2e/**`, `scripts/**`, `docker-c
 - input: segredo e senha do link, credencial do visitante, mensagem e comentário
 - invariants:
   - I1 A conversa exige a credencial de um visitante daquele link; o id dele é gerado no servidor. Enforced: `api/app/share/links.py` `identify`, `enter`.
-  - I2 O segredo, a senha e a credencial só ficam como hash e não aparecem em log, trilha, URL da API nem em resposta depois da criação. Enforced: `api/app/share/links.py`, `api/app/routers/share_public.py` `SharePublicRoute`, `web/src/lib/bff/share.ts`.
+  - I2 O segredo, a senha e a credencial só ficam como hash e não aparecem em log, trilha, URL da API nem em resposta depois da criação. Enforced: `api/app/share/links.py`, `api/app/public_route.py` `PublicRoute`, `web/src/lib/bff/share.ts`.
   - I3 Mensagens e custo são conferidos no banco antes do run, com a linha do link travada. Enforced: `api/app/share/links.py` `reserve`, `api/app/share/budget.py` `ShareBudgetGuardrail`.
   - I4 O run usa a versão fixa, sem memória e sem ferramenta sob aprovação. Enforced: `api/app/share/chat.py` `_target`, `api/app/agents/factory.py` `load_version`.
   - I5 Link revogado, vencido, inexistente ou com segredo errado responde igual, e a revogação cancela a resposta em andamento. Enforced: `api/app/share/links.py` `unavailable`, `api/app/share/chat.py` `_run`.
 - sinks: run de agente pago, ferramenta MCP aceita na criação, comentário lido pela equipe
+
+### S12 Chat do site
+- paths: `api/app/routers/widget_public.py`, `api/app/widget/**`, `api/app/public_route.py`, `api/app/channels/budget.py`, `web/public/widget.js`, `web/public/widget-chat.js`, `web/src/lib/bff/widget.ts`, `web/src/lib/bff/widget-frame.ts`, `web/src/app/widget/**`, `web/src/app/api/widget/**`, `web/next.config.ts`, `web/src/proxy.ts`
+- reached by: P1, P8, P12
+- input: id público do canal, `Referer` e `Origin`, prova de origem, identidade assinada, credencial do visitante, mensagem, `postMessage`
+- invariants:
+  - I1 Só `/widget/<id>` é enquadrável, e só pelos sites do canal ligado; todo o resto do painel responde com a proibição. Enforced: `web/next.config.ts` `headers`, `web/src/lib/bff/widget-frame.ts` `allowFrame`, `web/src/proxy.ts`.
+  - I2 Sessão só abre com prova de origem emitida para o canal, com a lista conferida de novo. Não vale contra cliente HTTP forjado. Enforced: `api/app/widget/visitors.py` `issue_ticket`, `check_ticket`.
+  - I3 O visitante só alcança a conversa do próprio id naquele canal. Enforced: `api/app/widget/visitors.py` `identify`, `api/app/widget/chat.py` `conversation_key`.
+  - I4 Id anônimo é sorteado na API, e id identificado exige HMAC do canal, com até 10 minutos e uso único. Enforced: `api/app/widget/visitors.py` `person_of`, `enter`.
+  - I5 O cookie do painel não é lido nem repassado, e toda escrita exige `Origin` do painel. Enforced: `web/src/lib/bff/widget.ts` `forwardWidget`, `web/src/lib/bff/visitor-api.ts` `callAsVisitor`.
+  - I6 O gasto do canal é reservado no banco antes do run e conferido antes de cada agente ou etapa. Enforced: `api/app/channels/budget.py` `reserve`, `ChannelBudgetGuardrail`.
+  - I7 Texto do modelo entra como texto, com link só `http(s)`; `postMessage` confere origem e janela dos dois lados. Enforced: `web/public/widget-chat.js` `writeText`, `web/public/widget.js`.
+- sinks: run de agente pago por anônimo, resposta de atendente, memória do identificado
 
 ### S8 Titular e memória
 - paths: `api/app/data_subjects.py`, `api/app/data_subject_ids.py`, `api/app/erasure_receipt.py`, `api/app/routers/data_subjects.py`, `api/app/routers/memories.py`, `api/app/agents/memory.py`, `api/app/agents/memory_admin.py`, `api/app/retention.py`

@@ -14,6 +14,8 @@ from uuid import UUID
 
 import httpx
 import pytest
+from agno.run.agent import RunOutput
+from agno.run.base import RunStatus
 from alembic.config import Config
 from cryptography.fernet import Fernet
 from fastapi import FastAPI, Request
@@ -290,6 +292,32 @@ def test_mensagem_do_whatsapp_vira_run_e_resposta(client: TestClient, fake: Fake
     assert {s for s, _ in _runs(agent)} == {session_id}
 
 
+@pytest.mark.parametrize("kind", ["whatsapp", "slack"])
+def test_erro_do_modelo_nao_sai_como_resposta(
+    client: TestClient, fake: FakeProviders, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """O Agno devolve o erro do provedor como texto do run, com modelo e detalhe interno."""
+    import app.agents.factory as factory
+    from app.channels.service import FAILED
+
+    class BrokenModel(FixedReplyModel):
+        async def ainvoke(self, *args: Any, **kwargs: Any) -> Any:
+            raise RuntimeError("claude-haiku-4-5 fora do ar em http://interno:9000")
+
+    monkeypatch.setattr(factory, "resolve_model", lambda *a, **k: BrokenModel(id="m", reply=""))
+    agent = _agent(client, f"modelo caído {kind}")
+    channel = _channel(client, kind, agent, WA if kind == "whatsapp" else SLACK)
+    if kind == "whatsapp":
+        _wa_post(client, channel, _wa_body("5511955550000", "Oi")).raise_for_status()
+    else:
+        event = {"type": "message", "channel_type": "im", "channel": "D9", "user": "U9"}
+        event |= {"text": "Oi", "ts": "1700000099.000001"}
+        payload = {"type": "event_callback", "event_id": "EvErro", "event": event}
+        _slack_post(client, channel, payload).raise_for_status()
+    texts = [body.get("text") for _, body in fake.sent]
+    assert [t["body"] if isinstance(t, dict) else t for t in texts] == [FAILED]
+
+
 def test_mensagem_que_nao_e_texto_recebe_aviso(client: TestClient, fake: FakeProviders) -> None:
     agent = _agent(client, "não texto")
     channel = _channel(client, "whatsapp", agent, WA)
@@ -427,15 +455,13 @@ def test_agente_transfere_pela_tool(
 def test_run_pausado_passa_para_atendente(
     client: TestClient, fake: FakeProviders, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from types import SimpleNamespace
-
     from app.channels import service
 
     class Paused:
         tools: list[Any] = []
 
         async def arun(self, *args: Any, **kwargs: Any) -> Any:
-            return SimpleNamespace(content="", is_paused=True, run_id="r-pausado")
+            return RunOutput(content="", status=RunStatus.paused, run_id="r-pausado")
 
     monkeypatch.setattr(service, "_responder", lambda *a: Paused())
     agent = _agent(client, "pausado")
@@ -507,8 +533,6 @@ def test_titular_exporta_e_apaga_as_conversas(client: TestClient) -> None:
 def test_resposta_que_chega_depois_da_passagem_nao_sai(
     client: TestClient, fake: FakeProviders, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from types import SimpleNamespace
-
     from app.channels import service
     from app.db import get_engine
     from app.models.channel import ChannelMessage
@@ -519,7 +543,7 @@ def test_resposta_que_chega_depois_da_passagem_nao_sai(
         async def arun(self, *args: Any, session_id: str, **kwargs: Any) -> Any:
             # enquanto o agente pensa, outra mensagem passa a conversa para uma pessoa
             service.handoff(uuid.UUID(session_id), "pedido do cliente")
-            return SimpleNamespace(content="Seu pedido sai amanhã.", is_paused=False, run_id="r1")
+            return RunOutput(content="Seu pedido sai amanhã.", status=RunStatus.completed)
 
     monkeypatch.setattr(service, "_responder", lambda *a: Slow())
     agent = _agent(client, "resposta atrasada")
@@ -1033,7 +1057,7 @@ async def test_exclusao_em_andamento_impede_inicio_de_mensagem_da_fila(
 
     async def reply(_text: str, *, user_id: str, **_kwargs: Any) -> Any:
         acknowledged.append(user_id)
-        return SimpleNamespace(content="")
+        return RunOutput(content="", status=RunStatus.completed)
 
     def inbound(index: int, sender: str = "U_EXCLUSAO") -> providers.Inbound:
         return providers.Inbound(
@@ -1116,7 +1140,7 @@ async def test_exclusao_iniciada_durante_montagem_impede_chamada_ao_modelo(
 
     async def reply(*_args: Any, **_kwargs: Any) -> Any:
         model_called.set()
-        return SimpleNamespace(content="")
+        return RunOutput(content="", status=RunStatus.completed)
 
     def build(*_args: Any) -> Any:
         building.set()
@@ -1182,7 +1206,7 @@ async def test_retomada_nao_assume_mensagem_com_worker_montando_agente(
     async def reply(*_args: Any, **_kwargs: Any) -> Any:
         nonlocal runs
         runs += 1
-        return SimpleNamespace(content="")
+        return RunOutput(content="", status=RunStatus.completed)
 
     def build(*_args: Any) -> Any:
         nonlocal builds

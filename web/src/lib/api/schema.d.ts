@@ -377,6 +377,32 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/channels/{channel_id}/identity-key": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Create Identity Key
+     * @description Cria ou troca a chave com que o servidor do site assina o id da pessoa (ADR-0060).
+     *
+     *     A anterior para de valer na hora, e quem entrou com ela precisa entrar de novo.
+     */
+    post: operations["create_identity_key_api_v1_channels__channel_id__identity_key_post"];
+    /**
+     * Delete Identity Key
+     * @description Desliga a identificação: o chat do site volta a ter só visitantes anônimos.
+     */
+    delete: operations["delete_identity_key_api_v1_channels__channel_id__identity_key_delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/channels/{channel_id}/test": {
     parameters: {
       query?: never;
@@ -3953,6 +3979,109 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/widget/{channel_id}/frame": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Open Frame
+     * @description Aparência e sites que podem enquadrar, só para uma origem da lista do canal.
+     */
+    post: operations["open_frame_widget__channel_id__frame_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/widget/{channel_id}/session": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Open Session
+     * @description Abre a sessão, anônima ou da pessoa que o site assinou, e fecha a que veio no cabeçalho.
+     *
+     *     A conversa anônima não passa para a pessoa identificada: num aparelho dividido, ela
+     *     levaria a conversa de outra.
+     */
+    post: operations["open_session_widget__channel_id__session_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/widget/{channel_id}/conversation": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read Conversation
+     * @description A conversa do próprio visitante; a página repete a leitura para ver a resposta.
+     */
+    get: operations["read_conversation_widget__channel_id__conversation_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/widget/{channel_id}/messages": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Send Message
+     * @description Grava a mensagem na fila do canal e responde em segundo plano, como um webhook.
+     */
+    post: operations["send_message_widget__channel_id__messages_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/widget/{channel_id}/messages/{message_id}/feedback": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Rate Answer
+     * @description Nota de uma resposta da própria conversa; a nova troca a anterior.
+     */
+    put: operations["rate_answer_widget__channel_id__messages__message_id__feedback_put"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4967,7 +5096,7 @@ export interface components {
        * Kind
        * @enum {string}
        */
-      kind: "whatsapp" | "slack";
+      kind: "whatsapp" | "slack" | "web";
       /** Name */
       name: string;
       /**
@@ -4976,7 +5105,7 @@ export interface components {
        */
       config_id: string;
       /** Credentials */
-      credentials: {
+      credentials?: {
         [key: string]: string;
       };
       /**
@@ -5009,6 +5138,7 @@ export interface components {
       transcription_model?: string | null;
       /** Business Account Id */
       business_account_id?: string | null;
+      web_settings?: components["schemas"]["WebSettings"] | null;
     };
     /** ChannelResponse */
     ChannelResponse: {
@@ -5051,6 +5181,7 @@ export interface components {
        * @default []
        */
       warnings: string[];
+      web_settings?: components["schemas"]["WebSettings"] | null;
       /** Webhook Path */
       webhook_path: string;
       /** Credential Fields */
@@ -5098,6 +5229,7 @@ export interface components {
       transcription_model?: string | null;
       /** Business Account Id */
       business_account_id?: string | null;
+      web_settings?: components["schemas"]["WebSettings"] | null;
       /** Credentials */
       credentials?: {
         [key: string]: string;
@@ -5429,6 +5561,8 @@ export interface components {
       window_closes_at: string | null;
       /** Templates Available */
       templates_available: boolean;
+      /** Visitor Reachable */
+      visitor_reachable: boolean;
     };
     /**
      * ConversationSettings
@@ -6472,6 +6606,11 @@ export interface components {
     HTTPValidationError: {
       /** Detail */
       detail?: components["schemas"]["ValidationError"][];
+    };
+    /** IdentityKey */
+    IdentityKey: {
+      /** Identity Key */
+      identity_key: string;
     };
     /**
      * ImportResult
@@ -9241,6 +9380,38 @@ export interface components {
       message: string;
       feedback: components["schemas"]["ShareComment"] | null;
     };
+    /**
+     * WebSettings
+     * @description Opções do canal `web`. Limites e teto não têm padrão: quem cria precisa escolher.
+     */
+    WebSettings: {
+      /** Origins */
+      origins: string[];
+      /** Title */
+      title: string;
+      /**
+       * Color
+       * @default #1d4ed8
+       */
+      color: string;
+      /**
+       * Position
+       * @default right
+       * @enum {string}
+       */
+      position: "right" | "left";
+      /**
+       * Greeting
+       * @default
+       */
+      greeting: string;
+      /** Monthly Usd */
+      monthly_usd: number;
+      /** Daily Messages Per Visitor */
+      daily_messages_per_visitor: number;
+      /** Daily Messages */
+      daily_messages: number;
+    };
     /** WebhookInput */
     WebhookInput: {
       /** Url */
@@ -9259,6 +9430,115 @@ export interface components {
       status: string;
       /** Delivered */
       delivered: boolean;
+    };
+    /** WidgetConversation */
+    WidgetConversation: {
+      /** Code */
+      code: string;
+      /** Identified */
+      identified: boolean;
+      /** Greeting */
+      greeting: string;
+      /** Status */
+      status: string;
+      /** Waiting */
+      waiting: boolean;
+      /** Messages */
+      messages: components["schemas"]["WidgetMessage"][];
+    };
+    /** WidgetFeedbackInput */
+    WidgetFeedbackInput: {
+      /**
+       * Rating
+       * @enum {string}
+       */
+      rating: "good" | "bad";
+    };
+    /** WidgetFrame */
+    WidgetFrame: {
+      /** Title */
+      title: string;
+      /** Color */
+      color: string;
+      /** Text Color */
+      text_color: string;
+      /**
+       * Position
+       * @enum {string}
+       */
+      position: "right" | "left";
+      /** Origins */
+      origins: string[];
+      /** Ticket */
+      ticket: string;
+    };
+    /** WidgetFrameInput */
+    WidgetFrameInput: {
+      /** Origin */
+      origin: string;
+    };
+    /** WidgetMessage */
+    WidgetMessage: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Author
+       * @enum {string}
+       */
+      author: "visitor" | "assistant" | "attendant" | "system";
+      /** Text */
+      text: string;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Can Rate */
+      can_rate: boolean;
+      /** Rating */
+      rating: ("good" | "bad") | null;
+    };
+    /** WidgetMessageInput */
+    WidgetMessageInput: {
+      /** Text */
+      text: string;
+      /**
+       * Client Id
+       * Format: uuid
+       */
+      client_id: string;
+    };
+    /** WidgetOpened */
+    WidgetOpened: {
+      /** Code */
+      code: string;
+      /** Identified */
+      identified: boolean;
+      /** Greeting */
+      greeting: string;
+      /** Status */
+      status: string;
+      /** Waiting */
+      waiting: boolean;
+      /** Messages */
+      messages: components["schemas"]["WidgetMessage"][];
+      /** Credential */
+      credential: string;
+    };
+    /** WidgetSent */
+    WidgetSent: {
+      /** Ended */
+      ended: boolean;
+    };
+    /** WidgetSessionInput */
+    WidgetSessionInput: {
+      /** Ticket */
+      ticket: string;
+      /** Identity */
+      identity?: string | null;
     };
     /**
      * WorkflowRule
@@ -10161,6 +10441,66 @@ export interface operations {
     };
   };
   delete_channel_api_v1_channels__channel_id__delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        channel_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  create_identity_key_api_v1_channels__channel_id__identity_key_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        channel_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["IdentityKey"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  delete_identity_key_api_v1_channels__channel_id__identity_key_delete: {
     parameters: {
       query?: never;
       header?: never;
@@ -16661,6 +17001,184 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["VisitorFeedbackInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  open_frame_widget__channel_id__frame_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        channel_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WidgetFrameInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WidgetFrame"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  open_session_widget__channel_id__session_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        "x-widget-visitor"?: string;
+      };
+      path: {
+        channel_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WidgetSessionInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WidgetOpened"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  read_conversation_widget__channel_id__conversation_get: {
+    parameters: {
+      query?: never;
+      header?: {
+        "x-widget-visitor"?: string;
+      };
+      path: {
+        channel_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WidgetConversation"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  send_message_widget__channel_id__messages_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        "x-widget-visitor"?: string;
+      };
+      path: {
+        channel_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WidgetMessageInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WidgetSent"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  rate_answer_widget__channel_id__messages__message_id__feedback_put: {
+    parameters: {
+      query?: never;
+      header?: {
+        "x-widget-visitor"?: string;
+      };
+      path: {
+        channel_id: string;
+        message_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WidgetFeedbackInput"];
       };
     };
     responses: {

@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import ChannelsPage from "@/app/canais/page";
 import ConversationsPage from "@/app/conversas/page";
+import { personLabel } from "@/lib/api/channels";
 
 vi.mock("@/lib/api/client", () => ({
   default: { GET: vi.fn(), POST: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() },
@@ -382,5 +383,56 @@ describe("Canais", () => {
         }),
       }),
     );
+  });
+
+  it("cria o chat do site sem credencial e com os limites", async () => {
+    vi.mocked(client.GET).mockImplementation((async (path: string) =>
+      path.startsWith("/api/v1/channels")
+        ? { data: [] }
+        : { data: { items: [{ id: "a1", name: "Atendimento", kind: "agent" }] } }) as never);
+    vi.mocked(client.POST).mockResolvedValue({ data: {} } as never);
+    wrap(<ChannelsPage />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Novo canal" }));
+    await userEvent.selectOptions(screen.getByLabelText("Tipo"), "web");
+    await userEvent.type(screen.getByLabelText("Nome"), "Site");
+    await screen.findAllByRole("option", { name: /^Atendimento/ });
+    await userEvent.selectOptions(screen.getByLabelText("Quem responde"), "a1");
+    await userEvent.type(screen.getByLabelText(/Endereços do site/), "https://www.exemplo.com");
+    await userEvent.type(screen.getByLabelText(/Teto do canal no mês/), "20");
+    await userEvent.click(screen.getByRole("button", { name: "Salvar canal" }));
+    await waitFor(() =>
+      expect(client.POST).toHaveBeenCalledWith("/api/v1/channels", {
+        body: expect.objectContaining({
+          kind: "web",
+          web_settings: expect.objectContaining({
+            origins: ["https://www.exemplo.com"],
+            monthly_usd: 20,
+            daily_messages_per_visitor: 50,
+          }),
+        }),
+      }),
+    );
+  });
+});
+
+describe("Conversa do chat do site", () => {
+  it("avisa quando o visitante não tem mais como ver a resposta", async () => {
+    const closed = { ...detail, channel_kind: "web", visitor_reachable: false };
+    vi.mocked(client.GET).mockImplementation((async (path: string) =>
+      path === "/api/v1/conversations" ? { data: [summary] } : { data: closed }) as never);
+    wrap(<ConversationsPage />);
+    await userEvent.click(await screen.findByRole("button", { name: /whatsapp:5511999990000/ }));
+    expect(await screen.findByText(/sessão do visitante no site terminou/)).toBeInTheDocument();
+  });
+});
+
+describe("personLabel", () => {
+  it("encurta o visitante do site e mostra o id que o site informou", () => {
+    expect(personLabel("web:aaaa:v:4ec45722-a010-405a-8d0c-8ac65963c04d")).toBe(
+      "Visitante 4ec45722",
+    );
+    expect(personLabel("web:aaaa:u:cliente:42")).toBe("cliente:42");
+    expect(personLabel("whatsapp:5511999990000")).toBe("whatsapp:5511999990000");
   });
 });

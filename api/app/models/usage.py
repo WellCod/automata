@@ -61,6 +61,14 @@ class UsageEvent(Base):
             postgresql_include=["cost"],
             postgresql_where=text("share_link_id IS NOT NULL"),
         ),
+        # teto mensal do chat do site (ADR-0060)
+        Index(
+            "ix_usage_event_channel_cost",
+            "channel_id",
+            "period",
+            postgresql_include=["cost"],
+            postgresql_where=text("channel_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -90,6 +98,8 @@ class UsageEvent(Base):
     workflow_config_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     # link de teste que gerou o gasto (ADR-0059); sem chave estrangeira, como no agent_run
     share_link_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    # canal em que a pessoa falou (ADR-0060); sem chave estrangeira: o gasto fica sem o canal
+    channel_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

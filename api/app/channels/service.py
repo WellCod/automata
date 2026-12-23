@@ -23,15 +23,17 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app import outbound
-from app.channels import activity, audio, locks, providers
+from app.channels import activity, audio, budget, locks, providers
 from app.data_subjects import erase_in_progress
 from app.db import get_db, get_engine
 from app.models.channel import Channel, ChannelConversation, ChannelMessage
 from app.models.config import AgentConfig
+from app.models.run import AgentRun
 from app.privacy import EXECUTION_ERROR, redact_text
 from app.secrets import decrypt_json
 from app.settings import get_settings
 from app.spend_scope import current_person, person_in
+from app.widget.visitors import remembers
 
 logger = logging.getLogger(__name__)
 
@@ -457,27 +459,42 @@ def _handoff_tool(asked: list[str]) -> Any:
     return transferir_para_atendente
 
 
-def _responder(config: AgentConfig, session_id: str, user_id: str) -> Any:
+def _responder(
+    config: AgentConfig, session_id: str, user_id: str, max_run_cost_usd: float | None = None
+) -> Any:
     """O agente, time ou workflow do canal, montado como na rota: canário, guardrails,
-    orçamento e memória, com o banco do Agno para o histórico da conversa."""
-    from app.agents.factory import agent_from, load_team, load_version, team_from
+    orçamento e memória, com o banco do Agno para o histórico da conversa.
+
+    `max_run_cost_usd` é o que o teto do canal ainda deixa esta resposta gastar.
+    """
+    from app.agents.factory import SuiteOverrides, agent_from, load_team, load_version, team_from
     from app.agents.workflow_factory import load_workflow, workflow_from
+
+    limits = (
+        SuiteOverrides(max_run_cost_usd=max_run_cost_usd) if max_run_cost_usd is not None else None
+    )
+    # o visitante anônimo do site não volta com o mesmo id: não há o que lembrar dele
+    memory_user = user_id if remembers(user_id) else None
 
     if config.kind == "workflow":
         # canário e memória não existem no workflow: as etapas seguem a versão vigente
-        workflow = workflow_from(config.id, load_workflow(config.id, None), user_id)
+        workflow = workflow_from(
+            config.id, load_workflow(config.id, None, suite=limits), memory_user
+        )
         workflow.db = get_db()
         return workflow
     if config.kind == "team":
         target: Any = team_from(
-            config.id, load_team(config.id, None, session_id, canary=True), memory_user=user_id
+            config.id,
+            load_team(config.id, None, session_id, canary=True, suite=limits),
+            memory_user=memory_user,
         )
     else:
         target = agent_from(
             config.id,
-            load_version(config.id, None, session_id, canary=True),
+            load_version(config.id, None, session_id, canary=True, suite=limits),
             tracked=True,
-            memory_user=user_id,
+            memory_user=memory_user,
         )
     target.db = get_db()
     return target
@@ -489,6 +506,17 @@ def _text(run: Any) -> str:
     if content is None:
         return ""
     return content if isinstance(content, str) else str(content)
+
+
+def _was_blocked(run_id: str) -> bool:
+    """Se o run parou num guardrail ou orçamento, e não numa falha."""
+    with Session(get_engine()) as session:
+        status = session.scalar(
+            select(AgentRun.status).where(
+                AgentRun.run_id == run_id, AgentRun.parent_run_id.is_(None)
+            )
+        )
+    return status == "blocked"
 
 
 def _begin_message(message_id: UUID, user_id: str) -> bool:
@@ -774,7 +802,12 @@ async def _answer(
     asked: list[str] = []
     try:
         await asyncio.to_thread(_welcome, channel, saved.conversation_id, reply)
-        target = await asyncio.to_thread(_responder, config, session_id, user_id)
+        max_run_cost_usd = (
+            await asyncio.to_thread(budget.reserve, channel.id, saved.message_id)
+            if channel.web_settings
+            else None
+        )
+        target = await asyncio.to_thread(_responder, config, session_id, user_id, max_run_cost_usd)
         attendant_context = await asyncio.to_thread(_attendant_context, saved.conversation_id)
         is_workflow = config.kind == "workflow"
         if attendant_context:
@@ -800,6 +833,10 @@ async def _answer(
             # o texto do run com erro é interno; o cliente recebe o aviso de falha. O do
             # orçamento é escrito para quem lê e sai como resposta, igual ao do agente
             raise RuntimeError("workflow terminou com erro")
+        if run.status == RunStatus.error and not await asyncio.to_thread(_was_blocked, run.run_id):
+            # o Agno devolve o erro do provedor como resposta, com detalhe interno. Bloqueio de
+            # guardrail também termina em erro, mas o texto dele é escrito para quem lê
+            raise RuntimeError("run terminou com erro")
     except Exception as exc:
         if await asyncio.to_thread(_message_status, saved.message_id) != PROCESSING:
             await asyncio.to_thread(_mark_turn, message_ids, "cancelled")

@@ -45,6 +45,7 @@ from app.otlp_queue import erase_queued_traces
 from app.privacy import redact_data
 from app.settings import get_settings
 from app.share import subject as share_subject
+from app.widget import subject as widget_subject
 
 logger = logging.getLogger(__name__)
 
@@ -245,6 +246,7 @@ def inventory(user_id: str) -> dict[str, int]:
 
         counts["channel_messages"] = channel_subject.count(session, user_id)
         counts["share_visitors"] = share_subject.count(session, user_id)
+        counts["widget_visitors"] = widget_subject.count(session, user_id)
         account_id = _account_id(user_id)
         counts["user_sessions"] = (
             len(user_sessions.export(session, account_id)) if account_id else 0
@@ -348,10 +350,12 @@ def build_export(user_id: str) -> dict[str, Any]:
         ]
         from app.channels import subject as channel_subject
 
-        # conversas do WhatsApp e do Slack (ADR-0044)
+        # conversas do WhatsApp, do Slack e do site (ADR-0044)
         export_data["channel_conversations"] = channel_subject.export(session, user_id)
         # visitante do link de teste (ADR-0059)
         export_data["share_visitors"] = share_subject.export(session, user_id)
+        # sessões do chat do site (ADR-0060)
+        export_data["widget_visitors"] = widget_subject.export(session, user_id)
         # onde a conta do painel foi aberta: navegador e rede do IP (ADR-0058)
         account_id = _account_id(user_id)
         export_data["user_sessions"] = (
@@ -721,6 +725,7 @@ def erase(user_id: str) -> dict[str, int]:
 
         counts["channel_conversations"] = channel_subject.erase(session, user_id)
         counts["share_visitors"] = share_subject.erase(session, user_id)
+        counts["widget_visitors"] = widget_subject.erase(session, user_id)
         account_id = _account_id(user_id)
         counts["user_sessions"] = user_sessions.erase(session, account_id) if account_id else 0
         # o orçamento é configuração do owner: fica, com o pseudônimo no lugar do id. Apagar
@@ -981,11 +986,12 @@ def _erase_item(request_id: UUID, user_id: str) -> None:
     """Apaga um id do pedido e grava o resultado dele. Não levanta por falha da exclusão."""
     _set_item(request_id, user_id, status="running")
     try:
-        if user_id.startswith(("slack:", "whatsapp:")):
+        if user_id.startswith(("slack:", "whatsapp:", "web:")):
             from app.channels.service import request_cancellation
 
             request_cancellation(user_id)
         share_subject.request_cancellation(user_id)
+        widget_subject.request_cancellation(user_id)
         counts = erase(user_id)
         from app import caller_budget
 

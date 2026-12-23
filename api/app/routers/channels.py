@@ -10,10 +10,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 
+from app.agents.models_map import demo_replay
 from app.audit import note
 from app.authz import Scope, require_scopes
+from app.budget import budget_model_ids
 from app.channels import audio, providers, templates
 from app.db import SessionDep
+from app.evals.real_tools import payloads
 from app.models.channel import (
     DEFAULT_EXIT_KEYWORDS,
     DEFAULT_HANDOFF_KEYWORDS,
@@ -22,10 +25,14 @@ from app.models.channel import (
     Channel,
 )
 from app.models.config import AgentConfig
+from app.pricing import missing_prices
 from app.repositories.config import ConfigRepository
 from app.schemas.budget import PersonLimit, person_limit
+from app.schemas.config import ConfigPayload
+from app.schemas.widget import IdentityKey, WebSettings
 from app.secrets import SecretsKeyMissing, decrypt_json, encrypt_json
 from app.services.config import confirmation_in_steps
+from app.widget.visitors import allowed_origins, end_identified, new_identity_key
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +42,7 @@ router = APIRouter(
     dependencies=[Depends(require_scopes(Scope.CHANNELS_ADMIN))],
 )
 
-Kind = Literal["whatsapp", "slack"]
+Kind = Literal["whatsapp", "slack", "web"]
 
 
 def _keywords(keywords: list[str]) -> list[str]:
@@ -54,7 +61,8 @@ class ChannelInput(BaseModel):
     kind: Kind
     name: str = Field(min_length=1, max_length=80)
     config_id: UUID
-    credentials: dict[str, str]
+    # vazia no chat do site, que não tem provedor
+    credentials: dict[str, str] = Field(default_factory=dict)
     enabled: bool = True
     handoff_enabled: bool = True
     handoff_keywords: list[str] = Field(
@@ -71,6 +79,8 @@ class ChannelInput(BaseModel):
     transcription_model: str | None = None
     # conta do WhatsApp Business, de onde saem os modelos de mensagem; não é segredo
     business_account_id: AccountId | None = None
+    # obrigatório no chat do site, com endereços, limites e teto; recusado nos outros (ADR-0060)
+    web_settings: WebSettings | None = None
 
     _kw = field_validator("handoff_keywords", "exit_keywords")(_keywords)
 
@@ -91,6 +101,8 @@ class ChannelUpdate(BaseModel):
     # ausentes no PUT mantêm o atual; null desliga a transcrição ou apaga a conta
     transcription_model: str | None = None
     business_account_id: AccountId | None = None
+    # ausente ou null mantém as opções atuais do chat do site
+    web_settings: WebSettings | None = None
     # vazio mantém a credencial atual; preenchido troca os campos enviados
     credentials: dict[str, str] | None = None
 
@@ -114,7 +126,8 @@ class ChannelResponse(BaseModel):
     business_account_id: str | None = None
     # avisos sobre o agente ligado (ex.: tool com confirmação, que no canal vira atendente)
     warnings: list[str] = []
-    # caminho que o provedor chama; a credencial nunca volta
+    web_settings: WebSettings | None = None
+    # caminho que o provedor chama, vazio no chat do site; a credencial nunca volta
     webhook_path: str
     credential_fields: list[str]
     created_at: datetime
@@ -140,6 +153,8 @@ def _audited(channel: Channel) -> dict[str, object]:
     return {
         "person_monthly_usd": _person_limit_usd(channel),
         "transcription_model": channel.transcription_model,
+        # quem pode abrir o chat do site e quanto ele pode gastar
+        **({"web_settings": channel.web_settings} if channel.web_settings else {}),
     }
 
 
@@ -160,7 +175,10 @@ def _response(channel: Channel, config_name: str | None) -> ChannelResponse:
         person_monthly_usd=_person_limit_usd(channel),
         transcription_model=channel.transcription_model,
         business_account_id=channel.business_account_id,
-        webhook_path=f"/hooks/channels/{channel.id}",
+        web_settings=WebSettings.model_validate(channel.web_settings)
+        if channel.web_settings
+        else None,
+        webhook_path="" if channel.kind == "web" else f"/hooks/channels/{channel.id}",
         credential_fields=sorted(decrypt_json(channel.credentials_encrypted)),
         created_at=channel.created_at,
     )
@@ -195,6 +213,40 @@ def _whatsapp_options(
         )
 
 
+def _web_options(
+    session: SessionDep, kind: str, settings: WebSettings | None, config: AgentConfig
+) -> None:
+    """Opções do chat do site: obrigatórias nele, recusadas nos outros canais.
+
+    Modelo sem preço também é recusado: o gasto entraria como zero e o teto nunca valeria.
+    """
+    if kind != "web":
+        if settings is not None:
+            raise HTTPException(status_code=422, detail="Estas opções são só do chat do site")
+        return
+    if settings is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Informe os endereços do site, os limites de mensagens e o teto de custo",
+        )
+    refused = sorted(set(settings.origins) - set(allowed_origins(settings)))
+    if refused:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Endereço local só vale em desenvolvimento: {', '.join(refused)}",
+        )
+    version = config.current_version
+    if version is None or demo_replay():
+        return
+    payload = ConfigPayload.model_validate(version.payload)
+    missing = missing_prices(budget_model_ids(*payloads(session, payload)))
+    if missing:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Modelo sem preço cadastrado, o teto não valeria: {', '.join(missing)}",
+        )
+
+
 def _seal(credentials: dict[str, str]) -> str:
     """Cifra a credencial; sem a chave de segredos configurada, 422 em vez de 500."""
     try:
@@ -226,7 +278,6 @@ def _with_warnings(
 ) -> ChannelResponse:
     """Tool com confirmação humana pausa o run, e no canal não há quem aprove (LLM-12)."""
     from app.models.config import AgentConfigVersion
-    from app.schemas.config import ConfigPayload
 
     version = session.get(AgentConfigVersion, config.current_version_id)
     if version is None:
@@ -283,6 +334,7 @@ def create_channel(body: ChannelInput, request: Request, session: SessionDep) ->
     config = _config_or_422(session, body.config_id)
     credentials = _check_credentials(body.kind, body.credentials)
     _whatsapp_options(body.kind, body.transcription_model, body.business_account_id)
+    _web_options(session, body.kind, body.web_settings, config)
     channel = Channel(
         kind=body.kind,
         name=body.name.strip(),
@@ -297,6 +349,7 @@ def create_channel(body: ChannelInput, request: Request, session: SessionDep) ->
         person_monthly_usd=person_limit(body.person_monthly_usd),
         transcription_model=body.transcription_model,
         business_account_id=body.business_account_id,
+        web_settings=body.web_settings.model_dump() if body.web_settings else None,
         created_by=_actor(request),
     )
     session.add(channel)
@@ -313,6 +366,8 @@ def update_channel(
     channel = _channel_or_404(session, channel_id)
     before = _audited(channel)
     config = _config_or_422(session, body.config_id)
+    if body.credentials and channel.kind == "web":
+        raise HTTPException(status_code=422, detail="O chat do site não tem credencial")
     if body.credentials:
         # troca só os campos enviados e mantém os outros da credencial atual
         merged = {**decrypt_json(channel.credentials_encrypted), **body.credentials}
@@ -339,6 +394,12 @@ def update_channel(
         channel.transcription_model = body.transcription_model
     if "business_account_id" in given:
         channel.business_account_id = body.business_account_id
+    if channel.kind == "web" or body.web_settings is not None:
+        # conferido mesmo sem mudar as opções: o agente ligado pode ter mudado
+        current = WebSettings.model_validate(channel.web_settings) if channel.web_settings else None
+        web_settings = body.web_settings or current
+        _web_options(session, channel.kind, web_settings, config)
+        channel.web_settings = web_settings.model_dump() if web_settings else None
     note(request, before=before, after=_audited(channel))
     session.commit()
     session.refresh(channel)
@@ -352,10 +413,52 @@ def delete_channel(channel_id: UUID, session: SessionDep) -> Response:
     return Response(status_code=204)
 
 
+def _site_channel_or_409(session: SessionDep, channel_id: UUID) -> Channel:
+    channel = _channel_or_404(session, channel_id)
+    if channel.kind != "web":
+        raise HTTPException(status_code=409, detail="Só o chat do site identifica pessoas assim")
+    return channel
+
+
+@router.post("/{channel_id}/identity-key", response_model=IdentityKey)
+def create_identity_key(channel_id: UUID, request: Request, session: SessionDep) -> IdentityKey:
+    """Cria ou troca a chave com que o servidor do site assina o id da pessoa (ADR-0060).
+
+    A anterior para de valer na hora, e quem entrou com ela precisa entrar de novo.
+    """
+    channel = _site_channel_or_409(session, channel_id)
+    try:
+        key = new_identity_key(channel)
+    except SecretsKeyMissing as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    end_identified(session, channel_id)
+    note(request, identity_key="trocada")
+    session.commit()
+    return IdentityKey(identity_key=key)
+
+
+@router.delete("/{channel_id}/identity-key", status_code=204)
+def delete_identity_key(channel_id: UUID, request: Request, session: SessionDep) -> Response:
+    """Desliga a identificação: o chat do site volta a ter só visitantes anônimos."""
+    channel = _site_channel_or_409(session, channel_id)
+    channel.credentials_encrypted = _seal({})
+    end_identified(session, channel_id)
+    note(request, identity_key="removida")
+    session.commit()
+    return Response(status_code=204)
+
+
 @router.post("/{channel_id}/test", response_model=ChannelTest)
 def test_channel(channel_id: UUID, session: SessionDep) -> ChannelTest:
     """Confere a credencial no provedor sem mandar mensagem a ninguém."""
     channel = _channel_or_404(session, channel_id)
+    if channel.kind == "web":
+        return ChannelTest(
+            ok=channel.enabled,
+            detail="Ligado. Confira abrindo o chat em um dos endereços liberados"
+            if channel.enabled
+            else "O canal está desligado",
+        )
     credentials = decrypt_json(channel.credentials_encrypted)
     try:
         with providers._http() as client:

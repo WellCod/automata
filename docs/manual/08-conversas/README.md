@@ -1,6 +1,6 @@
 ---
 tags: [módulo, conversas, memória, canais]
-adrs: [0019, 0025, 0035, 0044, 0045, 0051, 0054, 0061]
+adrs: [0019, 0025, 0035, 0044, 0045, 0051, 0054, 0060, 0061]
 ---
 
 # 08 · Conversas
@@ -13,7 +13,7 @@ Este módulo cobre tudo o que faz um agente **conversar** em vez de responder me
 
 - **Memória da conversa.** O agente leva ao modelo as últimas 5 trocas da mesma conversa. Quando a conversa fica grande, pode **compactar**: as trocas antigas viram um resumo.
 - **Memória do usuário.** Opcionalmente, o agente lembra fatos sobre a pessoa de uma conversa para outra ("prefere ser atendido por e-mail"). Cada agente só lê o que ele mesmo guardou, os dados pessoais são mascarados antes de gravar e a memória vence num prazo.
-- **Canais.** Um agente, time ou workflow publicado atende no **WhatsApp** e no **Slack**. Cada pessoa vira uma conversa com histórico e memória próprios.
+- **Canais.** Um agente, time ou workflow publicado atende no **WhatsApp**, no **Slack** e no **chat do site** da empresa. Cada pessoa vira uma conversa com histórico e memória próprios.
 - **Atendente.** Quando o cliente pede uma pessoa, quando o agente decide transferir ou quando uma ferramenta espera aprovação, a conversa vai para a fila **Conversas**, onde alguém da equipe assume e responde pelo próprio canal.
 
 No WhatsApp, o owner pode ligar a **transcrição de áudio**: a mensagem de voz vira texto e segue como qualquer outra. E o atendente pode mandar um **modelo de mensagem** aprovado na Meta quando a janela de 24 horas fecha.
@@ -43,6 +43,10 @@ Na primeira mensagem do canal, o cliente é avisado de que fala com uma IA. Escr
 3. Ajuste a passagem para atendente (palavras como "atendente" e "humano", e a mensagem), o aviso de primeiro contato e as palavras de saída.
 4. Clique em **Testar** para conferir a credencial sem mandar mensagem.
 5. No provedor, aponte o webhook para `https://<painel>/hooks/channels/<id do canal>`.
+
+### Chat no site
+
+Em **Novo canal**, escolha **Chat no site**: endereços do site, aparência, limites e teto do mês. Salve e cole o trecho nas páginas. O passo a passo, com o CSP e a identificação de quem fez login, está em [`docs/chat-no-site.md`](../../chat-no-site.md).
 
 ### Áudio no WhatsApp
 
@@ -193,6 +197,29 @@ A reação é lida à parte das mensagens (`whatsapp_reactions`, `slack_reaction
 - **Slack:** as reações convivem. Vale a última entre 👍 e 👎; os outros emojis não contam, e tirar um polegar só desfaz a nota que ele deu.
 - **Repetição e ordem:** a hora do evento na origem decide. O evento repetido ou atrasado não troca um mais novo; a reação retirada fica gravada sem nota para o reenvio da antiga não a trazer de volta.
 
+### Chat do site
+
+O canal `web` usa a mesma fila, o mesmo aviso, a mesma passagem e a mesma palavra de saída. Só as pontas mudam: a mensagem entra por `/widget/{canal}`, e a entrega é a própria página buscar.
+
+```mermaid
+flowchart LR
+    S["Site do cliente<br/>widget.js"] -->|iframe| P["Painel<br/>/widget/{canal}"]
+    P -->|"site no Referer"| A["API<br/>/widget/{canal}"]
+    A -->|"prova de 1 h"| P
+    P -->|"mensagem"| A
+    A --> Q[Fila dos canais]
+    Q --> D[(Conversa no banco)]
+    D -->|"a página busca"| P
+```
+
+- **Origem:** o painel lê no `Referer` em que site a página abriu, a API confere na lista e devolve uma prova cifrada de 1 hora. Abrir a sessão exige a prova, e a lista é conferida de novo ali. O `frame-ancestors` da página traz só os sites do canal.
+- **Quem é a pessoa:** `web:<canal>:v:<sorteado>` é anônimo, e `web:<canal>:u:<id do site>`, identificado. O sorteio é da API, e o `u` só sai de uma assinatura conferida: um não vira o outro.
+- **Credencial:** vale 12 horas, só o hash fica em `widget_visitor`, e viaja num cabeçalho. A página a guarda no `sessionStorage` do `iframe`.
+- **Memória** só para o identificado.
+- **O que a página mostra:** mensagens do visitante, do agente e do atendente. Motivo interno, modelo e erro ficam na API. Nome do atendente também.
+- **Busca das respostas:** a cada 2 segundos esperando, 3 com atendente e 15 parada. Fechada ou em segundo plano, para.
+- **Limites e teto:** [módulo 10](../10-custo-e-orcamento/README.md#teto-do-chat-do-site).
+
 ### Limite por remetente
 
 O canal pode ter um limite de gasto por pessoa no mês. Quem passa dele recebe uma frase sem valores, e o resto do canal segue atendendo ([módulo 10](../10-custo-e-orcamento/README.md#limite-por-pessoa)).
@@ -217,9 +244,12 @@ Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso
 | Dias de conversa e atendente | `api/app/channels/activity.py`, `api/app/models/channel_activity.py` |
 | Canal: áudio até o texto | `api/app/channels/audio.py` (Meta, OpenAI, duração, orçamento), `voice.py` (fila) |
 | Canal: janela de 24 horas e modelos | `api/app/channels/window.py`, `templates.py` |
+| Chat do site: sessão, origem e identidade | `api/app/widget/visitors.py`, `api/app/models/widget.py`, `api/app/schemas/widget.py` |
+| Chat do site: conversa, titular e rotas | `api/app/widget/chat.py`, `subject.py`, `api/app/routers/widget_public.py` |
+| Chat do site: script e página | `web/public/widget.js`, `widget-chat.js`, `widget-chat.css`, `web/src/app/widget/[id]/route.ts`, `site-chat-settings.tsx` |
 | Reações como avaliação | `api/app/channels/reactions.py`, `api/app/feedback.py` |
 | Webhook, cadastro e fila do atendente | `api/app/routers/channel_hooks.py`, `channels.py`, `conversations.py` |
-| Modelos e migrations | `api/app/models/channel.py`; `0058` (canais), `0060` (aviso e saída), `0091` (áudio e modelos) |
+| Modelos e migrations | `api/app/models/channel.py`; `0058` (canais), `0060` (aviso e saída), `0091` (áudio e modelos), `0093` (chat do site) |
 | Painel | `conversation-editor.tsx`, `memory-editor.tsx`, `memories-panel.tsx`, `template-sender.tsx`, `web/src/app/{canais,conversas,minhas-memorias}/`, `web/src/app/hooks/channels/[id]/route.ts` |
 
 ## 6. Decisões
@@ -232,10 +262,25 @@ Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso
 | [0044](../../adr/0044-canais-de-conversa-e-atendente.md) | Canal próprio por cadastro, webhook assinado, sessão = conversa, passagem para atendente | Interfaces do Agno (agente fixo no boot, credencial no ambiente); helpdesk externo |
 | 0051 (Fase 60) | A tabela de mensagens é a fila, com uma resposta por vez em cada conversa e teto por processo | Fila do Agno no Redis (opcional na instância); uma conexão do pool por resposta |
 | [0057](../../adr/0057-workflow-para-fora-e-webhook-de-saida.md) | Workflow no canal, com aviso na revisão e entrega a partir do banco | Só quem pausou entrega; passar para atendente toda revisão |
+| [0060](../../adr/0060-widget-de-chat.md) | Chat do site como canal, num `iframe`, com a credencial em cabeçalho | Desenhar o chat na página do cliente; cookie de terceiros |
 | [0061](../../adr/0061-audio-e-modelos-no-whatsapp.md) | Transcrição opcional por canal; modelo aprovado enviado só pelo atendente | Transcrever sempre; criar modelo pelo painel |
 | [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | `end_user` no token de integração; aviso de IA e palavra de saída | — |
 
 ## 7. Problemas e bugs que resolvemos
+
+### Visitante do site com id enorme e resposta com asteriscos
+
+- **Sintoma:** em Conversas, o atendente via `web:<canal>:v:<código>` no lugar do nome, e o visitante lia `**Troca e devolução**` com os asteriscos.
+- **Causa:** a tela mostrava o id cru, e o chat do site e o link de teste tratavam a resposta do modelo só como texto.
+- **Solução:** a lista mostra "Visitante" e o começo do código (ou o id que o site informou), com o id inteiro na conversa aberta, que é o que a página Titulares pede. As duas páginas públicas aplicam só o negrito; o resto da marcação e qualquer HTML continuam como texto. No WhatsApp e no Slack, o envio troca `**texto**` por `*texto*`, que é o negrito deles; o texto gravado não muda.
+- **Onde:** `personLabel` em `web/src/lib/api/channels.ts`, `web/public/widget-chat.js`, `web/src/components/share-chat.tsx` e `_single_star_bold`, em `api/app/channels/providers.py`.
+
+### Erro interno do modelo enviado como resposta
+
+- **Sintoma:** com o provedor do modelo fora do ar, a pessoa recebia no WhatsApp ou no Slack o texto do erro, e não o aviso para tentar de novo.
+- **Causa:** o Agno não levanta exceção quando o modelo falha: devolve o erro como texto do run, e o canal o tratava como resposta.
+- **Solução:** run que termina em erro vira o aviso de falha, em agente, time e workflow. A mensagem de guardrail e a de orçamento continuam saindo, porque são escritas para quem lê.
+- **Onde:** `_answer`, em `api/app/channels/service.py`, com teste nos três canais.
 
 ### Rajada de mensagens respondida fora de ordem
 
@@ -249,6 +294,18 @@ Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso
 - **Causa:** só a primeira mensagem do turno guardava que o modelo já tinha sido chamado. Se a API caísse ali, a retomada tratava as outras como não vistas e respondia de novo.
 - **Solução:** a marca (`meta.model_started`) vai em todas as mensagens do turno, e a queda vira falha para o turno inteiro.
 - **Onde:** Fase 60.
+
+### Recomeçar a conversa do site abria uma página negada
+
+- **Sintoma:** no chat do site, "Começar outra conversa" mostrava uma página de erro. Só aparecia num navegador de verdade, não no jsdom.
+- **Causa:** o botão recarregava a página do `iframe`. Recarregada por dentro, ela não manda o `Referer` do site, que é a prova de onde abriu, e o painel a negava.
+- **Correção:** a página pede ao script do site que recrie o `iframe` (`automata:open`).
+
+### Erro do provedor mostrado ao visitante do site
+
+- **Sintoma:** com o modelo fora do ar, o visitante lia o texto interno do erro.
+- **Causa:** o Agno termina o run com `status = error` e põe a mensagem do erro no conteúdo. O bloqueio de guardrail termina igual, com um texto que é para o visitante.
+- **Correção:** no canal do site, o run com erro só vira resposta se o tracking o gravou como `blocked`; senão sai o aviso de falha.
 
 ### Canal parado sem ninguém saber
 
@@ -365,6 +422,9 @@ O prazo também podia vencer durante a montagem do agente. A reserva da mensagem
 - **Workflow decidido depois da janela de 24 horas:** a resposta falha. Só o atendente manda modelo.
 - **Modelos do WhatsApp:** até 1.000 lidos por conta, sem mídia nem variável em botão. O que a Meta cobra pelo envio não entra no custo.
 - **Nada conferido com conta real:** o host da mídia e o formato dos modelos vêm da documentação da Meta de 2026-12-23.
+- **Chat do site aberto a programas:** a lista de sites não segura um cliente HTTP forjado, e o visitante anônimo recomeça como outro. O teto do canal é o que limita o gasto.
+- **Resposta do atendente depois de a aba fechar:** o anônimo não a vê. A tela avisa quando a sessão terminou.
+- **Últimas 100 mensagens** na janela do site, sem anexo e sem stream.
 - **Reação sem comentário:** o canal só dá a nota. Com 👍 e 👎 ao mesmo tempo no Slack, tirar o último não devolve a nota do primeiro.
 - **Sem aprovação pelo canal:** run pausado por ferramenta vai para o atendente, e revisão de workflow se decide no painel.
 - **Revisão com o laço da API desligado** (`EVAL_SCHEDULER_ENABLED=false`): só entrega quando a decisão chega neste processo. Prazo vencido e outra réplica dependem do laço.
@@ -384,6 +444,8 @@ O prazo também podia vencer durante a montagem do agente. A reserva da mensagem
 | `api/tests/test_channels.py`, `test_evals_canais.py` | Cadastro, assinatura, reenvio, passagem pelos três caminhos, atendente, "SAIR", remetente da thread, mensagem presa, canário por pessoa, time no Slack |
 | `api/tests/test_audio_no_whatsapp.py` | Desligado por padrão, token só para a Meta, tetos de bytes e duração, custo do agente e da pessoa, orçamento estourado, reenvio e queda sem cobrar duas vezes, aviso, "sair" falado, exclusão no meio |
 | `api/tests/test_modelos_de_mensagem.py` | Só aprovados, paginação e teto, formatos não suportados, variáveis conferidas na API, janela, clique repetido, quem saiu, trilha sem as variáveis |
+| `api/tests/test_chat_do_site.py` | Origem, sessão, isolamento entre visitantes e canais, assinatura e reuso, memória só do identificado, atendente, revisão, "sair", titular, retenção, limites e teto com respostas simultâneas |
+| `web/src/test/widget-routes.test.ts`, `widget-script.test.ts`, `widget-page.test.ts`, `site-chat-settings.test.tsx` | Cabeçalhos da página e dos caminhos parecidos, cookie do painel fora do repasse, origem do `postMessage`, texto do modelo sem HTML, cadastro no painel |
 | `api/tests/test_canal_workflow.py` | Workflow no canal: aviso, resposta única depois da decisão, outra réplica, recusa, prazo, cancelamento, atendente, thread com duas pessoas |
 | `api/tests/test_avaliacao_canal.py` | Reação avalia, troca e desfaz sem virar mensagem nem run, só de quem perguntou |
 | `web/src/test/channel-hooks-route.test.ts`, `conversations.test.tsx`, `memory.test.tsx`, `conversation.test.tsx` | Repasse do webhook, fila do atendente, modelo fora da janela, transcrição no canal, memória e compactação no editor |

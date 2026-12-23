@@ -16,7 +16,7 @@ Toda conversa com um agente guarda dados de uma pessoa: o que ela escreveu, a me
 | O owner, em nome de alguém | Página **Titulares** |
 | Um sistema integrado, pelos próprios dados | API, com token de integração |
 | O próprio usuário do painel | **Meus dados** |
-| O cliente no WhatsApp ou Slack | Escrevendo "sair" |
+| O cliente no WhatsApp, no Slack ou no chat do site | Escrevendo "sair" |
 
 A cópia fica 7 dias para baixar. A exclusão apaga a conversa e troca o id por um **pseudônimo** onde o número ainda conta (consumo, custo, métricas). Todo pedido tem prazo legal, 15 dias por padrão, e a plataforma avisa quando ele falha ou está para vencer. A exclusão concluída tem um **comprovante** para baixar, imprimir e guardar.
 
@@ -33,7 +33,7 @@ Por fora dos pedidos, a instância pode apagar sozinha as conversas antigas (**r
 
 ### Owner, pela página Titulares
 
-1. Digite o id do titular. Para quem usa o painel é o id do usuário (UUID); no WhatsApp, `whatsapp:<número>`; no Slack, `slack:<usuário>`; num link de teste, o código `share:…` que a página mostra; para uma integração, `integration:<id>`, que não muda quando a credencial é renovada. Se a pessoa tem mais de um id, **Adicionar outro id** junta até 10 no mesmo pedido.
+1. Digite o id do titular. Para quem usa o painel é o id do usuário (UUID); no WhatsApp, `whatsapp:<número>`; no Slack, `slack:<usuário>`; num link de teste, o código `share:…` que a página mostra; no chat do site, o código `web:…` que a janela mostra em **Seus dados**; para uma integração, `integration:<id>`, que não muda quando a credencial é renovada. Se a pessoa tem mais de um id, **Adicionar outro id** junta até 10 no mesmo pedido.
 2. **Consultar** mostra quantos registros existem, por tabela e por id. Id sem nada guardado aparece como tal: confira se foi digitado certo. Id com formato errado é apontado.
 3. **Exportar** gera o arquivo em segundo plano; baixe na lista de pedidos em até 7 dias.
 4. **Apagar** exige digitar os ids de novo, um por linha. A página espera o pedido terminar e reconta.
@@ -73,7 +73,7 @@ flowchart TB
 
 ### O titular
 
-É o `user_id` gravado no run. O formato depende da origem: UUID do usuário do painel, `whatsapp:<número>`, `slack:<usuário>` ou `integration:<id>` (o Agno força o `sub` do token como usuário). A memória e o histórico vinculado de um usuário final de integração usam o titular `integration:<id>:<end_user>` ([módulo 08](../08-conversas/README.md#memória-do-usuário)).
+É o `user_id` gravado no run. O formato depende da origem: UUID do usuário do painel, `whatsapp:<número>`, `slack:<usuário>`, `web:<canal>:v:<visitante>` ou `web:<canal>:u:<id no site>` no chat do site, ou `integration:<id>` (o Agno força o `sub` do token como usuário). A memória e o histórico vinculado de um usuário final de integração usam o titular `integration:<id>:<end_user>` ([módulo 08](../08-conversas/README.md#memória-do-usuário)).
 
 ### Pedido com vários ids
 
@@ -111,6 +111,8 @@ Quem tem conta no painel tem também as **sessões** ([módulo 11](../11-acesso-
 
 Quem conversou por um **link de teste** ([módulo 07](../07-testes-e-evals/README.md#link-de-teste)) entra também com a visita (`share_visitor`), sem o hash da credencial. A exclusão fecha a visita, cancela a resposta em andamento e espera ela terminar antes de apagar. As mensagens e o custo gastos não voltam ao link.
 
+Quem conversou no **chat do site** ([módulo 08](../08-conversas/README.md#chat-do-site)) entra com as sessões (`widget_visitor`), sem o hash da credencial. A exclusão encerra as sessões antes de apagar, e o identificado só volta a entrar quando ela termina.
+
 ### Refazer
 
 `POST /data-subject-requests/{id}/retry` precisa do id em claro, que o pedido não guarda. Ele vem de quem está pedindo ou do dado que ainda existe: a exclusão que falhou deixou linhas com o id, e o sha256 inteiro igual garante que é a mesma pessoa (`find_subject_ids`). Sem nada achado, a rota responde 422 e aceita o id digitado, conferido com o hash.
@@ -137,6 +139,7 @@ Uma vez por dia, com prazo maior que zero:
 - apaga mensagens de canal e conversas vazias;
 - apaga as perguntas sem resposta que não se repetiram no prazo;
 - apaga as visitas paradas de links de teste;
+- apaga as sessões vencidas do chat do site;
 - nas avaliações, limpa a pessoa e o comentário e mantém a nota.
 
 ### Redação
@@ -157,6 +160,7 @@ Uma vez por dia, com prazo maior que zero:
 | Comprovante de exclusão | `api/app/erasure_receipt.py` |
 | Canais no titular e "sair" | `api/app/channels/subject.py`, `channels/service.py` (`wants_out`) |
 | Visitante de link de teste no titular | `api/app/share/subject.py` |
+| Visitante do chat do site no titular | `api/app/widget/subject.py` |
 | Modelo | `api/app/models/data_subject.py` |
 | Retenção | `api/app/retention.py` |
 | Redação | `api/app/privacy.py`, `runtime_privacy.py`, `logging_config.py`, `trace_storage.py`, `telemetry.py` |
@@ -270,6 +274,7 @@ O limite por pessoa segue a mesma regra: a exclusão apaga o `person_key` dos me
 - **Refazer sem o id** depende de ainda haver dado com ele em claro. Usuário final de integração sem memória gravada só tem hash na instância: o painel pede o id.
 - **Comprovante** relata o que a instância registrou. Não é assinado nem afirma conformidade com a lei.
 - **Clientes finais de uma integração:** apagar `integration:<id>` apaga as conversas de todos os clientes daquela integração; a memória `integration:<id>:<end_user>` só sai pelo owner.
+- **Visitante anônimo do chat do site** também só é achado pelo código da janela. O id some com a aba, e quem não o copiou não consegue pedir.
 - **Visitante de link de teste** só é achado pelo código que a página mostrou a ele: sem conta, não há outro jeito de ligar a pessoa à conversa.
 - **Pseudônimo e hash** são sha256 sem sal; um telefone é reversível por força bruta, e o hash fica para sempre no histórico de pedidos.
 - **A exportação não é cópia integral:** diagnósticos saem mascarados e a trilha de ações da pessoa não entra.

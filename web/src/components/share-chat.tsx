@@ -310,6 +310,14 @@ function Conversation({
   );
 }
 
+/** Aplica o **negrito** da resposta do modelo; o resto da marcação fica como texto. */
+function withBold(text: string) {
+  // o grupo capturado cai nas posições ímpares do split
+  return text
+    .split(/\*\*([^*\n]+)\*\*/)
+    .map((part, index) => (index % 2 ? <strong key={index}>{part}</strong> : part));
+}
+
 function Bubble({ text, own = false }: { text: string; own?: boolean }) {
   return (
     <div
@@ -318,7 +326,7 @@ function Bubble({ text, own = false }: { text: string; own?: boolean }) {
       }`}
     >
       <span className="sr-only">{own ? "Você: " : "Resposta: "}</span>
-      {text}
+      {own ? text : withBold(text)}
     </div>
   );
 }

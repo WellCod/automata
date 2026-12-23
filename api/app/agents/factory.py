@@ -31,6 +31,7 @@ from app.agents.run_usage import InterruptedUsage
 from app.agents.tracking import ApprovalPolicies, TrackedAgent, TrackedTeam
 from app.budget import BudgetGuardrail, budget_model_ids, hard_limit
 from app.caller_budget import CallerBudgetGuardrail
+from app.channels.budget import ChannelBudgetGuardrail
 from app.db import get_engine
 from app.guardrails.input import BlockLog, input_guardrails
 from app.guardrails.instance import floor as instance_floor
@@ -103,7 +104,7 @@ class ResolvedVersion:
 class SuiteOverrides:
     """O que a suíte (ADR-0064) e o link de teste (ADR-0059) trocam na versão testada.
 
-    Conversa real nunca recebe isto.
+    Conversa real só recebe o `max_run_cost_usd`, no chat do site (ADR-0060).
     """
 
     # nome da ferramenta MCP com o prefixo do servidor → resposta fixa do caso
@@ -326,6 +327,7 @@ def pre_hooks_for(
         hooks.append(PersonBudgetGuardrail(blocks, model_ids=ids))
         hooks.append(InstanceBudgetGuardrail(blocks, model_ids=ids))
         hooks.append(ShareBudgetGuardrail(blocks, model_ids=ids))
+        hooks.append(ChannelBudgetGuardrail(blocks, model_ids=ids))
     hooks.extend(input_guardrails(resolved.payload.guardrails, blocks, config_id))
     return hooks or None
 

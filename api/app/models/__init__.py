@@ -30,6 +30,7 @@ from app.models.run import AgentRun
 from app.models.share import ShareLink, ShareVisitor
 from app.models.usage import UsageEvent
 from app.models.user import User, UserInvite, UserRole, UserSession
+from app.models.widget import WidgetVisitor
 
 __all__ = [
     "AuditEvent",
@@ -84,4 +85,5 @@ __all__ = [
     "UserInvite",
     "UserRole",
     "UserSession",
+    "WidgetVisitor",
 ]

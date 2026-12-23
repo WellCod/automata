@@ -11,7 +11,7 @@ export default function AuditPage() {
         {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- download pela rota do BFF */}
         <a
           href="/api/api/v1/audit/export"
-          className="text-muted-foreground hover:text-foreground text-[12px]"
+          className="text-muted-foreground hover:text-foreground inline-flex min-h-6 items-center text-[12px]"
         >
           Exportar CSV
         </a>

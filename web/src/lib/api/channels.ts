@@ -7,6 +7,7 @@ import type { components } from "@/lib/api/schema.d.ts";
 
 export type Channel = components["schemas"]["ChannelResponse"];
 export type ChannelInput = components["schemas"]["ChannelInput"];
+export type WebSettings = components["schemas"]["WebSettings"];
 export type ChannelUpdate = components["schemas"]["ChannelUpdate"];
 export type ConversationSummary = components["schemas"]["ConversationSummary"];
 export type ConversationDetail = components["schemas"]["ConversationDetail"];
@@ -26,9 +27,15 @@ export const CREDENTIAL_FIELDS: Record<string, { key: string; label: string }[]>
     { key: "bot_token", label: "Bot token (xoxb-…)" },
     { key: "signing_secret", label: "Signing secret" },
   ],
+  // o chat do site não tem provedor (ADR-0060)
+  web: [],
 };
 
-export const KIND_LABEL: Record<string, string> = { whatsapp: "WhatsApp", slack: "Slack" };
+export const KIND_LABEL: Record<string, string> = {
+  whatsapp: "WhatsApp",
+  slack: "Slack",
+  web: "Site",
+};
 
 export function useChannels() {
   return useQuery({
@@ -178,4 +185,14 @@ export function useConversationAction(id: string) {
       void queryClient.invalidateQueries({ queryKey: ["conversations"] });
     },
   });
+}
+
+/**
+ * Nome curto de quem fala. No chat do site o id leva o canal e um código sorteado
+ * (`web:<canal>:v:<visitante>`) ou o id que o site informou (`web:<canal>:u:<id>`).
+ */
+export function personLabel(userId: string): string {
+  const parts = /^web:[^:]+:([vu]):(.+)$/.exec(userId);
+  if (!parts) return userId;
+  return parts[1] === "u" ? parts[2] : `Visitante ${parts[2].slice(0, 8)}`;
 }
