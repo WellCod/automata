@@ -13,7 +13,7 @@ Este módulo cobre tudo o que faz um agente **conversar** em vez de responder me
 
 - **Memória da conversa.** O agente leva ao modelo as últimas 5 trocas da mesma conversa. Quando a conversa fica grande, pode **compactar**: as trocas antigas viram um resumo.
 - **Memória do usuário.** Opcionalmente, o agente lembra fatos sobre a pessoa de uma conversa para outra ("prefere ser atendido por e-mail"). Cada agente só lê o que ele mesmo guardou, os dados pessoais são mascarados antes de gravar e a memória vence num prazo.
-- **Canais.** Um agente ou time publicado atende no **WhatsApp** e no **Slack**. Cada pessoa vira uma conversa com histórico e memória próprios.
+- **Canais.** Um agente, time ou workflow publicado atende no **WhatsApp** e no **Slack**. Cada pessoa vira uma conversa com histórico e memória próprios.
 - **Atendente.** Quando o cliente pede uma pessoa, quando o agente decide transferir ou quando uma ferramenta espera aprovação, a conversa vai para a fila **Conversas**, onde alguém da equipe assume e responde pelo próprio canal.
 
 Na primeira mensagem do canal, o cliente é avisado de que fala com uma IA. Escrevendo "SAIR", a conversa acaba e os dados dele são apagados.
@@ -36,8 +36,8 @@ Na primeira mensagem do canal, o cliente é avisado de que fala com uma IA. Escr
 
 ### Canal
 
-1. Publique o agente ou o time.
-2. Em **Canais** (owner), clique em **Novo canal**, escolha WhatsApp ou Slack, cole as credenciais do provedor e escolha o agente.
+1. Publique o agente, o time ou o workflow.
+2. Em **Canais** (owner), clique em **Novo canal**, escolha WhatsApp ou Slack, cole as credenciais do provedor e escolha quem responde.
 3. Ajuste a passagem para atendente (palavras como "atendente" e "humano", e a mensagem), o aviso de primeiro contato e as palavras de saída.
 4. Clique em **Testar** para conferir a credencial sem mandar mensagem.
 5. No provedor, aponte o webhook para `https://<painel>/hooks/channels/<id do canal>`.
@@ -104,7 +104,7 @@ flowchart TB
     D -->|acima do limite| L[ignored]
     D -->|com atendente| F[Espera a pessoa]
     D -->|com o agente| Q["drain: um turno por vez<br/>na conversa"]
-    Q --> A["answer: agente ou time<br/>session_id = conversa"]
+    Q --> A["answer: agente, time ou workflow<br/>session_id = conversa"]
     A -->|chegou mais mensagem| Q
 ```
 
@@ -117,8 +117,26 @@ flowchart TB
 5. O agente é montado com canário, a memória do remetente e a sessão da conversa. Com a passagem ligada, ganha a ferramenta `transferir_para_atendente`. Se uma pessoa da equipe já falou nesta conversa, as últimas 20 falas dela entram no contexto do agente, com dado pessoal mascarado.
 6. A resposta passa pela máscara de dados. Se a conversa mudou de estado enquanto o agente pensava, a resposta não sai.
 7. O run pausado por confirmação de ferramenta passa a conversa ao atendente: não há como aprovar pelo canal.
-8. Mensagem presa (API caiu depois do 200): o poller retoma a partir de 2 minutos, com `SKIP LOCKED`; depois de 1 hora vira falha, menos o pedido de saída ou de atendente, que é cumprido. Por isso toda mensagem tratada sai de `received`: `answered` (o agente respondeu), `attendant` (ficou para uma pessoa), `ignored` com o motivo ou `failed`.
+8. Mensagem presa (API caiu depois do 200): o poller retoma a partir de 2 minutos, com `SKIP LOCKED`; depois de 1 hora vira falha, menos o pedido de saída ou de atendente, que é cumprido. Por isso toda mensagem tratada sai de `received`: `answered` (o agente respondeu), `attendant` (ficou para uma pessoa), `ignored` com o motivo, `review` (espera uma revisão humana) ou `failed`.
 9. O WhatsApp aceita o envio e pode recusar a entrega depois. O webhook de status marca a mensagem como `failed` com o motivo, e o atendente vê na conversa.
+
+### Workflow com revisão humana
+
+1. O run para na revisão. A mensagem fica em `review`, a pessoa recebe um aviso de que a resposta depende de uma conferência, e a pendência aparece em **Aprovações**. A conversa continua com o agente: mensagem nova começa outro run.
+2. Quem retoma o run tenta entregar na hora. O poller confere a cada minuto as mensagens em `review` cujo run já saiu da pausa, então a decisão pode chegar em qualquer réplica.
+3. A trava da conversa e a troca de `review` por `processing` deixam só uma entrega acontecer.
+
+| Desfecho | O que a pessoa recebe |
+|---|---|
+| Aprovado, com ou sem edição | A resposta do workflow |
+| Recusado com "encerra o fluxo" | Que a equipe não seguiu com a resposta |
+| Prazo vencido | Que a conferência não saiu a tempo |
+| Cancelado | Que o pedido foi cancelado |
+| Erro, ou run que não chegou ao banco em 1 hora | O aviso de falha |
+
+Com uma pessoa da equipe na conversa, nada disso sai: a resposta fica registrada com o motivo. Um titular em exclusão também não recebe.
+
+O workflow tem 300 segundos por mensagem, contra 90 do agente, e não ganha a ferramenta `transferir_para_atendente`: a passagem é pela palavra do cliente ou por quem assume no painel.
 
 ### Conversas sem atendente
 
@@ -150,6 +168,7 @@ Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso
 | Schemas | `api/app/schemas/config.py` (`ConversationSettings`, `MemorySettings`) |
 | Canal: provedores e envio | `api/app/channels/providers.py` |
 | Canal: processamento, passagem, saída | `api/app/channels/service.py` |
+| Canal: resposta depois da revisão | `api/app/channels/reviews.py` |
 | Dias de conversa e atendente | `api/app/channels/activity.py`, `api/app/models/channel_activity.py` |
 | Reações como avaliação | `api/app/channels/reactions.py`, `api/app/feedback.py` |
 | Webhook, cadastro e fila do atendente | `api/app/routers/channel_hooks.py`, `channels.py`, `conversations.py` |
@@ -165,6 +184,7 @@ Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso
 | [0035](../../adr/0035-memoria-e-conversa-em-time.md) | Memória no time por `team_id`; modelo próprio do resumo | Memória por membro; dividir entre agente e time |
 | [0044](../../adr/0044-canais-de-conversa-e-atendente.md) | Canal próprio por cadastro, webhook assinado, sessão = conversa, passagem para atendente | Interfaces do Agno (agente fixo no boot, credencial no ambiente); helpdesk externo |
 | 0051 (Fase 60) | A tabela de mensagens é a fila, com uma resposta por vez em cada conversa e teto por processo | Fila do Agno no Redis (opcional na instância); uma conexão do pool por resposta |
+| [0057](../../adr/0057-workflow-para-fora-e-webhook-de-saida.md) | Workflow no canal, com aviso na revisão e entrega a partir do banco | Só quem pausou entrega; passar para atendente toda revisão |
 | [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | `end_user` no token de integração; aviso de IA e palavra de saída | — |
 
 ## 7. Problemas e bugs que resolvemos
@@ -291,9 +311,11 @@ O prazo também podia vencer durante a montagem do agente. A reserva da mensagem
 - **Workflow sem memória**, nem nas etapas: a factory do workflow não passa o dono da memória aos agentes delas.
 - **Prazo da memória** pela versão vigente: config só com rascunho nunca expira; o prazo conta da última atualização, e ler não renova.
 - **Encerrar não abre conversa nova:** a próxima mensagem volta ao agente com a mesma sessão e o mesmo histórico. Só "SAIR" apaga.
-- **Canal só texto**, só agente e time, sem template do WhatsApp: resposta do atendente fora da janela de 24 horas falha.
+- **Canal só texto**, sem template do WhatsApp: resposta do atendente fora da janela de 24 horas falha, e a resposta de um workflow decidido depois disso também.
 - **Reação sem comentário:** o canal só dá a nota. Com 👍 e 👎 ao mesmo tempo no Slack, tirar o último não devolve a nota do primeiro.
-- **Sem aprovação pelo canal:** run pausado vai sempre para o atendente.
+- **Sem aprovação pelo canal:** run pausado por ferramenta vai para o atendente, e revisão de workflow se decide no painel.
+- **Revisão com o laço da API desligado** (`EVAL_SCHEDULER_ENABLED=false`): só entrega quando a decisão chega neste processo. Prazo vencido e outra réplica dependem do laço.
+- **Queda no meio da entrega** da resposta revisada deixa a mensagem como falha, sem repetir: não dá para saber se ela saiu.
 - **Titular em thread do Slack:** as mensagens de B numa thread aberta por A ficam na conversa de A.
 
 ## 9. Como testar
@@ -307,5 +329,6 @@ O prazo também podia vencer durante a montagem do agente. A reserva da mensagem
 | `api/tests/test_padroes_seguros.py` | Memória por usuário final do integrador |
 | `api/tests/test_canais_fila.py` | Gravação antes do 200, turno único em ordem, teto, "sair" e atendente acima do limite, aviso de IA, entrega recusada, contexto do atendente |
 | `api/tests/test_channels.py`, `test_evals_canais.py` | Cadastro, assinatura, reenvio, passagem pelos três caminhos, atendente, "SAIR", remetente da thread, mensagem presa, canário por pessoa, time no Slack |
+| `api/tests/test_canal_workflow.py` | Workflow no canal: aviso, resposta única depois da decisão, outra réplica, recusa, prazo, cancelamento, atendente, thread com duas pessoas |
 | `api/tests/test_avaliacao_canal.py` | Reação avalia, troca e desfaz sem virar mensagem nem run, só de quem perguntou |
 | `web/src/test/channel-hooks-route.test.ts`, `conversations.test.tsx`, `memory.test.tsx`, `conversation.test.tsx` | Repasse do webhook, fila do atendente, memória e compactação no editor |

@@ -55,6 +55,10 @@ Num laço do nível principal com uma etapa só, a revisão pode ser **por volta
 
 A pendência aparece em **Aprovações** e no próprio modo teste. Cada pessoa vê as suas; o owner vê todas. O histórico de decisões (quem, quando, motivo, antes e depois) fica no run.
 
+### Usar fora do painel
+
+O workflow publicado entra num **token de integração** ([módulo 13](../13-integracoes/README.md)) e num **canal** de WhatsApp ou Slack ([módulo 08](../08-conversas/README.md)). Com revisão humana, quem escreveu no canal recebe um aviso de que a resposta depende de uma conferência, e a resposta sai quando a decisão chegar.
+
 ## 4. Como funciona por dentro
 
 ### Do payload aos objetos do Agno
@@ -117,6 +121,8 @@ sequenceDiagram
 - A decisão passa pela rota `continue` do próprio AgentOS. Antes de retomar, `record_reviews` grava no `review_log` quem decidiu, lido do token, e o "antes" vindo da pendência gravada, nunca do corpo da requisição.
 - O prazo é conferido por um laço da API a cada 60 s, que cancela o run vencido e registra `timeout`. O Agno só confere o prazo quando alguém tenta continuar.
 
+- O `agent_run` segue `paused` enquanto o `continue` roda. O vencimento não cancela um run decidido há menos de uma hora: sem isso, uma decisão no último minuto podia ser vencida no meio da retomada.
+
 ### Limites conferidos ao salvar
 
 - Nome de etapa único na árvore inteira, porque o Agno indexa saídas por nome.
@@ -150,6 +156,7 @@ sequenceDiagram
 | [0022](../../adr/0022-suite-de-workflow-e-bloqueio.md) | Suíte de testes para workflow (módulo Testes) | — |
 | [0023](../../adr/0023-revisao-humana-no-workflow.md) | Revisão por etapa no payload, pendência resumida no run, decisão pela rota `continue` do AgentOS | Rota própria de aprovação (repetiria a autorização e criaria corrida); revisão dentro de contêineres |
 | [0028](../../adr/0028-revisao-humana-completa.md) | Saída editada, revisão por volta de laço e registro das decisões no próprio run | Tabela de auditoria separada; autor vindo do corpo (forjável) |
+| [0057](../../adr/0057-workflow-para-fora-e-webhook-de-saida.md) | Workflow em token de integração e em canal | Guardar a espera na memória do processo que pausou |
 | [0038](../../adr/0038-workflow-e-suite.md) | Roteador por regras, entrada por etapa, histórico | Roteador por CEL ou pelo modelo |
 
 ## 7. Problemas e bugs que resolvemos
@@ -247,6 +254,13 @@ sequenceDiagram
 - **Solução:** só o agente e o líder do time seguem o canário; o workflow recebe 422 se alguém tentar.
 - **Onde:** #325, Fase 49.
 
+### Retomada interrompida deixava o run pausado para sempre
+
+- **Sintoma:** se a conexão de quem aprovou caísse durante o `continue`, o run seguia `paused` e a pendência voltava a Aprovações.
+- **Causa:** o tracking gravava o cancelamento sem o id do run, porque o Agno ainda não tinha devolvido resposta.
+- **Solução:** o cancelamento usa o id recebido na chamada.
+- **Onde:** `api/app/agents/tracking.py`, Fase 63.
+
 ## 8. Limitações conhecidas
 
 - **Revisão humana:** só no nível principal; laço com revisão só com uma etapa; nada dentro de paralelo, condição ou roteador.
@@ -256,6 +270,7 @@ sequenceDiagram
 - **Regras por texto puro:** "não quero reembolso" casa com "contém reembolso", e "reembolsado" depende da grafia.
 - **Etapa bloqueada por guardrail** faz o run do workflow ficar `error`, não `blocked`; o run da etapa fica `blocked`.
 - **Retomada:** o `continue` usa a versão registrada na execução pausada, inclusive quando outra versão foi publicada depois de a revisão começar.
+- **Cancelar um run pausado** pela rota do AgentOS não muda o run: ele só termina com a decisão ou com o prazo. Revisão sem prazo pode esperar para sempre.
 - **Roteador no modo teste:** o progresso mostra o roteador e, abaixo dele, a etapa escolhida.
 - **Editor:** lista até 100 agentes e 100 times como executores.
 
