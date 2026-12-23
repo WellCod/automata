@@ -14,6 +14,9 @@ from app.routers import PROTECTED_ROUTERS
 # rotas da própria pessoa: qualquer token de usuário vale e a rota confere o dono
 EXCEPTIONS = {
     ("POST", "/api/v1/me/password"),
+    # sessões da própria pessoa: `_own_account` confere quem é, com teste em test_sessoes
+    ("DELETE", "/api/v1/me/sessions"),
+    ("DELETE", "/api/v1/me/sessions/{session_id}"),
     ("DELETE", "/api/v1/me/memories/{memory_id}"),
     ("DELETE", "/api/v1/me/memories"),
     # titular: a rota decide entre owner, token pelo próprio id e o próprio usuário

@@ -18,6 +18,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql.schema import MetaData
 
+from app import user_sessions
 from app.db import get_engine, one_of
 from app.models.data_subject import DataSubjectRequest
 from app.models.run import AgentRun
@@ -201,6 +202,10 @@ def inventory(user_id: str) -> dict[str, int]:
         from app.channels import subject as channel_subject
 
         counts["channel_messages"] = channel_subject.count(session, user_id)
+        account_id = _account_id(user_id)
+        counts["user_sessions"] = (
+            len(user_sessions.export(session, account_id)) if account_id else 0
+        )
     return counts
 
 
@@ -274,6 +279,11 @@ def build_export(user_id: str) -> dict[str, Any]:
 
         # conversas do WhatsApp e do Slack (ADR-0044)
         export_data["channel_conversations"] = channel_subject.export(session, user_id)
+        # onde a conta do painel foi aberta: navegador e rede do IP (ADR-0058)
+        account_id = _account_id(user_id)
+        export_data["user_sessions"] = (
+            user_sessions.export(session, account_id) if account_id else []
+        )
     return export_data
 
 
@@ -327,6 +337,7 @@ def run_export(request_id: UUID) -> None:
         payload = json.dumps(export_data, ensure_ascii=False, default=str).encode()
         counts = {key: len(rows) for key, rows in export_data["agno"].items()}
         counts["agent_runs"] = len(export_data["agent_runs"])
+        counts["user_sessions"] = len(export_data["user_sessions"])
         counts["usage_periods"] = len(export_data["usage"])
         with Session(get_engine()) as session:
             # só grava se a exclusão não zerou o pedido enquanto o arquivo era montado
@@ -538,6 +549,8 @@ def erase(user_id: str) -> dict[str, int]:
         from app.channels import subject as channel_subject
 
         counts["channel_conversations"] = channel_subject.erase(session, user_id)
+        account_id = _account_id(user_id)
+        counts["user_sessions"] = user_sessions.erase(session, account_id) if account_id else 0
         # o orçamento é configuração do owner: fica, com o pseudônimo no lugar do id. Apagar
         # deixava quem estourou o próprio orçamento pedir a exclusão e voltar a gastar (Fase 43)
         counts["caller_budget"] = 0

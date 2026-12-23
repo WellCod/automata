@@ -18,7 +18,7 @@ from typing import Any
 from uuid import UUID
 
 import jwt
-from sqlalchemy import ColumnElement, or_, select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
@@ -109,13 +109,20 @@ def _load_revoked() -> set[str]:
         revoked_integrations = select(IntegrationToken.jti).where(
             IntegrationToken.revoked_at.is_not(None), IntegrationToken.expires_at > now
         )
-        revoked_sessions = select(RevokedToken.jti).where(RevokedToken.expires_at > now)
+        # `revoked_at` no futuro é o token trocado na renovação, ainda na folga: quem aplica
+        # esse prazo é o `overlap_ends`, na hora certa e sem esperar a recarga
+        revoked_sessions = select(RevokedToken.jti).where(
+            RevokedToken.expires_at > now, RevokedToken.revoked_at <= func.now()
+        )
         return set(session.scalars(revoked_integrations)) | set(session.scalars(revoked_sessions))
 
 
 @dataclass
 class IntegrationAccess:
-    """O que as integrações podem hoje e até quando valem as credenciais já renovadas."""
+    """O que as integrações podem hoje e até quando valem os tokens já trocados.
+
+    Os trocados são credenciais de integração (ADR-0052) e tokens de sessão (ADR-0058).
+    """
 
     # sub da integração -> scopes atuais
     scopes: dict[str, list[str]] = field(default_factory=dict)
@@ -135,9 +142,15 @@ def _load_integration_access() -> IntegrationAccess:
                 IntegrationToken.overlap_ends_at.is_not(None), IntegrationToken.expires_at > now
             )
         )
+        # todos os não vencidos, e não só os futuros: um prazo que acaba entre esta consulta
+        # e a de `_load_revoked` ficaria fora das duas
+        retired_sessions = session.execute(
+            select(RevokedToken.jti, RevokedToken.revoked_at).where(RevokedToken.expires_at > now)
+        )
         return IntegrationAccess(
             scopes={f"{INTEGRATION_PREFIX}{row.id}": list(row.scopes) for row in integrations},
-            overlap_ends={row.jti: row.overlap_ends_at.timestamp() for row in overlaps},
+            overlap_ends={row.jti: row.overlap_ends_at.timestamp() for row in overlaps}
+            | {row.jti: row.revoked_at.timestamp() for row in retired_sessions},
         )
 
 
@@ -224,7 +237,7 @@ class RevokedTokens:
             self._revoked.add(jti)
 
     def retire_at(self, jti: str, ends_at: float) -> None:
-        """Fim da sobreposição da credencial renovada, conhecido já neste processo."""
+        """Fim da folga do token renovado, conhecido já neste processo."""
         with self._lock:
             self._integrations.overlap_ends[jti] = ends_at
 

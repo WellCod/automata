@@ -1,24 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { clientIp } from "@/lib/bff/client-ip";
+import { API_URL, forwardHeaders } from "@/lib/bff/oidc";
 import { setSessionCookie } from "@/lib/bff/session-cookie";
-
-const API_URL = process.env.AUTOMATA_API_URL ?? "http://localhost:8000";
 
 // troca pela própria pessoa (ADR-0045): a API corta as outras sessões e devolve o token novo
 export async function POST(req: NextRequest) {
   const token = req.cookies.get("automata_token")?.value;
   if (!token) return new NextResponse("Não autorizado", { status: 401 });
 
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${token}`,
-  };
-  const ip = clientIp(req);
-  if (ip) headers["X-Forwarded-For"] = ip;
   const upstream = await fetch(`${API_URL}/api/v1/me/password`, {
     method: "POST",
-    headers,
+    headers: { ...forwardHeaders(req), Authorization: `Bearer ${token}` },
     body: JSON.stringify(await req.json()),
   });
   const passwordBody = (await upstream.json().catch(() => ({}))) as {

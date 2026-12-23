@@ -1,10 +1,11 @@
 import contextlib
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models.user import User, UserRole
+from app.models.user import User, UserInvite, UserRole
 
 
 class UserRepository:
@@ -46,6 +47,20 @@ class UserRepository:
     def delete(self, user: User) -> None:
         self._session.delete(user)
         self._session.flush()
+
+    def invite_of(self, email: str) -> UserInvite | None:
+        query = select(UserInvite).where(func.lower(UserInvite.email) == email.strip().lower())
+        return self._session.scalar(query)
+
+    def list_invites(self) -> list[UserInvite]:
+        return list(self._session.scalars(select(UserInvite).order_by(UserInvite.created_at)))
+
+    def count_pending_invites(self, now: datetime, *, but: UUID | None = None) -> int:
+        """Convites que ainda valem, fora `but`."""
+        query = select(func.count()).select_from(UserInvite).where(UserInvite.expires_at > now)
+        if but is not None:
+            query = query.where(UserInvite.id != but)
+        return int(self._session.scalar(query) or 0)
 
     def count(self) -> int:
         result = self._session.scalar(select(func.count()).select_from(User))

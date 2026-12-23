@@ -81,6 +81,8 @@ O que muda produção fica registrado. A **trilha de auditoria** guarda cada esc
 
 ![Trilha de auditoria com mudança de percentual do canário, rollback e publicação](docs/img/auditoria.png)
 
+O owner convida por um link de uso único, e a pessoa escolhe a própria senha. A sessão se renova com o uso até 12 horas depois do login. Em **Minhas sessões** cada um vê onde a conta está aberta e encerra as outras ([ADR-0058](docs/adr/0058-convite-e-sessoes.md)).
+
 O login pode vir do provedor de identidade da empresa. Com **SSO por OIDC** configurado (Entra ID, Google, Okta, Keycloak ou Clerk), a tela de login mostra "Entrar com" o provedor. A conta é criada no primeiro acesso, o papel vem do grupo e é atualizado a cada login, e o login por senha pode ficar só para o owner de emergência ([ADR-0042](docs/adr/0042-login-por-oidc.md)).
 
 Antes de salvar, a API recusa o que quebraria em produção:
@@ -378,7 +380,7 @@ Os casos viram `Case`s do runner de suíte do próprio Agno (`agno.eval.suite`),
 | **OAuth no MCP** | O provedor emite o token e o Automata valida assinatura, emissor, expiração e audiência exclusiva antes de autorizar a ferramenta. A descoberta do provedor usa os metadados públicos do recurso. [Configuração](docs/api-integracao.md#configurar-oauth-no-servidor-mcp). |
 | **BFF** | Cookie httpOnly e `sameSite=lax`, `secure` em produção. O proxy server-side converte o cookie em `Authorization: Bearer` e limpa a sessão no 401. Nenhum segredo vai para o bundle, e um teste no CI procura chaves no build. |
 | **CSRF** | `Origin` conferido contra `Host` em todo método que não é seguro. |
-| **Revogação** | Logout revoga o `jti`, com ou sem o prefixo `Bearer` no cabeçalho. Mudar papel, desativar ou trocar senha corta na hora as sessões da pessoa. Conexões WebSocket ficam fechadas: o AgentOS monta `/workflows/ws`, onde a revogação e a trilha não alcançam, e o painel não usa. |
+| **Revogação** | Logout revoga o `jti`, com ou sem o prefixo `Bearer` no cabeçalho. Mudar papel, desativar ou trocar senha corta na hora as sessões da pessoa. A renovação confere conta, papel e corte no banco e revoga o token trocado depois de 60 segundos. Conexões WebSocket ficam fechadas: o AgentOS monta `/workflows/ws`, onde a revogação e a trilha não alcançam, e o painel não usa. |
 | **Senha** | Senha criada ou redefinida pelo owner é provisória: o primeiro login só abre a troca. Cada pessoa troca a própria senha e recupera por link de e-mail de uso único, válido por 30 minutos ([ADR-0045](docs/adr/0045-prontidao-para-o-primeiro-cliente.md)). MFA fica com o provedor de SSO. |
 | **SSO** | Login por OIDC com authorization code e PKCE, `state` de uso único preso ao navegador por cookie e `id_token` conferido pelo JWKS do provedor (sem `none` nem HS*). Conta ligada pelo sujeito do provedor; por e-mail, só verificado. Papel pelo grupo, sem rebaixar o último owner, e login por senha opcional só para o owner ([ADR-0042](docs/adr/0042-login-por-oidc.md)). |
 | **Traces OTLP** | Desligado por padrão. Ligado, o span sai sem texto da conversa, prompt, argumentos de tool, id do usuário final nem a mensagem do erro, e com a sessão em hash; o conteúdo só sai com `OTEL_EXPORT_CONTENT=true` ([ADR-0043](docs/adr/0043-traces-por-otlp-e-casos-por-csv.md)). |

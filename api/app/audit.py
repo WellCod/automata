@@ -33,6 +33,8 @@ _SKIP_PREFIXES = (
     "/api/v1/auth/login",
     "/api/v1/auth/logout",
     "/api/v1/auth/oidc",
+    # o painel chama a cada poucos minutos de uso; a rota grava só a troca e a recusa
+    "/api/v1/auth/session/renew",
     "/api/v1/linter",
     # servidor MCP: cada chamada de tool é um POST, já registrado como run
     "/mcp",
@@ -54,7 +56,7 @@ DEFAULT_RETENTION_DAYS = 365
 _SENSITIVE_READ = re.compile(
     r"^(/api/v1/data-subjects(/.*)?|/api/v1/me/data/.+|/api/v1/memories(/.*)?"
     r"|/memories(/.*)?|/api/v1/traces(/.*)?|/traces(/.*)?|/api/v1/conversations/[^/]+"
-    r"|/api/v1/runs/[^/]+/(trace|reviews)|/api/v1/approvals/?"
+    r"|/api/v1/users/[^/]+/sessions|/api/v1/runs/[^/]+/(trace|reviews)|/api/v1/approvals/?"
     r"|/sessions/[^/]+(/runs|/compactions)?|/api/v1/audit/export)$"
 )
 # o painel consulta a mesma conversa a cada 5 s: uma linha por pessoa, rota e janela

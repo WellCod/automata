@@ -532,9 +532,11 @@ def test_login_aguarda_desativacao_concorrente(db_and_keys: None) -> None:
 
 def test_corte_recusa_tokens_ate_o_instante_da_troca(db_and_keys: None) -> None:
     from datetime import UTC, datetime
+    from uuid import uuid4
 
-    from app.auth import issue_token
     from app.integrations import RevokedTokens
+    from app.models.user import User, UserRole, UserSession
+    from app.user_sessions import _set_new_token, current_token
 
     cutoff = datetime.now(UTC).replace(microsecond=100000)
     cache = RevokedTokens()
@@ -543,7 +545,11 @@ def test_corte_recusa_tokens_ate_o_instante_da_troca(db_and_keys: None) -> None:
     assert cache.is_revoked(None, "owner", cutoff.timestamp() - 0.01)
     assert cache.is_revoked(None, "owner", cutoff.timestamp())
     assert not cache.is_revoked(None, "owner", cutoff.timestamp() + 0.01)
-    token = issue_token("owner", [], issued_after=cutoff)
+    # sessão aberta no mesmo instante do corte: o token precisa nascer válido
+    user = User(id=uuid4(), role=UserRole.owner, tokens_valid_after=cutoff)
+    opened = UserSession(id=uuid4(), started_at=cutoff)
+    _set_new_token(user, opened, cutoff)
+    token = current_token(user, opened)
     claims = jwt.decode(token, options={"verify_signature": False})
     assert not cache.is_revoked(None, "owner", claims["iat"])
 

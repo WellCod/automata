@@ -116,6 +116,60 @@ class ResetWithTokenInput(BaseModel):
         return _password_complexity(v)
 
 
+class InviteInput(BaseModel):
+    email: EmailStr
+    role: UserRole = UserRole.viewer
+
+    @field_validator("email")
+    @classmethod
+    def email_minusculo(cls, email: str) -> str:
+        return email.lower()
+
+
+class InviteResponse(BaseModel):
+    id: UUID
+    email: str
+    role: UserRole
+    created_at: datetime
+    expires_at: datetime
+    expired: bool
+
+
+class InviteLinkResponse(InviteResponse):
+    email_sent: bool
+    # só quando o e-mail não saiu; não há como consultar de novo
+    link: str | None
+
+
+class AcceptInviteInput(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+    new_password: str = Field(min_length=12, max_length=256)
+
+    @field_validator("new_password")
+    @classmethod
+    def password_complexity(cls, v: str) -> str:
+        return _password_complexity(v)
+
+
+class SessionResponse(BaseModel):
+    id: UUID
+    started_at: datetime
+    last_used_at: datetime
+    browser: str | None
+    # rede do IP, não o endereço
+    ip: str | None
+    current: bool
+
+
+class EndedSessions(BaseModel):
+    ended: int
+
+
+class RenewResponse(BaseModel):
+    # vazio enquanto o token atual serve
+    access_token: str | None
+
+
 class UserResponse(BaseModel):
     id: UUID
     email: str

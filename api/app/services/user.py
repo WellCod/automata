@@ -7,25 +7,33 @@ from uuid import UUID
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
-from sqlalchemy import select, update
+from sqlalchemy import delete, func, select, update
 
-from app.models.user import PasswordReset, User, UserRole
+from app.models.user import PasswordReset, User, UserInvite, UserRole
 from app.repositories.user import UserRepository
+from app.settings import get_settings
+from app.user_sessions import close_after_cutoff
 
 # hasher argon2 do módulo; o nome curto fica porque o teste de enumeração o troca por monkeypatch
 _ph = PasswordHasher()
 
 # link de recuperação por e-mail (ADR-0045)
 RESET_TTL = timedelta(minutes=30)
+# convite por link (ADR-0058)
+INVITE_TTL = timedelta(hours=72)
 
 
 def _token_hash(token: str) -> str:
-    """O banco guarda só o hash do token de recuperação: vazamento da tabela não dá o link."""
+    """O banco guarda só o hash dos links de senha e convite: vazar a tabela não dá o link."""
     return hashlib.sha256(token.encode()).hexdigest()
 
 
 class ConflictError(ValueError):
     """Ação que deixaria a instância inconsistente; o router responde 409."""
+
+
+class SeatsFullError(ValueError):
+    """O plano não tem assento livre (COM-06)."""
 
 
 # Login com e-mail inexistente verifica contra este hash para gastar o mesmo
@@ -46,19 +54,111 @@ class UserService:
         self._repo.lock_creation()
         if self._repo.get_by_email(email) is not None:
             raise ValueError("Email já cadastrado")
+        self._drop_invite_of(email)
         self._check_seats()
         user = self._repo.create(email=email, hashed_password=_ph.hash(password), role=role)
         user.must_change_password = must_change
         return user
 
-    def _check_seats(self) -> None:
-        """Recusa conta nova acima do limite de usuários do plano."""
-        from app.settings import get_settings
+    def _check_seats(self, *, own_invite: UUID | None = None) -> None:
+        """Recusa conta ou convite acima do limite de usuários do plano.
 
+        Convite pendente ocupa assento; `own_invite` é o que está virando conta ou sendo
+        reenviado, que não disputa a vaga com ele mesmo.
+        """
         limit = get_settings().plan_max_users
-        if limit and self._repo.count() >= limit:
-            # limite do plano contratado (COM-06)
-            raise ValueError(f"o plano permite {limit} usuários")
+        if not limit:
+            return
+        pending = self._repo.count_pending_invites(datetime.now(UTC), but=own_invite)
+        if self._repo.count() + pending >= limit:
+            raise SeatsFullError(f"o plano permite {limit} usuários, contando os convites")
+
+    def _drop_invite_of(self, email: str) -> None:
+        """A conta nasceu por outro caminho: o convite pendente perde o sentido e o assento."""
+        self._repo._session.execute(
+            delete(UserInvite).where(func.lower(UserInvite.email) == email.strip().lower())
+        )
+
+    @staticmethod
+    def _password_account_allowed(role: UserRole) -> bool:
+        """Com PASSWORD_LOGIN desligado, só o owner de emergência entra por senha (ADR-0042)."""
+        return get_settings().password_login or role == UserRole.owner
+
+    def create_invite(
+        self, email: str, role: UserRole, *, created_by: str | None
+    ) -> tuple[UserInvite, str]:
+        """Convite novo e o segredo do link, que só existe nesta resposta."""
+        if not self._password_account_allowed(role):
+            raise ConflictError("A instância só aceita login por SSO: a conta nasce no provedor")
+        self._repo.lock_creation()
+        if self._repo.get_by_email(email) is not None:
+            raise ConflictError("Email já cadastrado")
+        if self._repo.invite_of(email) is not None:
+            raise ConflictError("Já existe convite para este e-mail: reenvie ou cancele")
+        self._check_seats()
+        invite = UserInvite(email=email, role=role, created_by=created_by)
+        token = self._new_invite_link(invite)
+        self._repo._session.add(invite)
+        self._repo._session.flush()
+        return invite, token
+
+    def resend_invite(self, invite_id: UUID) -> tuple[UserInvite, str]:
+        """Link novo por mais 72 horas; o anterior deixa de valer no mesmo instante."""
+        self._repo.lock_creation()
+        invite = self._repo._session.get(
+            UserInvite, invite_id, with_for_update=True, populate_existing=True
+        )
+        if invite is None:
+            raise LookupError("Convite não encontrado")
+        if not self._password_account_allowed(invite.role):
+            raise ConflictError("A instância só aceita login por SSO: a conta nasce no provedor")
+        self._check_seats(own_invite=invite.id)
+        token = self._new_invite_link(invite)
+        self._repo._session.flush()
+        return invite, token
+
+    @staticmethod
+    def _new_invite_link(invite: UserInvite) -> str:
+        token = secrets.token_urlsafe(32)
+        invite.token_hash = _token_hash(token)
+        invite.expires_at = datetime.now(UTC) + INVITE_TTL
+        return token
+
+    def cancel_invite(self, invite_id: UUID) -> None:
+        removed = self._repo._session.execute(delete(UserInvite).where(UserInvite.id == invite_id))
+        if not getattr(removed, "rowcount", 0):
+            raise LookupError("Convite não encontrado")
+
+    def accept_invite(self, token: str, password: str) -> tuple[User, UUID]:
+        """Cria a conta com a senha da pessoa e o papel do convite; devolve também o id dele.
+
+        Link vencido, cancelado, já usado ou de e-mail que ganhou conta por outro caminho dá
+        a mesma recusa: a resposta não diz se a conta existe.
+        """
+        session = self._repo._session
+        query = select(UserInvite).where(
+            UserInvite.token_hash == _token_hash(token), UserInvite.expires_at > datetime.now(UTC)
+        )
+        # a rota é pública: link que não existe sai antes do argon2 e da trava das criações
+        if session.scalar(query) is None:
+            raise LookupError("Convite inválido")
+        hashed_password = _ph.hash(password)
+        self._repo.lock_creation()
+        # relido com a trava: de dois aceites ao mesmo tempo, o segundo não acha mais a linha
+        invite = session.scalar(query.with_for_update().execution_options(populate_existing=True))
+        if invite is None or self._repo.get_by_email(invite.email) is not None:
+            raise LookupError("Convite inválido")
+        if not self._password_account_allowed(invite.role):
+            raise PermissionError("Login por senha desligado")
+        invite_id = invite.id
+        self._check_seats(own_invite=invite_id)
+        user = self._repo.create(
+            email=invite.email, hashed_password=hashed_password, role=invite.role
+        )
+        user.last_login_at = datetime.now(UTC)
+        session.delete(invite)
+        session.flush()
+        return user, invite_id
 
     def _get(self, user_id: UUID) -> User:
         user = self._repo.get(user_id, lock=True)
@@ -73,11 +173,22 @@ class UserService:
         if is_active_owner and not stays_active_owner and self._repo.count_active_owners() <= 1:
             raise ConflictError("A instância precisa de ao menos um owner ativo")
 
-    def _cut_sessions(self, user: User) -> datetime:
-        """Invalida os tokens emitidos até agora: o JWT anterior ao corte é recusado."""
+    def _cut_sessions(self, user: User, *, keep: UUID | None = None) -> datetime:
+        """Invalida os tokens emitidos até agora: o JWT anterior ao corte é recusado.
+
+        `keep` é a sessão que recebe um token novo em seguida, na troca da própria senha.
+        """
         now = datetime.now(UTC)
         user.tokens_valid_after = now
+        close_after_cutoff(self._repo._session, user.id, now, keep)
         return now
+
+    def end_all_sessions(self, user_id: UUID) -> tuple[User, datetime]:
+        """Encerra tudo da conta, inclusive token de antes de existir a lista de sessões."""
+        user = self._get(user_id)
+        cutoff = self._cut_sessions(user)
+        self._repo._session.flush()
+        return user, cutoff
 
     def update(
         self, user_id: UUID, *, role: UserRole | None, is_active: bool | None
@@ -89,6 +200,11 @@ class UserService:
         if new_role == user.role and new_active == user.is_active:
             return user, None
         self._keeps_an_owner(user, role=new_role, active=new_active)
+        if user.role == UserRole.owner and (new_role != UserRole.owner or not new_active):
+            # senão quem deixa de ser owner guarda um link de owner para voltar
+            self._repo._session.execute(
+                delete(UserInvite).where(UserInvite.created_by == str(user.id))
+            )
         user.role = new_role
         user.is_active = new_active
         session_cutoff = self._cut_sessions(user)
@@ -106,7 +222,9 @@ class UserService:
         self._repo._session.flush()
         return user, session_cutoff
 
-    def change_own_password(self, user_id: UUID, current: str, new: str) -> tuple[User, datetime]:
+    def change_own_password(
+        self, user_id: UUID, current: str, new: str, *, keep_session: UUID | None = None
+    ) -> tuple[User, datetime]:
         """Troca pela própria pessoa, com a senha atual. Corta as outras sessões."""
         user = self._get(user_id)
         if not user.is_active:
@@ -119,13 +237,15 @@ class UserService:
             raise ValueError("Senha atual incorreta") from exc
         if current == new:
             raise ValueError("A nova senha precisa ser diferente da atual")
-        return user, self._set_password(user, new)
+        return user, self._set_password(user, new, keep_session=keep_session)
 
-    def _set_password(self, user: User, password: str) -> datetime:
+    def _set_password(
+        self, user: User, password: str, *, keep_session: UUID | None = None
+    ) -> datetime:
         """Senha escolhida pela própria pessoa: deixa de ser provisória e corta as sessões."""
         user.hashed_password = _ph.hash(password)
         user.must_change_password = False
-        session_cutoff = self._cut_sessions(user)
+        session_cutoff = self._cut_sessions(user, keep=keep_session)
         self._repo._session.flush()
         return session_cutoff
 
@@ -254,6 +374,7 @@ class UserService:
                 # ocupado por quem se cadastrou no provedor com ele (Fase 49)
                 if not email_verified:
                     raise PermissionError("E-mail não verificado no provedor")
+                self._drop_invite_of(email)
                 try:
                     self._check_seats()
                 except ValueError as exc:

@@ -5,8 +5,8 @@ import { csrfCheck, verifyToken } from "@/lib/bff/request-auth";
 
 export { verifyToken };
 
-// páginas abertas sem sessão: login e recuperação de senha (ADR-0045)
-const PUBLIC_PAGES = ["/login", "/esqueci-senha", "/redefinir-senha"];
+// páginas abertas sem sessão: login, recuperação de senha (ADR-0045) e convite (ADR-0058)
+const PUBLIC_PAGES = ["/login", "/esqueci-senha", "/redefinir-senha", "/convite"];
 
 // Proxy do Next (antigo middleware): roda antes de toda página e de toda rota do BFF.
 // Rotas do BFF e webhooks validam no próprio handler e leem o corpo sem a cópia do Proxy.
