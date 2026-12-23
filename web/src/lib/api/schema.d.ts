@@ -2498,6 +2498,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/models/shutdowns": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Shutdowns
+     * @description Modelos com data de desligamento no provedor, e o substituto que ele indica (ADR-0068).
+     */
+    get: operations["list_shutdowns_api_v1_models_shutdowns_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/models/price-table": {
     parameters: {
       query?: never;
@@ -6590,7 +6610,8 @@ export interface components {
         | "backup"
         | "queue"
         | "channels"
-        | "audit_export";
+        | "audit_export"
+        | "models";
       /**
        * Status
        * @enum {string}
@@ -7474,6 +7495,18 @@ export interface components {
       priced: boolean;
       /** In Use */
       in_use: boolean;
+    };
+    /** ModelShutdown */
+    ModelShutdown: {
+      /**
+       * Shutdown On
+       * Format: date
+       */
+      shutdown_on: string;
+      /** Successor */
+      successor: string;
+      /** Retired */
+      retired: boolean;
     };
     /**
      * ObservedRule
@@ -14145,6 +14178,28 @@ export interface operations {
             [key: string]: {
               [key: string]: number;
             };
+          };
+        };
+      };
+    };
+  };
+  list_shutdowns_api_v1_models_shutdowns_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: components["schemas"]["ModelShutdown"];
           };
         };
       };

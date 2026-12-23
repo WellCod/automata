@@ -51,7 +51,7 @@ Com uma versão ativa e um rascunho salvo, o **modo teste** e a **prévia de pub
 
 A aba **Dependências** mostra os times e workflows que usam um agente, inclusive workflows que passam por um time. Nas bases de conhecimento, a mesma aba lista os agentes vinculados e indica se o vínculo está na versão ativa, no rascunho ou no canário.
 
-Numa instância vazia, a lista de agentes mostra os três passos até a primeira resposta e agentes de exemplo para começar (atendimento, suporte, análise financeira). O seletor de modelo desabilita o que não tem a chave do provedor configurada, e o modo teste mostra as tools chamadas e tem botão de parar. A instância já vem com modelos da Anthropic e da OpenAI, e o seletor mostra quais. Outros modelos, Azure OpenAI e endpoints compatíveis entram por `EXTRA_MODELS`, sem nova versão do Automata.
+Numa instância vazia, a lista de agentes mostra os três passos até a primeira resposta e agentes de exemplo para começar (atendimento, suporte, análise financeira). O seletor de modelo desabilita o que não tem a chave do provedor configurada, e o modo teste mostra as tools chamadas e tem botão de parar. A instância já vem com modelos da Anthropic e da OpenAI, e o seletor mostra quais, com a data dos que o provedor vai desligar. Outros modelos, Azure OpenAI e endpoints compatíveis entram por `EXTRA_MODELS`, sem nova versão do Automata.
 
 O painel mostra a cada pessoa só o que o papel dela permite fazer: o viewer acompanha agentes, métricas e execuções, mas não lê o conteúdo das conversas nem o telefone de quem falou. A instância pode ter nome e logo próprios e mostrar o custo também em reais, e limites de plano (`PLAN_MAX_CONFIGS`, `PLAN_MAX_USERS`) barram agente e usuário além do contratado.
 

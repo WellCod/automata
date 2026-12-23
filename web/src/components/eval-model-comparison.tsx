@@ -4,6 +4,7 @@ import { Loader2 } from "lucide-react";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useComparableModels, useModelComparisons, useStartComparison } from "@/lib/api/evals";
+import { useModelShutdowns } from "@/lib/api/models";
 import { type ModelComparison, RESULT_LABEL } from "@/lib/eval-checks";
 
 const MIN_MODELS = 2;
@@ -113,6 +114,7 @@ export function EvalModelComparison({
 }: Props) {
   const id = useId();
   const { data: models = [] } = useComparableModels();
+  const { data: shutdowns } = useModelShutdowns();
   const { data: comparisons = [] } = useModelComparisons(configId);
   const start = useStartComparison(configId);
   const [chosen, setChosen] = useState<string[]>([]);
@@ -140,20 +142,27 @@ export function EvalModelComparison({
             <legend className="text-muted-foreground mb-1">
               Escolha de {MIN_MODELS} a {MAX_MODELS} modelos
             </legend>
-            {models.map(({ id: model, available }) => (
-              <label key={model} className="flex min-h-6 items-center gap-1.5">
-                <input
-                  type="checkbox"
-                  checked={chosen.includes(model)}
-                  disabled={!available || (chosen.length >= MAX_MODELS && !chosen.includes(model))}
-                  onChange={() => toggle(model)}
-                />
-                {model}
-                {!available && (
-                  <span className="text-muted-foreground">(sem chave do provedor)</span>
-                )}
-              </label>
-            ))}
+            {models.map(({ id: model, available }) => {
+              const blockedBy = shutdowns?.[model]?.retired
+                ? "desligado"
+                : available
+                  ? null
+                  : "sem chave do provedor";
+              return (
+                <label key={model} className="flex min-h-6 items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={chosen.includes(model)}
+                    disabled={
+                      !!blockedBy || (chosen.length >= MAX_MODELS && !chosen.includes(model))
+                    }
+                    onChange={() => toggle(model)}
+                  />
+                  {model}
+                  {blockedBy && <span className="text-muted-foreground">({blockedBy})</span>}
+                </label>
+              );
+            })}
           </fieldset>
           <div className="flex flex-wrap items-center gap-2">
             <Button

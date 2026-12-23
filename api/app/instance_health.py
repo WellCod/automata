@@ -18,9 +18,11 @@ from sqlalchemy.orm import Session
 
 from app import audit_export, job_queue, mailer
 from app.agents.models_map import demo_replay, key_env_of, supported_models
+from app.agents.shutdowns import is_retired, shutdown_of
 from app.alerts import CHANNEL_MIN_FAILURES
 from app.channels.health import failing_channels
 from app.heartbeat import POLLER_STALE_S
+from app.instance_budget import published_models
 from app.models.alert import AlertDestination
 from app.models.channel import Channel, ChannelMessage
 from app.models.config import AgentConfig
@@ -40,6 +42,7 @@ PartKey = Literal[
     "queue",
     "channels",
     "audit_export",
+    "models",
 ]
 # attention: ainda não dá para dizer que funciona. off: desligada na configuração
 PartStatus = Literal["ok", "attention", "failing", "off"]
@@ -283,6 +286,27 @@ def _audit_export(session: Session, now: datetime) -> PartHealth:
     return PartHealth("audit_export", status, f"{message}{lost}", state.last_sent_at)
 
 
+def _models(session: Session, now: datetime) -> PartHealth:
+    """Modelo publicado que o provedor já desligou ou marcou para desligar (ADR-0068)."""
+    if demo_replay():
+        return PartHealth("models", "off", "O modo demo não chama provedor.")
+    retired: list[str] = []
+    leaving: list[str] = []
+    for model_id in sorted(published_models(session)):
+        shutdown = shutdown_of(model_id)
+        if shutdown is None:
+            continue
+        is_gone = is_retired(model_id, now.date())
+        verb = "saiu" if is_gone else "sai"
+        (retired if is_gone else leaving).append(
+            f"{model_id} {verb} em {shutdown.shutdown_on:%d/%m/%Y}, troque por {shutdown.successor}"
+        )
+    if not retired and not leaving:
+        return PartHealth("models", "ok", "Nenhum modelo publicado com data para sair.")
+    status: PartStatus = "failing" if retired else "attention"
+    return PartHealth("models", status, f"{'; '.join([*retired, *leaving])}.")
+
+
 def _delay_text(delay: timedelta) -> str:
     """Atraso na maior unidade que couber: minutos, horas ou dias."""
     minutes = int(delay.total_seconds() // 60)
@@ -302,6 +326,7 @@ _CHECKS: tuple[tuple[PartKey, Callable[[Session, datetime], PartHealth]], ...] =
     ("queue", _queue),
     ("channels", _channels),
     ("audit_export", _audit_export),
+    ("models", _models),
 )
 
 

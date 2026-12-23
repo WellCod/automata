@@ -44,7 +44,8 @@ def model_billing_label(
 
 
 def billing_source(label: str) -> str:
-    return _LABELS.get(label.removesuffix(" Chat"), "unknown")
+    # o Agno acrescenta o nome da API ao rótulo da OpenAI
+    return _LABELS.get(label.removesuffix(" Chat").removesuffix(" Responses"), "unknown")
 
 
 def merge_billing_costs(target: BillingCosts, source: BillingCosts) -> None:

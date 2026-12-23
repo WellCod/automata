@@ -1,10 +1,12 @@
 from dataclasses import asdict
+from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
 
 from app.agents.capabilities import all_capabilities
+from app.agents.shutdowns import is_retired, shutdown_of
 from app.authz import Scope, require_scopes
 from app.channels.audio import TRANSCRIPTION_PRICES
 from app.db import SessionDep
@@ -23,7 +25,31 @@ router = APIRouter(
 def list_prices(response: Response) -> dict[str, dict[str, float]]:
     """Dólar por milhão de tokens, com os ajustes de MODEL_PRICES (ADR-0021)."""
     response.headers["Cache-Control"] = "private, max-age=300"
-    return {model_id: asdict(price) for model_id, price in prices().items()}
+    return {
+        model_id: {"input": price.input, "output": price.output}
+        for model_id, price in prices().items()
+    }
+
+
+class ModelShutdown(BaseModel):
+    shutdown_on: date
+    successor: str
+    # já passou da data: o provedor recusa a chamada
+    retired: bool
+
+
+@router.get("/shutdowns", response_model=dict[str, ModelShutdown])
+def list_shutdowns() -> dict[str, ModelShutdown]:
+    """Modelos com data de desligamento no provedor, e o substituto que ele indica (ADR-0068)."""
+    return {
+        model_id: ModelShutdown(
+            shutdown_on=shutdown.shutdown_on,
+            successor=shutdown.successor,
+            retired=is_retired(model_id),
+        )
+        for model_id in all_capabilities()
+        if (shutdown := shutdown_of(model_id)) is not None
+    }
 
 
 class ModelPriceRow(BaseModel):

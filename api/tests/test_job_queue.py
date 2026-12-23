@@ -98,7 +98,8 @@ def test_fila_mostra_contagem_nome_e_requeue(client: TestClient) -> None:
 
     assert client.post(f"/api/v1/queue/jobs/{failed}/requeue").status_code == 202
     [again] = [j for j in client.get("/api/v1/queue").json()["jobs"] if j["id"] == failed]
-    assert again["status"] == "queued"
+    # o worker do próprio app pode pegar o job antes desta leitura
+    assert again["status"] in {"queued", "running"}
     assert client.post(f"/api/v1/queue/jobs/{done}/requeue").status_code == 409
 
 

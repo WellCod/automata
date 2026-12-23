@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useId } from "react";
 import { Button } from "@/components/ui/button";
+import { ModelOption } from "@/components/model-option";
 import client from "@/lib/api/client";
 import type { components } from "@/lib/api/schema.d.ts";
 import { blockLabel } from "@/lib/guardrail-labels";
@@ -319,9 +320,7 @@ function ClassifierFields<R extends AnyClassifier>({
       >
         <option value="">Escolha um modelo</option>
         {models.map((modelId) => (
-          <option key={modelId} value={modelId}>
-            {modelId}
-          </option>
+          <ModelOption key={modelId} id={modelId} current={value.model_id} />
         ))}
       </select>
       <div

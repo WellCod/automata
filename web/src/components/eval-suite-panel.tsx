@@ -39,6 +39,7 @@ import {
   TRIGGER_LABEL,
 } from "@/lib/eval-checks";
 import { useEvalCsv } from "@/components/eval-csv";
+import { ModelOption } from "@/components/model-option";
 import { Button } from "@/components/ui/button";
 import { Badge, type BadgeTone } from "@/components/ui/status-badge";
 import { useCan } from "@/lib/api/users";
@@ -604,9 +605,7 @@ export function EvalSuitePanel({
             >
               <option value="">Modelo do juiz</option>
               {judgeModels.map((modelId) => (
-                <option key={modelId} value={modelId}>
-                  {modelId}
-                </option>
+                <ModelOption key={modelId} id={modelId} current={judge} />
               ))}
             </select>
           )}

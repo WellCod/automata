@@ -14,6 +14,7 @@ const PART_LABELS: Record<InstancePart["key"], string> = {
   queue: "Fila de execuções",
   channels: "Canais",
   audit_export: "Envio da trilha de auditoria",
+  models: "Modelos em uso",
 };
 
 const STATUS: Record<InstancePart["status"], { label: string; dot: string }> = {

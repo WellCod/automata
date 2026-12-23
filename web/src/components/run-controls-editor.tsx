@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { ModelOption } from "@/components/model-option";
 import client from "@/lib/api/client";
 import type { components } from "@/lib/api/schema.d.ts";
 import { ApproverEditor } from "@/components/approver-editor";
@@ -259,10 +260,13 @@ export function RunControlsEditor({
                   const missing = missingCapabilities(caps, capabilities);
                   const taken = fallbacks.includes(id) && id !== current;
                   return (
-                    <option key={id} value={id} disabled={missing.length > 0 || taken}>
-                      {id}
-                      {missing.length > 0 ? ` (sem ${missing.join(", ")})` : ""}
-                    </option>
+                    <ModelOption
+                      key={id}
+                      id={id}
+                      current={current}
+                      blockedBy={missing.length > 0 ? `sem ${missing.join(", ")}` : undefined}
+                      disabled={missing.length > 0 || taken}
+                    />
                   );
                 })}
             </select>
@@ -330,9 +334,7 @@ export function RunControlsEditor({
               >
                 <option value="">O do próprio agente</option>
                 {Object.keys(models ?? {}).map((id) => (
-                  <option key={id} value={id}>
-                    {id}
-                  </option>
+                  <ModelOption key={id} id={id} current={compression.model_id} />
                 ))}
               </select>
             </label>

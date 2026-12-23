@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { ModelOption } from "@/components/model-option";
 import client from "@/lib/api/client";
 import type { RetrievalSettings } from "@/lib/api/knowledge";
 import type { components } from "@/lib/api/schema.d.ts";
@@ -244,9 +245,7 @@ export function RetrievalFields({
           >
             <option value="">Modelo</option>
             {models.map((modelId) => (
-              <option key={modelId} value={modelId}>
-                {modelId}
-              </option>
+              <ModelOption key={modelId} id={modelId} current={value.hyde_model} />
             ))}
           </select>
           <p className="text-muted-foreground text-[12px]">

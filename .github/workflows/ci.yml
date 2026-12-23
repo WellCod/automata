@@ -319,7 +319,7 @@ jobs:
           )
           test "$persisted_id" = "$id"
           curl -fsS -b /tmp/c -X PUT -H 'Content-Type: application/json' \
-            -d '{"name":"smoke","description":"x","payload":{"model_id":"claude-haiku-4-5"}}' \
+            -d '{"name":"smoke","description":"x","payload":{"model_id":"claude-haiku-5-5"}}' \
             "$base/api/api/v1/configs/$id/draft" > /dev/null
           curl -fsS -b /tmp/c -X POST "$base/api/api/v1/configs/$id/publish" > /dev/null
           curl -fsS -b /tmp/c -F message=oi -F stream=false "$base/api/agents/$id/runs" | jq -e '.content | length > 0'
