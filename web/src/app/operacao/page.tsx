@@ -1,7 +1,15 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Activity, ArrowRight, FolderSync, MessageSquareX, Plug, ShieldCheck } from "lucide-react";
+import {
+  Activity,
+  ArrowRight,
+  CalendarX,
+  FolderSync,
+  MessageSquareX,
+  Plug,
+  ShieldCheck,
+} from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { CatalogHeader } from "@/components/layout/catalog-header";
@@ -126,6 +134,18 @@ export default function OperationsPage() {
     retry: false,
   });
 
+  const stoppedSuites = useQuery({
+    queryKey: ["operations", "stopped-suites"],
+    queryFn: async ({ signal }) => {
+      const result = await client.GET("/api/v1/operations/stopped-suites", { signal });
+      if (result.response.status === 403) return null;
+      if (!result.data) throw new Error("Falha ao carregar suítes agendadas");
+      return result.data;
+    },
+    refetchInterval: 30_000,
+    retry: false,
+  });
+
   const channels = useQuery({
     queryKey: ["operations", "failed-channels"],
     queryFn: async ({ signal }) => {
@@ -184,6 +204,30 @@ export default function OperationsPage() {
                 href={resourceLink(item.kind, item.config_id) + "?aba=runs&execucao=" + item.id}
                 name={item.name}
                 detail={dateFormat.format(new Date(item.created_at))}
+              />
+            ))}
+          </Section>
+        )}
+        {stoppedSuites.data !== null && (
+          <Section
+            title="Suítes agendadas paradas"
+            icon={<CalendarX className="text-muted-foreground size-4" aria-hidden />}
+            pending={stoppedSuites.isPending}
+            failed={stoppedSuites.isError}
+            count={stoppedSuites.data?.length ?? 0}
+            limitNotice={`Só as ${SECTION_LIMIT} paradas há mais tempo aparecem aqui.`}
+            empty="Nenhuma suíte agendada à espera de aceite."
+          >
+            {stoppedSuites.data?.map((item) => (
+              <Item
+                key={item.config_id}
+                href={
+                  resourceLink(item.kind, item.config_id) +
+                  // a mesma aba tem outro nome no time e no workflow
+                  (item.kind === "agent" ? "?aba=testes" : "?aba=suite")
+                }
+                name={item.name}
+                detail="Falta o proprietário aceitar as ferramentas que podem alterar dados"
               />
             ))}
           </Section>

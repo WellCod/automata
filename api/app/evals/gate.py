@@ -7,14 +7,16 @@ resultado também precisa ser da suíte como ela está agora.
 """
 
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.evals.service import snapshot
 from app.models.config import AgentConfig
-from app.models.eval import EvalRun
+from app.models.eval import WHOLE_SUITE, EvalRun
 from app.repositories.eval import EvalCaseRepository
+from app.schemas.eval import EvalCaseInput
 
 
 @dataclass
@@ -32,7 +34,7 @@ def latest_run(session: Session, config: AgentConfig) -> EvalRun | None:
         return None
     stmt = (
         select(EvalRun)
-        .where(EvalRun.version_id == config.draft_version_id, EvalRun.is_case_retry.is_(False))
+        .where(EvalRun.version_id == config.draft_version_id, *WHOLE_SUITE)
         .order_by(EvalRun.created_at.desc())
         .limit(1)
     )
@@ -42,7 +44,16 @@ def latest_run(session: Session, config: AgentConfig) -> EvalRun | None:
 def cases_changed(session: Session, config: AgentConfig, run: EvalRun) -> bool:
     """Se algum caso entrou, saiu ou mudou depois da execução; a ordem não conta."""
     current = snapshot(EvalCaseRepository(session).list_by_config(config.id))
-    return {case["id"]: case for case in current} != {case["id"]: case for case in run.cases}
+    return _by_id(current) != _by_id(run.cases)
+
+
+def _by_id(cases: list[dict[str, Any]]) -> dict[str, EvalCaseInput]:
+    """Casos com os padrões preenchidos.
+
+    Campo novo com o valor padrão não é mudança: comparar o JSON cru invalidaria a suíte
+    verde de antes da atualização.
+    """
+    return {case["id"]: EvalCaseInput.model_validate(case) for case in cases}
 
 
 def draft_verdict(session: Session, config: AgentConfig) -> GateVerdict:

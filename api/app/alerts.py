@@ -337,6 +337,7 @@ def poll_once(now: datetime | None = None) -> None:
     from app.audit import purge_daily
     from app.caller_budget import check_caller_budgets
     from app.data_subjects import check_requests
+    from app.evals.notify import warn_waiting_acceptance
     from app.evals.runner import check_stale_runs
     from app.heartbeat import beat
     from app.instance_budget import check_instance_budget
@@ -351,6 +352,7 @@ def poll_once(now: datetime | None = None) -> None:
         expire_reviews,
         check_waiting,
         check_stale_runs,
+        warn_waiting_acceptance,
         check_budgets,
         check_caller_budgets,
         check_instance_budget,

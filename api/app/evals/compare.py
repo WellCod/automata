@@ -10,7 +10,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.eval import EvalResult, EvalRun
+from app.models.eval import WHOLE_SUITE, EvalResult, EvalRun
 from app.repositories.eval import EvalRunRepository
 
 
@@ -83,7 +83,7 @@ def _latest_per_config(session: Session, config_ids: list[UUID] | None) -> list[
     """Execução mais recente de cada config, com `DISTINCT ON` do Postgres."""
     stmt = (
         select(EvalRun)
-        .where(EvalRun.is_case_retry.is_(False))
+        .where(*WHOLE_SUITE)
         .distinct(EvalRun.agent_config_id)
         .order_by(EvalRun.agent_config_id, EvalRun.created_at.desc())
     )

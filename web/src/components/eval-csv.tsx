@@ -52,7 +52,8 @@ export function useEvalCsv({ configId, hasCases, canImport = true }: Props) {
       const done = await importCases(configId, file, false);
       if (done.created > 0) {
         toast.success(`${done.created} casos importados`);
-        void queryClient.invalidateQueries({ queryKey: ["eval-cases", configId] });
+        for (const key of ["eval-cases", "eval-tools", "eval-schedule"])
+          void queryClient.invalidateQueries({ queryKey: [key, configId] });
         reset();
       } else {
         setReport(done);

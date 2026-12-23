@@ -19,6 +19,8 @@ TOKEN = "token-de-teste"
 
 mcp: FastMCP = FastMCP("crm-de-teste")
 calls: list[tuple[str, dict[str, Any]]] = []
+# toda requisição HTTP que chegou, inclusive handshake e listagem de ferramentas
+requests: list[str] = []
 
 
 @mcp.tool
@@ -50,6 +52,7 @@ class _RequireToken:
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         if scope["type"] == "http":
+            requests.append(scope["method"])
             headers = dict(scope.get("headers") or [])
             if headers.get(b"authorization") != f"Bearer {TOKEN}".encode():
                 await send({"type": "http.response.start", "status": 401, "headers": []})

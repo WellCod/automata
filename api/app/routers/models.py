@@ -30,11 +30,6 @@ def list_capabilities(response: Response) -> dict[str, dict[str, bool]]:
 @router.get("/availability")
 def list_availability() -> dict[str, bool]:
     """Modelo com a chave do provedor no ambiente (UX-03): sem ela o run falha na hora."""
-    import os
+    from app.agents.models_map import has_provider_key
 
-    from app.agents.models_map import demo_replay, key_env_of
-
-    return {
-        model_id: demo_replay() or bool(os.environ.get(key_env_of(model_id)))
-        for model_id in all_capabilities()
-    }
+    return {model_id: has_provider_key(model_id) for model_id in all_capabilities()}

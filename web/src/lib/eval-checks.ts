@@ -19,10 +19,24 @@ export type EvalRunDetail = Schemas["EvalRunDetail"];
 export type EvalResult = Schemas["EvalResultResponse"];
 export type EvalSettings = Schemas["EvalSettings"];
 export type EvalComparison = Schemas["EvalComparison"];
+export type ModelComparison = Schemas["ModelComparison"];
+export type SuiteTool = Schemas["SuiteTool"];
+export type SuiteToolsReport = Schemas["SuiteToolsReport"];
+
+// uma vez que o caso rodou, quando o juiz repete (ADR-0064)
+export type JudgeAttempt = {
+  status: EvalResult["status"];
+  passed: boolean | null;
+  score: number | null;
+  reason: string | null;
+  duration_ms: number | null;
+};
 
 // mesmos limites de app/schemas/eval.py: a API valida de novo na escrita
 export const MAX_CHECKS = 5;
 export const MAX_CONTEXT = 5;
+export const MAX_TOOL_RESPONSES = 10;
+export const MAX_JUDGE_REPEATS = 5;
 
 export const TEXT_KINDS: { value: TextCheck["kind"]; label: string; needsValue: boolean }[] = [
   { value: "contains", label: "contém", needsValue: true },
@@ -108,8 +122,18 @@ export function checkSummary(check: EvalResult["checks"][number]): string {
       ? `esperado: ${expected} · barrou: ${blockLabel(String(check.blocked_by))}`
       : `esperado: ${expected} · respondeu sem bloquear`;
   }
+  const attempts = judgeAttempts(check);
+  if (attempts.length > 0) {
+    const passed = attempts.filter((attempt) => attempt.status === "passed").length;
+    return `passou em ${passed} de ${attempts.length} vezes; precisa de mais da metade`;
+  }
   const score = check.score != null ? `nota ${String(check.score)}` : "";
   return [String(check.reason ?? ""), score].filter(Boolean).join(" · ");
+}
+
+// só o juiz repetido traz as tentativas; caso de uma vez só fica sem a lista
+export function judgeAttempts(check: EvalResult["checks"][number]): JudgeAttempt[] {
+  return (check.attempts as JudgeAttempt[] | undefined) ?? [];
 }
 
 // mesmo recorte de CHECKS_BY_KIND em app/schemas/eval.py: tools e bloqueio são de
@@ -140,7 +164,7 @@ export function newCheck(type: EvalCheck["type"]): EvalCheck {
   if (type === "blocked") return { type, rule: null };
   if (type === "steps") return { type, steps: [], exclusive: false };
   if (type === "schema") return { type };
-  return { type, criteria: "", mode: "binary", threshold: 7 };
+  return { type, criteria: "", mode: "binary", threshold: 7, repeat: 1 };
 }
 
 export function textNeedsValue(kind: TextCheck["kind"]): boolean {
@@ -168,6 +192,8 @@ export function caseErrors(input: EvalCaseInput): string[] {
   if (!input.input.trim()) errors.push("Escreva a mensagem de entrada.");
   if ((input.context ?? []).some((message) => !message.trim()))
     errors.push("Preencha ou remova a mensagem anterior vazia.");
+  if (Object.values(input.tool_responses ?? {}).some((response) => !response.trim()))
+    errors.push("Preencha ou remova a resposta simulada vazia.");
   if (input.checks.length === 0) errors.push("Adicione ao menos uma checagem.");
   if (input.checks.length > 1 && input.checks.some((check) => check.type === "blocked"))
     errors.push("Caso que espera bloqueio não leva outras checagens.");
@@ -185,6 +211,14 @@ export function caseErrors(input: EvalCaseInput): string[] {
 
 export function hasJudge(cases: EvalCase[]): boolean {
   return cases.some((evalCase) => evalCase.checks.some((check) => check.type === "judge"));
+}
+
+// quantas vezes a suíte roda o agente: um caso com juiz repetido conta mais de uma
+export function totalAttempts(cases: EvalCase[]): number {
+  return cases.reduce((total, evalCase) => {
+    const judge = evalCase.checks.find((check) => check.type === "judge");
+    return total + (judge?.type === "judge" ? judge.repeat : 1);
+  }, 0);
 }
 
 export const RESULT_LABEL: Record<EvalResult["status"], string> = {

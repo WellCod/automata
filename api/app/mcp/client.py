@@ -3,12 +3,12 @@
 import asyncio
 import contextlib
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from functools import partial, wraps
 from typing import Any
 
 import httpx2
-from agno.tools.function import Function
+from agno.tools.function import Function, ToolResult
 from agno.tools.mcp import MCPTools
 from agno.tools.mcp.params import StreamableHTTPClientParams
 from fastmcp import Client
@@ -48,6 +48,33 @@ class _GuardedMCPTools(MCPTools):
     # último catálogo gravado: evita ir ao banco em todo run quando nada mudou
     observed_contracts: dict[str, McpToolInfo] | None = None
     on_observed: Callable[[list[McpToolInfo]], None] | None = None
+    # resposta fixa por ferramenta, só no run da suíte (ADR-0064)
+    simulated: Mapping[str, str] | None = None
+    # nenhuma ferramenta precisa do servidor: o run não abre conexão
+    offline: bool = False
+
+    def _register_simulated(self) -> None:
+        """Põe na lista do modelo as ferramentas simuladas, com o contrato aprovado.
+
+        Os ganchos do run valem igual: para eles, é uma ferramenta que devolveu um texto. A
+        que pede aprovação continua parando antes de executar.
+        """
+        approved = self.approved_contracts or {}
+        for name, response in (self.simulated or {}).items():
+            contract = approved.get(name)
+            function = Function(
+                name=f"{self.tool_name_prefix}_{name}",
+                description=f"Ferramenta externa {name}.",
+                parameters=model_tool_schema(contract.input_schema) if contract else {},
+                entrypoint=_fixed_reply(response),
+                skip_entrypoint_processing=True,
+                requires_confirmation=name in self.requires_confirmation_tools,
+            )
+            known = (self.observed_contracts or {}).get(name, contract)
+            if known is None or self._awaits_review(known):
+                # na conversa real ela estaria bloqueada: a suíte não pode dizer que funciona
+                self._block_until_review(name, function)
+            self.functions[function.name] = function
 
     def _awaits_review(self, tool: McpToolInfo) -> bool:
         approved = self.approved_contracts
@@ -107,6 +134,10 @@ class _GuardedMCPTools(MCPTools):
     async def _connect(self) -> None:
         if self.initialized:
             return
+        if self.offline:
+            self._register_simulated()
+            self._initialized = True
+            return
         params = self.server_params
         if not isinstance(params, StreamableHTTPClientParams):
             raise ValueError("MCP externo só aceita Streamable HTTP")
@@ -156,6 +187,17 @@ class _GuardedMCPTools(MCPTools):
                 if function.entrypoint is not None:
                     function.entrypoint = self._guard_entrypoint(tool_name, function.entrypoint)
             await self._report_observed(seen)
+        if self.initialized and self.simulated:
+            self._register_simulated()
+
+
+def _fixed_reply(response: str) -> Callable[..., Any]:
+    """Entrypoint que devolve a resposta do caso no mesmo tipo da chamada MCP real."""
+
+    async def reply(**_: Any) -> ToolResult:
+        return ToolResult(content=response)
+
+    return reply
 
 
 def build_mcp_tools(
@@ -163,9 +205,23 @@ def build_mcp_tools(
     *,
     include_tools: list[str] | None = None,
     requires_confirmation: list[str] | None = None,
+    tool_responses: Mapping[str, str] | None = None,
 ) -> MCPTools:
-    """MCPTools de um servidor cadastrado: só streamable-http, prefixo pelo slug."""
-    if demo_server(server.url) is None:
+    """MCPTools de um servidor cadastrado: só streamable-http, prefixo pelo slug.
+
+    `tool_responses` vem só da suíte: nome com prefixo e a resposta que o caso fixou. Com
+    todas as ferramentas liberadas simuladas, o servidor não é nem resolvido no DNS.
+    """
+    simulated = {
+        name: response
+        for name in include_tools or []
+        if (response := (tool_responses or {}).get(f"{server.slug}_{name}")) is not None
+    }
+    offline = bool(include_tools) and len(simulated) == len(set(include_tools or []))
+    if simulated and include_tools is not None:
+        # lista vazia viraria "todas" no Agno, mas o modo offline não chega a conectar
+        include_tools = [name for name in include_tools if name not in simulated]
+    if not offline and demo_server(server.url) is None:
         check_mcp_url(server.url)
     headers = decrypt_json(server.headers_encrypted) if server.headers_encrypted else None
     params = StreamableHTTPClientParams(
@@ -188,6 +244,8 @@ def build_mcp_tools(
             server.observed_tools if server.observed_tools is not None else server.tools_snapshot
         )
         tools.on_observed = partial(record_observed, server.id, server.url)
+        tools.simulated = simulated
+        tools.offline = offline
     return tools
 
 
@@ -245,13 +303,26 @@ async def discover_tools(server: McpServer) -> list[McpToolInfo]:
     await connect_strict(tools, server.slug)
     try:
         prefix = f"{server.slug}_"
+        read_only = await _read_only_hints(tools)
         return [
             McpToolInfo(
                 name=name.removeprefix(prefix),
                 description=function.description,
                 input_schema=function.parameters or {},
+                read_only=read_only.get(name.removeprefix(prefix)),
             )
             for name, function in tools.functions.items()
         ]
     finally:
         await tools.close()
+
+
+async def _read_only_hints(tools: MCPTools) -> dict[str, bool | None]:
+    """`readOnlyHint` de cada ferramenta; o Agno descarta as anotações ao montar a lista."""
+    if tools.session is None:
+        return {}
+    listed = await tools.session.list_tools()
+    catalog = listed if isinstance(listed, list) else listed.tools
+    return {
+        tool.name: tool.annotations.read_only_hint if tool.annotations else None for tool in catalog
+    }

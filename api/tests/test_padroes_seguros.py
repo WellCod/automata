@@ -148,7 +148,14 @@ def test_mcp_legado_sem_lista_nao_conecta_e_catalogo_novo_nao_expande_vinculo(
         }
     )
     tools = factory._mcp_tools_for(None, payload)  # type: ignore[arg-type]
-    assert tools == [{"include_tools": ["consultar"], "requires_confirmation": ["consultar"]}]
+    # fora da suíte não há resposta simulada (ADR-0064)
+    assert tools == [
+        {
+            "include_tools": ["consultar"],
+            "requires_confirmation": ["consultar"],
+            "tool_responses": None,
+        }
+    ]
 
 
 def test_frase_do_resultado_de_tool_so_com_mcp() -> None:

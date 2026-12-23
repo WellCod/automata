@@ -33,6 +33,8 @@ class McpToolInfo(BaseModel):
     name: str
     description: str | None = None
     input_schema: dict[str, Any] = Field(default_factory=dict)
+    # `readOnlyHint` do servidor. É dica, não contrato: fica fora da revisão do proprietário
+    read_only: bool | None = None
 
 
 class McpToolChange(BaseModel):

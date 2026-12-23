@@ -12,6 +12,7 @@ from testcontainers.postgres import PostgresContainer
 
 from alembic import command
 from app.evals import csv_cases
+from app.schemas.eval import EvalCaseInput
 from app.settings import get_settings
 
 EXCEL = (
@@ -79,7 +80,11 @@ def test_ida_e_volta_sem_perder_checagem() -> None:
         {"type": "schema"},
     ]
     case = SimpleNamespace(
-        name="Completo", input="Olá; tudo bem?", context=["a", "b"], checks=checks
+        name="Completo",
+        input="Olá; tudo bem?",
+        context=["a", "b"],
+        checks=checks,
+        tool_responses={},
     )
     text = csv_cases.dump([case])
     (row,) = csv_cases.parse(text.encode("utf-8-sig"))
@@ -121,6 +126,25 @@ def _upload(client: TestClient, agent: str, body: bytes, dry_run: bool = False) 
         params={"dry_run": str(dry_run).lower()},
         files={"file": ("casos.csv", body, "text/csv")},
     )
+
+
+def test_repeticao_do_juiz_e_simulacao_vao_e_voltam() -> None:
+    case = EvalCaseInput.model_validate(
+        {
+            "name": "cancela",
+            "input": "Cancele",
+            "checks": [{"type": "judge", "criteria": "Confirma o cancelamento", "repeat": 3}],
+            "tool_responses": {"crm_cancelar": 'ok; "feito"\nem duas linhas'},
+        }
+    )
+    exported = csv_cases.dump([SimpleNamespace(**case.model_dump())])
+    [row] = csv_cases.parse(exported.encode())
+    assert row.errors == [] and row.case == case
+
+    header = "nome;mensagem;contem;repeticoes;simulacoes\n"
+    [row] = csv_cases.parse(f"{header}a;b;c;3;[1]\n".encode())
+    assert row.errors[0] == "repeticoes sem criterio"
+    assert row.errors[1].startswith("simulacoes: use um JSON")
 
 
 def test_previa_nao_grava_e_importacao_grava(client: TestClient) -> None:
@@ -195,6 +219,7 @@ def test_exportacao_neutraliza_formula_e_volta_igual() -> None:
             input=text,
             context=[],
             checks=[{"type": "text", "kind": "contains", "value": "ok", "step": None}],
+            tool_responses={},
         )
         for i, text in enumerate(nasty)
     ]
