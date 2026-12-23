@@ -216,6 +216,7 @@ def _content(base_id: UUID, days_since_ok: int | None, age_days: int = 0, **valu
             base_id=base_id,
             name="documento",
             source_type="text",
+            extension=".txt",
             source="texto",
             status="completed" if days_since_ok is not None else "failed",
             created_by="teste",
