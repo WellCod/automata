@@ -33,6 +33,9 @@ export const EVENT_LABELS: Record<AlertEvent, string> = {
   "knowledge.stale": "Base com conteúdo desatualizado",
   "knowledge.sync_failing": "Base sem conseguir sincronizar",
   "mcp.changed": "Servidor MCP mudou uma ferramenta",
+  // destino externo da trilha (ADR-0062)
+  "audit_export.failing": "Envio da trilha de auditoria parou",
+  "audit_export.recovered": "Envio da trilha de auditoria voltou",
 };
 
 export const ALERT_EVENTS = Object.keys(EVENT_LABELS) as AlertEvent[];
