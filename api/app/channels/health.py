@@ -59,6 +59,8 @@ def failing_channels(
             ChannelMessage.direction == "out",
             ChannelMessage.status == "failed",
             ChannelMessage.created_at >= since,
+            # modelo pausado ou contato que não aceita marketing também não é defeito do canal
+            ChannelMessage.meta["template"].astext.is_(None),
             func.coalesce(ChannelMessage.error, "").not_like(f"%{WINDOW_CLOSED}"),
             (last_sent.c.sent_at.is_(None)) | (ChannelMessage.created_at > last_sent.c.sent_at),
         )

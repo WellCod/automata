@@ -6,8 +6,10 @@ from pydantic import BaseModel
 
 from app.agents.capabilities import all_capabilities
 from app.authz import Scope, require_scopes
+from app.channels.audio import TRANSCRIPTION_PRICES
 from app.db import SessionDep
 from app.instance_budget import models_in_use
+from app.knowledge.rerank import CROSS_ENCODER_PRICES
 from app.pricing import missing_prices, price_source, prices
 
 router = APIRouter(
@@ -40,7 +42,8 @@ class ModelPriceRow(BaseModel):
 def list_price_table(session: SessionDep) -> list[ModelPriceRow]:
     """Preço que o custo estimado usa em cada modelo, com os que estão em uso sem preço."""
     table = prices()
-    in_use = models_in_use(session)
+    # cobrados por minuto ou por busca: têm preço próprio, e aqui pareceriam sem preço
+    in_use = models_in_use(session) - {*TRANSCRIPTION_PRICES, *CROSS_ENCODER_PRICES}
     model_ids = sorted({*all_capabilities(), *table, *in_use})
     unpriced = set(missing_prices(tuple(model_ids)))
     return [

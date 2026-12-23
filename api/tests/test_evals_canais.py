@@ -196,6 +196,26 @@ def test_guardrail_bloqueia_sem_chamar_o_modelo(client: TestClient, fake: FakePr
     assert fake.sent[-1][1]["text"]["body"] == "Não envie documentos aqui."
 
 
+def test_guardrail_vale_para_o_texto_do_audio(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.test_audio_no_whatsapp import _audio_body, _configure, install_fake_cloud
+
+    fake = install_fake_cloud(monkeypatch)
+    fake.spoken = "meu CPF é 529.982.247-25"
+    payload = {
+        "model_id": "claude-haiku-4-5",
+        "guardrails": {"pii": {"mode": "block"}, "blocked_message": "Não envie documentos aqui."},
+    }
+    channel = _channel(
+        client, "whatsapp", _publish(client, "agent", "bloqueio no áudio", payload), WA
+    )
+    _configure(client, channel, transcription_model="gpt-transcribe").raise_for_status()
+    _wa_post(client, channel, _audio_body("5511920000001"))
+    assert len(fake.transcriptions) == 1
+    assert fake.sent[-1][1]["text"]["body"] == "Não envie documentos aqui."
+
+
 def test_limite_por_pessoa_no_minuto(client: TestClient, fake: FakeProviders) -> None:
     from app.db import get_engine
     from app.models.channel import ChannelMessage

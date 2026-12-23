@@ -35,6 +35,9 @@ const summary = {
 
 const detail = {
   ...summary,
+  free_text_allowed: true,
+  window_closes_at: null,
+  templates_available: false,
   messages: [
     {
       id: "m1",
@@ -178,13 +181,174 @@ describe("Conversas", () => {
   });
 });
 
+describe("Conversa fora da janela de 24 horas", () => {
+  const template = {
+    name: "retomada",
+    language: "pt_BR",
+    category: "UTILITY",
+    header: "Pedido {{1}}",
+    body: "Oi, {{1}}.",
+    footer: null,
+    buttons: [],
+    variables: [
+      { key: "header:1", part: "header", name: "1", example: "42" },
+      { key: "body:1", part: "body", name: "1", example: "Ana" },
+    ],
+    unsupported: null,
+  };
+  const closed = {
+    ...detail,
+    free_text_allowed: false,
+    templates_available: true,
+    messages: [
+      { ...detail.messages[0], text: "Quando chega?", from_audio: true, template: null },
+      { ...detail.messages[1], status: "sent", error: null, template: "boas_vindas" },
+    ],
+  };
+
+  async function open(conversation: object, templates: object[] = [template]) {
+    vi.mocked(client.GET).mockImplementation((async (path: string) => {
+      if (path === "/api/v1/conversations") return { data: [summary] };
+      if (path.endsWith("/templates")) return { data: { templates, truncated: false } };
+      return { data: conversation };
+    }) as never);
+    wrap(<ConversationsPage />);
+    await userEvent.click(await screen.findByRole("button", { name: /whatsapp:5511999990000/ }));
+  }
+
+  const sentBodies = () =>
+    (
+      vi.mocked(client.POST).mock.calls as unknown as [string, { body: { request_id: string } }][]
+    ).map(([, options]) => options.body);
+
+  it("troca a caixa de texto pelo modelo, com prévia, e marca áudio e modelo", async () => {
+    vi.mocked(client.POST).mockResolvedValue({ data: closed } as never);
+    await open(closed, [
+      template,
+      { ...template, name: "com_foto", unsupported: "cabeçalho com mídia" },
+    ]);
+    const picker = await screen.findByLabelText("Modelo de mensagem");
+    expect(screen.queryByLabelText("Responder pelo canal")).not.toBeInTheDocument();
+    expect(screen.getByText(/Áudio transcrito/)).toBeInTheDocument();
+    expect(screen.getByText(/Modelo boas_vindas/)).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /com_foto.*não suportado/ })).toBeDisabled();
+
+    await userEvent.selectOptions(picker, "pt_BR/retomada");
+    expect(screen.getByRole("button", { name: "Enviar modelo" })).toBeDisabled();
+    await userEvent.type(screen.getByLabelText(/Título: variável 1/), "42");
+    await userEvent.type(screen.getByLabelText(/Texto: variável 1/), "Ana");
+    expect(screen.getByRole("group", { name: "Prévia" })).toHaveTextContent("Pedido 42Oi, Ana.");
+    await userEvent.click(screen.getByRole("button", { name: "Enviar modelo" }));
+    await waitFor(() =>
+      expect(client.POST).toHaveBeenCalledWith("/api/v1/conversations/{conversation_id}/template", {
+        params: { path: { conversation_id: CONV } },
+        body: {
+          request_id: expect.any(String),
+          name: "retomada",
+          language: "pt_BR",
+          values: { "header:1": "42", "body:1": "Ana" },
+        },
+      }),
+    );
+  });
+
+  it("tentar de novo usa o mesmo pedido e mudar o texto cria outro", async () => {
+    vi.mocked(client.POST).mockResolvedValue({ error: { detail: "sem resposta" } } as never);
+    await open(closed, [{ ...template, header: null, variables: [template.variables[1]] }]);
+    await userEvent.selectOptions(
+      await screen.findByLabelText("Modelo de mensagem"),
+      "pt_BR/retomada",
+    );
+    const field = screen.getByLabelText(/Texto: variável 1/);
+    await userEvent.type(field, "Ana");
+    const button = () => screen.getByRole("button", { name: "Enviar modelo" });
+    await userEvent.click(button());
+    await waitFor(() => expect(button()).toBeEnabled());
+    await userEvent.click(button());
+    await waitFor(() => expect(button()).toBeEnabled());
+    await userEvent.type(field, " Maria");
+    await userEvent.click(button());
+    await waitFor(() => expect(client.POST).toHaveBeenCalledTimes(3));
+    const [first, second, third] = sentBodies().map((body) => body.request_id);
+    expect(second).toBe(first);
+    expect(third).not.toBe(first);
+  });
+
+  it("sem o ID da conta diz onde preencher", async () => {
+    await open({ ...closed, templates_available: false });
+    expect(await screen.findByText(/O owner preenche em Canais/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Modelo de mensagem")).not.toBeInTheDocument();
+  });
+});
+
+describe("Áudio e modelos no canal", () => {
+  const channel = {
+    id: "ch",
+    kind: "whatsapp",
+    name: "Atendimento",
+    enabled: true,
+    config_id: "a1",
+    config_name: "Atendimento",
+    handoff_enabled: true,
+    handoff_keywords: [],
+    handoff_message: "Um momento.",
+    welcome_message: "Sou um robô.",
+    exit_keywords: ["sair"],
+    person_monthly_usd: null,
+    transcription_model: null,
+    business_account_id: null,
+    webhook_path: "/hooks/channels/ch",
+  };
+
+  async function edit(models: object[], saved: object = channel) {
+    vi.mocked(client.GET).mockImplementation((async (path: string) => {
+      if (path === "/api/v1/channels") return { data: [saved] };
+      if (path === "/api/v1/channels/transcription-models") return { data: models };
+      return { data: { items: [{ id: "a1", name: "Atendimento", kind: "agent" }] } };
+    }) as never);
+    vi.mocked(client.PUT).mockResolvedValue({ data: saved } as never);
+    wrap(<ChannelsPage />);
+    await userEvent.click(await screen.findByRole("button", { name: "Editar" }));
+    return screen.findByLabelText(/Transcrição de áudio/);
+  }
+
+  it("sem a chave da OpenAI só dá para deixar desligada", async () => {
+    const select = await edit([]);
+    expect(select).toHaveValue("");
+    expect(select.querySelectorAll("option")).toHaveLength(1);
+    expect(screen.getByText(/Precisa da OPENAI_API_KEY/)).toBeInTheDocument();
+  });
+
+  it("liga a transcrição, avisa do aviso vazio e salva o ID da conta", async () => {
+    const select = await edit([{ id: "gpt-transcribe", usd_per_minute: 0.0045 }]);
+    await screen.findByRole("option", { name: /gpt-transcribe · US\$ 0,0045 por minuto/ });
+    await userEvent.selectOptions(select, "gpt-transcribe");
+    expect(screen.queryByText(/ninguém é avisado/)).not.toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText(/Mensagem de primeiro contato/));
+    expect(screen.getByText(/ninguém é avisado/)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/ID da conta do WhatsApp Business/), "102290129");
+    // a lista falsa repete o config em cada tipo
+    await screen.findAllByRole("option", { name: /^Atendimento/ });
+    await userEvent.click(screen.getByRole("button", { name: "Salvar canal" }));
+    await waitFor(() =>
+      expect(client.PUT).toHaveBeenCalledWith("/api/v1/channels/{channel_id}", {
+        params: { path: { channel_id: "ch" } },
+        body: expect.objectContaining({
+          transcription_model: "gpt-transcribe",
+          business_account_id: "102290129",
+        }),
+      }),
+    );
+  });
+});
+
 describe("Canais", () => {
   it("cria um canal do Slack com os campos da credencial do Slack", async () => {
     vi.mocked(client.GET).mockImplementation((async (
       path: string,
       opts: { params?: { query?: { kind?: string } } },
     ) =>
-      path === "/api/v1/channels"
+      path.startsWith("/api/v1/channels")
         ? { data: [] }
         : {
             data: {

@@ -10,6 +10,8 @@ export type ChannelInput = components["schemas"]["ChannelInput"];
 export type ChannelUpdate = components["schemas"]["ChannelUpdate"];
 export type ConversationSummary = components["schemas"]["ConversationSummary"];
 export type ConversationDetail = components["schemas"]["ConversationDetail"];
+export type MessageTemplate = components["schemas"]["MessageTemplate"];
+export type TemplateInput = components["schemas"]["TemplateInput"];
 export type ConversationStatus = "bot" | "human" | "closed";
 
 // campos da credencial de cada provedor, na ordem do formulário (ADR-0044)
@@ -34,6 +36,18 @@ export function useChannels() {
     queryFn: async () => {
       const result = await client.GET("/api/v1/channels");
       if (result.error) throw new Error("Falha ao carregar os canais. Apenas owners têm acesso.");
+      return result.data!;
+    },
+  });
+}
+
+/** Modelos de transcrição com chave configurada na API; lista vazia quando não há nenhum. */
+export function useTranscriptionModels() {
+  return useQuery({
+    queryKey: ["transcription-models"],
+    queryFn: async () => {
+      const result = await client.GET("/api/v1/channels/transcription-models");
+      if (result.error) throw new Error("Falha ao carregar os modelos de transcrição");
       return result.data!;
     },
   });
@@ -97,6 +111,46 @@ type Action = "take" | "release" | "close";
 /** Se há ação desta conversa em andamento, mesmo iniciada antes de trocar de conversa. */
 export function useConversationActionPending(id: string): boolean {
   return useIsMutating({ mutationKey: ["conversation-action", id] }) > 0;
+}
+
+/** Modelos de mensagem aprovados na Meta, lidos quando a janela de 24 h está fechada. */
+export function useMessageTemplates(conversationId: string) {
+  return useQuery({
+    queryKey: ["message-templates", conversationId],
+    queryFn: async () => {
+      const result = await client.GET("/api/v1/conversations/{conversation_id}/templates", {
+        params: { path: { conversation_id: conversationId } },
+      });
+      if (result.error) {
+        throw new Error(apiErrorMessage(result.error, "Falha ao ler os modelos de mensagem"));
+      }
+      return result.data!;
+    },
+    // cada leitura vai à Meta: não repete a cada foco da aba
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+}
+
+export function useSendTemplate(conversationId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: ["conversation-action", conversationId],
+    mutationFn: async (body: TemplateInput) => {
+      const result = await client.POST("/api/v1/conversations/{conversation_id}/template", {
+        params: { path: { conversation_id: conversationId } },
+        body,
+      });
+      if (result.error) {
+        throw new Error(apiErrorMessage(result.error, "Falha ao enviar o modelo"));
+      }
+      return result.data!;
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["conversation", conversationId] });
+      void queryClient.invalidateQueries({ queryKey: ["conversations"] });
+    },
+  });
 }
 
 export function useConversationAction(id: string) {
