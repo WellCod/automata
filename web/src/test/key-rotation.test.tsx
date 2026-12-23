@@ -84,6 +84,7 @@ describe("integrações na chave anterior", () => {
     const base = {
       agent_ids: [],
       team_ids: [],
+      workflow_ids: [],
       eval_ids: [],
       created_by: "owner",
       created_at: "2026-10-01T10:00:00Z",

@@ -3,6 +3,8 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import IntegrationsPage from "@/app/integracoes/page";
+import { auditLabel } from "@/lib/audit-labels";
+import { integrationExample } from "@/lib/integration-examples";
 import { mcpSnippet } from "@/lib/mcp-snippet";
 
 vi.mock("@/lib/api/client", () => ({
@@ -54,6 +56,7 @@ describe("integrações", () => {
         name: "zendesk",
         agent_ids: ["a1"],
         team_ids: [],
+        workflow_ids: [],
         eval_ids: [],
         created_by: "owner",
         created_at: "2026-10-15T00:00:00Z",
@@ -80,6 +83,7 @@ describe("integrações", () => {
         name: "zendesk",
         agent_ids: ["a1"],
         team_ids: [],
+        workflow_ids: [],
         eval_ids: [],
         data_subjects: false,
         expires_in_days: 30,
@@ -100,6 +104,7 @@ describe("integrações", () => {
         name: "ci",
         agent_ids: [],
         team_ids: [],
+        workflow_ids: [],
         eval_ids: ["a1"],
         created_by: "owner",
         created_at: "2026-10-21T00:00:00Z",
@@ -150,6 +155,7 @@ describe("credenciais da integração", () => {
       name: "loja",
       agent_ids: ["a1", "removido"],
       team_ids: [],
+      workflow_ids: [],
       eval_ids: [],
       data_subjects: false,
       created_by: "owner",
@@ -278,5 +284,172 @@ describe("credenciais da integração", () => {
       "/api/v1/integrations/{integration_id}/credentials/{credential_id}",
       { params: { path: { integration_id: "i1", credential_id: "velha" } } },
     ]);
+  });
+});
+
+describe("workflow, webhook e kit", () => {
+  // valor inventado para o teste, sem formato de segredo de verdade
+  const SHOWN_ONCE = "mostrado-uma-vez";
+  const ADDRESS = "https://api.exemplo.com";
+
+  function mockIntegration(changes: Record<string, unknown> = {}, address: unknown = null) {
+    const item = {
+      id: "i1",
+      name: "loja",
+      agent_ids: ["a1"],
+      team_ids: [],
+      workflow_ids: ["w1"],
+      eval_ids: [],
+      data_subjects: false,
+      created_by: "owner",
+      created_at: "2026-10-01T10:00:00Z",
+      expires_at: "2027-10-01T10:00:00Z",
+      revoked_at: null,
+      on_current_key: true,
+      credentials: [],
+      webhook: null,
+      ...changes,
+    };
+    vi.mocked(client.GET).mockImplementation(async (path: string, opts?: unknown) => {
+      if (path === "/api/v1/integrations") return { data: [item] } as never;
+      if (path === "/api/v1/caller-budgets") return { data: [] } as never;
+      if (path === "/api/v1/integrations/kit/address")
+        return { data: address ?? { base_url: ADDRESS, status: "ok" } } as never;
+      const kind = (opts as { params: { query: { kind: string } } }).params.query.kind;
+      const names: Record<string, { id: string; name: string }[]> = {
+        agent: [{ id: "a1", name: "Cobrança" }],
+        workflow: [{ id: "w1", name: "Triagem" }],
+      };
+      const items = names[kind] ?? [];
+      return { data: { items, total: items.length } } as never;
+    });
+  }
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it("libera workflow publicado no token", async () => {
+    mockIntegration();
+    vi.mocked(client.POST).mockResolvedValue({ error: { detail: "parou aqui" } } as never);
+    const user = userEvent.setup();
+    render(<IntegrationsPage />, { wrapper });
+    await user.type(screen.getByLabelText("Sistema consumidor"), "erp");
+    const workflows = await screen.findByRole("group", { name: "Workflows" });
+    await user.click(await within(workflows).findByRole("checkbox", { name: "Triagem" }));
+    await user.click(screen.getByRole("button", { name: "Emitir token" }));
+    await waitFor(() => expect(client.POST).toHaveBeenCalled());
+    expect(vi.mocked(client.POST).mock.calls[0][1]).toMatchObject({
+      body: { agent_ids: [], workflow_ids: ["w1"] },
+    });
+  });
+
+  it("grava o webhook e mostra o segredo uma vez", async () => {
+    mockIntegration();
+    vi.mocked(client.PUT).mockResolvedValue({
+      data: { host: "erp.exemplo.com", events: [], secret: SHOWN_ONCE },
+    } as never);
+    const user = userEvent.setup();
+    render(<IntegrationsPage />, { wrapper });
+    await user.click(await screen.findByRole("button", { name: "Webhook de loja" }));
+    const save = screen.getByRole("button", { name: "Salvar webhook" });
+    expect(save).toBeDisabled();
+    await user.type(screen.getByLabelText("URL do webhook"), "https://erp.exemplo.com/avisos");
+    await user.click(screen.getByRole("checkbox", { name: /passou para um atendente/ }));
+    await user.click(save);
+    await waitFor(() => expect(client.PUT).toHaveBeenCalled());
+    expect(vi.mocked(client.PUT).mock.calls[0]).toEqual([
+      "/api/v1/integrations/{integration_id}/webhook",
+      {
+        params: { path: { integration_id: "i1" } },
+        body: { url: "https://erp.exemplo.com/avisos", events: ["run.finished", "run.paused"] },
+      },
+    ]);
+    const dialog = await screen.findByRole("alertdialog", { name: "Segredo do webhook" });
+    expect(dialog).toHaveTextContent(SHOWN_ONCE);
+    await user.click(within(dialog).getByRole("button", { name: "Já guardei" }));
+    expect(screen.queryByText(SHOWN_ONCE)).not.toBeInTheDocument();
+  });
+
+  it("muda só os eventos sem trocar o segredo e mostra o último envio", async () => {
+    mockIntegration({
+      webhook: {
+        host: "erp.exemplo.com",
+        events: ["run.finished"],
+        last_status: "HTTP 503",
+        last_at: "2026-12-20T10:00:00Z",
+      },
+    });
+    vi.mocked(client.PUT).mockResolvedValue({ data: { secret: null } } as never);
+    const user = userEvent.setup();
+    render(<IntegrationsPage />, { wrapper });
+    await user.click(await screen.findByRole("button", { name: "Webhook de loja" }));
+    expect(screen.getByText(/Último envio: HTTP 503/)).toHaveClass("text-destructive");
+    await user.click(screen.getByRole("checkbox", { name: /à espera de aprovação/ }));
+    await user.click(screen.getByRole("button", { name: "Salvar webhook" }));
+    await waitFor(() => expect(client.PUT).toHaveBeenCalled());
+    expect(vi.mocked(client.PUT).mock.calls[0][1]).toMatchObject({
+      body: { url: null, events: ["run.finished", "run.paused"] },
+    });
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("monta o exemplo do recurso escolhido e testa sem receber token", async () => {
+    mockIntegration();
+    vi.mocked(client.POST).mockResolvedValue({
+      data: {
+        status: "success",
+        http_status: 200,
+        content: "Tudo certo.",
+        run_id: "r1",
+        session_id: "s1",
+      },
+    } as never);
+    const user = userEvent.setup();
+    render(<IntegrationsPage />, { wrapper });
+    await user.click(await screen.findByRole("button", { name: "Como chamar loja" }));
+    const kit = screen.getByRole("region", { name: "Como chamar loja" });
+    const example = within(kit).getByLabelText("Exemplo de chamada");
+    await waitFor(() => expect(example).toHaveTextContent(`${ADDRESS}/agents/a1/runs`));
+    await user.selectOptions(within(kit).getByLabelText("Recurso"), "w1");
+    await user.click(within(kit).getByRole("button", { name: "Python" }));
+    expect(example).toHaveTextContent(`${ADDRESS}/workflows/w1/runs`);
+    expect(example).toHaveTextContent("AUTOMATA_TOKEN");
+
+    await user.click(within(kit).getByRole("button", { name: "Testar agora" }));
+    expect(await within(kit).findByText("Tudo certo.")).toBeInTheDocument();
+    expect(vi.mocked(client.POST).mock.calls[0]).toEqual([
+      "/api/v1/integrations/{integration_id}/test",
+      {
+        params: { path: { integration_id: "i1" } },
+        body: { config_id: "w1", message: "Olá" },
+      },
+    ]);
+  });
+
+  it.each([
+    [{ base_url: null, status: "not_configured" }, /não tem endereço público/],
+    [{ base_url: ADDRESS, status: "unreachable" }, /não respondeu em/],
+  ])("avisa quando a API não é alcançável", async (address, notice) => {
+    mockIntegration({}, address);
+    const user = userEvent.setup();
+    render(<IntegrationsPage />, { wrapper });
+    await user.click(await screen.findByRole("button", { name: "Como chamar loja" }));
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+  });
+
+  it("todo exemplo lê o token do ambiente e traz o usuário final", () => {
+    for (const language of ["curl", "python", "javascript"] as const) {
+      const example = integrationExample(language, null, "team", "t1");
+      expect(example).toContain("https://SUA-API/teams/t1/runs");
+      expect(example).toContain("AUTOMATA_TOKEN");
+      expect(example).toContain("cliente-42");
+    }
+  });
+
+  it("nomeia as ações novas na trilha", () => {
+    const base = "/api/v1/integrations/{integration_id}";
+    expect(auditLabel(`PUT ${base}/webhook`)).toBe("Mudou webhook de integração");
+    expect(auditLabel(`DELETE ${base}/webhook`)).toBe("Removeu webhook de integração");
+    expect(auditLabel(`POST ${base}/test`)).toBe("Testou integração pelo painel");
+    expect(auditLabel(`PUT ${base}`)).toBe("Mudou acesso de integração");
   });
 });
