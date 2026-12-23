@@ -37,7 +37,7 @@ from agno.workflow import Workflow
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from app.agents.member_usage import MemberTotals, MemberUsage, add_costs
+from app.agents.member_usage import MemberTotals, MemberUsage
 from app.agents.run_cost import COST_LIMIT_MESSAGE, STOP_RUN_COST
 from app.agents.run_usage import InterruptedUsage, metrics_dict, metrics_since
 from app.billing_source import BillingCosts, merge_billing_costs
@@ -53,6 +53,7 @@ from app.guardrails.input import BlockLog
 from app.knowledge.gaps import KnowledgeLog, UsedSource, save_gaps, save_sources
 from app.logging_config import request_id_var
 from app.mcp.client import McpUnavailable, connect_strict
+from app.member_shares import add_costs
 from app.pricing import answered_by, billing_costs, run_cost
 from app.privacy import EXECUTION_ERROR
 from app.repositories.run import RunRepository

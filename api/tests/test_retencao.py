@@ -472,6 +472,7 @@ def test_retencao_apaga_a_chave_da_pessoa_so_dos_meses_fechados(client: TestClie
             session.add(
                 UsageEvent(
                     agent_config_id=agent,
+                    user_id="integration:integracao-ficticia",
                     model_id="ficticio",
                     period=period,
                     cost=2,

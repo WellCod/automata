@@ -7,8 +7,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.agents.member_usage import merge_shares
 from app.db import get_engine
+from app.member_shares import merge_shares
 from app.models.run import AgentRun
 from app.models.usage import UsageEvent
 from tests.test_alerts import _agent, client, db_url  # noqa: F401

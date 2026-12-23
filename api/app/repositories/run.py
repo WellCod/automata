@@ -7,7 +7,7 @@ from sqlalchemy import Date, bindparam, cast, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
-from app.agents.member_usage import merge_shares
+from app.member_shares import merge_shares
 from app.models.feedback import RunFeedback
 from app.models.run import AgentRun
 from app.models.usage import UsageEvent
