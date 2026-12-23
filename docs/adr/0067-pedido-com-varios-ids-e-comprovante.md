@@ -13,7 +13,7 @@ Os ADRs [0032](0032-direitos-do-titular.md) e [0036](0036-pedido-do-titular-e-pr
 
 ## Decisão
 
-**Um item por id.** O pedido ganha a tabela `data_subject_request_item` (migration 0090), com hash, situação, contagens e fim de cada id, até 10 por pedido. `subject`, `subject_hash` e `integration_hash` saem do pedido e vão para o item, para não haver duas cópias da mesma informação. Pedidos antigos viram pedidos de um item.
+**Um item por id.** O pedido ganha a tabela `data_subject_request_item` (migration 0089), com hash, situação, contagens e fim de cada id, até 10 por pedido. `subject`, `subject_hash` e `integration_hash` saem do pedido e vão para o item, para não haver duas cópias da mesma informação. Pedidos antigos viram pedidos de um item.
 
 - A exportação sai num arquivo só, e um id que falha derruba o arquivo inteiro: cópia incompleta não pode passar por completa. Com um id, o arquivo mantém o formato de antes; com vários, `subjects` traz um bloco por id.
 - A exclusão trata um id por transação. O pedido só fica `done` quando todos terminaram; se um falha, o pedido fica `failed` e cada item diz a própria situação.

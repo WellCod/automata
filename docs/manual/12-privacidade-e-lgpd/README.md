@@ -154,7 +154,7 @@ Uma vez por dia, com prazo maior que zero:
 | Modelo | `api/app/models/data_subject.py` |
 | Retenção | `api/app/retention.py` |
 | Redação | `api/app/privacy.py`, `runtime_privacy.py`, `logging_config.py`, `trace_storage.py`, `telemetry.py` |
-| Migrations | `0042` (pedidos), `0045` (origem), `0046` (prazo), `0060` (palavra de saída), `0063`/`0064` (OTLP), `0090` (um item por id, refazer e comprovante) |
+| Migrations | `0042` (pedidos), `0045` (origem), `0046` (prazo), `0060` (palavra de saída), `0063`/`0064` (OTLP), `0089` (um item por id, refazer e comprovante) |
 | Painel | `web/src/app/titulares/`, `data-subjects-panel.tsx`, `data-subject-request-actions.tsx`, `web/src/app/meus-dados/`, `my-data-panel.tsx` |
 | Minutas jurídicas | [`docs/legal/`](../../legal/README.md) |
 
