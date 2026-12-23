@@ -7,19 +7,21 @@ e o bloqueio vale do seguinte em diante.
 """
 
 import asyncio
+from uuid import UUID
 
 from agno.exceptions import CheckTrigger
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.budget import RULE_BUDGET, current_period, require_prices
 from app.db import get_engine
 from app.guardrails.input import AnyInput, BlockLog, _block, _Guardrail
 from app.integration_sessions import split_integration_subject
-from app.models.channel import Channel
+from app.models.channel import Channel, ChannelConversation, ChannelMessage
 from app.models.integration import Integration
+from app.models.run import AgentRun
 from app.models.usage import UsageEvent
-from app.spend_scope import Person, current_person, person_key
+from app.spend_scope import Person, current_person, person_in, person_key
 
 # sem valores: quem lê é o cliente final, e o teto é assunto de quem administra
 PERSON_BUDGET_MESSAGE = (
@@ -75,6 +77,38 @@ class PersonBudgetGuardrail(_Guardrail):
     async def _acheck(self, run_input: AnyInput) -> None:
         # to_thread copia o contexto: a pessoa do run chega ao exame
         await asyncio.to_thread(self._check, run_input)
+
+
+def person_of_paused_run(run_id: str) -> Person | None:
+    """De quem é o run que outra pessoa retoma: o gasto segue de quem pediu, não do revisor.
+
+    No canal o run tem o id da mensagem, que diz o remetente. Na integração só o consumo
+    já gravado guarda a pessoa: sem gasto antes da pausa, o de depois fica sem dono.
+    """
+    with Session(get_engine()) as session:
+        try:
+            message = session.get(ChannelMessage, UUID(run_id))
+        except ValueError:
+            message = None
+        if message is not None:
+            conversation = session.get(ChannelConversation, message.conversation_id)
+            sender = (message.meta or {}).get("sender") or (conversation and conversation.user_id)
+            return person_in("channel", message.channel_id, str(sender)) if sender else None
+        caller = session.scalar(select(AgentRun.user_id).where(AgentRun.run_id == run_id).limit(1))
+        if caller is None or not caller.startswith("integration:"):
+            return None
+        step_run_ids = select(AgentRun.run_id).where(AgentRun.parent_run_id == run_id)
+        key = session.scalar(
+            select(UsageEvent.person_key)
+            .where(
+                or_(UsageEvent.run_id == run_id, UsageEvent.run_id.in_(step_run_ids)),
+                UsageEvent.person_key.is_not(None),
+            )
+            .limit(1)
+        )
+        if key is None:
+            return None
+        return Person("integration", UUID(caller.removeprefix("integration:")), key)
 
 
 def person_keys(session: Session, user_id: str) -> list[str]:

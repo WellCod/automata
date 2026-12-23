@@ -11,7 +11,12 @@ from app.models.feedback import RunFeedback
 from app.models.ingest_job import IngestJob
 from app.models.instance import InstanceBudget, InstanceHeartbeat
 from app.models.instance_guardrails import InstanceGuardrails
-from app.models.integration import Integration, IntegrationSession, IntegrationToken
+from app.models.integration import (
+    Integration,
+    IntegrationDelivery,
+    IntegrationSession,
+    IntegrationToken,
+)
 from app.models.knowledge_base import KnowledgeBase
 from app.models.knowledge_connector import KnowledgeConnector
 from app.models.knowledge_content import KnowledgeContent, KnowledgeContentOriginal
@@ -54,6 +59,7 @@ __all__ = [
     "EvalSchedule",
     "Integration",
     "IntegrationSession",
+    "IntegrationDelivery",
     "IntegrationToken",
     "KnowledgeBase",
     "KnowledgeConnector",

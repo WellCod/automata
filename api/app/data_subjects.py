@@ -34,6 +34,7 @@ from app import user_sessions
 from app.db import get_engine, one_of
 from app.models.data_subject import DataSubjectRequest
 from app.models.feedback import RunFeedback
+from app.models.integration import IntegrationDelivery
 from app.models.knowledge_usage import KnowledgeGap
 from app.models.run import AgentRun
 from app.models.usage import UsageEvent
@@ -573,6 +574,22 @@ def erase(user_id: str) -> dict[str, int]:
             for run_id in session.scalars(select(AgentRun.run_id).where(run_filter))
             if run_id
         ]
+        # o corpo do webhook cita a conversa (ADR-0057); a sessão pode não ter chegado ao Agno
+        run_sessions = select(AgentRun.session_id).where(
+            run_filter, AgentRun.session_id.is_not(None)
+        )
+        counts["integration_deliveries"] = _affected(
+            session.execute(
+                delete(IntegrationDelivery)
+                .where(
+                    or_(
+                        one_of(IntegrationDelivery.session_id, session_ids),
+                        IntegrationDelivery.session_id.in_(run_sessions),
+                    )
+                )
+                .execution_options(synchronize_session=False)
+            )
+        )
         # antes de o run perder o id do titular, que é como a avaliação dele é achada
         counts["run_feedback"] = _affected(
             session.execute(

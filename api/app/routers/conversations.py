@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, select
 from starlette.concurrency import run_in_threadpool
 
+from app import outbound
 from app.audit import note
 from app.authz import Scope, require_scopes
 from app.channels import activity, service
@@ -210,11 +211,16 @@ def take(conversation_id: UUID, request: Request, session: SessionDep) -> Conver
     """O atendente assume: o agente para de responder até a conversa ser devolvida."""
     conversation, channel = _load(session, conversation_id, lock=True)
     note(request, status_before=conversation.status, status_after="human")
+    # trocar de atendente não é uma passagem nova
+    was_with_person = conversation.status == "human"
     conversation.status = "human"
     conversation.assigned_to = _actor(request)
     conversation.handoff_reason = conversation.handoff_reason or "assumida no painel"
     activity.record(session, conversation.id, conversation.channel_id, handed_off=True)
+    has_delivery = not was_with_person and service.announce_handoff(session, conversation, channel)
     session.commit()
+    if has_delivery:
+        outbound.wake()
     return _detail(session, conversation, channel)
 
 

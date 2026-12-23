@@ -47,7 +47,7 @@ No código atual:
 
 ## Tokens de integração
 
-Os tokens de integração dão acesso à suíte de agentes e times selecionados. A suíte de workflow exige um usuário autorizado no painel ou na API.
+Os tokens de integração dão acesso à suíte de agentes e times selecionados. A suíte de workflow exigia um usuário autorizado no painel ou na API; o [ADR-0057](0057-workflow-para-fora-e-webhook-de-saida.md) a liberou também no token.
 
 ## Consequências
 

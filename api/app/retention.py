@@ -23,6 +23,7 @@ from app.heartbeat import beat
 from app.integration_sessions import forget_integration_sessions
 from app.models.channel import ChannelConversation, ChannelMessage
 from app.models.feedback import RunFeedback
+from app.models.integration import IntegrationDelivery
 from app.models.knowledge_usage import KnowledgeGap
 from app.models.run import AgentRun
 from app.models.usage import UsageEvent
@@ -156,6 +157,12 @@ def purge(now: datetime, days: int) -> dict[str, int]:
             ~UsageEvent.user_id.startswith("apagado:"),
         )
         subjects = session.scalars(select(UsageEvent.user_id).where(*eligible).distinct()).all()
+        # a entrega de webhook cita a conversa; nem a que ainda espera passa do prazo
+        counts["integration_deliveries"] = _affected(
+            session.execute(
+                delete(IntegrationDelivery).where(IntegrationDelivery.created_at < cutoff)
+            )
+        )
         counts["usage_events"] = 0
         for subject in subjects:
             counts["usage_events"] += _affected(

@@ -1,10 +1,12 @@
 # Integração por API
 
-Referência das rotas que um sistema externo alcança com um **token de integração** (página Integrações, só owner emite). O token vale até 90 dias e abre só os agentes, times e suítes liberados na integração. O owner pode mudar esse acesso sem emitir outro token, e revogar na hora pelo painel. Use sempre `Authorization: Bearer <token>`.
+Referência das rotas que um sistema externo alcança com um **token de integração** (página Integrações, só owner emite). O token vale até 90 dias e abre só os agentes, times, workflows e suítes liberados na integração. O owner pode mudar esse acesso sem emitir outro token, e revogar na hora pelo painel. Use sempre `Authorization: Bearer <token>`.
 
 Com o perfil `tls`, configure `API_DOMAIN=api.suaempresa.com` e aponte esse DNS para o Caddy. Envie chamadas REST, MCP e webhooks de conector a `https://api.suaempresa.com`. O painel continua no host `DOMAIN` e usa o BFF com sessão do navegador. As rotas de execução são as do AgentOS (Agno 3.2.1); o formato abaixo é congelado por `api/tests/test_contrato_integracao.py`, e mudança nele sai nas notas da versão.
 
 Sem `API_DOMAIN`, o Caddy serve apenas o painel. Se a API já usa um proxy externo, mantenha `PUBLIC_BASE_URL` apontando para a origem pública existente. Com OAuth no MCP, configure também `MCP_OAUTH_BASE_URL` com a origem da API.
+
+Em **Integrações → Como chamar**, o painel monta o exemplo em curl, Python e JavaScript com o endereço da instância e o recurso escolhido, confere se a API responde no endereço público e faz uma chamada de teste.
 
 ## Executar um agente
 
@@ -25,7 +27,9 @@ Ao informar `factory_input.end_user`, mantenha o mesmo identificador nas novas m
 
 Times: `POST /teams/{team_id}/runs`, mesmos campos. Workflows: `POST /workflows/{workflow_id}/runs`.
 
-Status do JSON: `COMPLETED`, `PAUSED` (tool com confirmação humana: alguém aprova no painel, em Aprovações), `ERROR`. Bloqueio por guardrail volta como resposta do agente, com a mensagem configurada.
+Workflow com revisão humana volta `PAUSED`. Depois da decisão no painel, busque o resultado com o mesmo token em `GET /workflows/{workflow_id}/runs/{run_id}?session_id=<sessão>` (agentes e times têm a rota equivalente), ou assine o [webhook de saída](#webhook-de-saída) para saber quando buscar.
+
+Status do JSON: `COMPLETED`, `PAUSED` (tool com confirmação ou revisão de etapa: alguém decide no painel, em Aprovações), `CANCELLED`, `ERROR`. Bloqueio por guardrail volta como resposta do agente, com a mensagem configurada.
 
 ## Avaliar uma resposta
 
@@ -41,6 +45,35 @@ DELETE /api/v1/runs/{run_id}/feedback   → 204
 | `comment` | não | Até 500 caracteres; dado pessoal é mascarado antes de gravar |
 
 Vale uma avaliação por resposta e pessoa: mandar de novo troca a anterior, e `DELETE` desfaz. Se a conversa foi aberta com `factory_input.end_user`, passe `X-Automata-End-User` com o mesmo valor. O token só avalia run que ele mesmo disparou. Run de outro token, de outra pessoa ou inexistente responde 404; run sem resposta final (`PAUSED` ou cancelado) responde 409.
+
+## Webhook de saída
+
+O owner cadastra a URL em **Integrações → Webhook** e recebe o segredo uma vez. A API manda `POST` com JSON quando algo acontece, sem o texto da conversa: busque o conteúdo com o token.
+
+| Evento | Quando | Campos próprios |
+|---|---|---|
+| `run.finished` | Run pedido por esta integração terminou | `config_id`, `config_kind`, `run_id`, `session_id`, `status` (`success`, `error`, `cancelled` ou `blocked`) |
+| `run.paused` | Run desta integração espera uma decisão | os mesmos, com `status: paused` |
+| `conversation.handed_off` | Conversa de canal de um config liberado nesta integração passou para uma pessoa | `config_id`, `channel_id`, `conversation_id`, `status: human` |
+| `webhook.test` | Botão **Enviar teste** | nenhum |
+
+Todos trazem `event`, `at`, `delivery_id` e um resumo em `text` e `content`; os três primeiros, também `integration_id`. Cabeçalhos: `X-Automata-Event`, `X-Automata-Delivery` (igual ao `delivery_id`) e `X-Automata-Signature: sha256=<HMAC-SHA256 do corpo cru com o segredo>`.
+
+```python
+import hashlib
+import hmac
+
+
+def is_from_automata(raw_body: bytes, signature: str, secret: str) -> bool:
+    expected = "sha256=" + hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature)
+```
+
+- Responda 2xx em até 10 segundos e processe depois.
+- A entrega é ao menos uma vez e pode chegar fora de ordem. Guarde o `delivery_id` e descarte o repetido.
+- Falha de rede, 5xx, 408 e 429 são repetidos até seis vezes em cerca de oito horas e meia. Outro 4xx encerra a entrega.
+- A URL precisa ser https e pública; redirect não é seguido.
+- Gravar uma URL gera outro segredo, e o anterior deixa de valer na hora.
 
 ## Trocar o token
 
@@ -62,6 +95,8 @@ Com a suíte liberada no token:
 POST /api/v1/configs/{config_id}/eval-runs   {"target": "current"}  → 202 com o id
 GET  /api/v1/configs/{config_id}/eval-runs/{id}                      → verdict: pass | fail
 ```
+
+Vale para agente, time e workflow.
 
 ## Pedidos do titular
 

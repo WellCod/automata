@@ -1,5 +1,6 @@
 from uuid import UUID
 
+from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.agents.capabilities import get_capabilities, validate_capabilities
@@ -587,6 +588,14 @@ class ConfigService:
             for binding in runs.mcp_servers
         )
 
+    def confirmation_step(self, payload: ConfigPayload) -> str | None:
+        """Nome da primeira etapa do workflow cujo agente ou time tem tool com confirmação."""
+        for step in step_nodes(payload.workflow.steps) if payload.workflow else []:
+            target = self._payload_of(step.agent_id or step.team_id, step.version_id)
+            if target is not None and self._needs_confirmation(target):
+                return step.name
+        return None
+
     def _team_errors(self, config: AgentConfig, payload: ConfigPayload) -> list[str]:
         """Membros existem, são agentes publicados e a versão fixada é deles (ADR-0011)."""
         if config.kind != ConfigKind.team:
@@ -694,6 +703,16 @@ def _same_content(first: AgentConfigVersion, second: AgentConfigVersion) -> bool
     return (first.name, first.description) == (second.name, second.description) and (
         ConfigPayload.model_validate(first.payload) == ConfigPayload.model_validate(second.payload)
     )
+
+
+def confirmation_in_steps(session: Session, version: AgentConfigVersion) -> str | None:
+    """Por que esta versão de workflow não pode ir para fora (ADR-0057); None quando pode."""
+    step_name = ConfigService(ConfigRepository(session)).confirmation_step(
+        ConfigPayload.model_validate(version.payload)
+    )
+    if step_name is None:
+        return None
+    return f"a etapa '{step_name}' tem ferramenta com confirmação humana, que ninguém aprovaria"
 
 
 def stop_canary(config: AgentConfig) -> None:

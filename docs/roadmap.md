@@ -2236,7 +2236,7 @@ Vem da análise módulo por módulo de 2026-12-22: correções primeiro, porque 
 
 ## Fase 63 — Integração e controle de gasto
 
-- [ ] Workflow em integração e canal, webhook de saída e kit do integrador ([ADR-0057](adr/0057-workflow-para-fora-e-webhook-de-saida.md)).
+- [x] Workflow em integração e canal, webhook de saída e kit do integrador ([ADR-0057](adr/0057-workflow-para-fora-e-webhook-de-saida.md)).
 - [x] Orçamento por usuário final e por workflow, consumo por membro, tabela de preços e alertas com limite próprio ([ADR-0065](adr/0065-orcamento-por-usuario-final-e-alertas.md)).
 - [x] Linter de delegação do time.
 

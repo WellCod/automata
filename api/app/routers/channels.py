@@ -25,6 +25,7 @@ from app.models.config import AgentConfig
 from app.repositories.config import ConfigRepository
 from app.schemas.budget import PersonLimit, person_limit
 from app.secrets import SecretsKeyMissing, decrypt_json, encrypt_json
+from app.services.config import confirmation_in_steps
 
 logger = logging.getLogger(__name__)
 
@@ -162,14 +163,20 @@ def _seal(credentials: dict[str, str]) -> str:
 
 
 def _config_or_422(session: SessionDep, config_id: UUID) -> AgentConfig:
-    """Canal só liga agente ou time com versão publicada: o rascunho não atende cliente."""
+    """Canal só liga config com versão publicada: o rascunho não atende cliente.
+
+    Workflow com ferramenta sob confirmação também não: ninguém teria onde aprovar.
+    """
     config = ConfigRepository(session).get_config_to_link(config_id)
-    if config is None or config.kind not in ("agent", "team"):
-        raise HTTPException(status_code=422, detail="Escolha um agente ou time")
+    if config is None:
+        raise HTTPException(status_code=422, detail="Escolha um agente, time ou workflow")
     if config.archived_at is not None:
         raise HTTPException(status_code=422, detail="Este agente está arquivado")
-    if config.current_version_id is None:
+    current = config.current_version
+    if current is None:
         raise HTTPException(status_code=422, detail="Publique o agente antes de ligar um canal")
+    if config.kind == "workflow" and (problem := confirmation_in_steps(session, current)):
+        raise HTTPException(status_code=422, detail=f"Este workflow não atende canal: {problem}")
     return config
 
 
@@ -184,6 +191,13 @@ def _with_warnings(
     if version is None:
         return response
     payload = ConfigPayload.model_validate(version.payload)
+    # a revisão só existe no nível principal, em etapa ou em laço
+    nodes = payload.workflow.steps if payload.workflow is not None else []
+    if any(getattr(node, "review", None) is not None for node in nodes):
+        response.warnings.append(
+            "O workflow tem revisão humana. Quem escreve recebe um aviso de que a resposta"
+            " depende de uma conferência, e a resposta sai depois da decisão em Aprovações."
+        )
     if any(binding.require_confirmation for binding in payload.mcp_servers):
         response.warnings.append(
             "O agente tem tool com confirmação humana. No canal o run pausa e a conversa"

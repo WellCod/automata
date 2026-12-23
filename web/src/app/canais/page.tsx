@@ -26,7 +26,6 @@ type ChannelKind = "whatsapp" | "slack";
 
 const labelCls = "text-foreground flex flex-col gap-1 text-[12px] font-medium";
 
-// agentes e times publicados: o canal responde com a versão vigente (ou o canário)
 const DEFAULT_WELCOME =
   "Olá! Você está falando com um assistente automático, com inteligência artificial. " +
   "As mensagens desta conversa são guardadas para o atendimento. Para falar com uma " +
@@ -40,14 +39,14 @@ function words(value: string): string[] {
     .filter(Boolean);
 }
 
-// quem pode responder num canal: agentes e times publicados
+// quem pode responder num canal: só o publicado, com a versão vigente (ou o canário)
 function useResponders() {
   return useQuery({
     queryKey: ["configs", "responders"],
     queryFn: async () => {
-      const load = (kind: "agent" | "team") =>
+      const load = (kind: "agent" | "team" | "workflow") =>
         fetchAllConfigs({ kind, status: "published" }, "Falha ao carregar os agentes");
-      return [...(await load("agent")), ...(await load("team"))];
+      return [...(await load("agent")), ...(await load("team")), ...(await load("workflow"))];
     },
   });
 }
@@ -170,11 +169,12 @@ function ChannelForm({ channel, onDone }: FormProps) {
             required
             onChange={(e) => setConfigId(e.target.value)}
           >
-            <option value="">Escolha um agente ou time</option>
+            <option value="">Escolha um agente, time ou workflow</option>
             {responders.map((responder) => (
               <option key={responder.id} value={responder.id}>
                 {responder.name}
                 {responder.kind === "team" ? " (time)" : ""}
+                {responder.kind === "workflow" ? " (workflow)" : ""}
               </option>
             ))}
           </select>
@@ -394,9 +394,9 @@ export default function ChannelsPage() {
       </header>
       <main className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-6 py-6">
         <p className="text-muted-foreground text-[13px]">
-          Um canal liga um agente ou time a um número de WhatsApp ou a um app de Slack. Cadastre no
-          provedor o endereço do webhook mostrado aqui; a credencial fica cifrada e não volta para a
-          tela. Só owners veem esta página.
+          Um canal liga um agente, time ou workflow a um número de WhatsApp ou a um app de Slack.
+          Cadastre no provedor o endereço do webhook mostrado aqui; a credencial fica cifrada e não
+          volta para a tela. Só owners veem esta página.
         </p>
         {editing !== null && (
           <ChannelForm

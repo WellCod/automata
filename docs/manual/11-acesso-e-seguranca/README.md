@@ -164,7 +164,7 @@ O IP é o da pessoa, repassado pelo painel. Quando a API só conhece o endereço
 ### Troca de chaves
 
 - **JWT:** nova chave privada, a pública antiga em `JWT_PREVIOUS_PUBLIC_KEY` até os tokens velhos vencerem.
-- **Segredos cifrados:** nova `MCP_SECRETS_KEY`, a antiga em `MCP_SECRETS_PREVIOUS_KEY`, e `python -m app.rotate_secrets` recifra numa transação só as seis colunas cifradas (headers MCP, webhooks da suíte e de alertas, credencial e segredo de webhook dos conectores, credencial dos canais).
+- **Segredos cifrados:** nova `MCP_SECRETS_KEY`, a antiga em `MCP_SECRETS_PREVIOUS_KEY`, e `python -m app.rotate_secrets` recifra numa transação só as sete colunas cifradas (webhook de saída das integrações, headers MCP, webhooks da suíte e de alertas, credencial e segredo de webhook dos conectores, credencial dos canais).
 - **Chave privada vazada:** troca **sem** `JWT_PREVIOUS_PUBLIC_KEY`, porque quem tem a privada velha assina tokens que a anterior aceitaria.
 
 ### Ordem dos middlewares

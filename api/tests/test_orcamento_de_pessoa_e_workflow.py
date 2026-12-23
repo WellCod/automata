@@ -166,6 +166,40 @@ def test_retomada_confere_a_etapa_seguinte(client: TestClient) -> None:
 # --- pessoa ---
 
 
+def test_retomada_pelo_revisor_conta_na_pessoa_da_integracao(client: TestClient) -> None:
+    from app.db import get_engine
+    from app.models.usage import UsageEvent
+    from app.spend_scope import person_key
+
+    workflow, _ = _review_workflow(client, "retomada de cliente", {"when": "after"})
+    integration = _integration(None)
+    out = client.post(
+        f"/workflows/{workflow}/runs",
+        data={
+            "message": "quero reembolso",
+            "stream": "false",
+            "user_id": f"integration:{integration}",
+            "factory_input": json.dumps({"end_user": "ana-ficticia"}),
+        },
+    ).json()
+    assert out["status"] == "PAUSED"
+
+    def count() -> int:
+        key = person_key("integration", integration, "ana-ficticia")
+        with Session(get_engine()) as session:
+            return (
+                session.scalar(
+                    select(func.count(UsageEvent.id)).where(UsageEvent.person_key == key)
+                )
+                or 0
+            )
+
+    before = count()
+    assert before > 0
+    _decide(client, workflow, out, confirmed=True)
+    assert count() > before
+
+
 def _integration(limit_usd: float | None) -> str:
     from app.db import get_engine
     from app.models.integration import Integration

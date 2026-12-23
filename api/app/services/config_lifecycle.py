@@ -78,6 +78,7 @@ def archive_blockers(session: Session, config: AgentConfig) -> list[str]:
             or_(
                 Integration.agent_ids.contains(config_id),
                 Integration.team_ids.contains(config_id),
+                Integration.workflow_ids.contains(config_id),
                 Integration.eval_ids.contains(config_id),
             ),
         )

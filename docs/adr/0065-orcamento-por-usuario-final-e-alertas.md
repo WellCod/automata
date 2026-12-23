@@ -33,6 +33,7 @@ O orçamento por chamador para na integração: um usuário final sozinho gasta 
 
 - **Identidade.** No canal, o remetente do webhook assinado. Na integração, o `factory_input.end_user` mandado com a credencial do sistema. O valor não sai da conversa nem do modelo.
 - **Sem `end_user`, um balde só.** Vale também para todo o `/mcp`. Recusar a chamada quebraria integrações em uso, e deixar passar sem teto daria um jeito de escapar dele.
+- **Run retomado por outra pessoa.** O gasto depois de uma aprovação ou revisão segue de quem pediu, não de quem decidiu. No canal, o run tem o id da mensagem, que diz o remetente. Na integração, a pessoa vem do consumo já gravado do run; se ele pausou antes de gastar, o consumo de depois fica sem pessoa.
 - **Só um hash no consumo.** `usage_event.person_key` resume a integração ou o canal com a pessoa. Exclusão do titular e retenção apagam o dos meses fechados; o do mês corrente fica, para a exclusão não devolver o limite (mesma regra do ADR-0031).
 - **Mensagem sem valores**, para quem conversa e no registro do bloqueio.
 

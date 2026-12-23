@@ -160,7 +160,14 @@ def _error_request_id() -> str | None:
 
 
 def persist(record: RunRecord) -> None:
-    """Grava o run e o consumo numa transação só; síncrono, roda fora do event loop."""
+    """Grava o run, o consumo e o evento do webhook numa transação só.
+
+    Síncrono: roda fora do event loop.
+    """
+    # importado aqui: `app.outbound` depende de módulos que importam este
+    from app import outbound
+
+    has_delivery = False
     with Session(get_engine()) as session:
         RunRepository(session).upsert(
             agent_config_id=record.agent_config_id,
@@ -214,7 +221,20 @@ def persist(record: RunRecord) -> None:
                 logger.warning(
                     "documentos do run não gravados", extra={"error_type": type(exc).__name__}
                 )
+        with outbound.guarded(session, "run"):
+            has_delivery = outbound.emit_run(
+                session,
+                config_id=record.agent_config_id,
+                user_id=record.user_id,
+                run_id=record.run_id,
+                session_id=record.session_id,
+                status=record.status,
+                parent_run_id=record.parent_run_id,
+                eval_run_id=record.eval_run_id,
+            )
         session.commit()
+    if has_delivery:
+        outbound.wake()
 
 
 def _persist_all(record: RunRecord) -> None:
@@ -925,7 +945,7 @@ def pending_steps(requirements: list[Any] | None) -> list[dict[str, Any]] | None
 
 # resposta quando nenhum desvio casou com a mensagem; o Agno devolveria vazio ou o texto dele
 NO_STEP_RAN = "Nenhuma etapa deste fluxo se aplica à sua mensagem."
-_AGNO_NO_STEP = "No steps executed"
+AGNO_NO_STEP = "No steps executed"
 
 
 class TrackedWorkflow(Workflow):
@@ -965,8 +985,24 @@ class TrackedWorkflow(Workflow):
             return await super().acontinue_run(*args, **kwargs)
         track = {**kwargs, "run_id": run_id}
         if kwargs.get("stream"):
-            return self._track_stream(await super().acontinue_run(*args, **kwargs), track)
-        return await self._track_output(super().acontinue_run(*args, **kwargs), track)
+            stream = self._track_stream(await super().acontinue_run(*args, **kwargs), track)
+            return self._then_deliver(stream, run_id)
+        output = await self._track_output(super().acontinue_run(*args, **kwargs), track)
+        self._deliver_to_channel(run_id)
+        return output
+
+    async def _then_deliver(self, stream: AsyncIterator[Any], run_id: str | None) -> Any:
+        """Repassa o stream do continue e, no fim, entrega a resposta ao canal de origem."""
+        async for event in stream:
+            yield event
+        self._deliver_to_channel(run_id)
+
+    @staticmethod
+    def _deliver_to_channel(run_id: str | None) -> None:
+        """Quem escreveu pelo canal espera a decisão: responde agora, sem esperar o poller."""
+        from app.channels.reviews import deliver_soon
+
+        deliver_soon(run_id)
 
     @staticmethod
     async def _record_reviews(run_id: str, requirements: list[Any] | None) -> None:
@@ -1072,7 +1108,10 @@ class TrackedWorkflow(Workflow):
             with self._spending():
                 output = await coro
         except asyncio.CancelledError:
-            RunTracking._schedule(self._record(kwargs, start, None, None, "cancelled", None))
+            # com o id: na retomada interrompida, é o run pausado que passa a cancelado
+            RunTracking._schedule(
+                self._record(kwargs, start, None, kwargs["run_id"], "cancelled", None)
+            )
             raise
         except Exception as exc:
             failed = self._failed(kwargs, None, self._stop_message())
@@ -1094,7 +1133,7 @@ class TrackedWorkflow(Workflow):
         error = EXECUTION_ERROR if status == "error" else None
         if error:
             output.content = error
-        elif status == "success" and output.content in (None, "", _AGNO_NO_STEP):
+        elif status == "success" and output.content in (None, "", AGNO_NO_STEP):
             output.content = NO_STEP_RAN
         pending = pending_steps(output.step_requirements) if status == "paused" else None
         await RunTracking._save(
@@ -1143,7 +1182,7 @@ class TrackedWorkflow(Workflow):
                     if event_name == "WorkflowCompleted" and getattr(event, "content", None) in (
                         None,
                         "",
-                        _AGNO_NO_STEP,
+                        AGNO_NO_STEP,
                     ):
                         event.content = NO_STEP_RAN
                     error = getattr(event, "error", None) or error

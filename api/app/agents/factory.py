@@ -24,7 +24,7 @@ from app.agents.canary import in_canary
 from app.agents.member_usage import MemberUsage
 from app.agents.memory import memory_kwargs
 from app.agents.models_map import demo_replay, resolve_model
-from app.agents.paused_version import paused_versions
+from app.agents.paused_version import is_continue, paused_versions
 from app.agents.replay import ReplayModel
 from app.agents.run_cost import CostCap
 from app.agents.run_usage import InterruptedUsage
@@ -46,7 +46,7 @@ from app.knowledge.tools import knowledge_instructions, knowledge_tool
 from app.mcp.client import build_mcp_tools
 from app.mcp.egress import EgressDenied
 from app.models.knowledge_base import KnowledgeBase
-from app.person_budget import PersonBudgetGuardrail
+from app.person_budget import PersonBudgetGuardrail, person_of_paused_run
 from app.privacy import protect_run_output
 from app.repositories.config import ConfigRepository
 from app.repositories.knowledge_base import KnowledgeBaseRepository
@@ -483,7 +483,7 @@ def memory_owner(ctx: RequestContext) -> str | None:
     return user_id
 
 
-async def _bind_session(ctx: RequestContext) -> None:
+async def bind_session(ctx: RequestContext) -> None:
     """Vincula a sessão do JWT de integração antes de resolver o componente.
 
     Também diz de qual pessoa é o gasto do run (ADR-0065). Na fila não há token na requisição:
@@ -493,7 +493,11 @@ async def _bind_session(ctx: RequestContext) -> None:
     end_user = ctx.input.end_user if isinstance(ctx.input, FactoryInput) else None
     end_user = end_user or session_end_user.get()
     actor = current_actor.get()
-    current_person.set(person_of_integration(actor or ctx.user_id, end_user))
+    person = person_of_integration(actor or ctx.user_id, end_user)
+    if person is None and is_continue(ctx):
+        run_id = str(ctx.request.path_params["run_id"])
+        person = await asyncio.to_thread(person_of_paused_run, run_id)
+    current_person.set(person)
     if actor is None or not actor.startswith("integration:"):
         return
     if ctx.session_id is None:
@@ -517,7 +521,7 @@ def make_agent_factory(config_id: UUID, db: BaseDb | AsyncBaseDb) -> AgentFactor
         paused = await paused_versions(ctx, config_id)
         # a aprovação vale para a versão que pausou, rascunho inclusive, e não para a vigente
         version_id = (paused and paused.version_id) or requested_version(ctx)
-        await _bind_session(ctx)
+        await bind_session(ctx)
         # leitura síncrona do banco fora do event loop
         resolved = await asyncio.to_thread(
             load_version, config_id, version_id, ctx.session_id, canary=True
@@ -583,7 +587,7 @@ def make_team_factory(config_id: UUID, db: BaseDb | AsyncBaseDb) -> TeamFactory:
         paused = await paused_versions(ctx, config_id)
         # como no agente; os membros também voltam na versão em que estavam
         version_id = (paused and paused.version_id) or requested_version(ctx)
-        await _bind_session(ctx)
+        await bind_session(ctx)
         resolved = await asyncio.to_thread(
             load_team,
             config_id,

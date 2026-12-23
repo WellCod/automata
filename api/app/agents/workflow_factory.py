@@ -29,6 +29,7 @@ from app.agents.factory import (
     ResolvedVersion,
     SuiteOverrides,
     agent_from,
+    bind_session,
     load_team,
     load_version,
     requested_version,
@@ -502,6 +503,22 @@ def build_nodes(
     return built
 
 
+def workflow_from(
+    config_id: UUID, resolved: ResolvedWorkflow, user_id: str | None
+) -> TrackedWorkflow:
+    """Workflow com instâncias novas dos executores, que grava o próprio run."""
+    workflow = TrackedWorkflow(
+        id=str(config_id),
+        name=resolved.name,
+        description=resolved.description,
+        steps=build_nodes(resolved.steps, resolved),
+        # sem isso as etapas rodam com o user_id da instância (None) e viram anônimas
+        user_id=user_id,
+        **history_kwargs(resolved),
+    )
+    return track_workflow(workflow, config_id, resolved)
+
+
 def make_workflow_factory(config_id: UUID, db: BaseDb | AsyncBaseDb) -> WorkflowFactory:
     """Workflow por request, montado do zero a partir da versão vigente ou da pedida."""
 
@@ -513,17 +530,10 @@ def make_workflow_factory(config_id: UUID, db: BaseDb | AsyncBaseDb) -> Workflow
             version_id = paused.version_id
         else:
             version_id = requested_version(ctx)
+        # as etapas gravam na mesma sessão: o vínculo do titular vale para elas também
+        await bind_session(ctx)
         resolved = await asyncio.to_thread(load_workflow, config_id, version_id)
-        workflow = TrackedWorkflow(
-            id=str(config_id),
-            name=resolved.name,
-            description=resolved.description,
-            steps=build_nodes(resolved.steps, resolved),
-            # sem isso as etapas rodam com o user_id da instância (None) e viram anônimas
-            user_id=ctx.user_id,
-            **history_kwargs(resolved),
-        )
-        return track_workflow(workflow, config_id, resolved)
+        return workflow_from(config_id, resolved, ctx.user_id)
 
     return WorkflowFactory(
         id=str(config_id),

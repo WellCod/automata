@@ -1638,6 +1638,96 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/integrations/kit/address": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Api Address
+     * @description Endereço que o integrador chama e se a API responde nele.
+     *
+     *     A conferência sai do próprio servidor: rede que não deixa a máquina chamar o próprio
+     *     endereço público aparece como `unreachable` mesmo funcionando de fora.
+     */
+    get: operations["api_address_api_v1_integrations_kit_address_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/integrations/{integration_id}/test": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Test Call
+     * @description Chama o recurso escolhido como o integrador chamaria, com uma credencial de 5 minutos.
+     *
+     *     A credencial nasce, é usada e é revogada aqui dentro: nem a resposta nem o navegador a
+     *     veem. O run é de verdade: conta no consumo e no orçamento da integração.
+     */
+    post: operations["test_call_api_v1_integrations__integration_id__test_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/integrations/{integration_id}/webhook": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Save Webhook
+     * @description Grava a URL e os eventos do webhook; o segredo de assinatura é devolvido uma vez.
+     */
+    put: operations["save_webhook_api_v1_integrations__integration_id__webhook_put"];
+    post?: never;
+    /**
+     * Delete Webhook
+     * @description Tira o webhook e descarta as entregas que ainda não saíram.
+     */
+    delete: operations["delete_webhook_api_v1_integrations__integration_id__webhook_delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/integrations/{integration_id}/webhook/test": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Test Webhook
+     * @description Manda um webhook.test, uma tentativa só, e mostra a resposta do destino.
+     */
+    post: operations["test_webhook_api_v1_integrations__integration_id__webhook_test_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/key-rotation": {
     parameters: {
       query?: never;
@@ -4051,6 +4141,16 @@ export interface components {
       /** Total Cost */
       total_cost: number | null;
     };
+    /** ApiAddress */
+    ApiAddress: {
+      /** Base Url */
+      base_url: string | null;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "ok" | "unreachable" | "not_configured";
+    };
     /** ApprovalItem */
     ApprovalItem: {
       /** Run Id */
@@ -6022,6 +6122,8 @@ export interface components {
       agent_ids?: string[];
       /** Team Ids */
       team_ids?: string[];
+      /** Workflow Ids */
+      workflow_ids?: string[];
       /** Eval Ids */
       eval_ids?: string[];
       /**
@@ -6050,6 +6152,8 @@ export interface components {
       agent_ids: string[];
       /** Team Ids */
       team_ids: string[];
+      /** Workflow Ids */
+      workflow_ids: string[];
       /** Eval Ids */
       eval_ids: string[];
       /**
@@ -6077,6 +6181,7 @@ export interface components {
       on_current_key: boolean;
       /** Credentials */
       credentials: components["schemas"]["CredentialResponse"][];
+      webhook?: components["schemas"]["OutboundWebhook"] | null;
     };
     /** IntegrationUpdate */
     IntegrationUpdate: {
@@ -6086,6 +6191,8 @@ export interface components {
       agent_ids?: string[];
       /** Team Ids */
       team_ids?: string[];
+      /** Workflow Ids */
+      workflow_ids?: string[];
       /** Eval Ids */
       eval_ids?: string[];
       /**
@@ -6172,6 +6279,8 @@ export interface components {
       agent_ids: string[];
       /** Team Ids */
       team_ids: string[];
+      /** Workflow Ids */
+      workflow_ids: string[];
       /** Eval Ids */
       eval_ids: string[];
       /**
@@ -6199,6 +6308,7 @@ export interface components {
       on_current_key: boolean;
       /** Credentials */
       credentials: components["schemas"]["CredentialResponse"][];
+      webhook?: components["schemas"]["OutboundWebhook"] | null;
       /** Token */
       token: string;
       /** Mcp Url */
@@ -6904,6 +7014,24 @@ export interface components {
       /** Last Delivery At */
       last_delivery_at?: string | null;
     };
+    /** OutboundWebhook */
+    OutboundWebhook: {
+      /** Host */
+      host: string;
+      /** Events */
+      events: string[];
+      /** Last Status */
+      last_status: string | null;
+      /** Last At */
+      last_at: string | null;
+    };
+    /** OutboundWebhookInput */
+    OutboundWebhookInput: {
+      /** Url */
+      url?: string | null;
+      /** Events */
+      events: ("run.finished" | "run.paused" | "conversation.handed_off")[];
+    };
     /**
      * OutputClassifierRule
      * @description Classificador por modelo na resposta (ADR-0034): uma chamada por resposta.
@@ -7461,6 +7589,19 @@ export interface components {
       /** Page Size */
       page_size: number;
     };
+    /** SavedOutboundWebhook */
+    SavedOutboundWebhook: {
+      /** Host */
+      host: string;
+      /** Events */
+      events: string[];
+      /** Last Status */
+      last_status: string | null;
+      /** Last At */
+      last_at: string | null;
+      /** Secret */
+      secret: string | null;
+    };
     /**
      * SchemaCheck
      * @description A resposta valida contra o JSON Schema da versão testada (ADR-0027).
@@ -7903,6 +8044,32 @@ export interface components {
        * @default false
        */
       share_member_interactions: boolean;
+    };
+    /** TestCallInput */
+    TestCallInput: {
+      /**
+       * Config Id
+       * Format: uuid
+       */
+      config_id: string;
+      /** Message */
+      message: string;
+    };
+    /** TestCallResult */
+    TestCallResult: {
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "success" | "paused" | "cancelled" | "error" | "refused";
+      /** Http Status */
+      http_status: number;
+      /** Content */
+      content: string;
+      /** Run Id */
+      run_id: string | null;
+      /** Session Id */
+      session_id: string | null;
     };
     /**
      * TextCheck
@@ -11446,6 +11613,156 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["IntegrationResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_address_api_v1_integrations_kit_address_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiAddress"];
+        };
+      };
+    };
+  };
+  test_call_api_v1_integrations__integration_id__test_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        integration_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["TestCallInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TestCallResult"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  save_webhook_api_v1_integrations__integration_id__webhook_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        integration_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["OutboundWebhookInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SavedOutboundWebhook"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  delete_webhook_api_v1_integrations__integration_id__webhook_delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        integration_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  test_webhook_api_v1_integrations__integration_id__webhook_test_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        integration_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AlertTestResult"];
         };
       };
       /** @description Validation Error */
