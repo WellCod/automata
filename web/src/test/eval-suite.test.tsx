@@ -134,7 +134,13 @@ describe("EvalCaseForm", () => {
       checks: [
         { type: "text", kind: "contains", value: "30 dias" },
         { type: "tools", tools: ["buscar_politicas"], allow_additional: true },
-        { type: "judge", criteria: "Cita a política de troca", mode: "numeric", threshold: 7 },
+        {
+          type: "judge",
+          criteria: "Cita a política de troca",
+          mode: "numeric",
+          threshold: 7,
+          repeat: 1,
+        },
       ],
     });
   });
@@ -147,6 +153,7 @@ const CASES = [
     name: "prazo",
     input: "Qual o prazo?",
     checks: [{ type: "text", kind: "contains", value: "30 dias" }],
+    tool_responses: {},
     position: 0,
     updated_by: "u",
     created_at: "2026-10-20T00:00:00Z",
@@ -158,8 +165,15 @@ const CASES = [
     name: "tom",
     input: "Oi",
     checks: [
-      { type: "judge", criteria: "Responde com cordialidade", mode: "binary", threshold: 7 },
+      {
+        type: "judge",
+        criteria: "Responde com cordialidade",
+        mode: "binary",
+        threshold: 7,
+        repeat: 1,
+      },
     ],
+    tool_responses: {},
     position: 1,
     updated_by: "u",
     created_at: "2026-10-20T00:00:00Z",
@@ -484,6 +498,11 @@ describe("EvalWebhook", () => {
     last_attempt_at: null,
     last_run_id: null,
     last_error: null,
+    accepted_tools: null,
+    accepted_by: null,
+    accepted_at: null,
+    pending_tools: [] as string[],
+    blocked_at: null,
     webhook_host: null,
     webhook_last_status: null,
     webhook_last_at: null,

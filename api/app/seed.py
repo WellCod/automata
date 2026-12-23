@@ -496,6 +496,7 @@ def _seed_suite(session: Session, config_name: str, cases: list[dict[str, Any]])
                 name=case.name,
                 input=case.input,
                 checks=[check.model_dump() for check in case.checks],
+                tool_responses=case.tool_responses,
                 position=position,
                 updated_by=email,
             )

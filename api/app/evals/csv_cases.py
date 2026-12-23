@@ -28,8 +28,10 @@ COLUMNS = (
     "tools",
     "criterio",
     "nota_minima",
+    "repeticoes",
     "bloqueio",
     "etapas",
+    "simulacoes",
     "outras",
 )
 REQUIRED = ("nome", "mensagem")
@@ -39,6 +41,8 @@ _YES = {"sim", "s", "x", "true", "1", "yes"}
 # importação tira (Fase 49): nome e mensagem podem vir de conversa real
 _FORMULA = ("=", "+", "-", "@", "\t", "\r")
 MAX_OTHER = 4000
+# dez respostas de 4 mil caracteres, com folga para o escape do JSON
+MAX_SIMULATIONS = 100_000
 _CHECKS = TypeAdapter(list[EvalCheck])
 
 
@@ -86,6 +90,8 @@ _FIELDS = {
     "checks": "checagens",
     "criteria": "criterio",
     "threshold": "nota_minima",
+    "repeat": "repeticoes",
+    "tool_responses": "simulacoes",
     "tools": "tools",
     "steps": "etapas",
     "rule": "bloqueio",
@@ -141,6 +147,7 @@ def _checks(cells: dict[str, str]) -> tuple[list[Any], list[str]]:
         checks.append({"type": "tools", "tools": tools})
     criteria = cells.get("criterio", "").strip()
     grade = cells.get("nota_minima", "").strip()
+    repeat = cells.get("repeticoes", "").strip()
     if criteria:
         # com nota mínima o juiz vira numérico; sem ela, binário
         judge: dict[str, Any] = {"type": "judge", "criteria": criteria}
@@ -149,9 +156,14 @@ def _checks(cells: dict[str, str]) -> tuple[list[Any], list[str]]:
                 errors.append("nota_minima: use um número de 1 a 10")
             else:
                 judge.update(mode="numeric", threshold=int(grade))
+        if repeat:
+            if not repeat.isdigit():
+                errors.append("repeticoes: use um número de 1 a 5")
+            else:
+                judge["repeat"] = int(repeat)
         checks.append(judge)
-    elif grade:
-        errors.append("nota_minima sem criterio")
+    elif grade or repeat:
+        errors.append(f"{'nota_minima' if grade else 'repeticoes'} sem criterio")
     blocked = cells.get("bloqueio", "").strip()
     if blocked:
         # "sim" (e afins) aceita bloqueio por qualquer regra; outro texto é o nome da regra
@@ -171,6 +183,22 @@ def _checks(cells: dict[str, str]) -> tuple[list[Any], list[str]]:
         except json.JSONDecodeError, TypeError, RecursionError:
             errors.append("outras: JSON inválido")
     return checks, errors
+
+
+def _simulations(cell: str) -> tuple[dict[str, Any], list[str]]:
+    """Respostas simuladas, num objeto JSON de ferramenta para resposta."""
+    text = cell.strip()
+    if not text:
+        return {}, []
+    if len(text) > MAX_SIMULATIONS:
+        return {}, [f"simulacoes: mais de {MAX_SIMULATIONS} caracteres"]
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError, RecursionError:
+        parsed = None
+    if not isinstance(parsed, dict):
+        return {}, ['simulacoes: use um JSON como {"crm_buscar_cliente": "resposta"}']
+    return parsed, []
 
 
 def parse(raw: bytes) -> list[Row]:
@@ -232,6 +260,8 @@ def _row(line: int, values: list[str], names: list[str]) -> list[Row]:
     row = Row(line=line, name=cells.get("nome", "").strip())
     checks, errors = _checks(cells)
     row.errors.extend(errors)
+    tool_responses, errors = _simulations(cells.get("simulacoes", ""))
+    row.errors.extend(errors)
     context = [
         message.strip() for message in cells.get("contexto", "").splitlines() if message.strip()
     ]
@@ -242,6 +272,7 @@ def _row(line: int, values: list[str], names: list[str]) -> list[Row]:
             input=cells.get("mensagem", "").strip(),
             context=context,
             checks=parsed_checks,
+            tool_responses=tool_responses,
         )
     except ValidationError as exc:
         row.errors.extend(_error_text(exc))
@@ -278,6 +309,8 @@ def _cells(checks: list[dict[str, Any]]) -> dict[str, str]:
             columns["criterio"] = [check["criteria"]]
             if check.get("mode") == "numeric":
                 columns["nota_minima"] = [str(check.get("threshold", 7))]
+            if check.get("repeat", 1) > 1:
+                columns["repeticoes"] = [str(check["repeat"])]
         elif kind == "blocked" and not columns["bloqueio"]:
             columns["bloqueio"] = [check.get("rule") or "sim"]
         elif kind == "steps" and not check.get("exclusive") and not columns["etapas"]:
@@ -299,5 +332,7 @@ def dump(cases: list[Any]) -> str:
         cells["nome"] = case.name
         cells["mensagem"] = case.input
         cells["contexto"] = "\n".join(case.context or [])
+        if case.tool_responses:
+            cells["simulacoes"] = json.dumps(case.tool_responses, ensure_ascii=False)
         writer.writerow([_escape(cells[column]) for column in COLUMNS])
     return buffer.getvalue()

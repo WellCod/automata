@@ -61,6 +61,71 @@ export function useEvalRun(configId: string, runId: string | null) {
   });
 }
 
+// o que a suíte chama de verdade; depende dos casos e da versão do alvo (ADR-0064)
+export function useSuiteTools(configId: string, target: "draft" | "current", enabled = true) {
+  return useQuery({
+    queryKey: ["eval-tools", configId, target],
+    enabled,
+    queryFn: async () => {
+      const result = await client.GET("/api/v1/configs/{config_id}/eval-tools", {
+        params: { path: { config_id: configId }, query: { target } },
+      });
+      if (result.error) throw new Error("Falha ao conferir as ferramentas da suíte");
+      return result.data!;
+    },
+  });
+}
+
+export function useModelComparisons(configId: string) {
+  return useQuery({
+    queryKey: ["eval-model-comparisons", configId],
+    queryFn: async () => {
+      const result = await client.GET(
+        "/api/v1/configs/{config_id}/eval-model-comparisons",
+        configPath(configId),
+      );
+      if (result.error) throw new Error("Falha ao carregar as comparações de modelos");
+      return result.data!;
+    },
+    refetchInterval: (query) =>
+      query.state.data?.some((comparison) => comparison.status === "running") ? 2_000 : false,
+  });
+}
+
+export function useStartComparison(configId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: {
+      version_id: string;
+      models: string[];
+      judge_model: string | null;
+    }) => {
+      const result = await client.POST("/api/v1/configs/{config_id}/eval-model-comparisons", {
+        ...configPath(configId),
+        body,
+      });
+      if (!result.data)
+        throw new Error(apiErrorMessage(result.error, "Falha ao comparar os modelos"));
+      return result.data;
+    },
+    onSuccess: () =>
+      void queryClient.invalidateQueries({ queryKey: ["eval-model-comparisons", configId] }),
+  });
+}
+
+// modelos da matriz, com a marca de quem tem a chave do provedor na instância
+export function useComparableModels() {
+  return useQuery({
+    queryKey: ["models:availability"],
+    queryFn: async () => {
+      const result = await client.GET("/api/v1/models/availability");
+      if (!result.data) throw new Error("Falha ao carregar modelos");
+      return result.data as Record<string, boolean>;
+    },
+    select: (models) => Object.entries(models).map(([id, available]) => ({ id, available })),
+  });
+}
+
 export function useEvalSettings(configId: string, enabled = true) {
   return useQuery({
     queryKey: ["eval-settings", configId],
@@ -225,7 +290,7 @@ export function useEvalMutations(configId: string) {
       if (result.error) throw new Error(apiErrorMessage(result.error, "Falha ao salvar caso"));
       return result.data!;
     },
-    onSuccess: () => refresh("eval-cases"),
+    onSuccess: () => refresh("eval-cases", "eval-tools", "eval-schedule"),
   });
 
   const deleteCase = useMutation({
@@ -235,7 +300,7 @@ export function useEvalMutations(configId: string) {
       });
       if (result.error) throw new Error(apiErrorMessage(result.error, "Falha ao remover caso"));
     },
-    onSuccess: () => refresh("eval-cases"),
+    onSuccess: () => refresh("eval-cases", "eval-tools", "eval-schedule"),
   });
 
   const startRun = useStartEvalRun(configId);
@@ -262,7 +327,8 @@ export function useEvalMutations(configId: string) {
         throw new Error(apiErrorMessage(result.error, "Falha ao salvar o agendamento"));
       return result.data!;
     },
-    onSuccess: () => refresh("eval-schedule"),
+    // também na recusa: a lista de ferramentas pode ter mudado com a tela aberta
+    onSettled: () => refresh("eval-schedule", "eval-tools"),
   });
 
   const deleteSchedule = useMutation({

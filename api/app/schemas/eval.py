@@ -12,6 +12,9 @@ from app.schemas.workflow import NEEDS_VALUE, WorkflowRule
 MAX_CONTEXT = 5
 MAX_CASES = 50
 MAX_CHECKS = 5
+MAX_TOOL_RESPONSES = 10
+MAX_JUDGE_REPEATS = 5
+MIN_COMPARED_MODELS, MAX_COMPARED_MODELS = 2, 4
 
 TextKind = Literal["contains", "not_contains", "starts_with", "empty", "not_empty"]
 
@@ -69,6 +72,8 @@ class JudgeCheck(BaseModel):
     mode: Literal["binary", "numeric"] = "binary"
     # só vale no modo numérico: nota de 1 a 10 que aprova
     threshold: int = Field(default=7, ge=1, le=10)
+    # vezes que o caso inteiro roda; passa com mais da metade, e empate não passa (ADR-0064)
+    repeat: int = Field(default=1, ge=1, le=MAX_JUDGE_REPEATS)
 
 
 # regras de guardrail que um caso pode esperar (ADR-0022); orçamento não é comportamento
@@ -148,6 +153,10 @@ class EvalCaseInput(BaseModel):
         default_factory=list, max_length=MAX_CONTEXT
     )
     checks: list[EvalCheck] = Field(min_length=1, max_length=MAX_CHECKS)
+    # resposta simulada por ferramenta MCP; a que não está aqui é chamada de verdade (ADR-0064)
+    tool_responses: dict[_ToolName, Annotated[str, Field(min_length=1, max_length=4000)]] = Field(
+        default_factory=dict, max_length=MAX_TOOL_RESPONSES
+    )
     # preenchido pelo formulário quando o caso veio de uma conversa real
     source_run_id: str | None = Field(default=None, max_length=255)
 
@@ -179,6 +188,7 @@ class EvalCaseResponse(BaseModel):
     input: str
     context: list[str]
     checks: list[EvalCheck]
+    tool_responses: dict[str, str]
     source_run_id: str | None
     position: int
     updated_by: str
@@ -233,6 +243,8 @@ class EvalRunSummary(BaseModel):
     started_at: datetime | None
     finished_at: datetime | None
     content_expired_at: datetime | None = None
+    # modelo que rodou no lugar do da versão, numa comparação de modelos (ADR-0064)
+    model_id: str | None = None
 
 
 class EvalResultResponse(BaseModel):
@@ -252,6 +264,64 @@ class EvalResultResponse(BaseModel):
 
 class EvalRunDetail(EvalRunSummary):
     results: list[EvalResultResponse]
+
+
+class SuiteTool(BaseModel):
+    """Ferramenta MCP que a suíte alcança no agente, nos membros ou nas etapas."""
+
+    name: str
+    # dica do servidor (`readOnlyHint`); null quando ele não diz, e aí conta como quem altera
+    read_only: bool | None
+    # para antes de executar: na suíte, a chamada nunca chega ao servidor
+    requires_confirmation: bool
+    simulated_cases: int
+    # ao menos um caso deixa a chamada chegar ao servidor
+    real: bool
+
+
+class SuiteToolsReport(BaseModel):
+    """O que a suíte executa de verdade numa versão (ADR-0064)."""
+
+    version_id: UUID | None
+    total_cases: int
+    tools: list[SuiteTool]
+    real: list[str]
+    # as reais que não se declaram só de leitura: a agenda só roda com o aceite do proprietário
+    writes: list[str]
+    # simuladas por algum caso, mas que a versão não tem
+    unmatched: list[str]
+
+
+class ModelComparisonCreate(BaseModel):
+    # roda na versão escolhida como em EvalRunCreate; o rascunho não muda
+    version_id: UUID | None = None
+    models: list[Annotated[str, Field(min_length=1, max_length=255)]] = Field(
+        min_length=MIN_COMPARED_MODELS, max_length=MAX_COMPARED_MODELS
+    )
+    judge_model: str | None = None
+
+    @field_validator("models")
+    @classmethod
+    def modelos_distintos(cls, models: list[str]) -> list[str]:
+        if len(models) != len(set(models)):
+            raise ValueError("modelo repetido na comparação")
+        return models
+
+
+class ComparedModel(BaseModel):
+    model_id: str
+    run: EvalRunSummary
+    # média por caso, somando as repetições do juiz; null antes do primeiro resultado
+    avg_duration_ms: int | None
+
+
+class ModelComparison(BaseModel):
+    id: UUID
+    # completed quando todos os modelos terminaram, mesmo que algum tenha falhado
+    status: Literal["running", "completed"]
+    version_number: int
+    created_at: datetime
+    models: list[ComparedModel]
 
 
 class EvalSettingsInput(BaseModel):
@@ -294,6 +364,8 @@ class EvalScheduleInput(BaseModel):
     target: EvalTarget = "current"
     judge_model: str | None = None
     enabled: bool = True
+    # ferramentas que alteram dados, como a pessoa as viu; só o proprietário aceita (ADR-0064)
+    accept_tools: list[str] | None = Field(default=None, max_length=500)
 
 
 class EvalScheduleResponse(BaseModel):
@@ -308,6 +380,12 @@ class EvalScheduleResponse(BaseModel):
     last_run_id: UUID | None
     # por que o último horário não virou execução
     last_error: str | None
+    accepted_tools: list[str] | None
+    accepted_by: str | None
+    accepted_at: datetime | None
+    # ferramentas à espera do aceite: com alguma aqui, o próximo horário não roda
+    pending_tools: list[str]
+    blocked_at: datetime | None
     # webhook de aviso (ADR-0018): só o host; URL e segredo não saem da API
     webhook_host: str | None
     webhook_last_status: str | None

@@ -8,6 +8,7 @@ instância que o assinam (ADR-0021).
 
 import logging
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
@@ -19,7 +20,7 @@ from app.evals import webhook
 from app.evals.compare import compare
 from app.evals.runner import SUITE_INTERRUPTED_MESSAGE
 from app.models.config import AgentConfig
-from app.models.eval import EvalRun
+from app.models.eval import EvalRun, EvalSchedule
 from app.repositories.eval import EvalRunRepository, EvalScheduleRepository
 from app.secrets import SecretsKeyMissing
 
@@ -127,13 +128,66 @@ def _notify(run_id: UUID) -> str | None:
         text = _text(event, name, run, regressions)
         sent = alerts.broadcast(session, event, payload, text) > 0
         if schedule.webhook_encrypted is not None:
-            try:
-                target = webhook.unseal(schedule.webhook_encrypted)
-                status = webhook.deliver(target, event, webhook.body_for(event, payload, text))
-                sent = True
-            except SecretsKeyMissing as exc:
-                status = f"recusado: {exc}"
-            schedule.webhook_last_status = status
-            schedule.webhook_last_at = datetime.now(UTC)
+            sent = _to_webhook(schedule, event, payload, text) or sent
             session.commit()
         return event if sent else None
+
+
+def _to_webhook(schedule: EvalSchedule, event: str, payload: dict[str, Any], text: str) -> bool:
+    """Manda ao webhook do agendamento e guarda o desfecho; False quando nem saiu."""
+    assert schedule.webhook_encrypted is not None
+    try:
+        target = webhook.unseal(schedule.webhook_encrypted)
+        status = webhook.deliver(target, event, webhook.body_for(event, payload, text))
+        sent = True
+    except SecretsKeyMissing as exc:
+        status = f"recusado: {exc}"
+        sent = False
+    schedule.webhook_last_status = status
+    schedule.webhook_last_at = datetime.now(UTC)
+    return sent
+
+
+def warn_waiting_acceptance(session: Session, now: datetime) -> list[UUID]:
+    """Avisa, uma vez, da agenda que parou à espera do aceite do proprietário (ADR-0064).
+
+    Sem isto, a agenda que já existia antes da regra pararia em silêncio. Usa o evento de
+    suíte falhando, que os destinos já assinam.
+    """
+    # importado aqui: o agendador importa este módulo
+    from app.evals.scheduler import pending_tools
+
+    stopped = session.scalars(
+        select(EvalSchedule).where(
+            EvalSchedule.enabled.is_(True), EvalSchedule.blocked_at.is_not(None)
+        )
+    )
+    warned: list[UUID] = []
+    for schedule in list(stopped):
+        tools = pending_tools(session, schedule)
+        config = session.get(AgentConfig, schedule.agent_config_id)
+        if not tools or config is None or schedule.blocked_at is None:
+            continue
+        event = "suite.failing"
+        # o horário da parada entra na janela: parar de novo depois de um aceite avisa de novo
+        window = f"{schedule.blocked_at:%y%m%d%H%M%S}"
+        payload = {
+            "config_id": str(config.id),
+            "config_name": config.name,
+            "reason": "acceptance_required",
+            "tools": tools,
+        }
+        text = (
+            f"A suíte agendada de {config.name} parou: ela executaria ferramentas que podem"
+            f" alterar dados ({', '.join(tools)}). O proprietário precisa aceitar a lista na agenda"
+            " da suíte, ou simular a resposta delas em todos os casos."
+        )
+        sent = alerts.deliver_once(session, config.id, event, f"acc{window}", now, payload, text)
+        if schedule.webhook_encrypted is not None and alerts.claim(
+            session, config.id, event, f"whk{window}"
+        ):
+            sent = _to_webhook(schedule, event, payload, text) or sent
+            session.commit()
+        if sent:
+            warned.append(config.id)
+    return warned

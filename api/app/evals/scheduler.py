@@ -26,14 +26,16 @@ from app.agents import memory_admin
 from app.channels import service as channel_service
 from app.db import get_engine
 from app.evals.notify import notify_after
+from app.evals.real_tools import report
 from app.evals.runner import execute
-from app.evals.service import EvalRunRefused, create_run
+from app.evals.service import EvalRunRefused, create_run, resolve_version
 from app.knowledge import jobs as knowledge_jobs
 from app.knowledge import schedule as knowledge_schedule
 from app.knowledge.connector_sync import sync
+from app.models.config import AgentConfig
 from app.models.eval import EvalSchedule
 from app.repositories.config import ConfigRepository
-from app.repositories.eval import EvalScheduleRepository
+from app.repositories.eval import EvalCaseRepository, EvalScheduleRepository
 from app.schemas.eval import EvalRunCreate
 
 logger = logging.getLogger(__name__)
@@ -67,6 +69,47 @@ def validate(cron_expr: str, timezone: str) -> str | None:
     return None
 
 
+ACCEPTANCE_MISSING = (
+    "A suíte não rodou: o proprietário precisa aceitar as ferramentas que ela executa de"
+    " verdade e que podem alterar dados."
+)
+
+
+def writing_tools(session: Session, config: AgentConfig, target: str) -> list[str]:
+    """Ferramentas que alteram dados e que a agenda executaria hoje neste alvo."""
+    try:
+        version_id = resolve_version(config, EvalRunCreate.model_validate({"target": target}))
+    except EvalRunRefused:
+        # sem versão no alvo nada roda; a execução é recusada com o motivo próprio
+        return []
+    return report(session, version_id, EvalCaseRepository(session).list_by_config(config.id)).writes
+
+
+def pending_tools(session: Session, schedule: EvalSchedule) -> list[str]:
+    """Ferramentas à espera do aceite; vazia quando a agenda pode rodar (ADR-0064).
+
+    O aceite vale para a lista exata: uma ferramenta a mais ou a menos pede outro.
+    """
+    config = ConfigRepository(session).get_config(schedule.agent_config_id)
+    if config is None:
+        return []
+    writes = writing_tools(session, config, schedule.target)
+    return [] if writes == (schedule.accepted_tools or []) else writes
+
+
+def _clear_acceptance(schedule: EvalSchedule) -> None:
+    schedule.accepted_tools = None
+    schedule.accepted_by = None
+    schedule.accepted_at = None
+
+
+def accept(schedule: EvalSchedule, tools: list[str], actor: str, now: datetime) -> None:
+    """Grava o aceite do proprietário para esta lista de ferramentas."""
+    schedule.accepted_tools = tools
+    schedule.accepted_by = actor
+    schedule.accepted_at = now
+
+
 def _fire(session: Session, schedule: EvalSchedule, now: datetime) -> UUID | None:
     """Cria a execução do agendamento vencido e avança o próximo horário, sem commit.
 
@@ -82,6 +125,14 @@ def _fire(session: Session, schedule: EvalSchedule, now: datetime) -> UUID | Non
     body = EvalRunCreate.model_validate(
         {"target": schedule.target, "judge_model": schedule.judge_model}
     )
+    if pending_tools(session, schedule):
+        # o aceite antigo não volta a valer se a lista mudar de novo para a de antes
+        _clear_acceptance(schedule)
+        schedule.last_error = ACCEPTANCE_MISSING
+        # só o primeiro horário perdido: é ele que dispara o aviso, uma vez
+        schedule.blocked_at = schedule.blocked_at or now
+        return None
+    schedule.blocked_at = None
     try:
         run = create_run(session, config, body, actor=ACTOR, trigger="schedule", commit=False)
     except EvalRunRefused as exc:

@@ -256,10 +256,16 @@ def test_simulador_dos_outros_pontos_de_entrada(client: TestClient) -> None:
 
 
 def test_simulador_nao_grava_nem_loga_o_texto(
-    client: TestClient, caplog: pytest.LogCaptureFixture
+    client: TestClient, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from app.models.audit import AuditEvent
     from app.models.run import AgentRun
+
+    # o alembic de outro módulo de teste desliga os loggers já criados: sem religar, o teste
+    # passaria por falta de log, e não por o texto ter ficado fora dele
+    for existing in logging.root.manager.loggerDict.values():
+        if isinstance(existing, logging.Logger):
+            monkeypatch.setattr(existing, "disabled", False)
 
     secret = "palavra-unica-do-simulador"
     config_id, owner = _agent(client, "discreto", {"blocked_topics": [secret]})

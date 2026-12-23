@@ -197,9 +197,9 @@ O middleware do AgentOS valida a assinatura em todas as rotas, mas só exige sco
 | `mcp_servers:write` | `POST`, `PUT` e `DELETE` em `/api/v1/mcp-servers` — só owner (`agent_os:admin`) |
 | `knowledge_bases:read` | `GET /api/v1/knowledge-bases`, `GET /api/v1/knowledge-bases/{id}`, `GET /api/v1/knowledge-bases/embedders`, `GET /api/v1/knowledge-bases/{id}/contents[/{content_id}]`, `POST /api/v1/knowledge-bases/{id}/search` |
 | `knowledge_bases:write` | `POST`, `PUT` e `DELETE` em `/api/v1/knowledge-bases`; `POST /contents/file`, `/url` e `/text` e `DELETE /contents/{content_id}` |
-| `evals:read` | `GET /api/v1/configs/{id}/eval-cases`, `GET /api/v1/configs/{id}/eval-runs[/{run_id}]`, `GET .../eval-runs/compare`, `GET /api/v1/configs/{id}/eval-settings` |
+| `evals:read` | `GET /api/v1/configs/{id}/eval-cases`, `GET /api/v1/configs/{id}/eval-runs[/{run_id}]`, `GET .../eval-runs/compare`, `GET /api/v1/configs/{id}/eval-settings`, `GET .../eval-tools`, `GET .../eval-model-comparisons[/{comparison_id}]`, `GET /api/v1/operations/stopped-suites` |
 | `evals:write` | `POST`, `PUT` e `DELETE` em `/api/v1/configs/{id}/eval-cases`; `PUT /api/v1/configs/{id}/eval-settings` |
-| `evals:run` | `POST /api/v1/configs/{id}/eval-runs` |
+| `evals:run` | `POST /api/v1/configs/{id}/eval-runs`, `POST /api/v1/configs/{id}/eval-model-comparisons` (só o escopo global) |
 | `evals:<id>:read`, `evals:<id>:run` | As mesmas rotas de `eval-runs`, só para aquele config. Vêm nos tokens de integração com `eval_ids`; a checagem é o `require_resource_scope` de `app/authz.py`, que aceita o escopo global ou o do `config_id` da rota |
 | `knowledge_connectors:write` | `POST`, `PUT` e `DELETE` em `/api/v1/knowledge-bases/{id}/connectors` (ADR-0024) — só owner. Testar e sincronizar pedem `knowledge_bases:write` |
 | `memories:admin` | `/api/v1/configs/{id}/memories`: listar por usuário, apagar uma e apagar todas de um usuário (ADR-0025) — só owner |
@@ -590,7 +590,7 @@ O limite de uma checagem de tools e uma de juiz por caso vem do `Case` do runner
 
 ### Casos por CSV
 
-ADR-0043, `app/evals/csv_cases.py`. `GET /api/v1/configs/{id}/eval-cases/export` devolve a suíte em CSV com `;` e BOM, para abrir direto no Excel em português. `POST .../eval-cases/import` recebe o arquivo (multipart `file`, até 512 KB) e lê o mesmo formato, com `,` ou `;` detectado no cabeçalho e UTF-8 ou Windows-1252. Colunas, com acento e caixa ignorados: `nome`, `mensagem` (obrigatórias), `contexto` (um turno por linha da célula), `contem`, `nao_contem` e `comeca_com` (vários valores separados por `|`), `tools`, `criterio` e `nota_minima` (com nota, juiz numérico), `bloqueio` (`sim` ou a regra) e `etapas`. Checagem sem coluna própria (texto numa etapa, tools exclusivas, segundo juiz, schema) sai em `outras`, em JSON de até 4.000 caracteres, e volta igual. Célula que o Excel leria como fórmula (começa com `=`, `+`, `-`, `@`) sai com um apóstrofo na frente, que a importação tira; JSON aninhado demais e campo acima do limite do módulo `csv` viram erro da linha ou do arquivo, não 500 (Fase 49).
+ADR-0043, `app/evals/csv_cases.py`. `GET /api/v1/configs/{id}/eval-cases/export` devolve a suíte em CSV com `;` e BOM, para abrir direto no Excel em português. `POST .../eval-cases/import` recebe o arquivo (multipart `file`, até 512 KB) e lê o mesmo formato, com `,` ou `;` detectado no cabeçalho e UTF-8 ou Windows-1252. Colunas, com acento e caixa ignorados: `nome`, `mensagem` (obrigatórias), `contexto` (um turno por linha da célula), `contem`, `nao_contem` e `comeca_com` (vários valores separados por `|`), `tools`, `criterio` e `nota_minima` (com nota, juiz numérico), `bloqueio` (`sim` ou a regra), `etapas`, `repeticoes` (do juiz, de 1 a 5) e `simulacoes` (JSON `{ferramenta: resposta}`). Checagem sem coluna própria (texto numa etapa, tools exclusivas, segundo juiz, schema) sai em `outras`, em JSON de até 4.000 caracteres, e volta igual. Célula que o Excel leria como fórmula (começa com `=`, `+`, `-`, `@`) sai com um apóstrofo na frente, que a importação tira; JSON aninhado demais e campo acima do limite do módulo `csv` viram erro da linha ou do arquivo, não 500 (Fase 49).
 
 Cada linha passa pelo `EvalCaseInput` e pelo `kind_problem` do formulário, além de nome único no arquivo e na suíte. Com `dry_run=true` a resposta é o relatório por linha (`line`, `name`, `errors`) sem gravar. Sem ele, qualquer erro devolve 422 com o mesmo relatório e nada é gravado; o arquivo que passaria do máximo de 50 casos é recusado inteiro, antes de olhar as linhas. A rota é síncrona e roda no threadpool: o banco é síncrono e travava o event loop num arquivo grande (Fase 49). Coluna desconhecida, coluna obrigatória faltando, arquivo vazio ou grande demais dão 422 antes de olhar as linhas.
 
@@ -647,6 +647,15 @@ O poller fica em `app/evals/scheduler.py`:
 - O próximo horário é calculado a partir de agora. Se a API ficou fora do ar, a execução vencida roda uma vez só na volta.
 - Horário recusado (execução em andamento, suíte sem casos) não para o agendamento: o motivo vai para `last_error` e o próximo horário segue.
 - Desligado com `EVAL_SCHEDULER_ENABLED=false` e sempre desligado no modo demo. Os testes desligam o laço e chamam o `poll_once` direto.
+
+### Suíte sem efeito e vários modelos
+
+ADR-0064, migration 0084:
+- `tool_responses` no caso: `{ferramenta: resposta}`, até 10, só com ferramentas MCP do rascunho ou da vigente (422 nas outras). A chamada não chega ao servidor.
+- `GET /api/v1/configs/{id}/eval-tools?target=draft|current` lista as ferramentas da suíte: `real` (chamadas de verdade em algum caso), `writes` (as reais que o servidor não declara como só de leitura) e `unmatched` (simuladas que a versão não usa).
+- `accept_tools` no `PUT .../eval-schedule`: a lista `writes` que o owner viu. Outro papel recebe 403; lista diferente da atual ou aceite faltando, 409. A resposta traz `accepted_tools`, `accepted_by`, `accepted_at`, `pending_tools` e `blocked_at`. No horário, sem aceite válido, a suíte não roda. `GET /api/v1/operations/stopped-suites` lista as agendas paradas.
+- `POST /api/v1/configs/{id}/eval-model-comparisons` recebe `{version_id, models, judge_model}`, com 2 a 4 modelos, e responde 202. Recusa modelo sem chave ou sem o que a versão usa (422), workflow (422) e config com execução ativa (409). `GET` lista, e `GET .../{comparison_id}` traz acerto, custo e tempo médio por modelo. As execuções dela não aparecem em `GET .../eval-runs` nem contam para o gate.
+- `repeat` na checagem de juiz, de 1 a 5: passa com mais da metade, e empate não passa. As vezes ficam em `attempts`.
 
 ### Rodar a suíte no CI de quem consome o agente
 

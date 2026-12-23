@@ -100,6 +100,7 @@ def _public_contract(tool: McpToolInfo) -> McpToolInfo:
         name=tool.name,
         description=redact_data(tool.description, personal=True),
         input_schema=redact_data(tool.input_schema, personal=True),
+        read_only=tool.read_only,
     )
 
 

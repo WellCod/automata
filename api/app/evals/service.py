@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.agents.capabilities import get_capabilities
 from app.agents.models_map import demo_replay
-from app.models.config import AgentConfig
+from app.models.config import AgentConfig, AgentConfigVersion
 from app.models.eval import EvalCase, EvalRun
 from app.repositories.config import ConfigRepository
 from app.repositories.eval import EvalCaseRepository, EvalRunRepository
@@ -84,9 +84,29 @@ def snapshot(cases: list[EvalCase]) -> list[dict[str, Any]]:
             "input": case.input,
             "context": case.context,
             "checks": case.checks,
+            "tool_responses": case.tool_responses,
         }
         for case in cases
     ]
+
+
+def prepare_run(
+    session: Session, config: AgentConfig, body: EvalRunCreate
+) -> tuple[AgentConfig, AgentConfigVersion, list[EvalCase]]:
+    """Trava o config e confere tudo que impede uma execução de entrar na fila."""
+    config = _lock_config(session, config)
+    if config.archived_at is not None:
+        raise EvalRunRefused(409, "Config arquivado: desarquive antes de rodar a suíte")
+    version = ConfigRepository(session).get_version(resolve_version(config, body))
+    if version is None or version.config_id != config.id:
+        raise EvalRunRefused(422, "Versão não é desta config")
+    cases = EvalCaseRepository(session).list_by_config(config.id)
+    if not cases:
+        raise EvalRunRefused(422, "Suíte sem casos")
+    check_judge(cases, body.judge_model)
+    if EvalRunRepository(session).active(config.id) is not None:
+        raise EvalRunRefused(409, "Já há uma execução em andamento")
+    return config, version, cases
 
 
 def create_run(
@@ -103,24 +123,11 @@ def create_run(
     `commit=False` deixa o commit para quem chama: o agendamento grava a execução e
     o próximo horário juntos, com a linha do agendamento ainda travada.
     """
-    config = _lock_config(session, config)
-    if config.archived_at is not None:
-        raise EvalRunRefused(409, "Config arquivado: desarquive antes de rodar a suíte")
-    version_id = resolve_version(config, body)
-    version = ConfigRepository(session).get_version(version_id)
-    if version is None or version.config_id != config.id:
-        raise EvalRunRefused(422, "Versão não é desta config")
-    cases = EvalCaseRepository(session).list_by_config(config.id)
-    if not cases:
-        raise EvalRunRefused(422, "Suíte sem casos")
-    check_judge(cases, body.judge_model)
-    runs = EvalRunRepository(session)
-    if runs.active(config.id) is not None:
-        raise EvalRunRefused(409, "Já há uma execução em andamento")
-    run = runs.add(
+    config, version, cases = prepare_run(session, config, body)
+    run = EvalRunRepository(session).add(
         EvalRun(
             agent_config_id=config.id,
-            version_id=version_id,
+            version_id=version.id,
             status="queued",
             total=len(cases),
             cases=snapshot(cases),
@@ -143,7 +150,13 @@ def retry_case(
     config = _lock_config(session, config)
     runs = EvalRunRepository(session)
     source = session.get(EvalRun, run_id, with_for_update=True, populate_existing=True)
-    if source is None or source.agent_config_id != config.id or source.is_case_retry:
+    if (
+        source is None
+        or source.agent_config_id != config.id
+        or source.is_case_retry
+        # o retry rodaria com o modelo da versão, e não com o que falhou
+        or source.comparison_id is not None
+    ):
         raise EvalRunRefused(404, "Execução da suíte não encontrada")
     if source.content_expired_at is not None:
         raise EvalRunRefused(409, "O conteúdo deste teste expirou. Rode a suíte novamente.")

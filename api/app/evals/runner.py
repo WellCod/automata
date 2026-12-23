@@ -16,11 +16,11 @@ from uuid import UUID, uuid4
 
 from agno.eval.suite import Case, CaseResult, JudgeMode, arun_cases
 from agno.scorer.base import Score
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.agents import models_map
-from app.agents.factory import agent_from, load_team, load_version, team_from
+from app.agents.factory import SuiteOverrides, agent_from, load_team, load_version, team_from
 from app.agents.output_schema import aschema_verdict
 from app.agents.tracking import EvalContext, TrackedWorkflow, current_eval_run
 from app.agents.workflow_factory import (
@@ -193,10 +193,12 @@ def _schema_check(spec: EvalCaseInput) -> SchemaCheck | None:
 NO_SCHEMA = "a versão testada não tem saída estruturada"
 
 
-def _runner_for(config_id: UUID, kind: str, version_id: UUID, actor: str) -> tuple[str, Any]:
+def _runner_for(
+    config_id: UUID, kind: str, version_id: UUID, actor: str, suite: SuiteOverrides
+) -> tuple[str, Any]:
     """Instância nova por caso: casos não compartilham sessão, estado nem conexão MCP."""
     if kind == "workflow":
-        resolved = load_workflow(config_id, version_id)
+        resolved = load_workflow(config_id, version_id, suite=suite)
         workflow = TrackedWorkflow(
             id=str(config_id),
             name=resolved.name,
@@ -209,8 +211,9 @@ def _runner_for(config_id: UUID, kind: str, version_id: UUID, actor: str) -> tup
         workflow.automata_version_id = resolved.version_id
         return "agent", WorkflowUnderTest(workflow, set(resolved.executors))
     if kind == "team":
-        return "team", team_from(config_id, load_team(config_id, version_id))
-    return "agent", agent_from(config_id, load_version(config_id, version_id), tracked=True)
+        return "team", team_from(config_id, load_team(config_id, version_id, suite=suite))
+    resolved_agent = load_version(config_id, version_id, suite=suite)
+    return "agent", agent_from(config_id, resolved_agent, tracked=True)
 
 
 def plan_case(
@@ -221,10 +224,12 @@ def plan_case(
     version_id: UUID,
     judge_unavailable: str | None = JUDGE_WITHOUT_MODEL,
     actor: str = "eval",
+    model_id: str | None = None,
 ) -> PlannedCase:
     """Monta o `Case` do Agno a partir do caso gravado; sem nada que rode, fica sem `Case`.
 
     `judge_unavailable` é o motivo de o juiz não rodar; None quando há juiz.
+    `model_id` troca o modelo da versão na comparação de modelos (ADR-0064).
     """
     spec = EvalCaseInput.model_validate(snapshot)
     text, tools, judge = _split(spec)
@@ -240,7 +245,9 @@ def plan_case(
     if nothing and not wants_schema:
         # o Case do Agno recusa caso sem checagem; nada roda e o caso fica não avaliado
         return PlannedCase(position, case_id, spec.name, spec, None, skipped)
-    field, runner = _runner_for(config_id, kind, version_id, actor)
+    field, runner = _runner_for(
+        config_id, kind, version_id, actor, SuiteOverrides(spec.tool_responses, model_id)
+    )
     schema = getattr(runner, "output_schema", None) if wants_schema else None
     if wants_schema and not isinstance(schema, dict):
         skipped["schema"] = NO_SCHEMA
@@ -387,6 +394,55 @@ def result_from(planned: PlannedCase, result: CaseResult | None) -> EvalResult:
     )
 
 
+def attempts_of(snapshot: dict[str, Any], judge_unavailable: str | None) -> int:
+    """Quantas vezes o caso roda: a repetição existe pela nota do juiz, e sem juiz é uma só."""
+    judge = _split(EvalCaseInput.model_validate(snapshot))[2]
+    return judge.repeat if judge is not None and judge_unavailable is None else 1
+
+
+def majority(rows: list[EvalResult]) -> EvalResult:
+    """Uma linha para todas as tentativas do caso (ADR-0064).
+
+    Passa com mais da metade aprovada: empate não passa, e tentativa com erro conta como não
+    aprovada. O detalhe é o da primeira tentativa com o mesmo desfecho do caso; as notas de
+    cada vez ficam na checagem do juiz, e o tempo é a soma.
+    """
+    if len(rows) == 1:
+        return rows[0]
+    statuses = {row.status for row in rows}
+    if sum(row.status == "passed" for row in rows) * 2 > len(rows):
+        status = "passed"
+    elif len(statuses) == 1:
+        status = statuses.pop()
+    else:
+        status = "failed"
+    # maioria só de erros e aprovadas empatadas não tem uma "failed": vale uma não aprovada
+    chosen = next(
+        (row for row in rows if row.status == status),
+        next(row for row in rows if row.status != "passed"),
+    )
+    attempts = []
+    for row in rows:
+        judge = next(check for check in row.checks if check["type"] == "judge")
+        attempts.append(
+            {
+                "status": row.status,
+                "passed": judge["passed"],
+                "score": judge["score"],
+                "reason": judge["reason"],
+                "duration_ms": row.duration_ms,
+            }
+        )
+    chosen.status = status
+    chosen.checks = [
+        {**check, "attempts": attempts} if check["type"] == "judge" else check
+        for check in chosen.checks
+    ]
+    durations = [row.duration_ms for row in rows if row.duration_ms is not None]
+    chosen.duration_ms = sum(durations) if durations else None
+    return chosen
+
+
 def _blocked_result(
     planned: PlannedCase, check: BlockedCheck, result: CaseResult | None
 ) -> EvalResult:
@@ -455,6 +511,33 @@ def _finish(run_id: UUID, **values: Any) -> None:
         session.commit()
 
 
+def _beat(session: Session, run_id: UUID) -> None:
+    """Renova o batimento que `fail_stale` confere, sem commit.
+
+    Vale também para os modelos da mesma comparação que esperam na fila: quem os roda é esta
+    tarefa, e sem sinal eles seriam encerrados antes da vez.
+    """
+    comparison = select(EvalRun.comparison_id).where(EvalRun.id == run_id).scalar_subquery()
+    session.execute(
+        update(EvalRun)
+        .where(
+            or_(
+                EvalRun.id == run_id,
+                and_(EvalRun.comparison_id == comparison, EvalRun.status == "queued"),
+            )
+        )
+        .values(heartbeat_at=datetime.now(UTC))
+        .execution_options(synchronize_session=False)
+    )
+
+
+def _save_beat(run_id: UUID) -> None:
+    """Sinal entre as tentativas de um caso: as repetições somadas passam do prazo."""
+    with Session(get_engine()) as session:
+        _beat(session, run_id)
+        session.commit()
+
+
 def _save_result(run_id: UUID, row: EvalResult) -> None:
     """Grava o resultado do caso e renova o batimento que `fail_stale` confere."""
     with Session(get_engine()) as session:
@@ -468,9 +551,7 @@ def _save_result(run_id: UUID, row: EvalResult) -> None:
             )
             row.case_id = case_id
         session.add(row)
-        session.execute(
-            update(EvalRun).where(EvalRun.id == run_id).values(heartbeat_at=datetime.now(UTC))
-        )
+        _beat(session, run_id)
         session.commit()
 
 
@@ -507,8 +588,10 @@ def _consumption(run_id: UUID) -> tuple[int, float | None]:
         return int(row[0]), float(row[1]) if row[1] is not None else None
 
 
-def _load(run_id: UUID) -> tuple[UUID, str, UUID, str, list[dict[str, Any]], str | None]:
-    """Config, tipo, versão, autor, casos congelados e modelo do juiz da execução."""
+def _load(
+    run_id: UUID,
+) -> tuple[UUID, str, UUID, str, list[dict[str, Any]], str | None, str | None]:
+    """Config, tipo, versão, autor, casos congelados, modelo do juiz e modelo comparado."""
     from app.models.config import AgentConfig
 
     with Session(get_engine()) as session:
@@ -524,15 +607,22 @@ def _load(run_id: UUID) -> tuple[UUID, str, UUID, str, list[dict[str, Any]], str
             run.started_by,
             list(run.cases),
             run.judge_model,
+            run.model_id,
         )
 
 
 async def execute(run_id: UUID) -> None:
     """Roda a suíte em background; qualquer falha fora dos casos marca a execução como falha."""
     try:
-        config_id, kind, version_id, actor, snapshots, judge_model = await asyncio.to_thread(
-            _load, run_id
-        )
+        (
+            config_id,
+            kind,
+            version_id,
+            actor,
+            snapshots,
+            judge_model,
+            compared_model,
+        ) = await asyncio.to_thread(_load, run_id)
         if not await asyncio.to_thread(_claim, run_id):
             logger.warning("suíte já encerrada, não roda", extra={"eval_run_id": str(run_id)})
             return
@@ -572,7 +662,20 @@ async def execute(run_id: UUID) -> None:
             judge, usage = metered(models_map.resolve_model(judge_model), before_call=before_judge)
         planned = await asyncio.to_thread(
             lambda: [
-                plan_case(position, snapshot, config_id, kind, version_id, unavailable, actor)
+                # um plano por tentativa: cada uma tem agente e sessão próprios
+                [
+                    plan_case(
+                        position,
+                        snapshot,
+                        config_id,
+                        kind,
+                        version_id,
+                        unavailable,
+                        actor,
+                        compared_model,
+                    )
+                    for _ in range(attempts_of(snapshot, unavailable))
+                ]
                 for position, snapshot in enumerate(snapshots)
             ]
         )
@@ -586,14 +689,23 @@ async def execute(run_id: UUID) -> None:
 
     # só o status: a linha gravada expira no commit e não dá para relê-la fora da sessão
     statuses: list[str] = []
-    by_name = {
-        planned_case.name: planned_case
-        for planned_case in planned
+    # pelo objeto: as tentativas de um caso têm o mesmo nome
+    by_case = {
+        id(planned_case.agno_case): planned_case
+        for attempts in planned
+        for planned_case in attempts
         if planned_case.agno_case is not None
     }
+    finished_attempts: dict[int, list[EvalResult]] = {}
 
     def on_case_end(case: Case, result: CaseResult) -> None:
-        row = result_from(by_name[case.name], result)
+        planned_case = by_case[id(case)]
+        rows = finished_attempts.setdefault(planned_case.position, [])
+        rows.append(result_from(planned_case, result))
+        if len(rows) < len(planned[planned_case.position]):
+            _save_beat(run_id)
+            return
+        row = majority(rows)
         statuses.append(row.status)
         # o Agno só aceita hook síncrono aqui (corrotina vira erro do caso), então a
         # gravação é curta e direta: o painel vê o caso assim que ele termina
@@ -602,13 +714,16 @@ async def execute(run_id: UUID) -> None:
     token = current_eval_run.set(EvalContext(eval_run_id=run_id, actor=actor))
     try:
         # casos sem nada que rode entram já gravados como não avaliados
-        for planned_case in planned:
+        for planned_case in (attempts[0] for attempts in planned):
             if planned_case.agno_case is None:
                 row = result_from(planned_case, None)
                 statuses.append(row.status)
                 await asyncio.to_thread(_save_result, run_id, row)
         runnable = [
-            planned_case.agno_case for planned_case in planned if planned_case.agno_case is not None
+            planned_case.agno_case
+            for attempts in planned
+            for planned_case in attempts
+            if planned_case.agno_case is not None
         ]
         if runnable:
             await arun_cases(

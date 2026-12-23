@@ -20,7 +20,7 @@ CONFIRMED_TOOL = "abrir_troca"
 _server: FastMCP = FastMCP("pedidos-da-demo")
 
 
-@_server.tool
+@_server.tool(annotations={"readOnlyHint": True})
 def consultar_pedido(numero: str) -> str:
     """Consulta situação, item e data de entrega de um pedido."""
     if numero != "4521":

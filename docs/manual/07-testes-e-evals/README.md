@@ -1,6 +1,6 @@
 ---
 tags: [módulo, evals, testes]
-adrs: [0015, 0016, 0018, 0021, 0022, 0027, 0038, 0040, 0043]
+adrs: [0015, 0016, 0018, 0021, 0022, 0027, 0038, 0040, 0043, 0064]
 ---
 
 # 07 · Testes e evals
@@ -24,6 +24,8 @@ Os casos podem ser escritos à mão, nascer de conversas reais (com dados pessoa
 - **Mudar o prompt e quebrar outra coisa.** Ajustar a instrução para resolver um caso pode estragar três outros. A suíte mostra a regressão antes de publicar.
 - **Publicar no escuro.** Sem gate, qualquer editor publica um rascunho que nunca foi testado.
 - **O mundo muda por fora.** A base foi reindexada, o modelo do provedor mudou, um servidor MCP saiu do ar. A suíte agendada pega isso mesmo sem ninguém publicar nada.
+- **Testar mexe em sistema de verdade.** Um caso de cancelamento cancelaria um pedido a cada execução. O caso pode fixar a resposta da ferramenta, e aí o servidor não é chamado.
+- **Escolher modelo no palpite.** A mesma suíte roda em até 4 modelos e mostra acerto, custo e tempo de cada um.
 - **Casos de teste realistas dão trabalho.** Transformar uma conversa real problemática em caso leva um clique.
 
 ## 3. Como usar
@@ -40,10 +42,12 @@ Os casos podem ser escritos à mão, nascer de conversas reais (com dados pessoa
    | **Schema** | A resposta valida contra o JSON Schema da versão? |
    | **Etapas** | O workflow passou por estas etapas (e só por elas, se exclusivo)? |
 
-3. Em **Rodar**, escolha rascunho ou vigente e, se houver caso com juiz, o modelo do juiz. Os resultados aparecem caso a caso.
+   Em **Respostas simuladas**, escolha as ferramentas MCP que este caso não deve chamar de verdade e escreva o que elas devolveriam. No juiz, **roda N vezes** repete o caso e aprova com mais da metade.
+3. Em **Rodar**, escolha rascunho ou vigente e, se houver caso com juiz, o modelo do juiz. A tela diz quantas ferramentas reais vão ser executadas e quantas podem alterar dados. Os resultados aparecem caso a caso.
+   Em **Comparar modelos**, marque de 2 a 4 modelos: a suíte roda uma vez em cada um, sem mudar o rascunho.
 4. **Comparar** mostra, entre duas execuções, o que regrediu, o que foi corrigido e o que é novo.
 5. Marque **Exigir suíte verde no rascunho para publicar** para ligar o gate. A tela de publicação mostra a suíte do rascunho e permite **rodar só um teste** que falhou.
-6. Em **Agendamento**, escolha um horário (a cada 6 horas, todo dia às 8h…) e, se quiser, um **webhook** de aviso. O segredo do webhook aparece uma vez.
+6. Em **Agendamento**, escolha um horário (a cada 6 horas, todo dia às 8h…) e, se quiser, um **webhook** de aviso. O segredo do webhook aparece uma vez. Se a suíte chamar de verdade alguma ferramenta que pode alterar dados, o proprietário precisa aceitar a lista antes.
 7. Para criar casos de conversas: no histórico de execuções, abra um run e clique em **Virar caso de teste**, ou use **Sugerir das conversas** na aba de testes para receber até 10 sugestões de uma vez. Nada é salvo sem revisão.
 8. Para planilha: **Exportar CSV** e **Importar CSV**, com prévia antes de gravar.
 
@@ -85,6 +89,36 @@ Uma checagem que não pôde rodar (juiz no modo demo, versão sem schema) fica *
 
 `agent_config.require_passing_evals`, fora da versão. Publicar com o gate ligado e o rascunho sem execução verde responde 409. A execução precisa ser da suíte como ela está agora: caso criado, editado ou apagado depois dela também barra. Vale também para o canário a partir do rascunho. Rollback não passa pelo gate.
 
+### Ferramenta simulada
+
+`eval_case.tool_responses` guarda `{ferramenta: resposta}`, até 10 por caso, pelo nome que o agente vê (`<slug>_<ferramenta>`).
+
+- A troca acontece em `build_mcp_tools` (`app/mcp/client.py`), no lugar da ida ao servidor. Prefixo, ganchos, exame do resultado, confirmação humana e checagens são os de sempre. Vale também para membro de time e etapa de workflow.
+- Quando todas as ferramentas liberadas de um servidor estão simuladas, nem a conexão é aberta: a suíte roda com o servidor fora do ar.
+- As respostas só chegam ao montar a instância da suíte (`SuiteOverrides`). A conversa real não tem por onde recebê-las.
+- O nome precisa existir no rascunho ou na vigente (422): com o nome errado, a ferramenta de verdade seria chamada. Se a versão mudar e deixar de usar a ferramenta, a tela avisa.
+- Ferramenta com confirmação continua parando o caso, simulada ou não, e por isso não conta como real.
+
+`GET /configs/{id}/eval-tools` diz o que é real e o que pode alterar dados. Só conta como "só de leitura" o que o servidor declara em `readOnlyHint`, lido em **Testar conexão**; sem declaração, a ferramenta conta como capaz de alterar. A declaração é do servidor e ninguém a confere.
+
+### Aceite na agenda
+
+- A agenda ligada exige o aceite do owner quando alguma ferramenta real pode alterar dados. O aceite guarda a lista exata; se ela mudar, deixa de valer.
+- A conferência se repete em cada horário, porque a lista muda sem ninguém tocar na agenda (caso novo, versão publicada, ferramenta liberada).
+- Sem aceite, a suíte não roda: a agenda fica com `blocked_at`, aparece na **Caixa de entrada** e sai um aviso `suite.failing` com o motivo `acceptance_required`, uma vez, para os destinos da instância e o webhook. Os próximos horários seguem sendo tentados, e o aceite basta para ela voltar.
+- **Agenda de antes deste recurso** segue a mesma regra: se chama ferramenta que altera dados, para no próximo horário e avisa. Para resolver, aceite a lista, simule as respostas ou, se a ferramenta só lê, teste a conexão para o Automata ler a declaração.
+- Execução manual e por token de integração só informam, sem exigir aceite.
+
+### Comparação de modelos
+
+`POST /configs/{id}/eval-model-comparisons` cria uma execução por modelo, ligadas por `eval_run.comparison_id`, e roda uma depois da outra. São `eval_run` comuns, então resultado, custo e orçamento funcionam igual. O filtro `WHOLE_SUITE` as deixa fora do histórico, da trava, do estado da suíte, da regressão e do aviso.
+
+A versão é a mesma; só o modelo é trocado em memória, e o modelo reserva é desligado, para o resultado ser do modelo comparado. Modelo desconhecido, sem chave ou sem algo que a versão usa é recusado antes de rodar.
+
+### Repetição do juiz
+
+`repeat` na checagem de juiz, de 1 a 5. O caso inteiro roda de novo, com instância e sessão novas, porque a resposta também varia. Passa com **mais da metade**; empate não passa. Todas as checagens contam em cada vez. As notas ficam em `attempts`, dentro da checagem, e o custo de todas entra na execução. Ferramenta real é chamada em cada vez.
+
 ### Agendamento e aviso
 
 - O poller sobe no lifespan do app externo, com `EVAL_SCHEDULER_ENABLED` e fora do modo demo, e roda a cada 60 s.
@@ -106,7 +140,7 @@ A sugestão lê a conversa no Agno, mascara a entrada e o contexto com todos os 
 
 ### CSV
 
-Uma linha por caso, separador `;` ou `,` detectado, UTF-8 ou cp1252. A importação é **tudo ou nada**: com `dry_run` devolve o relatório; sem ele, qualquer erro recusa o arquivo inteiro. A exportação põe apóstrofo em célula que começa com `=`, `+`, `-` ou `@`, para o Excel não executar fórmula.
+Uma linha por caso, separador `;` ou `,` detectado, UTF-8 ou cp1252. A importação é **tudo ou nada**: com `dry_run` devolve o relatório; sem ele, qualquer erro recusa o arquivo inteiro. Repetição do juiz e respostas simuladas têm colunas próprias (`repeticoes` e `simulacoes`, esta em JSON). A exportação põe apóstrofo em célula que começa com `=`, `+`, `-` ou `@`, para o Excel não executar fórmula.
 
 ## 5. Onde está o código
 
@@ -120,9 +154,11 @@ Uma linha por caso, separador `;` ou `,` detectado, UTF-8 ou cp1252. A importaç
 | Sugestão, workflow, CSV | `api/app/evals/suggest.py`, `workflow_case.py`, `csv_cases.py` |
 | Rotas | `api/app/routers/evals.py` (`eval-cases`, `eval-runs`, `eval-settings`, `eval-schedule`, `eval-status`) |
 | Modelo, schema e repositório | `api/app/models/eval.py`, `schemas/eval.py`, `repositories/eval.py` |
+| Comparação de modelos | `api/app/evals/models.py` |
+| Ferramentas reais e nomes simulados | `api/app/evals/real_tools.py`; troca da resposta em `api/app/mcp/client.py` |
 | Marca dos runs de teste | `api/app/agents/tracking.py` (`current_eval_run`) |
-| Migrations | `0019` a `0027`, `0029` (webhook), `0053` (batimento), `0062` (reteste) |
-| Painel | `web/src/components/eval-suite-panel.tsx`, `eval-case-form.tsx`, `eval-schedule-section.tsx`, `eval-webhook.tsx`, `eval-csv.tsx`, `publish-preview.tsx`, `runs-panel.tsx`; `web/src/lib/eval-checks.ts` |
+| Migrations | `0019` a `0027`, `0029` (webhook), `0053` (batimento), `0062` (reteste), `0084` (simulação, comparação e aceite) |
+| Painel | `web/src/components/eval-suite-panel.tsx`, `eval-case-form.tsx`, `eval-schedule-section.tsx`, `eval-webhook.tsx`, `eval-csv.tsx`, `eval-model-comparison.tsx`, `suite-tools.tsx`, `publish-preview.tsx`, `runs-panel.tsx`; `web/src/lib/eval-checks.ts` |
 
 ## 6. Decisões
 
@@ -134,6 +170,7 @@ Uma linha por caso, separador `;` ou `,` detectado, UTF-8 ou cp1252. A importaç
 | [0022](../../adr/0022-suite-de-workflow-e-bloqueio.md) | Checagem de bloqueio lida do registro do run; workflow por um adaptador | Bloqueio pelo texto da mensagem; runner próprio para workflow |
 | [0038](../../adr/0038-workflow-e-suite.md) | Turnos anteriores em workflow, texto numa etapa, sugestões em lote | Gravar o lote direto |
 | [0043](../../adr/0043-traces-por-otlp-e-casos-por-csv.md) | CSV tudo ou nada, com prévia | Gravação parcial; JSON |
+| [0064](../../adr/0064-suite-sem-efeito-e-varios-modelos.md) | Resposta simulada por caso, aceite da agenda, até 4 modelos e repetição do juiz | Servidor MCP falso geral; gravar e repetir respostas reais |
 | [0021](../../adr/0021-orcamento-e-alertas.md), [0027](../../adr/0027-controle-do-run.md), [0040](../../adr/0040-liberacao-gradual-de-versao.md) | Avisos nos destinos da instância; checagem de schema; gate também no canário | — |
 
 ## 7. Problemas e bugs que resolvemos
@@ -220,15 +257,20 @@ Antes de chamar o modelo do juiz, a suíte verifica o limite bloqueante da confi
 
 ## 8. Limitações conhecidas
 
-- **O juiz não é determinístico.** No modo demo ele não roda, e caso só com juiz fica não avaliado (o que basta para o gate barrar).
+- **O juiz não é determinístico.** Repetir reduz o acaso, mas multiplica custo e tempo do caso. No modo demo ele não roda, e caso só com juiz fica não avaliado (o que basta para o gate barrar).
 - **O gate valida a configuração, não as dependências:** base reindexada, servidor MCP ou membro que segue a vigente só são cobertos pela execução agendada.
 - **Uma execução por config por vez**, casos em sequência, 120 s por caso, 60 s por turno de contexto.
 - **Execução manual e por token roda dentro da API**, fora da fila durável. Se a API cair, a execução vira falha depois de 15 min, sem retomada.
+- **Só ferramenta MCP é simulada.** Busca na base, memória e outras ferramentas internas rodam de verdade.
+- **A resposta simulada é fixa:** é a mesma em toda chamada daquele caso, sem depender dos argumentos, e é sempre de sucesso (sem erro simulado).
+- **Execução manual ou pelo CI chama ferramenta real sem pedir aceite;** a tela só informa.
+- **Comparação de modelos:** agente e time (no time, só o líder troca), sem agendamento e sem workflow. Se a API cair no meio, o que não terminou vira falha, como em qualquer execução.
 - **Workflow:** sem sugestão de caso, sem token de integração, sem checagens de ferramentas e de bloqueio; caso que chega a uma revisão humana termina em erro.
 - **Aviso:** só de execução agendada, só na mudança de estado, 3 tentativas.
 - **O painel agenda só a vigente e no fuso de São Paulo**; a API aceita rascunho e outro fuso.
 - **O reteste de um caso** vale só para o rascunho e só aparece na tela de publicação.
 - **Retenção:** se `CONVERSATION_RETENTION_DAYS` estiver ligado, os detalhes das execuções encerradas expiram. A limpeza remove entradas, respostas, mensagens de erro e detalhes livres das checagens. Preserva os vereditos, contagens, tempos, tokens e custos. Para retestar depois da expiração, execute a suíte novamente.
+- **Os casos não vão no arquivo exportado do agente** nem na cópia; use o CSV.
 - **Nome de caso:** o formulário diferencia maiúscula de minúscula, a importação CSV não.
 - A máscara troca o valor por um rótulo (`[CPF removido]`): caso que dependia do valor exato precisa de ajuste à mão.
 
@@ -243,8 +285,9 @@ Antes de chamar o modelo do juiz, a suíte verifica o limite bloqueante da confi
 | `api/tests/test_evals_suite.py` | Scorer de texto, montagem do `Case`, gate só com suíte completa e verde (sem banco nem LLM) |
 | `api/tests/test_evals_continuos.py` | Cron e fuso, escopo por recurso, `verdict` não aprova não avaliado, sugestão mascarada |
 | `api/tests/test_evals_suite_workflow.py`, `test_evals_workflow_e_suite.py` | Checagens por tipo, etapas, turnos e texto numa etapa |
+| `api/tests/test_suite_sem_efeito.py` | Servidor MCP falso que conta as chamadas: simulada não chega nele no agente, no membro e na etapa; aceite, bloqueio e aviso da agenda; comparação fora da trava; maioria, empate e custo das repetições |
 | `api/tests/test_csv_cases.py`, `test_evals_otel_e_csv.py` | Formato do CSV; ida e volta; planilha com erros não grava nada |
-| `web/src/test/eval-suite.test.tsx`, `eval-csv.test.tsx`, `workflow-suite.test.tsx` | Painel da suíte, CSV e suíte de workflow |
+| `web/src/test/eval-suite.test.tsx`, `eval-csv.test.tsx`, `workflow-suite.test.tsx`, `suite-sem-efeito.test.tsx` | Painel da suíte, CSV, suíte de workflow, simulação, aceite e comparação |
 
 O seed da demo cria 4 casos no agente "Atendimento ao Cliente" e 2 no workflow de exemplo.
 

@@ -4,7 +4,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, CircleSlash, Loader2, Pencil, Plus, Trash2, XCircle } from "lucide-react";
 import { useMemo, useState } from "react";
 import { EvalCaseForm } from "@/components/eval-case-form";
+import { EvalModelComparison } from "@/components/eval-model-comparison";
 import { EvalScheduleSection } from "@/components/eval-schedule-section";
+import { RealToolsNotice } from "@/components/suite-tools";
 import client from "@/lib/api/client";
 import { apiErrorMessage } from "@/lib/api/errors";
 import type { components } from "@/lib/api/schema.d.ts";
@@ -16,6 +18,8 @@ import {
   useEvalRuns,
   useEvalSettings,
   useJudgeModels,
+  useModelComparisons,
+  useSuiteTools,
   useEvalSuggestion,
 } from "@/lib/api/evals";
 import {
@@ -28,8 +32,10 @@ import {
   type EvalRunSummary,
   type SuiteKind,
   hasJudge,
+  judgeAttempts,
   RESULT_LABEL,
   runActive,
+  totalAttempts,
   TRIGGER_LABEL,
 } from "@/lib/eval-checks";
 import { useEvalCsv } from "@/components/eval-csv";
@@ -144,6 +150,17 @@ function ResultItem({ result, expired }: { result: EvalResult; expired: boolean 
                         ? "Falhou"
                         : "Não avaliado"
                     : checkSummary(check)}
+                  {!expired && judgeAttempts(check).length > 0 && (
+                    <ol className="mt-1 flex flex-col gap-0.5">
+                      {judgeAttempts(check).map((attempt, attemptIndex) => (
+                        <li key={attemptIndex}>
+                          {attemptIndex + 1}ª vez: {RESULT_LABEL[attempt.status]}
+                          {attempt.score != null && ` · nota ${attempt.score}`}
+                          {attempt.reason && ` · ${attempt.reason}`}
+                        </li>
+                      ))}
+                    </ol>
+                  )}
                 </span>
               </li>
             ))}
@@ -187,8 +204,19 @@ function CaseItem({
         <span className="text-foreground text-[13px] font-medium">{item.name}</span>
         <span className="text-muted-foreground truncate text-[12px]">{item.input}</span>
         <span className="text-muted-foreground text-[11px]">
-          {item.checks.map((check) => CHECK_LABEL[check.type]).join(" · ")}
+          {item.checks
+            .map(
+              (check) =>
+                CHECK_LABEL[check.type] +
+                (check.type === "judge" && check.repeat > 1 ? ` (${check.repeat} vezes)` : ""),
+            )
+            .join(" · ")}
         </span>
+        {Object.keys(item.tool_responses).length > 0 && (
+          <span className="text-muted-foreground text-[11px] break-words">
+            Simula: {Object.keys(item.tool_responses).join(", ")}
+          </span>
+        )}
       </div>
       {canEdit && (
         <>
@@ -212,6 +240,7 @@ function CaseItem({
 
 function SuggestedCase({
   configId,
+  mcpTools,
   runId,
   saving,
   error,
@@ -219,6 +248,7 @@ function SuggestedCase({
   onDone,
 }: {
   configId: string;
+  mcpTools: string[];
   runId: string;
   saving: boolean;
   error?: string | null;
@@ -251,6 +281,7 @@ function SuggestedCase({
       }}
       notes={data.notes}
       judgeSuggestion={data.judge_criteria}
+      mcpTools={mcpTools}
       saving={saving}
       error={error}
       onCancel={onDone}
@@ -264,12 +295,14 @@ type Suggestion = components["schemas"]["EvalCaseSuggestion"];
 /** Sugestões em lote das conversas recentes (ADR-0038); cada uma é revisada antes de salvar. */
 function BatchSuggestions({
   configId,
+  mcpTools,
   saving,
   error,
   onSave,
   onClose,
 }: {
   configId: string;
+  mcpTools: string[];
   saving: boolean;
   error?: string | null;
   onSave: (body: EvalCaseInput, done: () => void) => void;
@@ -327,6 +360,7 @@ function BatchSuggestions({
                 }}
                 notes={item.notes}
                 judgeSuggestion={item.judge_criteria}
+                mcpTools={mcpTools}
                 saving={saving}
                 error={error}
                 onCancel={() => setOpen(null)}
@@ -406,7 +440,18 @@ export function EvalSuitePanel({
   );
 
   const needsJudge = hasJudge(cases);
-  const busy = runs.some(runActive);
+  const { data: modelComparisons = [] } = useModelComparisons(configId);
+  // a comparação de modelos ocupa a mesma vaga: o config roda uma suíte por vez
+  const busy = runs.some(runActive) || modelComparisons.some((item) => item.status === "running");
+  const targetAlias = target === draftVersion?.id ? "draft" : "current";
+  // o caso pode simular o que o rascunho ou a vigente alcançam
+  const { data: draftTools } = useSuiteTools(configId, "draft", !!draftVersion);
+  const { data: currentTools } = useSuiteTools(configId, "current", !!currentVersion);
+  const mcpTools = [
+    ...new Set(
+      [...(draftTools?.tools ?? []), ...(currentTools?.tools ?? [])].map((tool) => tool.name),
+    ),
+  ];
   const editingCase = cases.find((evalCase) => evalCase.id === editing);
 
   return (
@@ -463,6 +508,7 @@ export function EvalSuitePanel({
         {batch && (
           <BatchSuggestions
             configId={configId}
+            mcpTools={mcpTools}
             saving={saveCase.isPending}
             error={saveCase.error?.message}
             onClose={() => setBatch(false)}
@@ -472,6 +518,7 @@ export function EvalSuitePanel({
         {canWrite && fromRun && (
           <SuggestedCase
             configId={configId}
+            mcpTools={mcpTools}
             runId={fromRun}
             saving={saveCase.isPending}
             error={saveCase.error?.message}
@@ -482,6 +529,7 @@ export function EvalSuitePanel({
         {editing === "new" && (
           <EvalCaseForm
             kind={kind}
+            mcpTools={mcpTools}
             saving={saveCase.isPending}
             error={saveCase.error?.message}
             onCancel={() => setEditing(null)}
@@ -500,11 +548,13 @@ export function EvalSuitePanel({
               <li key={item.id}>
                 <EvalCaseForm
                   kind={kind}
+                  mcpTools={mcpTools}
                   initial={{
                     name: item.name,
                     input: item.input,
                     context: item.context,
                     checks: item.checks,
+                    tool_responses: item.tool_responses,
                     source_run_id: item.source_run_id,
                   }}
                   saving={saveCase.isPending}
@@ -586,10 +636,25 @@ export function EvalSuitePanel({
             {startRun.error.message}
           </p>
         )}
+        {target && <RealToolsNotice configId={configId} target={targetAlias} />}
         <p className="text-muted-foreground text-[11px]">
           Cada caso roda o agente de verdade: os tokens contam no consumo, separados das conversas.
         </p>
       </section>
+
+      {kind !== "workflow" && (
+        <EvalModelComparison
+          configId={configId}
+          versionId={target}
+          attempts={totalAttempts(cases)}
+          judgeModel={judge || null}
+          missingJudge={needsJudge && !judge}
+          isTeam={kind === "team"}
+          canRun={canRun}
+          busy={busy}
+          onOpenRun={setSelected}
+        />
+      )}
 
       {/* fieldset desligado trava todos os controles do agendamento para quem só lê */}
       <fieldset disabled={!canWrite} className="min-w-0">
@@ -601,7 +666,7 @@ export function EvalSuitePanel({
         />
       </fieldset>
 
-      {runs.length > 0 && (
+      {viewing && (
         <section aria-label="Resultado" className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-foreground text-[13px] font-medium">Resultado</h3>
@@ -611,6 +676,11 @@ export function EvalSuitePanel({
               onChange={(e) => setSelected(e.target.value)}
               className={selectCls}
             >
+              {detail?.model_id && (
+                <option value={detail.id}>
+                  {detail.model_id} (comparação de modelos) · v{detail.version_number}
+                </option>
+              )}
               {runs.map((run) => (
                 <option key={run.id} value={run.id}>
                   {runLabel(run)}

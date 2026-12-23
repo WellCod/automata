@@ -2231,7 +2231,7 @@ Vem da análise módulo por módulo de 2026-12-22: correções primeiro, porque 
 
 - [ ] Avaliação das respostas, conversa inteira, lacunas da base, versão do conteúdo e página de resultados ([ADR-0054](adr/0054-avaliacao-e-resultados.md)).
 - [x] Simulador e modo observação dos guardrails, com revisão de bloqueios ([ADR-0063](adr/0063-guardrails-em-observacao.md)).
-- [ ] Ferramenta simulada, suíte em vários modelos e repetição do juiz ([ADR-0064](adr/0064-suite-sem-efeito-e-varios-modelos.md)).
+- [x] Ferramenta simulada, suíte em vários modelos e repetição do juiz ([ADR-0064](adr/0064-suite-sem-efeito-e-varios-modelos.md)).
 - [ ] Alerta de base desatualizada e de servidor MCP com mudança.
 
 ## Fase 63 — Integração e controle de gasto
