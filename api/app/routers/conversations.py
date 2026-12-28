@@ -408,7 +408,12 @@ def send_template(
     _require_handling(conversation, actor)
     account_id = _account_or_409(channel)
     credentials = decrypt_json(channel.credentials_encrypted)
-    user_id, number = conversation.user_id, conversation.external_id
+    user_id = conversation.user_id
+    # como na resposta livre: telefone ou id da Meta, o que a última mensagem trouxe
+    last_in = window.last_inbound(session, conversation.id)
+    reply_to = dict((last_in.meta or {}).get("reply_to") or {}) if last_in is not None else {}
+    if not reply_to:
+        raise HTTPException(status_code=409, detail="A conversa não tem mensagem do cliente")
     # o texto das variáveis fica só na conversa: ele é dado da pessoa
     note(request, template=body.name, language=body.language, variables=len(body.values))
     session.commit()
@@ -445,7 +450,7 @@ def send_template(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         if message_id is not None:
             try:
-                external_id = providers.whatsapp_send_template(credentials, number, message)
+                external_id = providers.whatsapp_send_template(credentials, reply_to, message)
             except providers.SendError as exc:
                 templates.finish(session, message_id, None, exc)
                 raise HTTPException(

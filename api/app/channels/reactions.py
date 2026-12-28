@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import feedback
-from app.channels import providers
+from app.channels import identity, providers
 from app.db import get_engine
 from app.models.channel import Channel, ChannelConversation, ChannelMessage
 from app.models.feedback import RunFeedback
@@ -46,7 +46,10 @@ def apply(channel_id: UUID, reactions: Sequence[providers.Reaction]) -> None:
         for reaction in reactions:
             run_id = _rated_run_id(session, channel, reaction)
             run = feedback.rateable_run(session, run_id) if run_id else None
-            person = providers.user_id(channel.kind, reaction.sender)
+            sender = reaction.sender
+            if channel.kind == "whatsapp":
+                sender = identity.person_of(session, reaction.phone, reaction.bsuid) or sender
+            person = providers.user_id(channel.kind, sender)
             # numa thread do Slack, outra pessoa do canal não avalia por quem perguntou
             if run is None or run.user_id != person:
                 continue

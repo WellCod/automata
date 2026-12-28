@@ -21,7 +21,8 @@ from app.mcp.egress import guarded_client
 
 logger = logging.getLogger(__name__)
 
-GRAPH_URL = "https://graph.facebook.com/v21.0"
+# a Meta desliga cada versão uns dois anos depois da seguinte; esta vale até 29/07/2028
+GRAPH_URL = "https://graph.facebook.com/v25.0"
 SLACK_URL = "https://slack.com/api"
 # fora das 24 horas depois da última mensagem do contato, a Meta só aceita modelo aprovado
 WINDOW_CLOSED_CODE = 131047
@@ -32,6 +33,7 @@ _KNOWN_CODES: dict[int | None, str] = {
     131026: "O número não recebe mensagens deste canal.",
     131049: "A Meta segurou a mensagem para não cansar o contato. Tente em outro dia.",
     131050: "A pessoa pediu à Meta para não receber mensagens de marketing desta empresa.",
+    131062: "Esta mensagem só pode ser enviada a quem mostra o telefone.",
     132000: "As variáveis não batem com o modelo.",
     132001: "O modelo não existe neste idioma ou não está aprovado.",
     132012: "Uma variável está num formato que o modelo não aceita.",
@@ -85,6 +87,9 @@ class Inbound:
     audio: AudioRef | None = None
     # hora no provedor: o webhook atrasado não estica a janela de 24 horas
     sent_at: datetime | None = None
+    # como o WhatsApp identificou a pessoa: um dos dois, ou os dois (ADR-0070)
+    phone: str | None = None
+    bsuid: str | None = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +106,8 @@ class Reaction:
     # canal do Slack: o `ts` se repete entre canais
     room: str | None = None
     at: datetime | None = None
+    phone: str | None = None
+    bsuid: str | None = None
 
 
 def _event_time(value: Any) -> datetime | None:
@@ -150,17 +157,35 @@ def _whatsapp_values(
             yield value
 
 
+def _whatsapp_person(message: dict[str, Any]) -> tuple[str | None, str | None]:
+    """Telefone e id da Meta de quem mandou; só um deles é garantido (ADR-0070).
+
+    O telefone falta para quem tem nome de usuário e não o mostra.
+    """
+    from app.channels.identity import BSUID
+
+    phone = str(message.get("from") or "")
+    bsuid = str(message.get("from_user_id") or "")
+    return phone or None, bsuid if BSUID.fullmatch(bsuid) else None
+
+
 def whatsapp_messages(payload: dict[str, Any], phone_number_id: str | None = None) -> list[Inbound]:
     """Mensagens de quem fala com o número do canal."""
     inbound_messages: list[Inbound] = []
     for value in _whatsapp_values(payload, phone_number_id):
         for message in value.get("messages") or []:
-            sender = str(message.get("from") or "")
             message_id = str(message.get("id") or "")
-            # reação não é mensagem: vai para `whatsapp_reactions`
-            if not sender or not message_id or message.get("type") == "reaction":
-                continue
             kind = message.get("type")
+            # reação vai para `whatsapp_reactions`; `system` é aviso da Meta, como a troca de
+            # número, e responder a ele mandaria à pessoa o pedido para escrever em texto
+            if not message_id or kind in ("reaction", "system"):
+                continue
+            phone, bsuid = _whatsapp_person(message)
+            sender = phone or bsuid
+            if sender is None:
+                # sem isto a mensagem some com 200 e ninguém fica sabendo
+                logger.warning("canal: mensagem do WhatsApp sem remetente legível ignorada")
+                continue
             # mídia, localização e afins entram com texto None
             body = (message.get("text") or {}).get("body") if kind == "text" else None
             if kind == "button":
@@ -173,13 +198,15 @@ def whatsapp_messages(payload: dict[str, Any], phone_number_id: str | None = Non
                     conversation_key=sender,
                     sender=sender,
                     text=str(body) if body else None,
-                    reply_to={"to": sender},
+                    reply_to={"to": phone} if phone else {"recipient": sender},
                     audio=(
                         AudioRef(str(recording["id"]), str(recording.get("mime_type") or ""))
                         if recording.get("id")
                         else None
                     ),
                     sent_at=_event_time(message.get("timestamp")),
+                    phone=phone,
+                    bsuid=bsuid,
                 )
             )
     return inbound_messages
@@ -204,15 +231,18 @@ def whatsapp_reactions(
     for value in _whatsapp_values(payload, phone_number_id):
         for message in value.get("messages") or []:
             reaction = message.get("reaction") or {}
-            sender, target = message.get("from"), reaction.get("message_id")
+            phone, bsuid = _whatsapp_person(message)
+            sender, target = phone or bsuid, reaction.get("message_id")
             if message.get("type") != "reaction" or not sender or not target:
                 continue
             reactions.append(
                 Reaction(
-                    sender=str(sender),
+                    sender=sender,
                     message_id=str(target),
                     rating=_emoji_rating(str(reaction.get("emoji") or "")),
                     at=_event_time(message.get("timestamp")),
+                    phone=phone,
+                    bsuid=bsuid,
                 )
             )
     return reactions
@@ -253,19 +283,26 @@ def whatsapp_send(creds: dict[str, str], reply_to: dict[str, str], text: str) ->
     """Envia texto pela Cloud API; devolve o id da mensagem no WhatsApp."""
     return _whatsapp_post(
         creds,
-        reply_to["to"],
+        reply_to,
         {"type": "text", "text": {"body": _single_star_bold(text)[:WHATSAPP_MAX_TEXT]}},
     )
 
 
-def whatsapp_send_template(creds: dict[str, str], to: str, template: dict[str, Any]) -> str | None:
+def whatsapp_send_template(
+    creds: dict[str, str], reply_to: dict[str, str], template: dict[str, Any]
+) -> str | None:
     """Envia um modelo aprovado; `template` é o objeto da Cloud API, já conferido."""
-    return _whatsapp_post(creds, to, {"type": "template", "template": template})
+    return _whatsapp_post(creds, reply_to, {"type": "template", "template": template})
 
 
-def _whatsapp_post(creds: dict[str, str], to: str, message: dict[str, Any]) -> str | None:
-    """Manda a mensagem e traduz a recusa num motivo sem texto do provedor."""
-    payload = {"messaging_product": "whatsapp", "to": to, **message}
+def _whatsapp_post(
+    creds: dict[str, str], reply_to: dict[str, str], message: dict[str, Any]
+) -> str | None:
+    """Manda a mensagem e traduz a recusa num motivo sem texto do provedor.
+
+    `reply_to` traz o telefone em `to` ou o id da Meta em `recipient`, os nomes da Cloud API.
+    """
+    payload = {"messaging_product": "whatsapp", **reply_to, **message}
     try:
         with _http() as client:
             response = client.post(
