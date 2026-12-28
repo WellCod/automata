@@ -1,4 +1,4 @@
-# Roadmap — Fases 4 a 66
+# Roadmap — Fases 4 a 75
 
 As Fases 4 a 7 vêm da auditoria técnica e de segurança de 2026-08-12: vulnerabilidades críticas primeiro, depois estabilidade, observabilidade e qualidade. Da Fase 8 em diante, cada fase tem ADR próprio.
 
@@ -2209,19 +2209,19 @@ Vem da análise módulo por módulo de 2026-12-22: correções primeiro, porque 
 
 ## Fase 60 — Correções por módulo
 
-- [ ] Respostas e custo: workflow com a mesma resposta com e sem stream, erro dentro de contêiner, consumo de run retomado ou interrompido, teto por run sem o histórico.
-- [ ] Aprovações e times: ferramenta de membro aprovável, aprovação só consumida quando a ferramenta pode rodar, retomada na versão que pausou, prazo e aviso ([ADR-0049](adr/0049-prazo-e-aviso-de-pendencia.md)), aprovador designado ([ADR-0050](adr/0050-aprovador-designado.md)).
-- [ ] Canais: mensagem gravada antes do 200, fila por conversa e teto global ([ADR-0051](adr/0051-fila-por-conversa-nos-canais.md)).
-- [ ] Painel: rascunho preservado nos editores e nas conversas, login por cima da tela, título por página.
-- [ ] Conhecimento e guardrails: reprocessamento e nova tentativa sem duplicar nem perder documento, falso positivo dos termos, moderação com falha visível ([ADR-0066](adr/0066-troca-atomica-dos-trechos-e-moderacao-com-falha-visivel.md)).
-- [ ] Dados do titular e trilha: retenção em lotes, IP real e autor da trilha ([ADR-0056](adr/0056-trilha-do-proprio-titular.md)), prazos e arquivos exportados.
-- [ ] Evals e operação: trava que considera a mudança nos casos, backup em instância nova, `instance.sh` repetível, CI para mudança de infraestrutura.
+- [x] Respostas e custo: workflow com a mesma resposta com e sem stream, erro dentro de contêiner, consumo de run retomado ou interrompido, teto por run sem o histórico.
+- [x] Aprovações e times: ferramenta de membro aprovável, aprovação só consumida quando a ferramenta pode rodar, retomada na versão que pausou, prazo e aviso ([ADR-0049](adr/0049-prazo-e-aviso-de-pendencia.md)), aprovador designado ([ADR-0050](adr/0050-aprovador-designado.md)).
+- [x] Canais: mensagem gravada antes do 200, fila por conversa e teto global ([ADR-0051](adr/0051-fila-por-conversa-nos-canais.md)).
+- [x] Painel: rascunho preservado nos editores e nas conversas, login por cima da tela, título por página.
+- [x] Conhecimento e guardrails: reprocessamento e nova tentativa sem duplicar nem perder documento, falso positivo dos termos, moderação com falha visível ([ADR-0066](adr/0066-troca-atomica-dos-trechos-e-moderacao-com-falha-visivel.md)).
+- [x] Dados do titular e trilha: retenção em lotes, IP real e autor da trilha ([ADR-0056](adr/0056-trilha-do-proprio-titular.md)), prazos e arquivos exportados.
+- [x] Evals e operação: trava que considera a mudança nos casos, backup em instância nova, `instance.sh` repetível, CI para mudança de infraestrutura.
 
 **Aceite:** a suíte inteira verde e os manuais dos módulos atualizados.
 
 ## Fase 61 — Instância operável
 
-- [ ] Integração com credencial renovável e aviso de vencimento ([ADR-0052](adr/0052-integracao-com-credencial-renovavel.md)).
+- [x] Integração com credencial renovável e aviso de vencimento ([ADR-0052](adr/0052-integracao-com-credencial-renovavel.md)).
 - [x] Saúde, teto de custo e previsão do mês, checklist do owner e `instance.sh doctor` ([ADR-0053](adr/0053-saude-e-teto-da-instancia.md)).
 - [x] Duplicar, arquivar, exportar, importar e nota da versão ([ADR-0055](adr/0055-ciclo-de-vida-da-configuracao.md)).
 - [x] Demo com roteiro: pergunta casada, fonte, bloqueio e aprovação sem chave de modelo.
@@ -2255,3 +2255,176 @@ Vem da análise módulo por módulo de 2026-12-22: correções primeiro, porque 
 ## Fase 66 — Trilha para fora
 
 - [x] Envio contínuo da trilha ([ADR-0062](adr/0062-envio-da-trilha.md)).
+
+## Plano das Fases 67 a 75 — Conversas em qualquer canal
+
+Direção na [ADR-0069](adr/0069-conversas-em-qualquer-canal.md): agentes de IA que conversam com clientes em qualquer canal, com controle e supervisão humana. É projeto de estudo, sem cliente: a ordem segue o que ensina mais e aproveita o que existe.
+
+| Fase | Entrega | Depende de | Precisa do dono do projeto |
+|---|---|---|---|
+| 67 | Correções da auditoria de 2026-12-28 | — | — |
+| 68 | WhatsApp numa conta real da Meta | 67 | app no Meta for Developers e número de teste |
+| 69 | Filas de atendimento | 68 | — |
+| 70 | Contatos e consentimento | 68 | — |
+| 71 | Campanhas pelo WhatsApp | 70 | modelo aprovado e teto de gasto para o teste real |
+| 72 | E-mail | 70, 71 | domínio e conta na AWS |
+| 73 | SMS e RCS | 71 | conta de teste na Twilio |
+| 74 | Voz por SIP | 68, 69 | chaves de transcrição e fala; linha só no último degrau |
+| 75 | Jornadas | 71 | — |
+
+A voz não depende de campanhas, e-mail nem SMS: pode ser adiantada para logo depois da 69.
+
+### Regras que valem em todas
+
+- **WhatsApp só pela API oficial da Meta** (Cloud API, app do Meta for Developers), sem biblioteca não oficial e sem intermediário.
+- Tudo que se desenvolve e se testa no CI roda no provedor simulado. Envio, ligação ou modelo pagos só com autorização do dono do projeto e teto definido antes.
+- Teste real só com contatos próprios, que aceitaram receber.
+- Conferir na documentação do provedor, no começo de cada fase, os itens marcados com **conferir**.
+- Tabela nova com dado de pessoa entra no mesmo PR na exportação, na exclusão, na retenção e na trilha. Credencial nova entra no `rotate_secrets`.
+- Rota pública nova entra no `THREAT-MODEL.md`, com assinatura, limite de corpo e limite de ritmo.
+- Cada fase termina com o manual do módulo atualizado e com revisão de segurança do que ela abriu.
+
+### O que os provedores exigem
+
+Consultado em 2026-12-28. Vale a página do provedor quando divergir.
+
+| Assunto | O que diz | Fonte |
+|---|---|---|
+| Id no lugar do telefone | `from` e `wa_id` podem faltar; `from_user_id` traz o id por empresa; envio por `recipient` | [Meta, BSUID](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids) |
+| Cobrança | mensagem livre cobrada desde 2026-10-01, com 1.000 grátis por número e mês; modelo cobrado por entrega | [Meta, preços](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing) |
+| Limite de pessoas | 250 por 24 h na conta nova, depois 2.000, 10.000, 100 mil e sem limite; conta a empresa inteira | [Meta, limites](https://developers.facebook.com/documentation/business-messaging/whatsapp/messaging-limits) |
+| Ritmo | 80 mensagens por segundo por número | [Meta, ritmo](https://developers.facebook.com/documentation/business-messaging/whatsapp/throughput) |
+| Aceite | obrigatório, citando a empresa; pedido de saída tem de ser respeitado | [Meta, aceite](https://developers.facebook.com/documentation/business-messaging/whatsapp/getting-opt-in) |
+| Marketing | sai da Cloud API em 2027-10-13; conta criada a partir de 2027-04-13 já não tem | [Meta, marketing](https://developers.facebook.com/documentation/business-messaging/whatsapp/marketing-messages/overview) |
+| Ligação | SIP com TLS; recebida é grátis; pede limite de 2.000, menos em número de teste | [Meta, ligações](https://developers.facebook.com/documentation/business-messaging/whatsapp/calling/faq) |
+| E-mail em volume | SPF, DKIM, DMARC, descadastro de um clique e queixa abaixo de 0,3% | [Gmail](https://support.google.com/a/answer/81126) |
+| SES em teste | 200 mensagens por dia, só para endereço verificado | [AWS](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html) |
+| SMS no Brasil | número comum não serve para empresa; marketing só de 9h às 22h, menos domingo | [Twilio](https://www.twilio.com/en-us/guidelines/br/sms) |
+| Código curto | operadora bloqueia o que não tem cadastro; um código por empresa | [Teletime](https://teletime.com.br/04/11/2026/anatel-sms-codigos-curtos/) |
+| SIP próprio | servidor, SIP e agentes rodam em servidor próprio, com Redis | [LiveKit](https://docs.livekit.io/home/self-hosting/sip-server/) |
+
+**Conferir, porque não foi lido ou não foi achado:** a mudança de 2026-11-05 na página de BSUID; quantos destinatários o número de teste aceita; a disponibilidade da API de marketing no Brasil; os preços em reais; a regra da Meta para provedores de IA no Brasil (fontes de imprensa dizem que robô de atendimento da própria empresa é permitido); o RCS no Brasil.
+
+## Fase 67 — Correções da auditoria de 2026-12-28
+
+Reservada. A auditoria do que entrou em 2026-12-23 ainda está conferindo os achados. Os PRs entram aqui depois da conferência, e a fase vem antes das outras porque a 68 e a 69 mexem no mesmo código de canais.
+
+## Fase 68 — WhatsApp numa conta real
+
+[ADR-0070](adr/0070-identidade-e-mensagens-do-whatsapp.md). Até hoje o canal só falou com servidor falso.
+
+- [ ] **PR A — `fix(api)`: mensagem de quem não mostra o telefone.** `whatsapp_messages` e `whatsapp_reactions` descartam o que chega sem `from`, com 200 para a Meta. Tabela `channel_identity`, leitura de `from_user_id`, envio por `recipient`, e titular olhando as duas identidades. É defeito de hoje: sai primeiro, e pode sair antes da fase.
+- [ ] **PR B — `feat(dev)`: provedor simulado.** Serviço do compose de desenvolvimento (perfil `simulator`) que imita a Cloud API: aceita envio, assina webhook, devolve enviado, entregue, lido e falha, e escreve como cliente, com e sem telefone. O endereço do provedor só pode ser trocado em desenvolvimento e teste.
+- [ ] **PR C — `docs`: guia da conta oficial.** `docs/whatsapp.md`: app no Meta for Developers, número de teste, token de usuário do sistema, webhook com assinatura, modelo aprovado. Com roteiro de conferência: receber, responder, áudio, modelo, reação, atendente, "SAIR".
+- [ ] **PR D — `feat(api)`: entregue, lido, falhou e quanto custou.** Estado de cada mensagem pelo webhook de status, categoria e cobrança, tabela de preços do owner e custo do canal no teto da instância.
+- [ ] **PR E — `feat`: botões e listas.** Ferramenta do canal para o agente, limites conferidos antes do envio, toque tratado como mensagem.
+- [ ] **PR F — `feat`: imagem e documento recebidos.** Desligado por padrão, tetos de tamanho e páginas, extração no worker, nada guardado.
+- [ ] **PR G — `feat(web)`: canal e conversas com tudo isso.** Estado da mensagem, botão e anexo na conversa, qualidade do número e limite atual na página do canal.
+- [ ] **PR H — `test(api)`: evals do canal no simulador e correções do teste real.**
+
+**Aceite:** o roteiro do PR C feito num número de teste da Meta, com o resultado de cada passo escrito no guia; mensagem sem telefone respondida; nenhuma mensagem descartada sem registro.
+
+## Fase 69 — Filas de atendimento
+
+[ADR-0071](adr/0071-filas-de-atendimento.md).
+
+- [ ] **PR A — `feat(api)`: filas, membros e papel `attendant`.** Fila, horário, prazo e supervisor por fila. O papel novo entra na varredura de scope por rota: só lê e responde conversa das filas dele.
+- [ ] **PR B — `feat(api)`: distribuição e presença.** Puxar ou receber, limite por pessoa, disponível ou em pausa, reserva com `SKIP LOCKED`.
+- [ ] **PR C — `feat(api)`: passagem com fila e resumo.** A ferramenta do agente escolhe a fila; o resumo tem custo medido e passa pela máscara; fora do horário, a pessoa é avisada.
+- [ ] **PR D — `feat(api)`: transferir, nota interna, respostas prontas e sugestão.** A nota não tem caminho até o provedor, com teste que prova.
+- [ ] **PR E — `feat(web)`: tela do atendente e do supervisor.** Fila, tempo de espera, prazo estourando, transferência.
+- [ ] **PR F — `feat`: prazos e resultados.** Aviso de prazo vencendo nos destinos de alerta; primeira resposta, resolução e abandono por fila na página de resultados.
+- [ ] **PR G — `test(api)`: evals de filas.** Dois atendentes puxando ao mesmo tempo, atendente que some, troca de fila no meio da resposta.
+
+**Aceite:** com três atendentes simulados e 100 conversas, nenhuma fica sem dono nem com dois; atendente não abre conversa de outra fila nem pela URL.
+
+## Fase 70 — Contatos e consentimento
+
+[ADR-0072](adr/0072-contatos-e-consentimento.md). Sem ela não há campanha.
+
+- [ ] **PR A — `feat(api)`: contato e identidades.** Cria a partir das conversas existentes, etiquetas e campos próprios, junção conferida, sugerida e desfeita.
+- [ ] **PR B — `feat(api)`: consentimento e supressão.** Registro que só cresce, "PARAR" separado de "SAIR", webhook `user_preferences`, HMAC que sobrevive à exclusão.
+- [ ] **PR C — `feat(api)`: importação e exportação por CSV.** Origem do aceite obrigatória, prévia, telefone normalizado, proteção contra fórmula, teto de linhas, no worker.
+- [ ] **PR D — `feat(api)`: públicos.** Filtro por etiqueta, campo, canal e última conversa; contagem com motivo de quem fica de fora.
+- [ ] **PR E — `feat(web)`: contatos, linha do tempo e públicos.**
+- [ ] **PR F — `test(api)`: evals de consentimento e titular.** Pessoa apagada e importada de novo não pode receber.
+
+**Aceite:** exportar um contato traz tudo de todos os canais; apagar remove tudo menos o HMAC da supressão; nenhuma junção automática por e-mail ou número de ligação.
+
+## Fase 71 — Campanhas pelo WhatsApp
+
+[ADR-0073](adr/0073-campanhas.md).
+
+- [ ] **PR A — `feat(api)`: campanha e destinatários.** Rascunho, público congelado, variáveis conferidas pelo modelo, custo estimado. Nada envia ainda.
+- [ ] **PR B — `feat(api)`: worker de envio.** Perfil `campaigns` no compose, ritmo por número com folga para o atendimento, janela de horário, conferência na hora do envio, resultado incerto sem repetição.
+- [ ] **PR C — `feat(api)`: freios e aprovação.** Teto de gasto, limite da Meta lido da conta, pausa automática, lista de teste e segunda pessoa acima do limite.
+- [ ] **PR D — `feat(api)`: resposta da campanha na conversa.** Marca da campanha, contexto para o agente ou direto para uma fila.
+- [ ] **PR E — `feat(api)`: API de mensagens de marketing da Meta.** Conferir disponibilidade no Brasil e o cadastro antes. Prazo externo: 2027-10-13, ou 2027-04-13 para conta nova.
+- [ ] **PR F — `feat(web)`: campanhas.** Criação em passos, confirmação digitando a quantidade, acompanhamento, pausar e cancelar, resultado por estado e por resposta.
+- [ ] **PR G — `test(api)`: evals de campanha.** Queda do worker no meio, saída durante o envio, modelo pausado pela Meta, 10 mil destinatários.
+
+**Aceite:** no simulador, 10 mil destinatários com o worker derrubado três vezes e nenhum envio em dobro; quem saiu durante a campanha não recebe; atendimento responde no tempo normal enquanto ela roda. Na conta real, uma campanha para no máximo cinco contatos próprios.
+
+## Fase 72 — E-mail
+
+[ADR-0074](adr/0074-email-como-canal.md).
+
+- [ ] **PR A — `refactor(api)`: interface de provedor.** Envio, recebimento, estado e custo iguais para todo canal; WhatsApp e Slack migrados sem mudar comportamento. Só agora, com três casos reais para comparar.
+- [ ] **PR B — `feat(api)`: envio e conferência do domínio.** SES, SPF, DKIM e DMARC lidos do DNS, simulador de e-mail.
+- [ ] **PR C — `feat(api)`: recebimento.** SNS com assinatura e certificado conferidos, fio pelo endereço assinado, HTML para texto, resposta automática ignorada.
+- [ ] **PR D — `feat(api)`: campanha por e-mail.** Domínio separado, descadastro de um clique, devolução e queixa na supressão.
+- [ ] **PR E — `feat(web)`: canal, assunto e editor simples de e-mail.** Versão em texto sempre presente.
+- [ ] **PR F — `test(api)`: evals.** Remetente falso, laço entre dois robôs, visita de antivírus ao link, anexo malicioso.
+
+**Aceite:** conversa de ida e volta no modo de teste do SES; remetente falsificado não vê histórico; dois robôs param sozinhos.
+
+## Fase 73 — SMS e RCS
+
+[ADR-0075](adr/0075-sms-e-rcs.md).
+
+- [ ] **PR A — `feat(api)`: SMS.** Twilio e simulador, assinatura, estado de entrega, partes e custo, "PARAR".
+- [ ] **PR B — `feat(api)`: campanha por SMS.** Fuso pelo DDD, sem domingo, aviso de dado pessoal no texto.
+- [ ] **PR C — `feat(api)`: RCS com queda para SMS.** Botões reaproveitados da Fase 68; aparelho de teste.
+- [ ] **PR D — `feat(web)`: canal, contador de partes e prévia.**
+- [ ] **PR E — `test(api)`: evals.** Queda para SMS sem mandar os dois, acento mudando o custo, fuso do Acre e de Fernando de Noronha.
+
+**Aceite:** tudo no simulador e, se houver conta, em aparelho de teste. Envio em massa real no Brasil exige empresa cadastrada e fica fora.
+
+## Fase 74 — Voz por SIP
+
+[ADR-0076](adr/0076-voz-por-sip.md).
+
+- [ ] **PR A — `chore(voice)`: prova curta, descartável.** Três perguntas antes de escrever o serviço: a espera em português cabe na meta? O SIP da Meta conversa com o do LiveKit? Quanto de memória e CPU por ligação? O resultado vai para a ADR.
+- [ ] **PR B — `feat(voice)`: serviço no console.** Ouve, transcreve, chama o Automata por token de integração em stream e fala. Interrupção e medição da espera por etapa.
+- [ ] **PR C — `feat(api)`: canal de voz.** Ligação como conversa, transcrição, custo de cada parte, tetos, aviso inicial, titular e retenção.
+- [ ] **PR D — `feat(infra)`: SIP local.** Perfil `voice` no compose, chamada de um programa de telefone no computador, portas restritas ao necessário.
+- [ ] **PR E — `feat(voice)`: transferência e retorno.** Número da fila, transferência com contexto na tela do atendente, pedido de retorno fora do horário.
+- [ ] **PR F — `feat`: ligação recebida pelo WhatsApp.** API oficial de ligações com SIP e TLS, no número de teste.
+- [ ] **PR G — `feat(web)`: canal, ligações e espera.** Transcrição com o que foi interrompido, gráfico da espera, voz e velocidade.
+- [ ] **PR H — `test`: suíte de voz.** Áudios sintéticos com ruído, sotaque, números e nomes próprios; ligação muda; dez ligações ao mesmo tempo.
+- [ ] **PR I — `docs(infra)`: linha de operadora.** Último degrau, só com autorização: tem mensalidade e abre porta na internet.
+
+**Aceite:** uma ligação pelo WhatsApp de teste em que a pessoa pergunta, interrompe, recebe a resposta certa da base e é transferida, com a espera medida em cada fala.
+
+## Fase 75 — Jornadas
+
+[ADR-0077](adr/0077-jornadas.md).
+
+- [ ] **PR A — `feat(api)`: tipo `journey`, passos e validação na escrita.**
+- [ ] **PR B — `feat(api)`: motor.** Espera, evento com prazo, retomada depois de queda, versão fixa por pessoa.
+- [ ] **PR C — `feat(api)`: entradas.** Público, etiqueta, webhook assinado de fora, fim de conversa.
+- [ ] **PR D — `feat(api)`: agente e fila como passos, teto de mensagens por pessoa.**
+- [ ] **PR E — `feat(web)`: editor em lista, simulação com relógio e acompanhamento.**
+- [ ] **PR F — `test(api)`: evals.** Resposta que chega no instante em que o prazo vence, publicação no meio, parada geral.
+
+**Aceite:** "mensagem, espera de dois dias, lembrete por outro canal, agente se responder" simulada com relógio acelerado, com a API reiniciada no meio, sem passo perdido nem repetido.
+
+### Fora deste plano
+
+- Ligação feita pelo agente e telemarketing.
+- Gravação de áudio de ligação.
+- Código de acesso por SMS.
+- Funil de vendas e CRM.
+- Instagram, Messenger e Telegram: entram pela interface da Fase 72 quando fizerem falta.
+- Várias empresas na mesma instância (ADR-0003).
+- Editor em tela livre: depois da Fase 75, sobre os mesmos dados.

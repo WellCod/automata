@@ -94,3 +94,12 @@ A última seção é a que importa mais. Decisão sem critério de reversão é 
 | [0066](0066-troca-atomica-dos-trechos-e-moderacao-com-falha-visivel.md) | Troca atômica dos trechos e moderação com falha visível | Proposto |
 | [0067](0067-pedido-com-varios-ids-e-comprovante.md) | Pedido do titular com vários ids, refeito a partir de outro e com comprovante de exclusão | Proposto |
 | [0068](0068-modelos-atuais-e-desligamento.md) | Modelos atuais, preço por faixa e aviso de desligamento | Proposto |
+| [0069](0069-conversas-em-qualquer-canal.md) | Conversas em qualquer canal: direção, limites e API oficial da Meta | Proposto |
+| [0070](0070-identidade-e-mensagens-do-whatsapp.md) | WhatsApp: pessoa sem telefone visível, mensagens interativas, mídia e custo | Proposto |
+| [0071](0071-filas-de-atendimento.md) | Filas de atendimento, papel de atendente e prazo de resposta | Proposto |
+| [0072](0072-contatos-e-consentimento.md) | Contatos, consentimento por canal e finalidade, e lista de supressão | Proposto |
+| [0073](0073-campanhas.md) | Campanhas com consentimento, ritmo, teto e resposta no agente | Proposto |
+| [0074](0074-email-como-canal.md) | E-mail como canal de conversa e de campanha pelo Amazon SES | Proposto |
+| [0075](0075-sms-e-rcs.md) | SMS e RCS por provedor, com simulador por padrão | Proposto |
+| [0076](0076-voz-por-sip.md) | Agente de voz por SIP num serviço separado | Proposto |
+| [0077](0077-jornadas.md) | Jornadas com espera e eventos, em motor próprio | Proposto |
