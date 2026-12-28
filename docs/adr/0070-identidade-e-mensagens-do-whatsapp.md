@@ -13,7 +13,7 @@ O canal só rodou contra servidor falso. A leitura da documentação da Meta em 
 
 ## Decisão
 
-**Identidade em tabela própria.** `channel_identity` liga telefone e BSUID à mesma pessoa do canal. Mensagem com os dois grava os dois; mensagem com um só acha a pessoa pelo que veio. O `user_id` que já existe não muda. Pessoa que só tem BSUID ganha `whatsapp:<bsuid>`, e o envio usa `recipient` no lugar de `to`.
+**Identidade em tabela própria.** `whatsapp_identity` liga telefone e BSUID à mesma pessoa. Mensagem com os dois grava os dois; mensagem com um só acha a pessoa pelo que veio. O `user_id` que já existe não muda. Pessoa vista primeiro só com BSUID ganha `whatsapp:<bsuid>` e fica com ele quando o telefone aparece. O envio usa `recipient` no lugar de `to`.
 
 **Troca de número não junta conversas.** O BSUID muda quando a pessoa troca de número. Ela começa como pessoa nova: juntar por engano entregaria o histórico de alguém a outro.
 
@@ -35,7 +35,8 @@ O canal só rodou contra servidor falso. A leitura da documentação da Meta em 
 
 - Titular, retenção e exclusão passam a olhar as duas identidades.
 - A imagem segue fora do classificador de entrada (ADR-0030), e a tela avisa ao ligar.
-- A seção da mudança de 2026-11-05 na página de BSUID não foi lida: conferir antes do PR A.
+- A mudança de 2026-11-05 da Meta não altera isto: traz códigos de erro novos e o id comum a um grupo de empresas em mais respostas.
+- Quem conversou pelo telefone e volta sem ele antes de a ligação existir começa como pessoa nova.
 
 ## O que me faria reverter
 
