@@ -47,7 +47,10 @@ _CREDENTIALS = (
     ),
 )
 _URL_PASSWORD = re.compile(r"([a-z][a-z0-9+.-]*://[^/\s:@]+:)[^/\s@]+(?=@)", re.I)
-_WHATSAPP_PHONE = re.compile(r"(?<![\w-])(whatsapp:)\+?[0-9]{8,15}(?![\w-])", re.I)
+# telefone ou id da Meta (ADR-0070)
+_WHATSAPP_PHONE = re.compile(
+    r"(?<![\w-])(whatsapp:)(?:\+?[0-9]{8,15}|[A-Z]{2}\.(?:ENT\.)?[A-Z0-9]{1,128})(?![\w-])", re.I
+)
 _INLINE_SECRET = re.compile(
     r"""(?<![\w-])((?:api[-_]?key|access[-_]?token|refresh[-_]?token|client[-_]?secret|"""
     r"""password|passphrase|mcp_secrets_key)["']?\s*[:=]\s*)"""

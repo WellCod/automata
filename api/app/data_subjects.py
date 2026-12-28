@@ -348,10 +348,13 @@ def build_export(user_id: str) -> dict[str, Any]:
                 .order_by(UsageEvent.period)
             )
         ]
+        from app.channels import identity as whatsapp_identity
         from app.channels import subject as channel_subject
 
         # conversas do WhatsApp, do Slack e do site (ADR-0044)
         export_data["channel_conversations"] = channel_subject.export(session, user_id)
+        # telefone e id da Meta da mesma pessoa (ADR-0070)
+        export_data["whatsapp_identities"] = whatsapp_identity.export(session, user_id)
         # visitante do link de teste (ADR-0059)
         export_data["share_visitors"] = share_subject.export(session, user_id)
         # sessões do chat do site (ADR-0060)
@@ -721,9 +724,11 @@ def erase(user_id: str) -> dict[str, int]:
         counts["audit_events"] = (
             0 if has_account(session, user_id) else _forget_trail(session, user_id, alias)
         )
+        from app.channels import identity as whatsapp_identity
         from app.channels import subject as channel_subject
 
         counts["channel_conversations"] = channel_subject.erase(session, user_id)
+        whatsapp_identity.erase(session, user_id)
         counts["share_visitors"] = share_subject.erase(session, user_id)
         counts["widget_visitors"] = widget_subject.erase(session, user_id)
         account_id = _account_id(user_id)

@@ -127,7 +127,7 @@ flowchart TB
 ```
 
 1. A API não tem porta publicada, então o webhook entra pelo painel, que repassa o corpo cru e os cabeçalhos de assinatura.
-2. A API confere a assinatura (WhatsApp por `X-Hub-Signature-256`; Slack `v0`, com no máximo 5 minutos), extrai as mensagens, **grava** e só então responde 200. O agente roda depois, em segundo plano. Evento de outro número do mesmo app da Meta é ignorado.
+2. A API confere a assinatura (WhatsApp por `X-Hub-Signature-256`; Slack `v0`, com no máximo 5 minutos), extrai as mensagens, **grava** e só então responde 200. O agente roda depois, em segundo plano. Evento de outro número do mesmo app da Meta é ignorado, e aviso da Meta (`type: system`, como a troca de número) não é respondido. No WhatsApp, a pessoa é reconhecida pelo telefone ou pelo id que a Meta dá a ela ([sem telefone](#pessoa-sem-telefone-no-whatsapp)).
 3. Cada mensagem usa uma chave de deduplicação. No Slack, eventos `message` e `app_mention` com o mesmo canal e horário da mensagem contam uma vez.
 4. "SAIR" e o pedido de atendente são reconhecidos na entrada, na frente do limite e da fila: valem mesmo com o agente respondendo, e a resposta que estava a caminho é descartada. Num webhook com várias mensagens, o pedido é tratado primeiro. Depois vêm os limites de 20 por minuto e 200 por dia por remetente; mídia recebe um aviso de "só texto", menos o áudio com a [transcrição ligada](#áudio-vira-texto).
    - **Fila por conversa.** A tabela de mensagens é a fila. Uma conversa tem uma resposta por vez, entre réplicas (trava do Postgres), e as mensagens seguidas da mesma pessoa que chegaram enquanto o agente pensava viram um turno só, na ordem. Cada processo responde até `CHANNEL_MAX_CONCURRENT` (8) conversas ao mesmo tempo; o resto espera. Se uma pessoa assumir durante a espera, o agente não roda.
@@ -137,6 +137,14 @@ flowchart TB
 7. O run pausado por confirmação de ferramenta passa a conversa ao atendente: não há como aprovar pelo canal.
 8. Mensagem presa (API caiu depois do 200): o poller retoma a partir de 2 minutos, com `SKIP LOCKED`; depois de 1 hora vira falha, menos o pedido de saída ou de atendente, que é cumprido. Por isso toda mensagem tratada sai de `received`: `answered` (o agente respondeu), `attendant` (ficou para uma pessoa), `ignored` com o motivo, `review` (espera uma revisão humana) ou `failed`.
 9. O WhatsApp aceita o envio e pode recusar a entrega depois. O webhook de status marca a mensagem como `failed` com o motivo, e o atendente vê na conversa.
+
+### Pessoa sem telefone no WhatsApp
+
+Quem tem nome de usuário no WhatsApp pode esconder o telefone da empresa. A mensagem chega só com o id da pessoa naquela empresa (BSUID, como `BR.1349…`), que a Meta manda sempre.
+
+- `whatsapp_identity` guarda uma linha por BSUID, com o telefone quando ele aparece e a **chave da pessoa**: a primeira identidade vista. É ela que vem depois de `whatsapp:` no `user_id` e na conversa, e não muda. Assim a conversa e a memória continuam quando o telefone some ou aparece.
+- A resposta usa o que a última mensagem trouxe: `to` com o telefone, ou `recipient` com o id.
+- Consulta, exportação e exclusão do titular alcançam as duas identidades, seja qual for a informada. "SAIR" também. A ligação sai na exportação, é apagada na exclusão e vence com a retenção.
 
 ### Áudio vira texto
 
@@ -242,6 +250,7 @@ Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso
 | Canal: processamento, passagem, saída | `api/app/channels/service.py` |
 | Canal: resposta depois da revisão | `api/app/channels/reviews.py` |
 | Dias de conversa e atendente | `api/app/channels/activity.py`, `api/app/models/channel_activity.py` |
+| WhatsApp: telefone e id da mesma pessoa | `api/app/channels/identity.py` |
 | Canal: áudio até o texto | `api/app/channels/audio.py` (Meta, OpenAI, duração, orçamento), `voice.py` (fila) |
 | Canal: janela de 24 horas e modelos | `api/app/channels/window.py`, `templates.py` |
 | Chat do site: sessão, origem e identidade | `api/app/widget/visitors.py`, `api/app/models/widget.py`, `api/app/schemas/widget.py` |
@@ -249,7 +258,7 @@ Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso
 | Chat do site: script e página | `web/public/widget.js`, `widget-chat.js`, `widget-chat.css`, `web/src/app/widget/[id]/route.ts`, `site-chat-settings.tsx` |
 | Reações como avaliação | `api/app/channels/reactions.py`, `api/app/feedback.py` |
 | Webhook, cadastro e fila do atendente | `api/app/routers/channel_hooks.py`, `channels.py`, `conversations.py` |
-| Modelos e migrations | `api/app/models/channel.py`; `0058` (canais), `0060` (aviso e saída), `0091` (áudio e modelos), `0093` (chat do site) |
+| Modelos e migrations | `api/app/models/channel.py`; `0058` (canais), `0060` (aviso e saída), `0091` (áudio e modelos), `0093` (chat do site), `0094` (identidade do WhatsApp) |
 | Painel | `conversation-editor.tsx`, `memory-editor.tsx`, `memories-panel.tsx`, `template-sender.tsx`, `web/src/app/{canais,conversas,minhas-memorias}/`, `web/src/app/hooks/channels/[id]/route.ts` |
 
 ## 6. Decisões
@@ -267,6 +276,13 @@ Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso
 | [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | `end_user` no token de integração; aviso de IA e palavra de saída | — |
 
 ## 7. Problemas e bugs que resolvemos
+
+### Mensagem do WhatsApp sem telefone sumia
+
+- **Sintoma:** quem tem nome de usuário e não mostra o telefone escrevia e nunca recebia resposta. Nada aparecia em Conversas nem no log, e a Meta recebia 200.
+- **Causa:** o canal lia a pessoa só em `messages[].from`, que a Meta deixou de garantir, e pulava em silêncio a mensagem sem ele.
+- **Solução:** a pessoa vem do telefone ou do BSUID (`from_user_id`), ligados em `whatsapp_identity`. Mensagem sem nenhum dos dois ainda é pulada, mas com aviso no log.
+- **Onde:** `api/app/channels/identity.py` e `_whatsapp_person`, em `api/app/channels/providers.py`; `test_whatsapp_sem_telefone.py`.
 
 ### Visitante do site com id enorme e resposta com asteriscos
 
@@ -416,6 +432,9 @@ O prazo também podia vencer durante a montagem do agente. A reserva da mensagem
 - **Workflow sem memória**, nem nas etapas: a factory do workflow não passa o dono da memória aos agentes delas.
 - **Prazo da memória** pela versão vigente: config só com rascunho nunca expira; o prazo conta da última atualização, e ler não renova.
 - **Encerrar não abre conversa nova:** a próxima mensagem volta ao agente com a mesma sessão e o mesmo histórico. Só "SAIR" apaga.
+- **Quem troca de número vira pessoa nova:** o BSUID muda junto, e juntar por engano entregaria o histórico de alguém a outra pessoa. O mesmo vale entre empresas com portfólios diferentes na Meta.
+- **Conversa anterior à ligação:** se a pessoa já conversou pelo telefone e a primeira mensagem depois da atualização chega sem ele, não há como saber que é ela, e a conversa começa de novo.
+- **Versão da Graph API:** `GRAPH_URL` usa a v25.0, que a Meta mantém até 2028-07-29. Depois do prazo as chamadas passam sozinhas à versão seguinte.
 - **Áudio só do WhatsApp e só gravação de voz** (ogg): arquivo mp3 ou m4a, imagem e documento recebem o "só texto". Teto de 2 MB e 5 minutos.
 - **"Sair" falado acima do limite** de mensagens não é ouvido: o áudio nem é transcrito.
 - **Queda durante a transcrição:** a OpenAI pode ter cobrado um áudio cujo custo não foi gravado. A pessoa recebe o pedido para escrever.
@@ -442,6 +461,7 @@ O prazo também podia vencer durante a montagem do agente. A reserva da mensagem
 | `api/tests/test_padroes_seguros.py` | Memória por usuário final do integrador |
 | `api/tests/test_canais_fila.py` | Gravação antes do 200, turno único em ordem, teto, "sair" e atendente acima do limite, aviso de IA, entrega recusada, contexto do atendente |
 | `api/tests/test_channels.py`, `test_evals_canais.py` | Cadastro, assinatura, reenvio, passagem pelos três caminhos, atendente, "SAIR", remetente da thread, mensagem presa, canário por pessoa, time no Slack |
+| `api/tests/test_whatsapp_sem_telefone.py` | Resposta pelo id, mesma conversa quando o telefone some ou aparece, reação, atendente, "SAIR", titular pelas duas identidades, retenção |
 | `api/tests/test_audio_no_whatsapp.py` | Desligado por padrão, token só para a Meta, tetos de bytes e duração, custo do agente e da pessoa, orçamento estourado, reenvio e queda sem cobrar duas vezes, aviso, "sair" falado, exclusão no meio |
 | `api/tests/test_modelos_de_mensagem.py` | Só aprovados, paginação e teto, formatos não suportados, variáveis conferidas na API, janela, clique repetido, quem saiu, trilha sem as variáveis |
 | `api/tests/test_chat_do_site.py` | Origem, sessão, isolamento entre visitantes e canais, assinatura e reuso, memória só do identificado, atendente, revisão, "sair", titular, retenção, limites e teto com respostas simultâneas |

@@ -524,7 +524,7 @@ def test_quem_pediu_para_sair_nao_recebe(
     # a exclusão falhou e a conversa ficou: assumir de novo não libera o envio
     channel, conversation = _conversation(client, "saída que falhou", "5511600000018")
     monkeypatch.setattr(service, "_close_and_erase", lambda *_args: None)
-    monkeypatch.setattr(service, "_erase_request", lambda *_args: uuid.uuid4())
+    monkeypatch.setattr(service, "_erase_request", lambda *_args: (uuid.uuid4(), []))
     _wa_post(client, channel, _wa_body("5511600000018", "sair"))
     client.post(f"/api/v1/conversations/{conversation}/take").raise_for_status()
     refused = _send(client, conversation)
@@ -572,3 +572,23 @@ def test_leitor_nao_atende() -> None:
         str(role) for role, scopes in ROLE_SCOPES.items() if Scope.CONVERSATIONS_HANDLE in scopes
     }
     assert "editor" in handles and "viewer" not in handles
+
+
+def test_modelo_sai_para_quem_nao_mostra_o_telefone(client: TestClient, fake: FakeMeta) -> None:
+    from tests.test_whatsapp_sem_telefone import _body, _new_bsuid
+
+    channel, _ = _conversation(client, "modelo sem telefone", "5511600000099")
+    bsuid = _new_bsuid()
+    _wa_post(client, channel, _body(bsuid=bsuid))
+    conversation = next(
+        item["id"]
+        for item in client.get(f"/api/v1/conversations?channel_id={channel}").json()
+        if item["user_id"] == f"whatsapp:{bsuid}"
+    )
+    client.post(f"/api/v1/conversations/{conversation}/take").raise_for_status()
+
+    _send(client, conversation).raise_for_status()
+
+    (sent,) = fake.templates_sent
+    assert sent["recipient"] == bsuid
+    assert "to" not in sent

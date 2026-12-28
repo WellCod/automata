@@ -84,10 +84,10 @@ class ChannelConversation(Base):
     channel_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("channel.id", ondelete="CASCADE"), nullable=False
     )
-    # número no WhatsApp; no Slack, canal e thread; no site, o id do visitante
+    # número ou id da Meta no WhatsApp; no Slack, canal e thread; no site, o id do visitante
     external_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    # whatsapp:<número>, slack:<usuário> ou web:<canal>:<v|u>:<id>: o user_id do run, da
-    # memória e do titular
+    # whatsapp:<número ou id da Meta>, slack:<usuário> ou web:<canal>:<v|u>:<id>: o user_id
+    # do run, da memória e do titular
     user_id: Mapped[str] = mapped_column(String(255), nullable=False)
     # bot | human | closed
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="bot")
@@ -101,6 +101,28 @@ class ChannelConversation(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class WhatsAppIdentity(Base):
+    """Telefone e id da Meta da mesma pessoa no WhatsApp (ADR-0070).
+
+    A Meta esconde o telefone de quem tem nome de usuário e manda só o id por empresa
+    (BSUID). Uma linha por id.
+    """
+
+    __tablename__ = "whatsapp_identity"
+    __table_args__ = (
+        Index("ix_whatsapp_identity_phone", "phone"),
+        Index("ix_whatsapp_identity_person", "person"),
+    )
+
+    bsuid: Mapped[str] = mapped_column(String(140), primary_key=True)
+    phone: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # a primeira identidade vista: é o que vem depois de `whatsapp:` no `user_id` e não muda
+    person: Mapped[str] = mapped_column(String(140), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
 

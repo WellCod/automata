@@ -1,6 +1,7 @@
 """Conversas dos canais nos pedidos do titular (ADR-0032, ADR-0044).
 
-O `user_id` da conversa é `whatsapp:<número>` ou `slack:<usuário>`, o mesmo dos runs.
+O `user_id` da conversa é `whatsapp:<número ou id da Meta>` ou `slack:<usuário>`, o mesmo
+dos runs.
 """
 
 from typing import Any
