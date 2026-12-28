@@ -23,7 +23,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app import outbound
-from app.channels import activity, audio, budget, locks, providers
+from app.channels import activity, audio, budget, identity, locks, providers
 from app.data_subjects import erase_in_progress
 from app.db import get_db, get_engine
 from app.models.channel import Channel, ChannelConversation, ChannelMessage
@@ -128,6 +128,8 @@ def _save_inbound(
     with Session(get_engine()) as session:
         if erase_in_progress(session, sender):
             return None
+        if kind == "whatsapp":
+            identity.remember(session, inbound)
         conversation = session.scalars(
             select(ChannelConversation)
             .where(
@@ -403,14 +405,19 @@ def wants_out(channel: Channel, text: str) -> bool:
     )
 
 
-def _erase_request(channel_id: UUID, user_id: str) -> UUID:
+def _erase_request(channel_id: UUID, user_id: str) -> tuple[UUID, list[str]]:
+    """Registra a exclusão da pessoa e devolve o pedido e todos os ids dela (ADR-0070)."""
     from app.data_subjects import new_erase_request
 
     with Session(get_engine()) as session:
-        return new_erase_request(session, user_id, f"channel:{channel_id}", "channel")
+        user_ids = identity.with_linked(session, [user_id])
+        request_id = new_erase_request(session, user_ids, f"channel:{channel_id}", "channel")
+        return request_id, user_ids
 
 
-def _close_and_erase(request_id: UUID, conversation_id: UUID, user_id: str) -> None:
+def _close_and_erase(
+    request_id: UUID, conversation_id: UUID, user_id: str, user_ids: list[str]
+) -> None:
     """Encerra a conversa e apaga o titular, como um pedido de exclusão de origem canal."""
     from app.data_subjects import run_erase
 
@@ -420,7 +427,7 @@ def _close_and_erase(request_id: UUID, conversation_id: UUID, user_id: str) -> N
             conversation.status = "closed"
             conversation.assigned_to = None
         session.commit()
-    run_erase(request_id, user_id)
+    run_erase(request_id, *user_ids)
 
 
 def wants_human(channel: Channel, text: str) -> bool:
@@ -935,6 +942,9 @@ def accept(channel_id: UUID, messages: Sequence[providers.Inbound]) -> list[Acce
         if inbound.audio and not (transcribes and audio.accepts(inbound.audio.mime_type)):
             # desligado ou em formato que não medimos: segue como qualquer mídia
             inbound = replace(inbound, audio=None)
+        if channel.kind == "whatsapp":
+            with Session(get_engine()) as session:
+                inbound = identity.resolved(session, inbound)
         command = _command(channel, inbound.text)
         saved = _save_inbound(channel.id, channel.kind, inbound, command)
         if saved is not None:
@@ -1005,7 +1015,7 @@ async def process(channel_id: UUID, accepted: Sequence[Accepted], limiter: Any =
 
 async def _exit(channel: Channel, saved: Saved, reply_to: dict[str, str], sender: str) -> None:
     """Encerra e apaga; vale também com uma pessoa atendendo (ADR-0045)."""
-    request_id = await asyncio.to_thread(_erase_request, channel.id, sender)
+    request_id, user_ids = await asyncio.to_thread(_erase_request, channel.id, sender)
     # só depois de o pedido existir: numa queda antes disso, a retomada o cumpre
     await asyncio.to_thread(_mark, saved.message_id, ANSWERED)
     try:
@@ -1018,7 +1028,9 @@ async def _exit(channel: Channel, saved: Saved, reply_to: dict[str, str], sender
             "system",
         )
     finally:
-        await asyncio.to_thread(_close_and_erase, request_id, saved.conversation_id, sender)
+        await asyncio.to_thread(
+            _close_and_erase, request_id, saved.conversation_id, sender, user_ids
+        )
 
 
 async def _to_human(channel: Channel, saved: Saved, reply_to: dict[str, str]) -> None:

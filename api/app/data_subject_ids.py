@@ -8,6 +8,7 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, String, cast, func, select
 from sqlalchemy.orm import Session
 
+from app.channels.identity import BSUID
 from app.db import one_of
 
 # painel, WhatsApp, Slack e integração, com folga; o pedido apaga um id de cada vez
@@ -35,8 +36,11 @@ def _problem(user_id: str) -> str | None:
     prefix, separator, value = user_id.partition(":")
     if not separator:
         return None
-    if prefix == "whatsapp" and not _WHATSAPP.fullmatch(value):
-        return "use whatsapp: e o número só com dígitos, com código do país"
+    if prefix == "whatsapp" and not (_WHATSAPP.fullmatch(value) or BSUID.fullmatch(value)):
+        return (
+            "use whatsapp: e o número só com dígitos, com código do país, ou o id que a página "
+            "Conversas mostra"
+        )
     if prefix == "slack" and not _SLACK.fullmatch(value):
         return "use slack: e o id do usuário no Slack"
     if prefix == "share" and not _is_visitor(value):
@@ -106,7 +110,7 @@ def _id_columns(session: Session) -> Iterable[ColumnElement[Any]]:
     """Colunas onde o id do titular aparece em claro enquanto há dado dele."""
     from app.data_subjects import AGNO_BY_USER, agno_table
     from app.models.caller_budget import CallerBudget
-    from app.models.channel import ChannelConversation, ChannelMessage
+    from app.models.channel import ChannelConversation, ChannelMessage, WhatsAppIdentity
     from app.models.feedback import RunFeedback
     from app.models.knowledge_usage import KnowledgeGap
     from app.models.run import AgentRun
@@ -122,6 +126,9 @@ def _id_columns(session: Session) -> Iterable[ColumnElement[Any]]:
             yield table.c.user_id
     yield ChannelConversation.user_id.expression
     yield ChannelMessage.meta["sender"].astext
+    # a exclusão que falhou no meio pode deixar só a ligação entre telefone e id
+    yield func.concat("whatsapp:", WhatsAppIdentity.phone, type_=String)
+    yield func.concat("whatsapp:", WhatsAppIdentity.bsuid, type_=String)
     # quem abriu o link de teste e não escreveu só existe aqui
     yield func.concat("share:", ShareVisitor.link_id, ":", ShareVisitor.id, type_=String)
     # o mesmo de quem abriu o chat do site e não escreveu

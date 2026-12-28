@@ -33,7 +33,7 @@ Por fora dos pedidos, a instância pode apagar sozinha as conversas antigas (**r
 
 ### Owner, pela página Titulares
 
-1. Digite o id do titular. Para quem usa o painel é o id do usuário (UUID); no WhatsApp, `whatsapp:<número>`; no Slack, `slack:<usuário>`; num link de teste, o código `share:…` que a página mostra; no chat do site, o código `web:…` que a janela mostra em **Seus dados**; para uma integração, `integration:<id>`, que não muda quando a credencial é renovada. Se a pessoa tem mais de um id, **Adicionar outro id** junta até 10 no mesmo pedido.
+1. Digite o id do titular. Para quem usa o painel é o id do usuário (UUID); no WhatsApp, `whatsapp:<número>` ou o id que a página Conversas mostra; no Slack, `slack:<usuário>`; num link de teste, o código `share:…` que a página mostra; no chat do site, o código `web:…` que a janela mostra em **Seus dados**; para uma integração, `integration:<id>`, que não muda quando a credencial é renovada. Se a pessoa tem mais de um id, **Adicionar outro id** junta até 10 no mesmo pedido.
 2. **Consultar** mostra quantos registros existem, por tabela e por id. Id sem nada guardado aparece como tal: confira se foi digitado certo. Id com formato errado é apontado.
 3. **Exportar** gera o arquivo em segundo plano; baixe na lista de pedidos em até 7 dias.
 4. **Apagar** exige digitar os ids de novo, um por linha. A página espera o pedido terminar e reconta.
@@ -73,7 +73,7 @@ flowchart TB
 
 ### O titular
 
-É o `user_id` gravado no run. O formato depende da origem: UUID do usuário do painel, `whatsapp:<número>`, `slack:<usuário>`, `web:<canal>:v:<visitante>` ou `web:<canal>:u:<id no site>` no chat do site, ou `integration:<id>` (o Agno força o `sub` do token como usuário). A memória e o histórico vinculado de um usuário final de integração usam o titular `integration:<id>:<end_user>` ([módulo 08](../08-conversas/README.md#memória-do-usuário)).
+É o `user_id` gravado no run. O formato depende da origem: UUID do usuário do painel, `whatsapp:<número ou id da Meta>`, `slack:<usuário>`, `web:<canal>:v:<visitante>` ou `web:<canal>:u:<id no site>` no chat do site, ou `integration:<id>` (o Agno força o `sub` do token como usuário). A memória e o histórico vinculado de um usuário final de integração usam o titular `integration:<id>:<end_user>` ([módulo 08](../08-conversas/README.md#memória-do-usuário)).
 
 ### Pedido com vários ids
 
@@ -270,7 +270,7 @@ O limite por pessoa segue a mesma regra: a exclusão apaga o `person_key` dos me
 ## 8. Limitações conhecidas
 
 - **Backups e cópias do integrador** não são alcançados pela exclusão. Vale também para a trilha já enviada ao SIEM ([módulo 11](../11-acesso-e-seguranca/README.md#envio-contínuo-da-trilha)); o que ainda não saiu vai com o pseudônimo.
-- **Uma pessoa com vários ids** (painel, WhatsApp, Slack): quem pede precisa saber os ids. A instância não descobre sozinha que dois ids são da mesma pessoa.
+- **Uma pessoa com vários ids** (painel, WhatsApp, Slack): quem pede precisa saber os ids. A instância não descobre sozinha que dois ids são da mesma pessoa. A exceção é o telefone e o id da Meta no WhatsApp: pedir por um traz o outro ([módulo 08](../08-conversas/README.md#pessoa-sem-telefone-no-whatsapp)).
 - **Refazer sem o id** depende de ainda haver dado com ele em claro. Usuário final de integração sem memória gravada só tem hash na instância: o painel pede o id.
 - **Comprovante** relata o que a instância registrou. Não é assinado nem afirma conformidade com a lei.
 - **Clientes finais de uma integração:** apagar `integration:<id>` apaga as conversas de todos os clientes daquela integração; a memória `integration:<id>:<end_user>` só sai pelo owner.

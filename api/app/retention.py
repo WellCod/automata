@@ -17,6 +17,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
 from app.budget import current_period
+from app.channels import identity as whatsapp_identity
 from app.data_subjects import _affected, agno_table, pseudonym
 from app.db import get_engine, one_of
 from app.heartbeat import beat
@@ -204,6 +205,8 @@ def purge(now: datetime, days: int) -> dict[str, int]:
                 )
             )
         )
+        # depois das conversas: a que saiu agora deixa de segurar a ligação
+        whatsapp_identity.expire(session, cutoff)
         session.commit()
     return counts
 

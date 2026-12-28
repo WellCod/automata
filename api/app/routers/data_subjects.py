@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from app import audit, erasure_receipt
 from app.authz import Scope, scopes_enforced
+from app.channels.identity import with_linked
 from app.data_subject_ids import MAX_SUBJECT_IDS, InvalidSubjectIds, clean_subject_ids
 from app.data_subjects import (
     Retry,
@@ -264,6 +265,8 @@ def create_export(
     retry: Retry | None = None,
 ) -> DataSubjectRequest:
     """Registra o pedido de exportação e monta o arquivo em background."""
+    # telefone e id da Meta são a mesma pessoa: pedir por um traz o outro (ADR-0070)
+    user_ids = with_linked(session, user_ids)
     # em ordem: cada integração inteira segura uma trava até o commit
     if any(aggregate_export_blocked(session, user_id) for user_id in sorted(user_ids)):
         raise HTTPException(
@@ -286,6 +289,7 @@ def create_erase(
     retry: Retry | None = None,
 ) -> DataSubjectRequest:
     """Registra o pedido de exclusão e apaga os dados do titular em background."""
+    user_ids = with_linked(session, user_ids)
     # exportação do mesmo titular também perde o arquivo e o id em claro
     request_id = new_erase_request(session, user_ids, actor, source, retry)
     subject_request = session.get(DataSubjectRequest, request_id)
@@ -440,9 +444,9 @@ class SubjectIdsInput(BaseModel):
 
 
 @router.post("/data-subjects/inventory", response_model=SubjectsInventory)
-def get_subjects(body: SubjectIdsInput, request: Request) -> SubjectsInventory:
+def get_subjects(body: SubjectIdsInput, session: SessionDep, request: Request) -> SubjectsInventory:
     """Consulta de vários ids da mesma pessoa, cada um com as próprias contagens."""
-    user_ids = _checked_ids(request, body.user_ids)
+    user_ids = with_linked(session, _checked_ids(request, body.user_ids))
     _note(request, "inventory", [subject_hash(user_id) for user_id in user_ids])
     subjects = []
     for user_id in user_ids:
