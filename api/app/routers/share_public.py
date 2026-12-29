@@ -13,7 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from app.db import SessionDep
 from app.feedback import UNFINISHED, SubjectBeingErased, Verdict, save
 from app.models.share import ShareLink, ShareVisitor
-from app.proxy import known_client_ip
+from app.proxy import client_network, known_client_ip
 from app.public_route import PublicRoute
 from app.schemas.share import (
     ShareComment,
@@ -53,7 +53,7 @@ def _limit(request: Request, action: str, *, per_ip: int, link: tuple[UUID, int]
     ip = known_client_ip(request)
     if link is None:
         if ip is not None:
-            limiter.check(f"share-{action}:{ip}", limit=per_ip)
+            limiter.check(f"share-{action}:{client_network(ip)}", limit=per_ip)
         return
     link_id, per_link = link
     limiter.check(f"share-{action}:link:{link_id}", limit=per_link)

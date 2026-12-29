@@ -14,16 +14,19 @@ from typing import Any, Protocol
 from uuid import UUID, uuid4
 
 import jwt
-from fastapi import Request
-from sqlalchemy import delete, func, or_, select, update
+from fastapi import HTTPException, Request
+from sqlalchemy import String, cast, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.auth import decode_token, issue_token
+from app.db import SessionDep
 from app.integrations import bearer_token
+from app.models.audit import AuditEvent
 from app.models.revoked_token import RevokedToken
 from app.models.user import User, UserInvite, UserRole, UserSession
-from app.proxy import known_client_ip
+from app.proxy import client_network, known_client_ip
+from app.repositories.user import UserRepository
 from app.schemas.user import ROLE_SCOPES
 from app.settings import get_settings
 
@@ -40,6 +43,14 @@ TOUCH_EVERY = timedelta(minutes=1)
 
 SESSION_ROW_TTL = timedelta(days=1)
 INVITE_ROW_TTL = timedelta(days=30)
+
+# rotas que dão uma sessão a quem provou ser a pessoa; a trilha guarda o IP de cada uma
+_ENTRY_ACTIONS = (
+    "POST /api/v1/auth/login",
+    "POST /api/v1/auth/password/reset",
+    "POST /api/v1/auth/invite/accept",
+)
+KNOWN_NETWORK_AGE = timedelta(days=90)
 
 
 class NotRenewable(Exception):
@@ -314,6 +325,63 @@ def forget_in_cache(cache: RevocationCache | None, jtis: Iterable[str]) -> None:
         return
     for jti in jtis:
         cache.revoke_now(jti)
+
+
+def known_network(db: Session, email: str, ip: str | None) -> bool:
+    """Se a pessoa já entrou desta rede há pouco tempo, pela trilha de auditoria.
+
+    Sai da trilha porque a linha da sessão some um dia depois de vencer. Uma consulta só,
+    com ou sem conta para o e-mail: a demora não diz se ela existe.
+    """
+    if ip is None:
+        return False
+    entries = (
+        select(AuditEvent.ip)
+        .join(User, AuditEvent.actor == cast(User.id, String))
+        .where(
+            func.lower(User.email) == email.strip().lower(),
+            AuditEvent.action.in_(_ENTRY_ACTIONS),
+            AuditEvent.status_code == 200,
+            AuditEvent.ip.is_not(None),
+            AuditEvent.created_at > datetime.now(UTC) - KNOWN_NETWORK_AGE,
+        )
+        .distinct()
+    )
+    network = client_network(ip)
+    return any(client_network(entry) == network for entry in db.scalars(entries) if entry)
+
+
+def require_current_owner(request: Request, db: SessionDep) -> None:
+    """Confere no banco, antes de mudar contas, que o token ainda é de um owner ativo.
+
+    Os scopes vêm no token e o corte de sessão chega às outras réplicas em até 30 segundos.
+    Nesse meio-tempo, um owner recém-removido criaria um convite para voltar. A linha fica
+    travada até o commit da rota: ou a remoção espera, e apaga o convite, ou já aconteceu.
+    """
+    if request.method == "GET":
+        return
+    try:
+        claims = decode_token(bearer_token(request.headers.get("authorization", "")))
+    except jwt.InvalidTokenError:
+        # sem token, quem decide é a autorização da rota
+        return
+    user_id = _uuid(claims.get("sub"))
+    if user_id is None:
+        # token assinado pelo operador, que não é conta do painel
+        return
+    users = UserRepository(db)
+    # antes da linha da conta, como as outras criações: dois owners que se rebaixam ao mesmo
+    # tempo travariam um ao outro
+    users.lock_creation()
+    user = users.get(user_id, lock=True)
+    cutoff = user.tokens_valid_after if user is not None else None
+    if (
+        user is None
+        or not user.is_active
+        or user.role != UserRole.owner
+        or (cutoff is not None and float(claims["iat"]) <= cutoff.timestamp())
+    ):
+        raise HTTPException(status_code=401, detail="Token revogado")
 
 
 def _open_rows(user_id: UUID, now: datetime) -> Any:

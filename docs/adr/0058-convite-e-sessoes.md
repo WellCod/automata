@@ -35,3 +35,6 @@ O owner cria a conta e passa uma senha provisória por fora. A sessão dura uma 
 - **Segredo do convite no fragmento do link** (`#token=`), que o navegador não manda a servidor nenhum.
 - **Convite aceito ou cancelado sai da tabela.** Uso único sem guardar estado nem o e-mail de quem não entrou.
 - **IP aproximado:** /24 no IPv4 e /48 no IPv6, gravado só no login, com o rótulo do navegador.
+- **Convite é de quem tem o link (Fase 67).** Reenviar troca o autor, então o convite cai com o owner que reenviou.
+- **Escrita em contas confere o owner no banco (Fase 67)**, com a linha dele travada até o commit. O cache de revogação das outras réplicas demora até 30 segundos.
+- **Corte de sessão anula os links de senha pendentes (Fase 67).**

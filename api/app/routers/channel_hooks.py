@@ -18,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from app.channels import providers, reactions, service
 from app.db import get_engine
 from app.models.channel import Channel
-from app.proxy import known_client_ip
+from app.proxy import client_network, known_client_ip
 from app.secrets import decrypt_json
 
 logger = logging.getLogger(__name__)
@@ -62,7 +62,9 @@ async def _limit_ip(request: Request) -> None:
     ip = known_client_ip(request)
     if ip is not None:
         await run_in_threadpool(
-            request.app.state.rate_limiter.check, f"channel-hook:{ip}", limit=PER_IP_LIMIT
+            request.app.state.rate_limiter.check,
+            f"channel-hook:{client_network(ip)}",
+            limit=PER_IP_LIMIT,
         )
 
 
