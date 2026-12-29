@@ -291,6 +291,42 @@ async def test_teto_de_respostas_ao_mesmo_tempo(
 
 
 @pytest.mark.asyncio
+async def test_canal_cheio_nao_segura_os_outros(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Um canal sozinho não ocupa todas as vagas do processo (Fase 67)."""
+    from app.channels import service
+    from app.settings import get_settings
+
+    monkeypatch.setattr(get_settings(), "channel_max_concurrent", 2, raising=False)
+    model = _use_model(monkeypatch)
+    busy = uuid.UUID(_channel(client, "whatsapp", _agent(client, "canal cheio"), WA))
+    other = uuid.UUID(_channel(client, "whatsapp", _agent(client, "outro canal"), WA))
+    crowd = [
+        asyncio.create_task(service.handle(busy, [_inbound(f"551180000007{n}", "cheio")]))
+        for n in range(3)
+    ]
+    try:
+        await asyncio.wait_for(model.entered.wait(), 20)
+        # tempo de sobra para o canal cheio tomar a segunda vaga, se pudesse
+        await asyncio.sleep(3)
+        crowd.append(asyncio.create_task(service.handle(other, [_inbound("5511800000080", "eu")])))
+        await asyncio.sleep(3)
+        waiting_for_release = sorted(model.turns)
+    finally:
+        model.release.set()
+        await asyncio.wait_for(asyncio.gather(*crowd), 30)
+    assert waiting_for_release == ["cheio", "eu"]
+
+
+@pytest.mark.parametrize(("total", "per_channel"), [(1, 1), (2, 1), (4, 3), (8, 6), (64, 48)])
+def test_vagas_de_cada_canal(total: int, per_channel: int) -> None:
+    from app.channels.service import channel_share
+
+    assert channel_share(total) == per_channel
+
+
+@pytest.mark.asyncio
 async def test_agente_recebe_o_que_o_atendente_disse(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

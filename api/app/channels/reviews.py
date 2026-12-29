@@ -177,7 +177,7 @@ async def deliver_decided(message_id: UUID) -> bool:
     if waiting is None:
         return False
     async with (
-        service._slot(),
+        service.slot(waiting.channel.id),
         locks.claim(waiting.conversation_id, (message_id,), waiting.subjects) as owned,
     ):
         if not owned:

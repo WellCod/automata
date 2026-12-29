@@ -1,6 +1,6 @@
 """Leitura de headers de proxy (X-Forwarded-*) só quando o peer é confiável."""
 
-from ipaddress import IPv4Network, IPv6Network, ip_address, ip_network
+from ipaddress import IPv4Address, IPv4Network, IPv6Network, ip_address, ip_network
 
 from starlette.requests import Request
 
@@ -59,6 +59,23 @@ def known_client_ip(request: Request) -> str | None:
     """
     ip = get_client_ip(request)
     return None if is_trusted(ip, trusted_networks()) else ip
+
+
+def client_network(ip: str) -> str:
+    """O que identifica um cliente num limite: o IPv4, ou a rede /64 do IPv6.
+
+    Uma casa ou um servidor recebe um /64 inteiro: contar por endereço IPv6 daria um limite
+    novo a cada troca.
+    """
+    try:
+        address = ip_address(ip)
+    except ValueError:
+        return ip
+    if isinstance(address, IPv4Address):
+        return ip
+    if address.ipv4_mapped is not None:
+        return str(address.ipv4_mapped)
+    return str(ip_network((address.packed[:8] + bytes(8), 64)))
 
 
 def is_https(request: Request) -> bool:

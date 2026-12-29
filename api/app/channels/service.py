@@ -8,8 +8,9 @@ chegou enquanto o agente pensava vira um turno só.
 
 import asyncio
 import logging
-from collections.abc import Coroutine, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import AsyncIterator, Coroutine, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -622,15 +623,35 @@ def request_cancellation(user_id: str) -> None:
         session.commit()
 
 
-_slots: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
+@dataclass
+class _Slots:
+    """Vagas de resposta de um processo: as de todos e a parte de cada canal."""
+
+    shared: asyncio.Semaphore
+    by_channel: dict[UUID, asyncio.Semaphore] = field(default_factory=dict)
 
 
-def _slot() -> asyncio.Semaphore:
-    """Vaga de resposta deste processo: cada uma usa uma conexão extra e chama o modelo."""
+_slots: WeakKeyDictionary[asyncio.AbstractEventLoop, _Slots] = WeakKeyDictionary()
+
+
+def channel_share(total: int) -> int:
+    """Vagas que um canal pode ocupar sozinho: três quartos, e nunca todas a partir de duas."""
+    return max(1, total - max(1, total // 4))
+
+
+@asynccontextmanager
+async def slot(channel_id: UUID) -> AsyncIterator[None]:
+    """Vaga de resposta deste processo: cada uma usa uma conexão extra e chama o modelo.
+
+    A do canal vem antes: quem espera por ela não segura a de todos. Sem isso, um visitante
+    do chat do site com conversas longas parava também o WhatsApp e o Slack.
+    """
+    total = get_settings().channel_max_concurrent
     loop = asyncio.get_running_loop()
-    if loop not in _slots:
-        _slots[loop] = asyncio.Semaphore(get_settings().channel_max_concurrent)
-    return _slots[loop]
+    slots = _slots.setdefault(loop, _Slots(asyncio.Semaphore(total)))
+    own = slots.by_channel.setdefault(channel_id, asyncio.Semaphore(channel_share(total)))
+    async with own, slots.shared:
+        yield
 
 
 async def finish_if_cancelled[Result](work: Coroutine[Any, Any, Result]) -> Result:
@@ -668,7 +689,7 @@ async def answer(
 
     async def process() -> bool:
         async with (
-            _slot(),
+            slot(channel.id),
             locks.claim(saved.conversation_id, message_ids, subjects) as owned,
         ):
             if not owned:

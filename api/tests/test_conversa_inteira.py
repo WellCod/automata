@@ -3,11 +3,12 @@
 from typing import Any
 from uuid import UUID, uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from tests.test_avaliacao import MODEL, _agent, _owner, _panel, _rate, client
+from tests.test_avaliacao import MODEL, _agent, _integration, _owner, _panel, _rate, client
 
 __all__ = ["client"]
 
@@ -154,3 +155,67 @@ def test_leitura_entra_na_trilha() -> None:
     from app.audit import sensitive_read
 
     assert sensitive_read("GET", "/api/v1/sessions/123")
+
+
+def _forged_run(agent: str, run_id: str, user_id: str, session_id: str) -> None:
+    """Linha que o Automata grava quando o run para antes de o Agno gravar o dele."""
+    from app.db import get_engine
+    from app.models.run import AgentRun
+
+    with Session(get_engine()) as session:
+        session.add(
+            AgentRun(
+                agent_config_id=UUID(agent),
+                run_id=run_id,
+                user_id=user_id,
+                session_id=session_id,
+                status="error",
+            )
+        )
+        session.commit()
+
+
+def test_run_id_do_formulario_e_ignorado(client: TestClient) -> None:
+    """Quem escolhe o id do run aponta para a conversa de outra pessoa (Fase 67)."""
+    agent, ana = _agent(client), _panel("ana")
+    session_id = _talk(client, agent, ana, ["segredo"])
+    [turn] = _read(client, session_id, ana).json()["turns"]
+    forged = client.post(
+        f"/agents/{agent}/runs",
+        data={"message": "oi", "stream": "false", "run_id": turn["run_id"]},
+        headers=_panel("bia"),
+    )
+    assert forged.status_code == 200 and forged.json()["run_id"] != turn["run_id"]
+    assert _read(client, session_id, ana).json()["turns"][0]["message"] == "segredo"
+
+
+@pytest.mark.parametrize("victim_session", [False, True], ids=["sessao-propria", "da-vitima"])
+def test_texto_do_run_de_outra_pessoa_nao_aparece(client: TestClient, victim_session: bool) -> None:
+    agent, ana, bia = _agent(client), _panel("ana"), _panel("bia")
+    session_id = _talk(client, agent, ana, ["segredo"])
+    [turn] = _read(client, session_id, ana).json()["turns"]
+    claimed = session_id if victim_session else str(uuid4())
+    _forged_run(_agent(client), turn["run_id"], "bia", claimed)
+    [seen] = _read(client, claimed, bia).json()["turns"]
+    assert (seen["message"], seen["answer"]) == (None, None)
+    # quem teve a conversa segue lendo
+    assert _read(client, session_id, ana).json()["turns"][0]["message"] == "segredo"
+
+
+def test_owner_le_a_conversa_do_usuario_final_da_integracao(client: TestClient) -> None:
+    """No Agno o run é da integração, sem o usuário final: o texto não pode sumir."""
+    agent = _agent(client)
+    token, _ = _integration(client, agent)
+    session_id = str(uuid4())
+    client.post(
+        f"/agents/{agent}/runs",
+        data={
+            "message": "Qual o prazo?",
+            "stream": "false",
+            "session_id": session_id,
+            "factory_input": '{"end_user": "cliente-1"}',
+        },
+        headers=token,
+    ).raise_for_status()
+    [turn] = _read(client, session_id, _owner()).json()["turns"]
+    assert turn["message"] == "Qual o prazo?"

@@ -206,6 +206,12 @@ A fila do OTLP no banco, o isolamento por destino e o tratamento de recusas est�
 - **Solução:** janela UTC `[início, fim)` e só execuções principais.
 - **Onde:** #411.
 
+### A conversa podia mostrar o texto de outra pessoa
+
+- **Causa:** as rotas de run do Agno repassam ao `arun` todo campo do formulário que não conhecem, inclusive `run_id`. Um run que parava antes de o Agno gravar ficava com o id escolhido por quem chamou, e a página da conversa buscava o texto só por esse id.
+- **Solução:** `run_id` entra na lista de campos que o Agno descarta, conferida por teste de contrato, e o texto só sai se a sessão e a pessoa do run gravado forem as do turno. O Agno grava como dono quem abriu a sessão: na thread do Slack e na integração com usuário final ele difere da pessoa do turno, e os dois casos são aceitos.
+- **Onde:** Fase 67, `api/app/session_id.py` e `api/app/repositories/conversation.py`.
+
 ### OTLP vazava o texto do erro e a sessão
 
 - **Causa:** o instrumentador do Agno põe `str(exceção)` no status, e a sessão de canal é o telefone.

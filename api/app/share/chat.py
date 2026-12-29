@@ -217,7 +217,7 @@ class PastTurn:
 def past_turns(session: Session, runs: Sequence[AgentRun]) -> list[PastTurn]:
     """Textos e comentário de cada run, na ordem recebida."""
     run_ids = [run.run_id for run in runs if run.run_id]
-    texts = ConversationRepository(session).texts(run_ids)
+    texts = ConversationRepository(session).texts(runs)
     comments = {
         entry.run_id: entry
         for entry in session.scalars(
