@@ -20,6 +20,7 @@ from tests.test_sessoes import _bearer, _db, _owner
 CASA = "203.0.113.10"
 SENHA = "MinhaSenha98765"
 SENHA_NOVA = "OutraSenha98765"
+SENHA_DE_QUEM_INVADE = "Invasora98765432"
 LOGIN = "/api/v1/auth/login"
 ESQUECI = "/api/v1/auth/password/forgot"
 CONVITES = "/api/v1/users/invites"
@@ -176,7 +177,7 @@ def test_link_de_senha_cai_com_as_sessoes(client: TestClient, quem: str) -> None
         resposta = client.delete(f"{USUARIOS}/{user_id}/sessions", headers=_owner())
     assert resposta.is_success, resposta.text
     usado = client.post(
-        "/api/v1/auth/password/reset", json={"token": link, "new_password": "Invasora98765432"}
+        "/api/v1/auth/password/reset", json={"token": link, "new_password": SENHA_DE_QUEM_INVADE}
     )
     assert usado.status_code == 400
 
