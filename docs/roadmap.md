@@ -2307,7 +2307,10 @@ Consultado em 2026-12-28. Vale a página do provedor quando divergir.
 
 ## Fase 67 — Correções da auditoria de 2026-12-28
 
-Reservada. A auditoria do que entrou em 2026-12-23 ainda está conferindo os achados. Os PRs entram aqui depois da conferência, e a fase vem antes das outras porque a 68 e a 69 mexem no mesmo código de canais.
+Auditoria do que entrou em 2026-12-23 (#540 a #555): 33 achados, nenhum alto, 3 médios e 30 baixos. A fase vem antes das outras porque a 68 e a 69 mexem no mesmo código de canais.
+
+- [ ] **PR A — `fix(security)`: os três médios (#562).** Texto da conversa conferido pela sessão e pela pessoa do run, limite diário por rede no chat do site e vagas de resposta divididas entre os canais. Fecha também o limite por IPv6 do chat do site.
+- [ ] **PRs seguintes — achados baixos, por assunto:** conta e sessão, titular, custo e limites, canais e integração. O detalhe de cada um entra no PR que o corrige.
 
 ## Fase 68 — WhatsApp numa conta real
 
