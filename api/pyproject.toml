@@ -4,19 +4,19 @@ version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = [
     "agno[os,mcp]==3.3.0",
-    "anthropic>=2.23.0",
-    "openai>=3.74.1",
+    "anthropic>=2.25.0",
+    "openai>=3.76.1",
     "psycopg[binary]>=3.3.10",
     "alembic>=1.14",
     "pydantic-settings>=2.16.4",
     "cryptography>=51.0.1",
-    "fastmcp>=4.2.10",
+    "fastmcp>=4.2.11",
     "argon2-cffi>=25.1.0",
     "email-validator>=2.4.0",
     "redis>=8.2.1",
     "pgvector>=0.5.1",
     "voyageai>=0.6.1",
-    "pypdf>=7.4.1",
+    "pypdf>=7.4.2",
     "pyjwt[crypto]>=2.15.1",
     "urllib3>=2.8.1",
     # o pino de IP das saídas usa interno do httpcore (app/mcp/egress.py, ARQ-01)
@@ -28,7 +28,7 @@ dependencies = [
     "python-docx>=1.2.0",
     "beautifulsoup4>=4.15.0",
     "aiofiles>=25.1.0",
-    "boto3>=1.45.5",
+    "boto3>=1.45.8",
     # já vinha pelo agno; declarado porque a saída estruturada valida schema e resposta
     "jsonschema>=4.26",
     "cohere>=7.4.0",
