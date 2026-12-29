@@ -33,3 +33,15 @@ def revocation_db_available(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(integrations, "_load_cutoffs", dict)
     monkeypatch.setattr(integrations, "_load_users", set)
     monkeypatch.setattr(integrations, "_load_integration_access", integrations.IntegrationAccess)
+
+
+@pytest.fixture
+def subject_lock_free(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Trava do titular sempre livre, para rodar um agente sem banco.
+
+    A trava de verdade é exercitada em `test_titular_auditoria.py`.
+    """
+    from app import run_guard
+
+    monkeypatch.setattr(run_guard, "_enter", lambda _subjects: True)
+    monkeypatch.setattr(run_guard._locks, "release", lambda _subjects: None)
