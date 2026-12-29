@@ -141,15 +141,16 @@ Token recusado não quebra o chat: a janela avisa e a conversa segue anônima.
 |---|---|
 | Teto de custo do canal no mês | Obrigatório, definido no canal |
 | Mensagens por dia, por visitante e do canal inteiro | Obrigatórios, definidos no canal |
+| Mensagens por dia dos anônimos de uma mesma rede | Um quarto do limite do canal, ou o limite por visitante quando ele é maior |
 | Limite de gasto por pessoa no mês | Opcional, definido no canal |
 | Mensagens por minuto | 20 por visitante, 60 por IP, 120 por canal |
 | Conversas novas por minuto | 20 por IP, 300 por canal |
 | Tamanho da mensagem | 4.000 caracteres |
 
-- O visitante anônimo pode abrir outra conversa e voltar a ter o limite por visitante cheio. Quem segura o gasto é o teto do canal.
+- O visitante anônimo pode abrir outra conversa e voltar a ter o limite por visitante cheio. O limite por rede impede que um só gaste o dia de todos, e o teto do canal segura o gasto. Quem o site identifica não entra na conta da rede.
 - **O teto pode passar um pouco.** O custo só é conhecido quando o provedor responde. O excesso é o de uma chamada ao modelo por resposta em andamento, até `CHANNEL_MAX_CONCURRENT` (8 por padrão) em cada processo da API.
 - O limite por IP só existe com `CLIENT_IP_HEADER` no painel e `TRUSTED_PROXIES` na API. Configure os dois antes de publicar o chat.
-- Escritório ou escola inteira atrás de um IP divide o limite por IP.
+- Escritório ou escola inteira atrás de um IP divide o limite por IP e o diário dos anônimos. No IPv6 vale a rede `/64`.
 
 ## 7. Segurança
 

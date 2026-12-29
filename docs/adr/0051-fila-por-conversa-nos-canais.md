@@ -15,6 +15,8 @@ O webhook do canal responde 200 e trata a mensagem numa tarefa do processo (ADR-
 
 **Teto global.** `CHANNEL_MAX_CONCURRENT` (padrão 8 por processo) limita as respostas em andamento e, com elas, as conexões extras com o banco. O excesso espera na fila.
 
+**Parte de cada canal** (revisão de 2026-12-29). Um canal sozinho ocupa no máximo três quartos das vagas, e a espera pela parte dele não segura a vaga de todos. Sem isso, conversas longas num canal paravam os outros. O canal único de uma instância também fica com três quartos: quem quiser as 8 aumenta `CHANNEL_MAX_CONCURRENT`.
+
 **Comandos passam na frente.** "Sair" e o pedido de atendente são tratados na entrada, antes do limite de mensagens e da fila, e valem mesmo com um run em andamento, cuja resposta é descartada. O aviso de que é IA sai na primeira resposta ao contato, seja ela qual for.
 
 **O agente sabe o que o atendente disse.** Ao devolver a conversa, as mensagens do atendente entram no contexto do próximo run, com dado pessoal mascarado e marcadas como fala da equipe. As mensagens do cliente nesse período ficam de fora: vão para o contexto do sistema, e texto de terceiro não deve ganhar peso de instrução.

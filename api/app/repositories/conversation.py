@@ -63,6 +63,24 @@ def _consumption(tokens: Any, cost: Any, events: int, priced: int) -> Consumptio
     )
 
 
+def _is_same_run(run: AgentRun, session_id: str | None, owner: str | None) -> bool:
+    """Se o run gravado pelo Agno é o mesmo que o Automata registrou, e não só o mesmo id.
+
+    O Agno grava como dono quem abriu a sessão. Em dois casos ele difere da pessoa do run:
+    a integração chama por vários usuários finais, e a thread do Slack tem vários autores.
+    """
+    if session_id != run.session_id:
+        return False
+    if owner == run.user_id:
+        return True
+    # só sem autenticação o Agno fica sem dono, e o Automata grava "anonymous"
+    if owner is None:
+        return run.user_id == "anonymous"
+    if owner.startswith("integration:"):
+        return run.user_id.startswith(f"{owner}:")
+    return owner.startswith("slack:") and run.user_id.startswith("slack:")
+
+
 class ConversationRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -137,13 +155,17 @@ class ConversationRepository:
         )
         return {row[0]: _consumption(*row[1:]) for row in rows}
 
-    def texts(self, run_ids: Sequence[str]) -> dict[str, Texts]:
+    def texts(self, turns: Sequence[AgentRun]) -> dict[str, Texts]:
         """Mensagem e resposta de cada run, cortadas no banco.
+
+        O id sozinho não basta: o texto só sai se o run do Agno for da mesma conversa e da
+        mesma pessoa do turno que quem lê já pôde ver.
 
         O `run_data` do Agno tem as mensagens, as tools e os eventos do turno; só os dois
         textos saem do banco. Um caractere a mais que o teto diz que houve corte.
         """
-        runs = agno_table(self._session.connection(), "runs") if run_ids else None
+        turn_by_run_id = {turn.run_id: turn for turn in turns if turn.run_id}
+        runs = agno_table(self._session.connection(), "runs") if turn_by_run_id else None
         if runs is None:
             return {}
         data = cast(runs.c.run_data, JSONB)
@@ -155,11 +177,17 @@ class ConversationRepository:
         rows = self._session.execute(
             select(
                 runs.c.run_id,
+                runs.c.session_id,
+                runs.c.user_id,
                 func.left(message, keep),
                 func.left(data["content"].astext, keep),
-            ).where(runs.c.run_id.in_(run_ids))
+            ).where(runs.c.run_id.in_(list(turn_by_run_id)))
         )
-        return {run_id: Texts(message, answer) for run_id, message, answer in rows}
+        return {
+            run_id: Texts(message, answer)
+            for run_id, session_id, owner, message, answer in rows
+            if _is_same_run(turn_by_run_id[run_id], session_id, owner)
+        }
 
     def versions(self, runs: Sequence[AgentRun]) -> dict[UUID, int]:
         """Número de cada versão que respondeu."""

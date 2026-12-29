@@ -106,7 +106,7 @@ def get_session_detail(
     # o turno a mais só diz se há página seguinte
     runs, has_more = found[:limit], len(found) > limit
     run_ids = [run.run_id for run in runs if run.run_id]
-    texts = repo.texts(run_ids)
+    texts = repo.texts(runs)
     consumption = repo.consumption(run_ids)
     versions, configs = repo.versions(runs), repo.configs(runs)
     ratings = feedback_by_run(session, run_ids)

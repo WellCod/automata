@@ -132,3 +132,13 @@ def test_rotas_montadas_do_agno_tem_escopo() -> None:
             if not get_required_scopes_for_route(mappings, method.upper(), candidate):
                 uncovered.append(f"{method.upper()} {path}")
     assert not uncovered
+
+
+def test_rotas_de_run_ignoram_o_run_id_do_formulario() -> None:
+    """A lista é lida a cada chamada; copiada para outro nome, a nossa troca não valeria."""
+    from agno.os import utils
+
+    import app.main  # noqa: F401
+
+    assert "run_id" in utils.INTERNAL_RUN_OPTIONS
+    assert "INTERNAL_RUN_OPTIONS" in utils.get_request_kwargs.__code__.co_names

@@ -44,7 +44,7 @@ async def handle(
         # a trava da mensagem impede a retomada de correr junto; a do titular segura a
         # exclusão até o áudio sair da memória
         async with (
-            service._slot(),
+            service.slot(channel.id),
             locks.claim(None, (saved.message_id,), (sender,)) as owned,
         ):
             if not owned:

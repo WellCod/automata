@@ -653,6 +653,9 @@ def test_thread_do_slack_roda_como_quem_mandou(client: TestClient, fake: FakePro
     # mesma conversa (sessão da thread), cada run com quem falou (LLM-04)
     assert len({s for s, _ in runs}) == 1
     assert sorted(u for _, u in runs) == ["slack:U_ANA", "slack:U_BIA"]
+    # o Agno grava os dois como de quem abriu a thread; o owner lê o texto de ambos
+    detail = client.get(f"/api/v1/sessions/{runs[0][0]}").raise_for_status().json()
+    assert [turn["message"] for turn in detail["turns"]] == ["e agora?"] * 2
 
 
 def test_assinatura_fora_do_ascii_e_recusada_sem_500(client: TestClient) -> None:

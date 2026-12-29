@@ -130,7 +130,7 @@ flowchart TB
 2. A API confere a assinatura (WhatsApp por `X-Hub-Signature-256`; Slack `v0`, com no máximo 5 minutos), extrai as mensagens, **grava** e só então responde 200. O agente roda depois, em segundo plano. Evento de outro número do mesmo app da Meta é ignorado, e aviso da Meta (`type: system`, como a troca de número) não é respondido. No WhatsApp, a pessoa é reconhecida pelo telefone ou pelo id que a Meta dá a ela ([sem telefone](#pessoa-sem-telefone-no-whatsapp)).
 3. Cada mensagem usa uma chave de deduplicação. No Slack, eventos `message` e `app_mention` com o mesmo canal e horário da mensagem contam uma vez.
 4. "SAIR" e o pedido de atendente são reconhecidos na entrada, na frente do limite e da fila: valem mesmo com o agente respondendo, e a resposta que estava a caminho é descartada. Num webhook com várias mensagens, o pedido é tratado primeiro. Depois vêm os limites de 20 por minuto e 200 por dia por remetente; mídia recebe um aviso de "só texto", menos o áudio com a [transcrição ligada](#áudio-vira-texto).
-   - **Fila por conversa.** A tabela de mensagens é a fila. Uma conversa tem uma resposta por vez, entre réplicas (trava do Postgres), e as mensagens seguidas da mesma pessoa que chegaram enquanto o agente pensava viram um turno só, na ordem. Cada processo responde até `CHANNEL_MAX_CONCURRENT` (8) conversas ao mesmo tempo; o resto espera. Se uma pessoa assumir durante a espera, o agente não roda.
+   - **Fila por conversa.** A tabela de mensagens é a fila. Uma conversa tem uma resposta por vez, entre réplicas (trava do Postgres), e as mensagens seguidas da mesma pessoa que chegaram enquanto o agente pensava viram um turno só, na ordem. Cada processo responde até `CHANNEL_MAX_CONCURRENT` (8) conversas ao mesmo tempo, e um canal sozinho ocupa no máximo três quartos disso (6); o resto espera. Se uma pessoa assumir durante a espera, o agente não roda.
    - **Aviso de IA.** Sai antes da primeira resposta, seja ela do agente, do "só texto" ou da passagem para atendente. Se o provedor recusar, sai na próxima.
 5. O agente é montado com canário, a memória do remetente e a sessão da conversa. Com a passagem ligada, ganha a ferramenta `transferir_para_atendente`. Se uma pessoa da equipe já falou nesta conversa, as últimas 20 falas dela entram no contexto do agente, com dado pessoal mascarado.
 6. A resposta passa pela máscara de dados. Se a conversa mudou de estado enquanto o agente pensava, a resposta não sai.
@@ -276,6 +276,20 @@ Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso
 | [0045](../../adr/0045-prontidao-para-o-primeiro-cliente.md) | `end_user` no token de integração; aviso de IA e palavra de saída | — |
 
 ## 7. Problemas e bugs que resolvemos
+
+### Um canal cheio parava os outros
+
+- **Sintoma:** algumas conversas longas num canal deixavam WhatsApp, Slack e chat do site esperando, até a mensagem vencer sem resposta.
+- **Causa:** as vagas de resposta do processo eram uma fila só para todos os canais.
+- **Solução:** cada canal tem a própria parte, menor que o total, e espera por ela antes de disputar a vaga comum. Resposta, transcrição e entrega depois da revisão usam a mesma conta (`slot`).
+- **Onde:** Fase 67.
+
+### Um anônimo gastava o dia inteiro do chat do site
+
+- **Sintoma:** todos os visitantes recebiam "limite de hoje" com uma pessoa só conversando.
+- **Causa:** o anônimo abre outra sessão quando quer, e o limite por visitante recomeça. Só sobrava o do canal, que é de todos.
+- **Solução:** os anônimos de uma mesma rede usam até um quarto do limite diário do canal.
+- **Onde:** Fase 67.
 
 ### Mensagem do WhatsApp sem telefone sumia
 

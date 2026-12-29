@@ -18,7 +18,7 @@ from app.channels.providers import Inbound
 from app.db import SessionDep, get_engine
 from app.models.channel import ChannelMessage
 from app.models.widget import WidgetVisitor
-from app.proxy import known_client_ip
+from app.proxy import client_network, known_client_ip
 from app.public_route import PublicRefused, PublicRoute
 from app.schemas.widget import (
     WebSettings,
@@ -45,6 +45,8 @@ MESSAGES_PER_CHANNEL = 120
 READS_PER_IP = 600
 READS_PER_VISITOR = 60
 DAY_S = 86_400
+# parte do limite diário do canal que os anônimos de uma mesma rede podem usar
+ANONYMOUS_NETWORK_SHARE = 4
 
 router = APIRouter(prefix="/widget/{channel_id}", tags=["widget"], route_class=PublicRoute)
 
@@ -58,7 +60,7 @@ def _limit_ip(request: Request, action: str, limit: int) -> None:
     travaria todos os visitantes juntos. Sobram o do visitante e o do canal."""
     ip = known_client_ip(request)
     if ip is not None:
-        _limit(request, f"{action}:ip:{ip}", limit)
+        _limit(request, f"{action}:ip:{client_network(ip)}", limit)
 
 
 def _limit_day(request: Request, key: str, limit: int) -> None:
@@ -72,6 +74,22 @@ def _limit_day(request: Request, key: str, limit: int) -> None:
         ) from exc
 
 
+def _limit_anonymous_network(request: Request, channel_id: UUID, settings: WebSettings) -> None:
+    """Quanto os anônimos de uma rede usam do dia do canal.
+
+    O anônimo abre outra sessão quando quer, e com ela o limite por visitante recomeça: sem
+    esta conta, um só deixava o chat fora do ar para todos até o dia seguinte. Nunca fica
+    abaixo do que o owner deu a um visitante.
+    """
+    ip = known_client_ip(request)
+    if ip is None:
+        return
+    share = max(
+        settings.daily_messages // ANONYMOUS_NETWORK_SHARE, settings.daily_messages_per_visitor
+    )
+    _limit_day(request, f"network:{channel_id}:{client_network(ip)}", share)
+
+
 def _limit_message(request: Request, visitor: WidgetVisitor, settings: WebSettings) -> None:
     """Limites da mensagem, do mais estreito ao mais largo."""
     channel_id = visitor.channel_id
@@ -79,6 +97,9 @@ def _limit_message(request: Request, visitor: WidgetVisitor, settings: WebSettin
     _limit(request, f"message:{visitor.user_id}", MESSAGES_PER_VISITOR)
     _limit(request, f"message:channel:{channel_id}", MESSAGES_PER_CHANNEL)
     _limit_day(request, visitor.user_id, settings.daily_messages_per_visitor)
+    if not visitor.identified:
+        _limit_anonymous_network(request, channel_id, settings)
+    # por último: a mensagem recusada antes não conta no limite que é de todos
     _limit_day(request, f"channel:{channel_id}", settings.daily_messages)
 
 
