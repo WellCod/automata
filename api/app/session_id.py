@@ -10,6 +10,7 @@ import json
 import re
 import uuid
 
+from agno.os import utils as agno_form
 from agno.os.job_queue import normalize_idempotency_key
 from fastapi import HTTPException, Request, Response
 from fastapi.responses import JSONResponse
@@ -27,6 +28,11 @@ from app.integration_sessions import (
     session_end_user,
 )
 from app.integrations import current_actor
+
+# As rotas de run do Agno repassam ao `arun` todo campo do formulário que não conhecem, e o
+# `run_id` era um deles: quem o escolhia gravava um run com o id do de outra pessoa. Na lista
+# do próprio Agno o campo é descartado em qualquer rota e tamanho de corpo.
+agno_form.INTERNAL_RUN_OPTIONS |= {"run_id"}
 
 _RUN = re.compile(r"^/(agents|teams|workflows)/[^/]+/runs/?$")
 _RUN_ACCESS = re.compile(r"^/(agents|teams|workflows)/[^/]+/runs/[^/]+(?:/.*)?$")

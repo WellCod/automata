@@ -171,6 +171,8 @@ Criar, revogar e ler as conversas exige `configs:write` e entra na trilha, sem o
 - **CSRF:** a credencial vai num cabeçalho que outro site não consegue mandar, e toda escrita exige `Origin` igual ao do painel.
 - **Prova de origem** e o que ela não garante: [ADR-0060](../../adr/0060-widget-de-chat.md#detalhes-da-implementação).
 - Por minuto: por IP, 240 páginas, 20 sessões, 60 mensagens e 600 leituras; por visitante, 20 mensagens e 60 leituras; por canal, 300 sessões e 120 mensagens.
+- Por dia: o limite por visitante e o do canal, definidos pelo owner. Os anônimos de uma mesma rede usam até um quarto do limite do canal, ou o de um visitante quando ele é maior.
+- No chat do site, IPv6 conta pela rede `/64`, e não pelo endereço.
 
 O `/widget.js` é público, com cache de 5 minutos.
 

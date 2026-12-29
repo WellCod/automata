@@ -952,7 +952,14 @@ def test_limite_por_minuto_do_visitante_nao_trava_o_outro(client: TestClient) ->
     assert _say(client, channel_id, quiet).status_code == 202
 
 
-def test_limites_do_dia_por_visitante_e_por_canal(client: TestClient) -> None:
+def test_limites_do_dia_por_visitante_e_por_canal(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.routers.widget_public as public
+
+    # cada visitante numa rede, para o limite dos anônimos de uma rede não entrar na conta
+    address = {"ip": "203.0.113.1"}
+    monkeypatch.setattr(public, "known_client_ip", lambda request: address["ip"])
     channel_id = _channel(
         client, web_settings=_settings(daily_messages_per_visitor=2, daily_messages=3)
     )
@@ -961,8 +968,10 @@ def test_limites_do_dia_por_visitante_e_por_canal(client: TestClient) -> None:
     assert [_say(client, channel_id, first).status_code for _ in range(2)] == [202, 202]
     refused = _say(client, channel_id, first)
     assert (refused.status_code, _code(refused)) == (429, "daily_limit")
+    address["ip"] = "203.0.113.2"
     assert _say(client, channel_id, second).status_code == 202
     # o canal todo chegou ao limite: trocar de visitante não adianta
+    address["ip"] = "203.0.113.3"
     third, _ = _visitor(client, channel_id)
     assert _code(_say(client, channel_id, third)) == "daily_limit"
     assert script["calls"] == 3
@@ -987,6 +996,34 @@ def test_limite_por_ip_confiavel(client: TestClient, monkeypatch: pytest.MonkeyP
     assert codes == [200] * public.SESSIONS_PER_IP + [429]
     address["ip"] = "203.0.113.10"
     assert _enter(client, channel_id).status_code == 200
+
+
+def test_anonimos_de_uma_rede_nao_gastam_o_dia_do_canal(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Trocar de sessão, ou de endereço dentro da mesma rede IPv6, não renova o limite."""
+    import app.routers.widget_public as public
+
+    channel_id = _channel(
+        client, web_settings=_settings(daily_messages_per_visitor=2, daily_messages=16)
+    )
+    address = {"ip": ""}
+    monkeypatch.setattr(public, "known_client_ip", lambda request: address["ip"])
+    codes = []
+    for number in range(1, 7):
+        address["ip"] = f"2001:db8:0:1::{number}"
+        visitor, _ = _visitor(client, channel_id)
+        codes.append(_say(client, channel_id, visitor))
+    # um quarto do dia do canal
+    assert [sent.status_code for sent in codes] == [202] * 4 + [429] * 2
+    assert _code(codes[-1]) == "daily_limit"
+    # quem o site identificou não paga pelos anônimos da mesma rede
+    person = _sign(_identity_key(client, channel_id), channel_id, "pessoa-1")
+    identified, _ = _visitor(client, channel_id, person)
+    assert _say(client, channel_id, identified).status_code == 202
+    address["ip"] = "2001:db8:0:2::1"
+    neighbour, _ = _visitor(client, channel_id)
+    assert _say(client, channel_id, neighbour).status_code == 202
 
 
 def test_teto_do_canal_vale_para_todos_os_visitantes(client: TestClient) -> None:

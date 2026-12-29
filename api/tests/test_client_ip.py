@@ -54,3 +54,19 @@ def test_ip_conhecido_so_quando_nao_e_o_proprio_proxy() -> None:
     assert known_client_ip(_request("10.0.0.2")) is None
     assert known_client_ip(_request("10.0.0.2", "198.51.100.7")) == "198.51.100.7"
     assert known_client_ip(_request("203.0.113.9")) == "203.0.113.9"
+
+
+@pytest.mark.parametrize(
+    ("ip", "network"),
+    [
+        ("203.0.113.9", "203.0.113.9"),
+        ("2001:db8:0:1::5", "2001:db8:0:1::/64"),
+        ("2001:db8:0:1:ffff::1", "2001:db8:0:1::/64"),
+        ("::ffff:203.0.113.9", "203.0.113.9"),
+        ("unknown", "unknown"),
+    ],
+)
+def test_rede_do_cliente(ip: str, network: str) -> None:
+    from app.proxy import client_network
+
+    assert client_network(ip) == network
