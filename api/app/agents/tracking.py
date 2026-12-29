@@ -37,6 +37,7 @@ from agno.workflow import Workflow
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app import run_guard
 from app.agents.member_usage import MemberTotals, MemberUsage
 from app.agents.run_cost import COST_LIMIT_MESSAGE, STOP_RUN_COST
 from app.agents.run_usage import InterruptedUsage, metrics_dict, metrics_since
@@ -461,9 +462,21 @@ class RunTracking:
         """
         if self.automata_config_id is None or kwargs.get("background"):
             return result
+        evaluation = current_eval_run.get()
+        subjects = run_guard.subjects_of(
+            kwargs.get("user_id") or (evaluation.actor if evaluation else None),
+            kwargs.get("session_id"),
+        )
+        run_id = kwargs.get("run_id") or str(uuid4())
         if asyncio.iscoroutine(result):
-            return self._track_output(result, kwargs, members)
-        return self._track_stream(result, kwargs, members)
+            tracked = self._track_output(result, kwargs, members)
+            return run_guard.guarded_output(result, tracked, subjects, run_id)
+
+        def refusal(message: str) -> Any:
+            return self._error_event(self._error_output(kwargs, message), message)
+
+        stream = self._track_stream(result, kwargs, members)
+        return run_guard.guarded_stream(result, stream, subjects, run_id, refusal)
 
     def _mcp_tools(self) -> list[MCPTools]:
         """Tools MCP do próprio componente."""
@@ -790,9 +803,12 @@ class RunTracking:
     def _schedule(record: RunRecord) -> None:
         # Durante cancelamento não dá para aguardar: grava em thread sem bloquear
         try:
-            asyncio.get_running_loop().run_in_executor(None, _persist_all, record)
+            write = asyncio.get_running_loop().run_in_executor(None, _persist_all, record)
         except RuntimeError:
             _persist_all(record)
+        else:
+            # a trava do titular só sai depois desta gravação
+            run_guard.add_late_write(write)
 
 
 async def _close_all(tools: list[MCPTools]) -> None:
@@ -975,8 +991,31 @@ class TrackedWorkflow(Workflow):
         kwargs["run_id"] = kwargs.get("run_id") or str(uuid4())
         result = super().arun(*args, **kwargs)
         if asyncio.iscoroutine(result):
-            return self._track_output(result, kwargs, new_run=True)
-        return self._track_stream(result, kwargs, new_run=True)
+            return self._guard(result, self._track_output(result, kwargs, new_run=True), kwargs)
+        stream = self._track_stream(result, kwargs, new_run=True)
+        return self._guard_stream(result, stream, kwargs)
+
+    def _guard(self, raw: Any, tracked: Any, kwargs: dict[str, Any]) -> Any:
+        """A exclusão do titular espera o workflow inteiro, com as etapas dentro dele."""
+        subjects = run_guard.subjects_of(
+            kwargs.get("user_id") or self.user_id, kwargs.get("session_id")
+        )
+        return run_guard.guarded_output(raw, tracked, subjects, kwargs["run_id"])
+
+    def _guard_stream(self, raw: Any, tracked: Any, kwargs: dict[str, Any]) -> Any:
+        def refusal(message: str) -> WorkflowErrorEvent:
+            return WorkflowErrorEvent(
+                workflow_id=self.id,
+                run_id=kwargs["run_id"],
+                session_id=kwargs.get("session_id"),
+                error=message,
+                error_type="input_check_error",
+            )
+
+        subjects = run_guard.subjects_of(
+            kwargs.get("user_id") or self.user_id, kwargs.get("session_id")
+        )
+        return run_guard.guarded_stream(raw, tracked, subjects, kwargs["run_id"], refusal)
 
     async def acontinue_run(self, *args: Any, **kwargs: Any) -> Any:
         """Continue depois da revisão humana: atualiza o mesmo agent_run (ADR-0023)."""
@@ -992,9 +1031,11 @@ class TrackedWorkflow(Workflow):
             return await super().acontinue_run(*args, **kwargs)
         track = {**kwargs, "run_id": run_id}
         if kwargs.get("stream"):
-            stream = self._track_stream(await super().acontinue_run(*args, **kwargs), track)
+            resumed = await super().acontinue_run(*args, **kwargs)
+            stream = self._guard_stream(resumed, self._track_stream(resumed, track), track)
             return self._then_deliver(stream, run_id)
-        output = await self._track_output(super().acontinue_run(*args, **kwargs), track)
+        resuming = super().acontinue_run(*args, **kwargs)
+        output = await self._guard(resuming, self._track_output(resuming, track), track)
         self._deliver_to_channel(run_id)
         return output
 

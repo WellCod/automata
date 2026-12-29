@@ -2,12 +2,12 @@
 
 import json
 from contextvars import ContextVar
-from typing import Annotated
+from typing import Annotated, Any
 
 from agno.factory.utils import FactoryPermissionError
 from fastapi import HTTPException
 from pydantic import StringConstraints, TypeAdapter
-from sqlalchemy import Connection, Table, delete, func, select
+from sqlalchemy import Connection, Select, Table, delete, func, select, union
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -15,6 +15,8 @@ from app.data_subjects import agno_table, erase_in_progress, subject_hash
 from app.db import get_engine, one_of
 from app.integrations import current_actor
 from app.models.integration import IntegrationSession
+from app.models.knowledge_usage import KnowledgeGap
+from app.models.run import AgentRun
 
 EndUser = Annotated[
     str, StringConstraints(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.@:+-]+$")
@@ -39,14 +41,25 @@ def split_integration_subject(user_id: str) -> tuple[str, str] | None:
 
 
 def bound_integration_session_ids(
-    conn: Connection, sessions: Table, actor: str, end_user: str
+    conn: Connection, sessions: Table | None, actor: str, end_user: str
 ) -> list[str]:
-    """Seleciona sessões cujo vínculo existente identifica o titular solicitado."""
-    session_hash = func.encode(func.sha256(func.convert_to(sessions.c.session_id, "UTF8")), "hex")
+    """Seleciona sessões cujo vínculo existente identifica o titular solicitado.
+
+    O vínculo só guarda o hash da sessão. O id em claro vem do Agno e também dos registros da
+    API, que ficam quando a conversa é apagada pela rota de sessões do AgentOS.
+    """
+    sources: list[Select[tuple[Any]]] = [
+        select(AgentRun.session_id.label("session_id")).where(AgentRun.user_id == actor),
+        select(KnowledgeGap.session_id).where(KnowledgeGap.user_id == actor),
+    ]
+    if sessions is not None:
+        sources.append(select(sessions.c.session_id).where(sessions.c.user_id == actor))
+    known = union(*sources).subquery()
+    session_hash = func.encode(func.sha256(func.convert_to(known.c.session_id, "UTF8")), "hex")
     rows = conn.execute(
-        select(sessions.c.session_id, IntegrationSession.owner_hash)
-        .join(IntegrationSession, IntegrationSession.session_hash == session_hash)
-        .where(sessions.c.user_id == actor)
+        select(known.c.session_id, IntegrationSession.owner_hash).join(
+            IntegrationSession, IntegrationSession.session_hash == session_hash
+        )
     )
     return [
         session_id

@@ -921,3 +921,34 @@ def test_retencao_apaga_conversa_visitante_e_comentario(client: TestClient) -> N
     assert turn["feedback"] == {"rating": "bad", "reason": None, "comment": None}
     assert turn["can_become_case"] is False
     assert code not in json.dumps(turns)
+
+
+@pytest.mark.parametrize("cut", ["revoked", "erased"])
+def test_corte_durante_a_espera_por_vaga_nao_chama_o_modelo(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, cut: str
+) -> None:
+    """A mensagem aceita pode esperar vaga: o link e o titular valem de novo na hora de rodar."""
+    import contextlib
+    from collections.abc import AsyncIterator
+
+    from app.share import chat
+
+    config_id, version_id = _config(client)
+    link_id, secret = _link(client, config_id, version_id)
+    visitor, code = _enter(client, link_id, secret)
+    built: list[Any] = []
+    build = chat._target
+
+    @contextlib.asynccontextmanager
+    async def cut_while_waiting() -> AsyncIterator[None]:
+        if cut == "revoked":
+            path = f"/api/v1/configs/{config_id}/share-links/{link_id}"
+            (await asyncio.to_thread(client.delete, path)).raise_for_status()
+        else:
+            await asyncio.to_thread(_erase, client, code)
+        yield
+
+    monkeypatch.setattr(chat, "_slot", cut_while_waiting)
+    monkeypatch.setattr(chat, "_target", lambda turn: built.append(turn) or build(turn))
+    assert _say(client, link_id, visitor).status_code == 404
+    assert not built and not seen and not _runs(link_id)

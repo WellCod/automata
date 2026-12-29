@@ -33,6 +33,7 @@ from app.data_subjects import (
     aggregate_export_blocked,
     build_request,
     can_retry,
+    erase_in_progress,
     ids_to_retry,
     inventory,
     new_erase_request,
@@ -267,10 +268,14 @@ def create_export(
     """Registra o pedido de exportação e monta o arquivo em background."""
     # telefone e id da Meta são a mesma pessoa: pedir por um traz o outro (ADR-0070)
     user_ids = with_linked(session, user_ids)
-    # em ordem: cada integração inteira segura uma trava até o commit
-    if any(aggregate_export_blocked(session, user_id) for user_id in sorted(user_ids)):
+    # a cópia feita durante a exclusão guardaria por dias o que a pessoa pediu para apagar. Em
+    # ordem, como no pedido de exclusão: cada id segura uma trava até o commit
+    if any(
+        aggregate_export_blocked(session, user_id) or erase_in_progress(session, user_id)
+        for user_id in sorted(user_ids)
+    ):
         raise HTTPException(
-            status_code=409, detail="Aguarde a exclusão em andamento para exportar a integração."
+            status_code=409, detail="Aguarde a exclusão em andamento para exportar os dados."
         )
     subject_request = build_request("export", user_ids, actor, source, retry)
     session.add(subject_request)

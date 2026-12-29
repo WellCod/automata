@@ -81,13 +81,13 @@ flowchart TB
 
 ### Consulta
 
-Conta, por SQL, as tabelas do Agno que têm `user_id` (sessões, runs, memórias, aprovações, traces, metas, métricas por usuário e outras), as transcrições e compactações pelas sessões do titular, e ainda `agent_run`, `usage_event`, as mensagens de canal as avaliações (`run_feedback`) que a pessoa fez ou que foram feitas nas conversas dela e as perguntas sem resposta (`knowledge_gap`). Os nomes das tabelas do Agno vêm do próprio `PostgresDb`. Para um usuário final de integração, a consulta usa o vínculo da sessão para encontrar o histórico daquele titular.
+Conta, por SQL, as tabelas do Agno que têm `user_id` (sessões, runs, memórias, aprovações, traces, metas, métricas por usuário e outras), as transcrições e compactações pelas sessões do titular, e ainda `agent_run`, `usage_event`, as mensagens de canal, as avaliações (`run_feedback`) que a pessoa fez ou que foram feitas nas conversas dela e as perguntas sem resposta (`knowledge_gap`). Os nomes das tabelas do Agno vêm do próprio `PostgresDb`. Para um usuário final de integração, a consulta usa o vínculo da sessão para encontrar o histórico daquele titular.
 
 ### Exportação
 
 1. O pedido é gravado com os ids em claro e o prazo, e a rota responde 202.
 2. Em segundo plano, a exportação reúne as linhas, os spans, as transcrições, os runs, as avaliações, as perguntas sem resposta, o consumo por mês e as conversas de canal. A avaliação feita por outra pessoa vai sem dizer quem avaliou.
-3. O arquivo é **sanitizado**: credenciais removidas, diagnósticos de erro omitidos ou mascarados, `screened_tools` reduzido a ferramenta, regra e hora.
+3. O arquivo é **sanitizado**: credenciais removidas, diagnósticos de erro omitidos ou mascarados, `screened_tools` reduzido a ferramenta, regra e hora, e as decisões de aprovação sem o id de quem decidiu (`mine` diz se foi a própria pessoa).
 4. Grava em gzip **só se a exclusão não tiver chegado antes**. Se chegou, o pedido vira `expired`.
 5. Com vários ids, o arquivo tem um bloco por id em `subjects`. Se um id falha, não há arquivo: cópia incompleta não passa por completa.
 6. O download sanitiza de novo (cobre arquivos antigos). Vencidos os 7 dias, o arquivo e o id em claro somem.
@@ -96,14 +96,17 @@ Conta, por SQL, as tabelas do Agno que têm `user_id` (sessões, runs, memórias
 
 O pedido é gravado **sem** o id em claro; ele só existe no argumento da tarefa em segundo plano. Com vários ids, cada um é uma transação: a falha de um não desfaz os outros, e o pedido termina `failed` com a situação de cada um. A exclusão invalida as exportações pendentes, em andamento e concluídas do titular. Para um usuário final de integração, o pedido também invalida as exportações da integração inteira e preserva os arquivos individuais dos outros titulares.
 
-Enquanto uma exclusão está pendente ou em execução, novos pedidos de exportação da integração inteira retornam HTTP 409. As exportações individuais dos outros titulares continuam disponíveis. Se uma exclusão já estava pendente ou em execução na migração 0076, a exportação agregada fica suspensa em todas as integrações até esse pedido sair do estado ativo, porque a versão anterior não guardava o vínculo.
+Enquanto uma exclusão está pendente ou em execução, novos pedidos de exportação do mesmo titular retornam HTTP 409, e os da integração inteira também. As exportações individuais dos outros titulares continuam disponíveis. Se uma exclusão já estava pendente ou em execução na migração 0076, a exportação agregada fica suspensa em todas as integrações até esse pedido sair do estado ativo, porque a versão anterior não guardava o vínculo.
 
-1. Numa transação, por SQL no schema `ai`: transcrições, compactações e runs pelas sessões, na ordem do `delete_session` do Agno; traces marcados para a fila OTLP não reenviar; spans e todas as tabelas com `user_id`.
-2. Na mesma transação, em `agent_run`, o id vira pseudônimo e o conteúdo (erro, pendências, revisões, bloqueio) é limpo; em `usage_event`, o id vira pseudônimo; casos de teste perdem o vínculo com a conversa; a trilha troca o id pelo pseudônimo, menos para quem ainda tem conta no painel ([ADR-0056](../../adr/0056-trilha-do-proprio-titular.md)); as conversas de canal são apagadas; as avaliações perdem o comentário e o autor, e a nota segue contando; as perguntas sem resposta são apagadas; o orçamento de quem chama passa para o pseudônimo.
+1. Espera o que está rodando. Todo run da API e do painel segura uma trava do titular até gravar a conversa, o registro e o consumo (`run_guard.py`). A exclusão pede o cancelamento dos runs deste processo e aguarda até 2 minutos pela trava; se passar disso, o pedido falha e pode ser refeito. Um run novo da mesma pessoa é recusado com 409 (evento de erro, em stream) até a exclusão terminar.
+2. Numa transação, por SQL no schema `ai`: transcrições, compactações e runs pelas sessões, na ordem do `delete_session` do Agno; traces marcados para a fila OTLP não reenviar; spans e todas as tabelas com `user_id`.
+3. Na mesma transação, em `agent_run`, o id vira pseudônimo e o conteúdo (erro, pendências, revisões, bloqueio) é limpo; em `usage_event`, o id vira pseudônimo; casos de teste perdem o vínculo com a conversa; a trilha troca o id pelo pseudônimo, menos para quem ainda tem conta no painel ([ADR-0056](../../adr/0056-trilha-do-proprio-titular.md)); as conversas de canal são apagadas; as avaliações perdem o comentário e o autor, e a nota segue contando; as perguntas sem resposta são apagadas; o orçamento de quem chama passa para o pseudônimo.
 
-Ao pedir os dados de um usuário final de integração, a exportação e a exclusão usam apenas as sessões vinculadas a ele. A exclusão remove o vínculo junto com o histórico, e os traces dessas sessões saem também da fila OTLP. O consumo faturado no token continua associado ao orçamento da integração.
+Ao pedir os dados de um usuário final de integração, a exportação e a exclusão usam apenas as sessões vinculadas a ele. O vínculo só guarda o hash da sessão; o id em claro vem do Agno e também dos runs e das perguntas sem resposta, que ficam quando a conversa foi apagada pela rota de sessões do AgentOS. A exclusão remove o vínculo junto com o histórico, e os traces dessas sessões saem também da fila OTLP. O consumo faturado no token continua associado ao orçamento da integração.
 
 Sessões antigas sem vínculo continuam atribuídas ao token. Para separar o histórico por titular, a integração deve começar uma sessão nova com `factory_input.end_user`.
+
+Numa **thread do Slack com várias pessoas**, saem só as mensagens do titular e as respostas dadas a ele. Se foi ele quem abriu a thread, o pseudônimo entra no lugar dele e as mensagens dos outros ficam. Se só participou, saem também os turnos dele na sessão do agente e o resumo de compactação dela, que mistura as falas de todos. Quando a última pessoa sai, a conversa é apagada.
 
 O pseudônimo é `apagado:<16 primeiros caracteres do sha256 do id>`.
 
@@ -156,6 +159,7 @@ Uma vez por dia, com prazo maior que zero:
 |---|---|
 | Rotas do titular e `/me/data` | `api/app/routers/data_subjects.py` |
 | Consulta, exportação, exclusão, refazer, prazo | `api/app/data_subjects.py` |
+| Trava entre a exclusão e os runs em andamento | `api/app/run_guard.py`, `api/app/channels/locks.py` |
 | Formato dos ids e busca do id pelo hash | `api/app/data_subject_ids.py` |
 | Comprovante de exclusão | `api/app/erasure_receipt.py` |
 | Canais no titular e "sair" | `api/app/channels/subject.py`, `channels/service.py` (`wants_out`) |
@@ -179,6 +183,38 @@ Uma vez por dia, com prazo maior que zero:
 | [0067](../../adr/0067-pedido-com-varios-ids-e-comprovante.md) | Um item por id, refazer achando o id no dado que sobrou, comprovante em HTML com hash | Guardar o id cifrado; PDF; assinatura digital |
 
 ## 7. Problemas e bugs que resolvemos
+
+### Dados que voltavam depois da exclusão
+
+- **Sintoma:** o pedido terminava como feito e, segundos depois, a conversa e o consumo da pessoa estavam no banco de novo.
+- **Causa:** só os canais, o chat do site e o link de teste esperavam a resposta em andamento. O run da API ou do painel grava tudo no fim, já depois da exclusão.
+- **Solução:** todo run segura a trava do titular, e a exclusão espera por ela. Cancelar a tarefa não basta: o Agno grava o run interrompido em outra tarefa, e a trava só sai depois dela. As travas dividem uma conexão por processo, porque uma por run esgotaria o Postgres.
+- **Onde:** Fase 67.
+
+### Thread do Slack: a exclusão de um mexia nos dados dos outros
+
+- **Sintoma:** quem abriu a thread escrevia "sair" e as mensagens de todos sumiam. Quem só participou saía, mas o texto dele continuava no resumo da conversa.
+- **Causa:** a conversa e a sessão do agente são de quem abriu a thread, e a exclusão seguia esse dono. A resposta do atendente nem dizia a quem respondia.
+- **Solução:** a exclusão segue o remetente de cada mensagem, e a resposta do atendente é gravada com ele.
+- **Onde:** Fase 67.
+
+### Cópia feita durante a exclusão
+
+- **Causa:** só a exportação da integração inteira esperava a exclusão. A de uma pessoa podia ler os dados antes da exclusão e ficar guardada por 7 dias.
+- **Solução:** a exportação é recusada com 409 enquanto houver exclusão do mesmo titular.
+- **Onde:** Fase 67.
+
+### Exportação dizia quem aprovou
+
+- **Causa:** o registro das decisões ia inteiro para o arquivo, com o id da conta de quem decidiu.
+- **Solução:** o id sai, também dos arquivos já gravados, que são filtrados no download.
+- **Onde:** Fase 67.
+
+### Usuário final sem a conversa no Agno
+
+- **Causa:** as sessões do usuário final eram procuradas só na tabela do Agno. Apagada a conversa por lá, os runs e as perguntas dele ficavam fora da consulta e da exclusão.
+- **Solução:** os ids de sessão vêm também dos registros da API.
+- **Onde:** Fase 67.
 
 ### Download da exportação fora da trilha
 
@@ -271,6 +307,9 @@ O limite por pessoa segue a mesma regra: a exclusão apaga o `person_key` dos me
 
 - **Backups e cópias do integrador** não são alcançados pela exclusão. Vale também para a trilha já enviada ao SIEM ([módulo 11](../11-acesso-e-seguranca/README.md#envio-contínuo-da-trilha)); o que ainda não saiu vai com o pseudônimo.
 - **Uma pessoa com vários ids** (painel, WhatsApp, Slack): quem pede precisa saber os ids. A instância não descobre sozinha que dois ids são da mesma pessoa. A exceção é o telefone e o id da Meta no WhatsApp: pedir por um traz o outro ([módulo 08](../08-conversas/README.md#pessoa-sem-telefone-no-whatsapp)).
+- **Quem abriu uma thread do Slack e sai** leva junto o histórico que o agente usava nela: as mensagens dos outros continuam na página Conversas, mas o agente recomeça sem contexto. Uma resposta que estava sendo preparada para outra pessoa naquele instante é cancelada.
+- **Run em segundo plano com a fila durável desligada** (`BACKGROUND_QUEUE_DURABLE=false`) roda numa tarefa solta do Agno, sem a trava. O padrão é a fila ligada.
+- **Run em outra réplica** não é cancelado pela exclusão, só esperado.
 - **Refazer sem o id** depende de ainda haver dado com ele em claro. Usuário final de integração sem memória gravada só tem hash na instância: o painel pede o id.
 - **Comprovante** relata o que a instância registrou. Não é assinado nem afirma conformidade com a lei.
 - **Clientes finais de uma integração:** apagar `integration:<id>` apaga as conversas de todos os clientes daquela integração; a memória `integration:<id>:<end_user>` só sai pelo owner.
@@ -290,6 +329,7 @@ Com `CONVERSATION_RETENTION_DAYS` configurado, a retenção também expira os de
 | Arquivo | O que prova |
 |---|---|
 | `api/tests/test_data_subjects.py` | Consulta só do titular, exportação sem dado de outro, arquivo vencido some, exclusão mantém as métricas, prazo, avisos uma vez, exportação não grava depois da exclusão, pedido interrompido |
+| `api/tests/test_titular_auditoria.py` | Exclusão espera run, stream, workflow, página fechada e retomada; run novo recusado; trava refeita se a conexão cai; exportação recusada durante a exclusão e sem quem aprovou; conversa já apagada no Agno |
 | `api/tests/test_evals_titular.py` | Exclusão completa e isolada sem mudar números; id com aspas e ponto e vírgula; compactações na exportação |
 | `api/tests/test_titular_por_token.py`, `test_evals_titular_por_token.py` | Token sem a opção não pede; só os próprios pedidos; usuário pede os próprios dados |
 | `api/tests/test_titular_varios_ids.py` | Id inválido apontado, falha parcial, refazer só o que falta e uma vez só, token sem brecha pela lista, comprovante estável e sem o id, pedido anterior à migração |

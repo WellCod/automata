@@ -369,9 +369,16 @@ Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso
 
 ### Saída em threads compartilhadas
 
-A pessoa que abriu a thread pode encerrar a conversa. A saída de outro participante apaga as mensagens atribuídas a ele e preserva a thread. A retomada espera o prazo de processamento e só assume uma mensagem sem worker ativo. Se a chamada ao modelo já havia sido admitida, uma execução interrompida vira falha e precisa de uma nova mensagem para ser refeita.
+A pessoa que abriu a thread pode encerrar a conversa. A saída de qualquer uma apaga só as mensagens dela e as respostas dadas a ela, e preserva as dos outros ([módulo 12](../12-privacidade-e-lgpd/README.md#exclusão)). A retomada espera o prazo de processamento e só assume uma mensagem sem worker ativo. Se a chamada ao modelo já havia sido admitida, uma execução interrompida vira falha e precisa de uma nova mensagem para ser refeita.
 
 Durante uma exclusão pendente ou em execução, o canal pausa a admissão de mensagens do titular, inclusive as que já estavam na fila. A exclusão aguarda a montagem do agente, a execução e as gravações do worker. Se a espera ultrapassar dois minutos, o pedido fica como falha e pode ser repetido. Isso preserva os dados até que seja seguro apagar.
+
+### Resposta do atendente sem destinatário na thread do Slack
+
+- **Sintoma:** a resposta a um participante aparecia na exportação de quem abriu a thread, e não na dele.
+- **Causa:** a mensagem do atendente era gravada sem dizer a quem respondia, e sem isso ela conta como de quem abriu.
+- **Solução:** grava o remetente da última mensagem recebida, que é para quem a resposta vai.
+- **Onde:** Fase 67.
 
 ### Redis lento no webhook
 
@@ -462,7 +469,7 @@ O prazo também podia vencer durante a montagem do agente. A reserva da mensagem
 - **Sem aprovação pelo canal:** run pausado por ferramenta vai para o atendente, e revisão de workflow se decide no painel.
 - **Revisão com o laço da API desligado** (`EVAL_SCHEDULER_ENABLED=false`): só entrega quando a decisão chega neste processo. Prazo vencido e outra réplica dependem do laço.
 - **Queda no meio da entrega** da resposta revisada deixa a mensagem como falha, sem repetir: não dá para saber se ela saiu.
-- **Titular em thread do Slack:** as mensagens de B numa thread aberta por A ficam na conversa de A.
+- **Atendente em thread do Slack com várias pessoas:** a resposta conta como dada a quem escreveu por último, mesmo que o texto seja para outra.
 
 ## 9. Como testar
 

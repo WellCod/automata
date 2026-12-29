@@ -354,7 +354,14 @@ async def reply(
     ):
         raise HTTPException(status_code=409, detail=window.CLOSED_MESSAGE)
     delivered, error = await run_in_threadpool(
-        service.deliver, channel, conversation.id, reply_to, body.text.strip(), f"attendant:{actor}"
+        service.deliver,
+        channel,
+        conversation.id,
+        reply_to,
+        body.text.strip(),
+        f"attendant:{actor}",
+        # numa thread do Slack a resposta é de quem falou por último, e não de quem a abriu
+        sender_id=(last_in.meta or {}).get("sender") if last_in is not None else None,
     )
     if not delivered:
         if error and error.endswith(providers.WINDOW_CLOSED):

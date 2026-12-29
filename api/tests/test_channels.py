@@ -1355,3 +1355,131 @@ async def test_exclusao_aguarda_gravacao_tardia_do_worker(
         assert session.get(ChannelMessage, saved.message_id) is None
         assert session.get(ChannelMessage, stored[0]) is None
     assert data_subjects.inventory(saved.user_id)["sessions"] == 0
+
+
+def _thread_post(
+    client: TestClient, channel: str, key: str, index: int, user: str, text: str
+) -> None:
+    """Mensagem de `user` na thread `key` do Slack."""
+    _slack_post(
+        client,
+        channel,
+        {
+            "type": "event_callback",
+            "event_id": f"Ev{key}{index}",
+            "event": {
+                "type": "message",
+                "user": user,
+                "text": text,
+                "channel": f"C_{key}",
+                "ts": f"1700000001.{index + 1:06d}",
+                "thread_ts": "1700000001.000001",
+            },
+        },
+    ).raise_for_status()
+
+
+def _thread_rows(channel: str) -> tuple[Any, list[Any]]:
+    """Conversa do canal e as mensagens dela, em ordem."""
+    from app.db import get_engine
+    from app.models.channel import ChannelConversation, ChannelMessage
+
+    with Session(get_engine(), expire_on_commit=False) as session:
+        conversation = session.scalars(
+            select(ChannelConversation).where(ChannelConversation.channel_id == UUID(channel))
+        ).one_or_none()
+        messages = session.scalars(
+            select(ChannelMessage)
+            .where(ChannelMessage.channel_id == UUID(channel))
+            .order_by(ChannelMessage.created_at)
+        ).all()
+        return conversation, list(messages)
+
+
+def test_saida_de_quem_abriu_a_thread_mantem_as_mensagens_dos_outros(client: TestClient) -> None:
+    from app.data_subjects import erase, inventory
+
+    channel = _channel(client, "slack", _agent(client, "thread-dona-sai"), SLACK)
+    _thread_post(client, channel, "SAIDA", 0, "U_DONA_SAI", "texto da dona")
+    _thread_post(client, channel, "SAIDA", 1, "U_FICA", "texto de quem fica")
+
+    erase("slack:U_DONA_SAI")
+    conversation, messages = _thread_rows(channel)
+    assert [m.text for m in messages if m.direction == "in"] == ["texto de quem fica"]
+    assert {m.meta["sender"] for m in messages} == {"slack:U_FICA"}
+    assert conversation.user_id.startswith("apagado:")
+    assert inventory("slack:U_DONA_SAI")["channel_messages"] == 0
+
+    # a thread continua funcionando para quem ficou
+    _thread_post(client, channel, "SAIDA", 2, "U_FICA", "ainda por aqui")
+    _, messages = _thread_rows(channel)
+    assert [m.status for m in messages if m.text == "ainda por aqui"] == ["answered"]
+
+    # quando sai a última pessoa, não sobra conversa sem dono
+    erase("slack:U_FICA")
+    assert _thread_rows(channel) == (None, [])
+
+
+def test_resposta_do_atendente_na_thread_e_de_quem_ele_respondeu(client: TestClient) -> None:
+    from app.data_subjects import build_export, erase
+
+    channel = _channel(client, "slack", _agent(client, "thread-atendente"), SLACK)
+    _thread_post(client, channel, "ATEND", 0, "U_DONA_AT", "pergunta da dona")
+    _thread_post(client, channel, "ATEND", 1, "U_VISITA_AT", "pergunta da visita")
+    conv = _conversation(channel)["id"]
+    client.post(f"/api/v1/conversations/{conv}/take").raise_for_status()
+    client.post(
+        f"/api/v1/conversations/{conv}/reply", json={"text": "Visita, seu pedido é o 42"}
+    ).raise_for_status()
+
+    def exported(subject: str) -> str:
+        return json.dumps(build_export(subject)["channel_conversations"], ensure_ascii=False)
+
+    assert "pedido é o 42" not in exported("slack:U_DONA_AT")
+    assert "pedido é o 42" in exported("slack:U_VISITA_AT")
+    erase("slack:U_VISITA_AT")
+    assert "Visita, seu pedido é o 42" not in [m.text for m in _thread_rows(channel)[1]]
+
+
+def test_exclusao_de_quem_so_participou_apaga_o_resumo_da_sessao_da_thread(
+    client: TestClient,
+) -> None:
+    from app.data_subjects import agno_table, erase
+    from app.db import get_db, get_engine
+
+    channel = _channel(client, "slack", _agent(client, "thread-resumo"), SLACK)
+    _thread_post(client, channel, "RESUMO", 0, "U_DONA_RES", "texto da dona")
+    _thread_post(client, channel, "RESUMO", 1, "U_VISITA_RES", "segredo da visita")
+    session_id = str(_thread_rows(channel)[0].id)
+    # cria a tabela, que o Agno só monta na primeira compactação
+    get_db()._get_table(table_type="compactions", create_table_if_not_found=True)
+    with get_engine().begin() as conn:
+        compactions = agno_table(conn, "compactions")
+        assert compactions is not None
+        conn.execute(
+            compactions.insert().values(
+                compaction_id=uuid.uuid4().hex,
+                session_id=session_id,
+                user_id="slack:U_DONA_RES",
+                summary="a visita contou o segredo da visita",
+                archived_messages="segredo da visita",
+                created_at=int(time.time()),
+            )
+        )
+
+    erase("slack:U_VISITA_RES")
+    with get_engine().connect() as conn:
+        compactions, runs = agno_table(conn, "compactions"), agno_table(conn, "runs")
+        assert compactions is not None and runs is not None
+        assert (
+            conn.scalars(
+                select(compactions.c.summary).where(compactions.c.session_id == session_id)
+            ).all()
+            == []
+        )
+        kept = [
+            json.dumps(data, ensure_ascii=False)
+            for data in conn.scalars(select(runs.c.run_data).where(runs.c.session_id == session_id))
+        ]
+    assert any("texto da dona" in data for data in kept)
+    assert not any("segredo da visita" in data for data in kept)

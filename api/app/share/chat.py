@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.budget import RULE_BUDGET
 from app.channels import locks
+from app.data_subjects import erase_in_progress
 from app.db import get_db, get_engine
 from app.models.config import AgentConfig
 from app.models.feedback import RunFeedback
@@ -106,6 +107,14 @@ def visible_reply(status: str, blocked_by: str | None, answer: str | None) -> tu
     return "failed", FAILED
 
 
+def _can_start(turn: Turn) -> bool:
+    """Se o link e o visitante ainda valem depois da espera pela vaga e pela trava."""
+    if not still_allowed(turn):
+        return False
+    with Session(get_engine()) as session:
+        return not erase_in_progress(session, turn.user_id)
+
+
 async def _until_forbidden(turn: Turn) -> None:
     """Termina quando o link é revogado, vence ou o titular pede a exclusão."""
     while await asyncio.to_thread(still_allowed, turn):
@@ -172,7 +181,8 @@ async def _answer(turn: Turn, message: str) -> Reply:
             # a exclusão do titular espera esta trava antes de apagar
             locks.claim(turn.visitor_id, (message_id,), (turn.user_id,)) as owned,
         ):
-            if not owned:
+            # a mensagem foi aceita antes da espera: o link pode ter sido revogado nela
+            if not owned or not await asyncio.to_thread(_can_start, turn):
                 raise unavailable()
             try:
                 answer = await _run(turn, message, run_id)

@@ -144,6 +144,7 @@ O rollup agrega tokens e custo por `(agent_config_id, period)`. Campos: `run_cou
   - `GET /api/v1/data-subject-requests` lista os pedidos, e `GET .../{id}/download` baixa o `.json.gz` com `Cache-Control: no-store`.
   - Arquivo vencido sai do banco junto com o id em claro, e fica só o sha256.
   - Pedido de exportação ou exclusão parado em `pending` ou `running` há mais de 1 hora (a API reiniciou no meio, e a exclusão não guarda o id para repetir) vira `failed` na rodada do poller, e o aviso de falha pede para refazer (OPS-07).
+  - Com exclusão do mesmo titular em andamento, `POST .../export` e os runs dele respondem 409. A exclusão cancela os runs em andamento neste processo e espera a trava deles (`app/run_guard.py`), por até 2 minutos.
   - `POST .../erase` (202) exige `{"confirm": "<o mesmo user_id>"}` (422 sem ele). Em background e numa transação, apaga por SQL as sessões do titular com runs, transcrições e compactações, e com o `user_id` as memórias, aprovações, resultados de tool, traces com spans, jobs, runs de suíte, aprendizados e métricas do Agno.
   - No `agent_run` e no `usage_event`, o `user_id` vira `apagado:<16 do sha256>`, e `review_log`, `screened_tools` e `block_detail` são limpos. As métricas e o custo continuam batendo.
   - Também tira o `source_run_id` dos casos de teste criados de conversas dele.

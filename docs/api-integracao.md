@@ -149,6 +149,8 @@ POST /api/v1/data-subjects/{user_id}/erase   {"confirm": "<o mesmo user_id>"}
 
 Para um `end_user`, a consulta, a exportação e a exclusão incluem somente as sessões vinculadas a esse titular. Use `X-Automata-End-User` ao listar os pedidos e baixar a exportação dele. O mesmo cabeçalho pode acompanhar a criação do pedido e deve corresponder ao titular indicado na rota. Sem o cabeçalho, a lista e o download usam o titular do próprio token.
 
+Enquanto a exclusão de um titular não termina, a exportação dele e novas execuções em nome dele respondem 409 (em stream, um evento de erro). A resposta que estava em andamento é cancelada. Tente de novo quando o pedido estiver `done`.
+
 As rotas acima não mudaram. Para juntar ids da sua integração num pedido só, mande até 10 no corpo:
 
 ```
@@ -187,5 +189,5 @@ O servidor exige `iss`, `aud`, `exp`, `iat`, `sub`, `client_id` e `jti`. O limit
 |---|---|
 | 401 | Token inválido, vencido, revogado ou com a sobreposição encerrada |
 | 403 | Recurso não liberado na integração, ou versão específica sem `configs:write` |
-| 409 | Aprovação com tool diferente da pendente |
+| 409 | Aprovação com tool diferente da pendente, ou exclusão dos dados do titular em andamento |
 | 429 | Limite de execuções por minuto |
