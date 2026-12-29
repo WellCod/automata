@@ -74,7 +74,7 @@ Não vão para produção: `api/tests/**`, `web/e2e/**`, `scripts/**`, `docker-c
 - input: e-mail e senha, token de reset, `code` e `state` do provedor, `id_token`, IP repassado
 - invariants:
   - I1 O argon2 roda mesmo para e-mail inexistente. Enforced: `api/app/services/user.py`.
-  - I2 Login, esqueci a senha, reset e SSO têm limite por IP; o login também por e-mail. O IP só vem de proxy confiável. Enforced: `api/app/rate_limit.py`, `api/app/proxy.py`.
+  - I2 Login, esqueci a senha, reset e SSO têm limite por IP (rede `/64` no IPv6); o login também por e-mail, com espera própria para a rede de onde a pessoa já entrou. O IP só vem de proxy confiável. Enforced: `api/app/rate_limit.py`, `api/app/proxy.py`.
   - I3 O `state` do SSO é de uso único e preso ao hash de um segredo do navegador; o `id_token` é conferido em algoritmo, audiência, emissor, validade, `nonce` e `azp`. Enforced: `api/app/oidc.py`.
   - I4 Conta nova ou ligada por e-mail no SSO exige e-mail verificado. Enforced: `api/app/services/user.py`.
   - I5 Token de reset vale 30 minutos e uma vez só. Enforced: `api/app/services/user.py`.

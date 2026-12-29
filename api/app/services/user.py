@@ -102,8 +102,12 @@ class UserService:
         self._repo._session.flush()
         return invite, token
 
-    def resend_invite(self, invite_id: UUID) -> tuple[UserInvite, str]:
-        """Link novo por mais 72 horas; o anterior deixa de valer no mesmo instante."""
+    def resend_invite(self, invite_id: UUID, *, resent_by: str | None) -> tuple[UserInvite, str]:
+        """Link novo por mais 72 horas; o anterior deixa de valer no mesmo instante.
+
+        O convite passa a ser de quem reenviou, que é quem tem o link: cai com ele, e não
+        com quem convidou primeiro.
+        """
         self._repo.lock_creation()
         invite = self._repo._session.get(
             UserInvite, invite_id, with_for_update=True, populate_existing=True
@@ -113,6 +117,7 @@ class UserService:
         if not self._password_account_allowed(invite.role):
             raise ConflictError("A instância só aceita login por SSO: a conta nasce no provedor")
         self._check_seats(own_invite=invite.id)
+        invite.created_by = resent_by
         token = self._new_invite_link(invite)
         self._repo._session.flush()
         return invite, token
@@ -174,13 +179,20 @@ class UserService:
             raise ConflictError("A instância precisa de ao menos um owner ativo")
 
     def _cut_sessions(self, user: User, *, keep: UUID | None = None) -> datetime:
-        """Invalida os tokens emitidos até agora: o JWT anterior ao corte é recusado.
+        """Invalida os tokens e os links de senha emitidos até agora.
+
+        O link vai junto: quem leu o e-mail da pessoa voltaria por ele depois da troca.
 
         `keep` é a sessão que recebe um token novo em seguida, na troca da própria senha.
         """
         now = datetime.now(UTC)
         user.tokens_valid_after = now
         close_after_cutoff(self._repo._session, user.id, now, keep)
+        self._repo._session.execute(
+            update(PasswordReset)
+            .where(PasswordReset.user_id == user.id, PasswordReset.used_at.is_(None))
+            .values(used_at=now)
+        )
         return now
 
     def end_all_sessions(self, user_id: UUID) -> tuple[User, datetime]:
@@ -287,15 +299,20 @@ class UserService:
     def reset_with_token(self, token: str, password: str, now: datetime) -> tuple[User, datetime]:
         """Troca a senha pelo link de recuperação, que vale uma vez só."""
         session = self._repo._session
-        # trava a linha: dois envios do mesmo link ao mesmo tempo não usam o token duas vezes
-        reset = session.scalar(
-            select(PasswordReset)
-            .where(PasswordReset.token_hash == _token_hash(token))
-            .with_for_update()
+        link = select(PasswordReset).where(
+            PasswordReset.token_hash == _token_hash(token),
+            PasswordReset.used_at.is_(None),
+            PasswordReset.expires_at > now,
         )
-        if reset is None or reset.used_at is not None or reset.expires_at <= now:
+        found = session.scalar(link)
+        if found is None:
             raise ValueError("Link inválido ou vencido. Peça outro.")
-        user = self._get(reset.user_id)
+        # a conta primeiro, na mesma ordem do corte de sessões, que também mexe nos links
+        user = self._get(found.user_id)
+        # relido com a trava: dois envios do mesmo link ao mesmo tempo não o usam duas vezes
+        reset = session.scalar(link.with_for_update().execution_options(populate_existing=True))
+        if reset is None:
+            raise ValueError("Link inválido ou vencido. Peça outro.")
         if not user.is_active or user.sso_subject is not None:
             # mesma mensagem do link vencido: não revela que a conta foi desativada
             raise ValueError("Link inválido ou vencido. Peça outro.")

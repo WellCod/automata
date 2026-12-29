@@ -51,7 +51,8 @@ def login_app(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     from app.db import get_session
 
     def _session() -> Generator[Any]:
-        yield SimpleNamespace(commit=lambda: None)
+        # sem nenhuma entrada na trilha: toda rede é desconhecida
+        yield SimpleNamespace(commit=lambda: None, scalars=lambda query: [])
 
     app.dependency_overrides[get_session] = _session
     return TestClient(app)

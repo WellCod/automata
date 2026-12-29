@@ -114,7 +114,9 @@ Cada login (senha, SSO, link de senha ou convite) cria uma linha em `user_sessio
 
 `user_invite` só tem convite pendente: aceitar e cancelar apagam a linha. O banco guarda o sha256 do segredo, que vai no fragmento do link (`/convite#token=...`). O navegador não manda o fragmento ao servidor, então ele não aparece em log nem no `Referer`.
 
-O aceite é público, com limite de 20 por minuto por IP. Link vencido, usado, cancelado, inventado ou de e-mail que já tem conta dá a mesma resposta. A criação da conta passa pela trava das criações: de dois aceites ao mesmo tempo, um vira conta e o outro é recusado, e a conta de assentos é refeita ali. Sem assento, o link continua valendo. Os convites enviados por um owner caem quando ele é rebaixado ou desativado.
+O aceite é público, com limite de 20 por minuto por IP. Link vencido, usado, cancelado, inventado ou de e-mail que já tem conta dá a mesma resposta. A criação da conta passa pela trava das criações: de dois aceites ao mesmo tempo, um vira conta e o outro é recusado, e a conta de assentos é refeita ali. Sem assento, o link continua valendo. Os convites enviados ou reenviados por um owner caem quando ele é rebaixado ou desativado; quem reenvia passa a responder pelo convite.
+
+Toda escrita em contas e convites confere no banco, com a linha travada até o commit, que quem pede ainda é owner ativo e que o token é posterior ao corte de sessão. O cache de revogação das outras réplicas demora até 30 segundos, e nesse intervalo só o token não basta.
 
 ### Invalidação de sessão
 
@@ -146,7 +148,11 @@ O aceite é público, com limite de 20 por minuto por IP. Link vencido, usado, c
 
 ### Limites de taxa
 
-Login, esqueci a senha, redefinição e SSO têm limite por IP; o login também por e-mail. Runs têm 60 por minuto por pessoa (`RUN_RATE_LIMIT_PER_MINUTE`). Com Redis o limite vale para todas as réplicas; sem Redis, ou com o Redis fora, cai para um limite em memória por processo.
+Login, esqueci a senha, redefinição, convite e SSO têm limite por IP; o login também por e-mail. No IPv6 conta a rede `/64`, inclusive no link de teste e nos webhooks de canal e de conector, porque quem tem um endereço tem todos os da rede.
+
+A partir de 30 erros seguidos, a conta entra numa espera crescente que vale para todas as redes juntas. A rede de onde a pessoa entrou nos últimos 90 dias fica fora dela e tem espera própria. Quem diz isso é a trilha, então `AUDIT_RETENTION_DAYS` menor encurta o prazo. Num ataque em curso, uma rede nova ainda espera: liberar toda rede nova daria tentativas sem fim a quem troca de rede.
+
+ Runs têm 60 por minuto por pessoa (`RUN_RATE_LIMIT_PER_MINUTE`). Com Redis o limite vale para todas as réplicas; sem Redis, ou com o Redis fora, cai para um limite em memória por processo.
 
 O IP do cliente só é lido de proxy confiável (`TRUSTED_PROXIES` na API, `CLIENT_IP_HEADER` no painel). Sem IP conhecido, o limite por IP é pulado para não virar um balde único para todos.
 
@@ -251,8 +257,22 @@ Do mais externo para o mais interno: bloqueio de WebSocket → request-id → he
 ### Limites do login, da recuperação e do painel
 
 - O limite por IP continua quando o IP é conhecido. A partir de 30 falhas consecutivas, o login aplica espera crescente por e-mail. Após um login bem-sucedido ou um minuto sem falhas, a espera volta ao início.
-- A recuperação limita pedidos por conta e e-mail a três por hora. O link anterior continua válido se o novo e-mail não foi enviado.
+- A recuperação limita pedidos por conta e e-mail a três a cada 30 minutos, a validade do link. O link anterior continua válido se o novo e-mail não foi enviado.
 - O Compose confia por padrão na sua própria sub-rede para receber o IP do proxy. O painel limita os corpos do BFF a 1 MB, com até 25 MB nos uploads de arquivo. O webhook de canais limita a leitura a 256 KB.
+
+### Dona da conta presa fora por erros de outra pessoa
+
+- **Sintoma:** quem soubesse o e-mail mantinha a conta na espera do login errando a senha de vários IPs, e gastava os três pedidos de recuperação da hora.
+- **Causa:** a espera e o limite eram só por e-mail, e a janela da recuperação (1 hora) era maior que a validade do link (30 minutos).
+- **Solução:** a rede de onde a pessoa já entrou tem espera própria, e a janela da recuperação é a validade do link: quando o limite zera, o último link enviado ainda valia até pouco antes.
+- **Onde:** Fase 67.
+
+### Caminhos de volta depois de perder o acesso
+
+- **Sintoma:** um link de recuperação pedido antes continuava valendo depois da troca de senha; o convite reenviado por um owner sobrevivia à saída dele; e um owner recém-removido ainda criava contas por outra réplica por até 30 segundos.
+- **Causa:** o corte de sessão não olhava os links, o reenvio não trocava o autor do convite, e as rotas de contas confiavam só nos scopes do token.
+- **Solução:** o corte de sessão anula os links de senha, o convite passa a ser de quem reenviou, e as escritas em contas conferem o owner no banco com a linha travada.
+- **Onde:** Fase 67.
 
 ### Trilha com o IP do contêiner do painel
 
@@ -383,6 +403,7 @@ A trilha registra as leituras de traces, revisões e aprovações pendentes. A r
 | `api/tests/test_auth.py`, `test_users.py`, `test_users_admin.py` | Emissão, 401/403, papéis, corte de sessão, último owner, usuário removido |
 | `api/tests/test_logout.py` | Revogação só da sessão, token sem prefixo, WebSocket fechado |
 | `api/tests/test_senha_do_usuario.py` | Senha provisória, link de uso único e vencido, sem SMTP |
+| `api/tests/test_conta_e_limites.py` | Espera do login por rede conhecida, IPv6 por `/64`, recuperação gasta por terceiros, link de senha e convite que caem com o acesso, owner removido em outra réplica |
 | `api/tests/test_convite.py` | Uso único com dois aceites ao mesmo tempo, vencido, cancelado, reenviado, assentos, SSO, limite por IP, trilha sem segredo |
 | `api/tests/test_link_de_teste.py` | Segredo e senha fora de banco, log e trilha; credencial que não vale em outra rota; tentativas de senha e limite por IP |
 | `api/tests/test_sessoes.py` | Prazo de 12 horas, folga, abas ao mesmo tempo, recusas, encerrar uma, as outras e pelo owner, retenção, titular |

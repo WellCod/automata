@@ -33,7 +33,10 @@ from app.settings import get_settings
 router = APIRouter(
     prefix="/api/v1/users",
     tags=["users"],
-    dependencies=[Depends(require_scopes(Scope.USERS_ADMIN))],
+    dependencies=[
+        Depends(require_scopes(Scope.USERS_ADMIN)),
+        Depends(user_sessions.require_current_owner),
+    ],
 )
 me_router = APIRouter(prefix="/api/v1/me", tags=["users"])
 logger = logging.getLogger(__name__)
@@ -244,7 +247,9 @@ def create_invite(body: InviteInput, session: SessionDep, request: Request) -> I
 def resend_invite(invite_id: UUID, session: SessionDep, request: Request) -> InviteLinkResponse:
     """Link novo por mais 72 horas; o anterior deixa de valer."""
     try:
-        invite, token = UserService(UserRepository(session)).resend_invite(invite_id)
+        invite, token = UserService(UserRepository(session)).resend_invite(
+            invite_id, resent_by=_actor(request)
+        )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

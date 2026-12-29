@@ -14,7 +14,7 @@ from app.auth import decode_token
 from app.db import SessionDep, get_engine
 from app.integrations import bearer_token
 from app.models.user import UserRole
-from app.proxy import known_client_ip
+from app.proxy import client_network, known_client_ip
 from app.rate_limit import MemoryRateLimiter, RedisRateLimiter
 from app.repositories.user import UserRepository
 from app.schemas.user import (
@@ -27,7 +27,7 @@ from app.schemas.user import (
     TokenResponse,
     UserResponse,
 )
-from app.services.user import SeatsFullError, UserService
+from app.services.user import RESET_TTL, SeatsFullError, UserService
 from app.settings import get_settings
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -36,6 +36,18 @@ logger = logging.getLogger(__name__)
 _LOGIN_LIMIT_PER_IP = 20
 # por e-mail e IP o limite padrão (5/min); só por e-mail, folgado: segura força bruta
 # distribuída sem deixar qualquer um travar o login de outra pessoa com 5 tentativas
+
+
+def _limit_by_network(request: Request, action: str) -> None:
+    """Limite por IP das rotas públicas de conta; no IPv6 conta a rede, não o endereço.
+
+    Sem o IP real o balde seria um só para todos, e o limite fica de fora.
+    """
+    ip = known_client_ip(request)
+    if ip is not None:
+        request.app.state.rate_limiter.check(
+            f"{action}:{client_network(ip)}", limit=_LOGIN_LIMIT_PER_IP
+        )
 
 
 def _email_ref(email: str) -> str:
@@ -95,11 +107,25 @@ def login(request: Request, body: LoginInput, session: SessionDep) -> TokenRespo
     # balde por IP seria um só para todos e fica de fora
     limiter = request.app.state.rate_limiter
     email = body.email.lower()
-    if ip is not None:
-        limiter.check(f"login:ip:{ip}", limit=_LOGIN_LIMIT_PER_IP)
-        limiter.check(f"login:email:{email}:{ip}")
-    login_key = f"login:wait:{email}"
-    limiter.login_wait(login_key)
+    _limit_by_network(request, "login:ip")
+    network = client_network(ip) if ip is not None else None
+    if network is not None:
+        limiter.check(f"login:email:{email}:{network}")
+    # a espera da conta vale para todas as redes juntas. A rede de onde a pessoa já entrou
+    # tem a sua própria: senão qualquer um, errando a senha, deixaria a dona de fora
+    account_key = f"login:wait:{email}"
+    network_key = f"login:wait:{email}:{network}" if network is not None else None
+    wait_keys = [key for key in (account_key, network_key) if key is not None]
+    try:
+        limiter.login_wait(account_key)
+    except HTTPException:
+        if network_key is None or not user_sessions.known_network(session, email, ip):
+            raise
+        limiter.login_wait(network_key)
+        # a conta segue sob ataque: acertar daqui não zera a espera das outras redes
+        keys_to_clear = [network_key]
+    else:
+        keys_to_clear = wait_keys
     user_service = UserService(UserRepository(session))
     # A resposta de falha é a mesma para e-mail inexistente e senha errada; o
     # authenticate roda o argon2 nos dois casos para o tempo não denunciar a conta
@@ -115,11 +141,13 @@ def login(request: Request, body: LoginInput, session: SessionDep) -> TokenRespo
         token = user_sessions.start(session, user, user_sessions.origin_of(request))
         session.commit()
     except ValueError as exc:
-        limiter.login_failure(login_key)
+        for key in wait_keys:
+            limiter.login_failure(key)
         logger.warning("login failed", extra={"ip": ip, "email_ref": email_ref})
         _audit_login(request, None, 401, {"email_ref": email_ref, "via": "senha"})
         raise HTTPException(status_code=401, detail="Credenciais inválidas") from exc
-    limiter.clear_login(login_key)
+    for key in keys_to_clear:
+        limiter.clear_login(key)
     logger.info("login ok", extra={"ip": ip, "user_id": user_id, "role": user_role})
     _audit_login(request, user_id, 200, {"via": "senha"})
     return TokenResponse(access_token=token, must_change_password=must_change_password)
@@ -127,6 +155,9 @@ def login(request: Request, body: LoginInput, session: SessionDep) -> TokenRespo
 
 _RESET_SUBJECT = "Redefinição de senha do Automata"
 _BAD_LINK = "Link inválido ou vencido. Peça outro."
+# nunca maior que a validade do link: quem gasta os pedidos de outra pessoa só faz chegar a
+# ela links que ainda valem quando o limite zera (Fase 67)
+_RESET_WINDOW = int(RESET_TTL.total_seconds())
 
 
 @router.post("/password/forgot", status_code=202)
@@ -134,12 +165,10 @@ def forgot_password(
     request: Request, body: ForgotPasswordInput, background: BackgroundTasks
 ) -> Response:
     """Manda o link de redefinição. Responde igual, e no mesmo tempo, exista ou não a conta."""
-    ip = known_client_ip(request)
     limiter = request.app.state.rate_limiter
     email = body.email.lower()
-    if ip is not None:
-        limiter.check(f"password-forgot:ip:{ip}", limit=_LOGIN_LIMIT_PER_IP)
-    limiter.check(f"password-forgot:email:{email}", limit=3, window=3600)
+    _limit_by_network(request, "password-forgot:ip")
+    limiter.check(f"password-forgot:email:{email}", limit=3, window=_RESET_WINDOW)
     settings = get_settings()
     if not settings.password_login or not mailer.configured() or not settings.public_url:
         logger.warning("recuperação de senha sem SMTP, PUBLIC_URL ou login por senha")
@@ -160,7 +189,7 @@ def _send_reset_link(email: str, limiter: MemoryRateLimiter | RedisRateLimiter) 
                 email,
                 now,
                 check_account=lambda user_id: limiter.check(
-                    f"password-forgot:account:{user_id}", limit=3, window=3600
+                    f"password-forgot:account:{user_id}", limit=3, window=_RESET_WINDOW
                 ),
             )
         except HTTPException as exc:
@@ -192,9 +221,7 @@ def reset_password_with_token(
     request: Request, body: ResetWithTokenInput, session: SessionDep
 ) -> TokenResponse:
     """Troca a senha pelo link do e-mail e corta as sessões abertas antes da troca."""
-    ip = known_client_ip(request)
-    if ip is not None:
-        request.app.state.rate_limiter.check(f"password-reset:ip:{ip}", limit=_LOGIN_LIMIT_PER_IP)
+    _limit_by_network(request, "password-reset:ip")
     try:
         user, sessions_cutoff = UserService(UserRepository(session)).reset_with_token(
             body.token, body.new_password, datetime.now(UTC)
@@ -223,9 +250,7 @@ _BAD_INVITE = "Convite inválido ou vencido. Peça outro a quem convidou."
 @router.post("/invite/accept", response_model=TokenResponse)
 def accept_invite(request: Request, body: AcceptInviteInput, session: SessionDep) -> TokenResponse:
     """Cria a conta do convite com a senha escolhida pela pessoa, que já sai com a sessão."""
-    ip = known_client_ip(request)
-    if ip is not None:
-        request.app.state.rate_limiter.check(f"invite:ip:{ip}", limit=_LOGIN_LIMIT_PER_IP)
+    _limit_by_network(request, "invite:ip")
     try:
         user, invite_id = UserService(UserRepository(session)).accept_invite(
             body.token, body.new_password
@@ -321,6 +346,7 @@ def create_user(
     body: CreateUserInput,
     session: SessionDep,
     _: None = Depends(_require_admin),
+    __: None = Depends(user_sessions.require_current_owner),
 ) -> UserResponse:
     """Cria usuário com senha provisória, que precisa ser trocada no primeiro acesso."""
     user_service = UserService(UserRepository(session))
@@ -376,9 +402,7 @@ def oidc_start(request: Request, body: OidcStartInput, session: SessionDep) -> O
     """Devolve a URL do provedor, com o state preso ao segredo do navegador."""
     if not oidc.enabled():
         raise HTTPException(status_code=404, detail="SSO não configurado")
-    ip = known_client_ip(request)
-    if ip is not None:
-        request.app.state.rate_limiter.check(f"oidc:start:{ip}", limit=_LOGIN_LIMIT_PER_IP)
+    _limit_by_network(request, "oidc:start")
     try:
         return OidcStart(url=oidc.start(session, body.browser_key))
     except oidc.OidcError as exc:
@@ -401,8 +425,7 @@ def oidc_callback(request: Request, body: OidcCallback, session: SessionDep) -> 
     if not oidc.enabled():
         raise HTTPException(status_code=404, detail="SSO não configurado")
     ip = known_client_ip(request)
-    if ip is not None:
-        request.app.state.rate_limiter.check(f"oidc:callback:{ip}", limit=_LOGIN_LIMIT_PER_IP)
+    _limit_by_network(request, "oidc:callback")
     try:
         identity = oidc.finish(session, body.code, body.state, body.browser_key)
     except oidc.OidcError as exc:
