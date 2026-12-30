@@ -121,8 +121,9 @@ class _DeadlineStream(httpcore.NetworkStream):
 class _PinnedBackend(httpcore.SyncBackend):
     """Resolve e confere o host na hora de abrir o TCP e conecta no IP conferido."""
 
-    def __init__(self, deadline_s: float | None = None) -> None:
+    def __init__(self, deadline_s: float | None = None, trusted_host: str | None = None) -> None:
         self._deadline_s = deadline_s
+        self._trusted_host = trusted_host
 
     def connect_tcp(
         self,
@@ -133,7 +134,7 @@ class _PinnedBackend(httpcore.SyncBackend):
         socket_options: Iterable[Any] | None = None,
     ) -> httpcore.NetworkStream:
         started = time.monotonic()
-        ip = resolve_public(host, port)
+        ip = host if host == self._trusted_host else resolve_public(host, port)
         stream = super().connect_tcp(ip, port, timeout, local_address, socket_options)
         if self._deadline_s is None:
             return stream
@@ -160,11 +161,14 @@ def guarded_mcp_client(**kwargs: Any) -> httpx2.AsyncClient:
     return httpx2.AsyncClient(transport=transport, trust_env=False, **kwargs)
 
 
-def guarded_client(*, deadline_s: float | None = None, **kwargs: Any) -> httpx.Client:
+def guarded_client(
+    *, deadline_s: float | None = None, trusted_host: str | None = None, **kwargs: Any
+) -> httpx.Client:
     """httpx.Client que confere o IP a cada conexão e não segue redirect.
 
     `deadline_s` limita cada conexão inteira, do DNS à última leitura; sem ele só vale o
-    `timeout` do httpx, que é por operação.
+    `timeout` do httpx, que é por operação. `trusted_host` sai sem a conferência de rede
+    interna: só para endereço que vem do ambiente, nunca do que alguém cadastra.
     Ignora proxy das variáveis de ambiente: a conferência seria feita no proxy.
     """
     kwargs.setdefault("follow_redirects", False)
@@ -172,7 +176,7 @@ def guarded_client(*, deadline_s: float | None = None, **kwargs: Any) -> httpx.C
     transport = client._transport
     # o HTTPTransport do httpx 0.28 não recebe backend; o pool do httpcore 1.0 guarda
     # em _network_backend. test_egress confere que a troca vale
-    transport._pool._network_backend = _PinnedBackend(deadline_s)  # type: ignore[attr-defined]
+    transport._pool._network_backend = _PinnedBackend(deadline_s, trusted_host)  # type: ignore[attr-defined]
     return client
 
 

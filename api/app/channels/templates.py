@@ -84,7 +84,7 @@ def _read_page(creds: dict[str, str], account_id: str, params: dict[str, str]) -
             providers._http() as client,
             client.stream(
                 "GET",
-                f"{providers.GRAPH_URL}/{account_id}/message_templates",
+                f"{providers.graph_url()}/{account_id}/message_templates",
                 params=params,
                 headers={"Authorization": f"Bearer {creds['access_token']}"},
             ) as response,

@@ -13,6 +13,8 @@ services:
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       # em dev a ingestão roda na própria API, com o código montado
       INGEST_WORKER: ${INGEST_WORKER:-false}
+      # http://whatsapp-simulator:9020 liga o simulador abaixo; vazio fala com a Meta
+      WHATSAPP_API_URL: ${WHATSAPP_API_URL:-}
     volumes:
       - ./api:/app
       - /app/.venv
@@ -34,6 +36,26 @@ services:
       - ./web:/app/web
       - /app/web/node_modules
 
+  # Cloud API do WhatsApp de mentira, com tela para escrever como cliente (ADR-0070):
+  # --profile simulator e http://localhost:9020
+  whatsapp-simulator:
+    image: automata-api:dev
+    build: ./api
+    profiles: [simulator]
+    restart: "no"
+    # sem o entrypoint da API, que migra o banco
+    entrypoint: ["uvicorn", "scripts.whatsapp_simulator.server:app"]
+    command: ["--host", "0.0.0.0", "--port", "9020"]
+    environment:
+      SIMULATOR_API_URL: http://api:8000
+    volumes:
+      - ./api:/app
+      - /app/.venv
+    ports:
+      - "127.0.0.1:9020:9020"
+
   # o worker de produção fica de fora no dev: --profile worker para testar
   ingest-worker:
     profiles: [worker]
+    environment:
+      APP_ENV: development

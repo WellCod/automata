@@ -110,7 +110,7 @@ def download(creds: dict[str, str], media_id: str) -> bytes:
     try:
         with providers._http() as client:
             media = client.get(
-                f"{providers.GRAPH_URL}/{media_id}",
+                f"{providers.graph_url()}/{media_id}",
                 params={"phone_number_id": creds["phone_number_id"]},
                 headers=headers,
             )
