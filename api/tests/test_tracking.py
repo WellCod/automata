@@ -23,7 +23,7 @@ class FailingModel(ReplayModel):
 
 
 @pytest.fixture
-def records(monkeypatch: pytest.MonkeyPatch) -> list[RunRecord]:
+def records(monkeypatch: pytest.MonkeyPatch, subject_lock_free: None) -> list[RunRecord]:
     saved: list[RunRecord] = []
     monkeypatch.setattr(tracking, "persist", saved.append)
     return saved

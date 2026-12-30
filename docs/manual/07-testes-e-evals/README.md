@@ -208,6 +208,13 @@ flowchart LR
 
 ## 7. Problemas e bugs que resolvemos
 
+### Link revogado enquanto a mensagem esperava vaga
+
+- **Sintoma:** com o link revogado, uma mensagem já aceita ainda chamava o modelo e gastava.
+- **Causa:** a revogação era conferida ao aceitar a mensagem e depois que o run começava, mas não na saída da fila.
+- **Solução:** link e visitante são conferidos de novo antes de montar o agente.
+- **Onde:** Fase 67.
+
 ### Orçamento do juiz
 
 Antes de chamar o modelo do juiz, a suíte verifica o limite bloqueante da configuração e o gasto acumulado. Caso falte preço ou orçamento, o juiz não chama o modelo.

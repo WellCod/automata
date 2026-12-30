@@ -164,15 +164,26 @@ def _subject_session_ids(conn: Connection, user_id: str) -> list[Any]:
     Transcrições e compactações não têm `user_id`: são da pessoa por pertencerem a uma
     sessão dela. Consulta, exportação e exclusão usam a mesma lista.
     """
-    sessions = agno_table(conn, "sessions")
-    if sessions is None:
-        return []
     from app.integration_sessions import bound_integration_session_ids, split_integration_subject
 
+    sessions = agno_table(conn, "sessions")
     integration_subject = split_integration_subject(user_id)
     if integration_subject is not None:
         return bound_integration_session_ids(conn, sessions, *integration_subject)
+    if sessions is None:
+        return []
     return list(conn.scalars(select(sessions.c.session_id).where(sessions.c.user_id == user_id)))
+
+
+def _shared_session_ids(
+    session: Session, run_filter: ColumnElement[bool], own_session_ids: list[Any]
+) -> list[Any]:
+    """Conversas de outra pessoa em que o titular falou, como a thread do Slack que ela abriu."""
+    own = set(own_session_ids)
+    spoken = session.scalars(
+        select(AgentRun.session_id).where(run_filter, AgentRun.session_id.is_not(None)).distinct()
+    )
+    return [session_id for session_id in spoken if session_id not in own]
 
 
 def _subject_lookup(
@@ -266,6 +277,23 @@ def _rows(
     ]
 
 
+def _decisions_for(user_id: str, review_log: list[Any] | None) -> list[dict[str, Any]] | None:
+    """Decisões humanas do run sem o id de quem decidiu, que é dado de outra pessoa.
+
+    Serve também ao arquivo gerado antes desta regra; o já filtrado passa sem mudança.
+    """
+    if review_log is None:
+        return None
+    return [
+        {
+            **{key: value for key, value in entry.items() if key != "by"},
+            "mine": entry["by"] == user_id if "by" in entry else bool(entry.get("mine")),
+        }
+        for entry in review_log
+        if isinstance(entry, dict)
+    ]
+
+
 def build_export(user_id: str) -> dict[str, Any]:
     """Tudo o que a instância guarda do titular, no formato das tabelas."""
     from app.feedback import subject_filter as feedback_filter
@@ -297,7 +325,7 @@ def build_export(user_id: str) -> dict[str, Any]:
                 "session_id": run.session_id,
                 "status": run.status,
                 "created_at": run.created_at.isoformat(),
-                "review_log": run.review_log,
+                "review_log": _decisions_for(user_id, run.review_log),
                 "screened_tools": run.screened_tools,
                 "block_detail": run.block_detail,
                 "observed_detail": run.observed_detail,
@@ -398,6 +426,10 @@ def sanitized_export_archive(payload: bytes) -> bytes:
                     for screen in run["screened_tools"]
                     if isinstance(screen, dict)
                 ]
+            if isinstance(run, dict) and isinstance(run.get("review_log"), list):
+                run["review_log"] = _decisions_for(
+                    str(block.get("user_id") or ""), run["review_log"]
+                )
     safe = redact_data(data, omit=_EXPORT_OMIT, personal_fields=_EXPORT_DIAGNOSTICS)
     return gzip.compress(json.dumps(safe, ensure_ascii=False).encode())
 
@@ -593,7 +625,7 @@ def erase(user_id: str) -> dict[str, int]:
     com as compactações junto. No consumo e nos runs registrados, o id vira pseudônimo.
     """
     from app.budget import current_period
-    from app.channels.locks import wait_for_channel_work
+    from app.channels.locks import session_subject, wait_for_channel_work
     from app.feedback import authored_by as feedback_author
     from app.feedback import subject_filter as feedback_filter
     from app.integration_sessions import forget_integration_sessions, split_integration_subject
@@ -608,13 +640,33 @@ def erase(user_id: str) -> dict[str, int]:
         session_ids = _subject_session_ids(conn, user_id)
         by_binding = split_integration_subject(user_id) is not None
         run_filter = _run_subject_filter(user_id, session_ids)
+        # quem retoma um run pausado é quem aprova, e não o titular
+        paused = session.scalars(
+            select(AgentRun.session_id)
+            .where(run_filter, AgentRun.status == "paused", AgentRun.session_id.is_not(None))
+            .distinct()
+        ).all()
+        if paused:
+            wait_for_channel_work(conn, *(session_subject(str(paused_id)) for paused_id in paused))
         counts["transcripts"] = _delete(
             conn, agno_table(conn, "transcripts"), "session_id", session_ids
         )
+        # o resumo mistura as falas de todos: na conversa de outra pessoa ele sai inteiro, e o
+        # Agno refaz com o que ficou
+        shared_ids = _shared_session_ids(session, run_filter, session_ids)
         counts["compactions"] = _delete(
-            conn, agno_table(conn, "compactions"), "session_id", session_ids
+            conn, agno_table(conn, "compactions"), "session_id", [*session_ids, *shared_ids]
         )
         counts["runs"] = _delete(conn, agno_table(conn, "runs"), "session_id", session_ids)
+        if shared_ids:
+            # nela o Agno grava o turno como de quem a abriu: o do titular é achado pelo run
+            spoken = select(AgentRun.run_id).where(
+                run_filter, one_of(AgentRun.session_id, shared_ids), AgentRun.run_id.is_not(None)
+            )
+            spoken_ids = list(session.scalars(spoken))
+            # `parent_run_id`: os membros do time e as etapas daquele turno
+            for column in ("parent_run_id", "run_id"):
+                counts["runs"] += _delete(conn, agno_table(conn, "runs"), column, spoken_ids)
         traces = agno_table(conn, "traces")
         trace_ids: list[Any] = []
         trace_column, trace_values = _subject_lookup(
@@ -989,6 +1041,9 @@ def run_erase(request_id: UUID, *user_ids: str) -> None:
 
 def _erase_item(request_id: UUID, user_id: str) -> None:
     """Apaga um id do pedido e grava o resultado dele. Não levanta por falha da exclusão."""
+    # importado aqui: a trava dos runs consulta este módulo
+    from app import run_guard
+
     _set_item(request_id, user_id, status="running")
     try:
         if user_id.startswith(("slack:", "whatsapp:", "web:")):
@@ -997,6 +1052,7 @@ def _erase_item(request_id: UUID, user_id: str) -> None:
             request_cancellation(user_id)
         share_subject.request_cancellation(user_id)
         widget_subject.request_cancellation(user_id)
+        run_guard.request_cancellation(user_id)
         counts = erase(user_id)
         from app import caller_budget
 

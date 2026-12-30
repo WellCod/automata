@@ -306,13 +306,17 @@ def test_exportacao_nao_grava_depois_da_exclusao(
             session.commit()
         return request_id
 
-    def ask_erase() -> None:
+    def ask_erase() -> UUID:
         with Session(get_engine()) as session:
-            data_subjects.new_erase_request(session, zeca, "owner", "panel")
+            return data_subjects.new_erase_request(session, zeca, "owner", "panel")
 
     queued = queue_again()
-    ask_erase()
+    erase_id = ask_erase()
     data_subjects.run_export(UUID(queued))
+    # exportação nova só é aceita depois que a exclusão termina
+    refused = client.post(f"/api/v1/data-subjects/{zeca}/export")
+    assert refused.status_code == 409
+    data_subjects.run_erase(erase_id, zeca)
 
     running = queue_again()
     real = data_subjects.build_export

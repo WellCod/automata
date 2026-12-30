@@ -52,6 +52,7 @@ from app.privacy import protect_run_output
 from app.repositories.config import ConfigRepository
 from app.repositories.knowledge_base import KnowledgeBaseRepository
 from app.repositories.mcp_server import McpServerRepository
+from app.run_guard import run_end_user
 from app.schemas.config import ConfigPayload
 from app.secrets import SecretsKeyMissing
 from app.share.budget import ShareBudgetGuardrail
@@ -522,6 +523,8 @@ async def bind_session(ctx: RequestContext) -> None:
         run_id = str(ctx.request.path_params["run_id"])
         person = await asyncio.to_thread(person_of_paused_run, run_id)
     current_person.set(person)
+    # quem a exclusão do titular precisa esperar (`app.run_guard`)
+    run_end_user.set(end_user)
     if actor is None or not actor.startswith("integration:"):
         return
     if ctx.session_id is None:

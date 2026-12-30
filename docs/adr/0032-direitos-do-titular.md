@@ -62,3 +62,4 @@ O orçamento individual acompanha o pseudônimo do titular. Os gastos anteriores
 - O arquivo exportado é dado pessoal guardado por 7 dias no banco. Só o owner baixa, e o arquivo some no vencimento.
 - Um `user_id` reaproveitado depois da exclusão começa do zero. O consumo antigo fica com o hash.
 - Pedido feito pelo próprio titular, prazo legal com alerta e exclusão em backups ficam para depois.
+- Revisto na Fase 67: a exclusão espera os runs da API em andamento, como já fazia com os canais. Numa thread do Slack, saem as mensagens de quem pediu e ficam as dos outros participantes.

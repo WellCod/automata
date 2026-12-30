@@ -37,7 +37,7 @@ class MeteredLeader(DelegatingModel):
 
 
 @pytest.fixture
-def recorded_runs(monkeypatch: pytest.MonkeyPatch) -> list[RunRecord]:
+def recorded_runs(monkeypatch: pytest.MonkeyPatch, subject_lock_free: None) -> list[RunRecord]:
     """Os registros que iriam para o banco, sem banco."""
     records: list[RunRecord] = []
     monkeypatch.setattr(tracking, "persist", records.append)

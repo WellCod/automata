@@ -6,7 +6,7 @@ dos runs.
 
 from typing import Any
 
-from sqlalchemy import String, and_, cast, delete, func, or_, select
+from sqlalchemy import String, and_, cast, delete, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.channel import ChannelConversation, ChannelMessage
@@ -70,8 +70,45 @@ def export(session: Session, user_id: str) -> list[dict[str, Any]]:
     return exported
 
 
+def _leave_shared_threads(session: Session, user_id: str) -> None:
+    """Tira o titular das threads do Slack em que outras pessoas também falaram.
+
+    Só o Slack junta várias pessoas numa conversa. As mensagens dos outros ficam, e o
+    pseudônimo entra no lugar de quem abriu a thread. A que ficou sem ninguém sai inteira.
+    """
+    from app.data_subjects import pseudonym
+
+    if not user_id.startswith("slack:"):
+        return
+    sender = ChannelMessage.meta["sender"].astext
+    of_conversation = ChannelMessage.conversation_id == ChannelConversation.id
+    spoke = exists().where(of_conversation, sender == user_id)
+    others = exists().where(of_conversation, sender != user_id)
+    shared = session.scalars(
+        select(ChannelConversation).where(ChannelConversation.user_id == user_id, others)
+    ).all()
+    abandoned = session.scalars(
+        select(ChannelConversation.id).where(
+            ChannelConversation.user_id.startswith("apagado:"), spoke, ~others
+        )
+    ).all()
+    for conversation in shared:
+        session.execute(
+            delete(ChannelMessage).where(
+                ChannelMessage.conversation_id == conversation.id,
+                or_(sender == user_id, sender.is_(None)),
+            )
+        )
+        conversation.user_id = pseudonym(user_id)
+        # o motivo da passagem pode citar o que a pessoa disse
+        conversation.handoff_reason = None
+    session.execute(delete(ChannelConversation).where(ChannelConversation.id.in_(abandoned)))
+    session.flush()
+
+
 def erase(session: Session, user_id: str) -> int:
     """Apaga as conversas do titular; as mensagens saem em cascata."""
+    _leave_shared_threads(session, user_id)
     # o evento da passagem para atendente cita a conversa (ADR-0057)
     conversation_ids = select(cast(ChannelConversation.id, String)).where(
         ChannelConversation.user_id == user_id
