@@ -254,8 +254,10 @@ async def test_teto_de_custo_vale_depois_da_retomada(recorded_runs: list[RunReco
     one_call = estimate_cost(MODEL, 1000, 100) or 0
     for hook in agent.tool_hooks or []:
         for cell in hook.__closure__ or ():
-            if isinstance(cell.cell_contents, run_cost.CostCap):
-                cell.cell_contents.limit_usd = one_call * 1.5
+            # o gancho guarda o método `check`, ligado ao teto do agente
+            cap = getattr(cell.cell_contents, "__self__", None)
+            if isinstance(cap, run_cost.CostCap):
+                cap.limit_usd = one_call * 1.5
     for requirement in paused.requirements or []:
         requirement.confirm()
     await agent.acontinue_run(run_response=paused, session_id="s1")
