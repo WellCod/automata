@@ -15,6 +15,7 @@ from weakref import WeakKeyDictionary
 
 from agno.run.cancel import acancel_run
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.budget import RULE_BUDGET
@@ -26,6 +27,7 @@ from app.models.feedback import RunFeedback
 from app.models.run import AgentRun
 from app.privacy import redact_text
 from app.repositories.conversation import MAX_TEXT_CHARS, ConversationRepository, Texts
+from app.share import links
 from app.share.budget import RULE_SHARE, SHARE_LIMIT_MESSAGE
 from app.share.links import RUN_TIMEOUT_S, Turn, release, still_allowed, unavailable
 from app.spend_scope import current_share_link
@@ -170,11 +172,29 @@ def _slot() -> asyncio.Semaphore:
     return _slots.setdefault(asyncio.get_running_loop(), asyncio.Semaphore(MAX_CONCURRENT))
 
 
+async def _keep_place(visitor_id: UUID) -> None:
+    """Renova a vaga do visitante enquanto a resposta dele espera na fila ou roda.
+
+    O prazo da vaga só existe para o processo que cai. Sem renovar, ele vencia numa fila
+    longa, e mais de `MAX_RUNNING` respostas do link rodavam sobre o mesmo saldo.
+    """
+    while True:
+        await asyncio.sleep(links.RUNNING_LEASE.total_seconds() / 4)
+        try:
+            await asyncio.to_thread(links.renew, visitor_id)
+        except SQLAlchemyError as exc:
+            # a próxima volta tenta de novo, ainda dentro do prazo
+            logger.warning(
+                "link de teste: vaga não renovada", extra={"error_type": type(exc).__name__}
+            )
+
+
 async def _answer(turn: Turn, message: str) -> Reply:
     # vale só nesta tarefa e nas que ela abrir
     current_share_link.set(turn.link_id)
     message_id = uuid4()
     run_id = str(message_id)
+    keeping = asyncio.create_task(_keep_place(turn.visitor_id))
     try:
         async with (
             _slot(),
@@ -199,6 +219,7 @@ async def _answer(turn: Turn, message: str) -> Reply:
             if not await asyncio.to_thread(still_allowed, turn):
                 raise unavailable()
     finally:
+        keeping.cancel()
         await asyncio.to_thread(release, turn.visitor_id)
     visible_status, text = visible_reply(status, blocked_by, redact_text(answer).strip())
     return Reply(run_id, visible_status, text)

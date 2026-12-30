@@ -73,7 +73,7 @@ A regra global de cabeçalhos do painel deixa de fora só `/widget/<uuid>`, porq
 **Limites e teto**
 
 - **Teto mensal do canal:** cada resposta reserva 1/8 do saldo livre com a linha do canal travada, e o reservado vira o teto do run. As reservas simultâneas somam no máximo o saldo.
-- **O que ainda passa:** o custo só é conhecido depois da resposta do provedor, e o teto do run é conferido antes de cada ferramenta. O excesso é de uma chamada ao modelo por resposta em andamento, até `CHANNEL_MAX_CONCURRENT` (8) em cada processo. Em time e workflow o teto do run vale para cada agente ou etapa, com a soma do banco refeita antes de cada um.
+- **O que ainda passa:** o custo só é conhecido depois da resposta do provedor, e o teto do run é conferido antes de cada ferramenta. O excesso é de uma chamada ao modelo por resposta em andamento, até `CHANNEL_MAX_CONCURRENT` (8) em cada processo. Em workflow o teto do run vale para cada etapa, com a soma do banco refeita antes de cada uma. Em time, o líder e os membros dividem o teto (revisão de 2026-12-30): antes, cada um podia gastar a reserva inteira.
 - **Resposta à espera de revisão** solta a reserva, e a continuação passa pela soma do banco.
 - **O visitante anônimo troca de sessão à vontade,** e com ela de limite por pessoa. Sobram os por IP, os do canal e o teto.
 - **O anônimo não gasta o dia de todos** (revisão de 2026-12-29). Os anônimos de uma mesma rede (IPv4, ou `/64` no IPv6) usam até um quarto do limite diário do canal, sem ficar abaixo do limite de um visitante. O identificado fica fora dessa conta. Quem tem várias redes ainda soma os quartos, e sem `CLIENT_IP_HEADER` não há como contar.

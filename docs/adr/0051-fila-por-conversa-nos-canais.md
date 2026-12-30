@@ -19,6 +19,8 @@ O webhook do canal responde 200 e trata a mensagem numa tarefa do processo (ADR-
 
 **Comandos passam na frente.** "Sair" e o pedido de atendente são tratados na entrada, antes do limite de mensagens e da fila, e valem mesmo com um run em andamento, cuja resposta é descartada. O aviso de que é IA sai na primeira resposta ao contato, seja ela qual for.
 
+**Pedido repetido espera** (revisão de 2026-12-30). Cada pessoa tem até 5 pedidos por hora atendidos na hora. Os seguintes ficam gravados, e a retomada do poller os cumpre em minutos. Descartar não era opção, porque a saída precisa valer sempre; cumprir todos na hora deixava uma pessoa criar pedidos de exclusão sem fim.
+
 **O agente sabe o que o atendente disse.** Ao devolver a conversa, as mensagens do atendente entram no contexto do próximo run, com dado pessoal mascarado e marcadas como fala da equipe. As mensagens do cliente nesse período ficam de fora: vão para o contexto do sistema, e texto de terceiro não deve ganhar peso de instrução.
 
 **Canal parado aparece.** Envio recusado sem nenhum aceito depois aparece na caixa de entrada e gera o aviso `channel.failing`.

@@ -7,10 +7,11 @@ várias respostas simultâneas veriam o mesmo saldo inteiro.
 """
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from agno.exceptions import CheckTrigger
-from sqlalchemy import Float, func, select
+from sqlalchemy import Float, and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.budget import current_period, require_prices
@@ -29,6 +30,9 @@ CHANNEL_LIMIT_MESSAGE = (
 # cada resposta reserva no máximo esta parte do saldo ainda livre
 RESERVED_FRACTION = 8
 RESERVED = "reserved_usd"
+# a resposta cancelada segue no modelo até a chamada acabar. Passado o maior prazo de resposta
+# (o do workflow, 5 min, com folga), o processo dela caiu e o saldo volta
+CANCELLED_HOLDS = timedelta(minutes=6)
 # teto zero desligaria o limite do run
 _SMALLEST_USD = 0.0001
 
@@ -54,8 +58,10 @@ def reserve(channel_id: UUID, message_id: UUID) -> float | None:
     """Quanto esta resposta pode gastar, anotado na mensagem enquanto ela é processada.
 
     O canal fica travado durante a conta: duas respostas não reservam o mesmo saldo, nem em
-    réplicas diferentes. A reserva some sozinha quando a mensagem sai de `processing`.
+    réplicas diferentes. A reserva some sozinha quando a mensagem sai de `processing`; a
+    cancelada segura a dela até o run terminar, porque o gasto só é gravado no fim.
     """
+    held_since = (datetime.now(UTC) - CANCELLED_HOLDS).timestamp()
     with Session(get_engine()) as session:
         # não bloqueia a gravação de mensagens novas, que só referenciam a linha do canal
         channel = session.get(Channel, channel_id, with_for_update={"key_share": True})
@@ -67,7 +73,13 @@ def reserve(channel_id: UUID, message_id: UUID) -> float | None:
                 func.coalesce(func.sum(ChannelMessage.meta[RESERVED].astext.cast(Float)), 0)
             ).where(
                 ChannelMessage.channel_id == channel_id,
-                ChannelMessage.status == "processing",
+                or_(
+                    ChannelMessage.status == "processing",
+                    and_(
+                        ChannelMessage.status == "cancel_requested",
+                        ChannelMessage.meta["processing_since"].astext.cast(Float) > held_since,
+                    ),
+                ),
                 ChannelMessage.id != message_id,
             )
         )

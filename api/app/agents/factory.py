@@ -26,7 +26,7 @@ from app.agents.memory import memory_kwargs
 from app.agents.models_map import demo_replay, resolve_model
 from app.agents.paused_version import is_continue, paused_versions
 from app.agents.replay import ReplayModel
-from app.agents.run_cost import CostCap
+from app.agents.run_cost import CostCap, ResponseCap
 from app.agents.run_usage import InterruptedUsage
 from app.agents.tracking import ApprovalPolicies, TrackedAgent, TrackedTeam
 from app.budget import BudgetGuardrail, budget_model_ids, hard_limit
@@ -116,7 +116,8 @@ class SuiteOverrides:
     pinned_versions: Mapping[UUID, UUID] = field(default_factory=dict)
     # deixa de fora a ferramenta que pede aprovação: ninguém aprovaria a do visitante
     without_confirmation_tools: bool = False
-    # quanto o run ainda pode gastar; soma-se ao teto por run da versão, o que for menor
+    # quanto a resposta ainda pode gastar: em time, líder e membros dividem este valor. Vale
+    # junto com o teto por run da versão, o que for menor
     max_run_cost_usd: float | None = None
 
     def for_members(self) -> SuiteOverrides:
@@ -365,11 +366,17 @@ def fallback_for(payload: ConfigPayload) -> FallbackConfig | None:
 
 
 def tool_hooks_for(
-    config_id: UUID, payload: ConfigPayload, blocks: BlockLog, model: Model | None = None
+    config_id: UUID,
+    payload: ConfigPayload,
+    blocks: BlockLog,
+    model: Model | None = None,
+    response_cap: ResponseCap | None = None,
 ) -> list[Any] | None:
     """Teto de custo (ADR-0031) por fora, depois o exame do resultado (ADR-0030): a tool
-    que passaria do teto nem roda. As paradas e retiradas vão para o registro do run."""
-    hooks: list[Any] = []
+    que passaria do teto nem roda. As paradas e retiradas vão para o registro do run.
+
+    `response_cap` é o teto que o líder e os membros de um time dividem."""
+    hooks: list[Any] = response_cap.hooks() if response_cap is not None else []
     if payload.run.max_cost_usd is not None and payload.model_id is not None:
         hooks += CostCap(payload.run.max_cost_usd, payload.model_id, blocks).hooks()
     # argumentos antes do resultado: a tool com termo bloqueado nos argumentos nem roda
@@ -414,6 +421,7 @@ def agent_from(
     blocks: BlockLog | None = None,
     member_usage: MemberUsage | None = None,
     interrupted: InterruptedUsage | None = None,
+    response_cap: ResponseCap | None = None,
 ) -> Agent:
     """`memory_user` liga a memória do usuário (ADR-0025); sem ele, o agente não lembra.
 
@@ -421,6 +429,7 @@ def agent_from(
     `member_usage` é o coletor do time: o membro anota nele o próprio consumo.
     `interrupted` também é o do time: guarda o contexto de cada run para contar o que foi
     gasto quando ele não chega ao fim.
+    `response_cap` é o teto que o membro divide com o time.
     """
     payload = resolved.payload
     # membro de time não grava run próprio: o consumo dele entra no run do time pelo
@@ -449,6 +458,7 @@ def agent_from(
         # membro de time não tem orçamento próprio: o consumo dele conta no time
         pre_hooks=[
             interrupted.hook(),
+            *([response_cap.pre_hook(required_model(payload))] if response_cap else []),
             *(pre_hooks_for(config_id, resolved, blocks, budget=tracked) or []),
         ],
         post_hooks=post_hooks,
@@ -459,7 +469,7 @@ def agent_from(
         # membro também consegue compactar na sessão compartilhada se estiver habilitado.
         compaction=compaction_for(payload) if member_usage is None else None,
         tool_call_limit=payload.run.tool_call_limit,
-        tool_hooks=tool_hooks_for(config_id, payload, blocks, model),
+        tool_hooks=tool_hooks_for(config_id, payload, blocks, model, response_cap),
         compression_manager=compression_for(payload),
         output_schema=payload.output_schema,
         **memory_kwargs(
@@ -569,6 +579,8 @@ class ResolvedTeam:
 
     leader: ResolvedVersion
     members: list[tuple[UUID, ResolvedVersion]]
+    # saldo da resposta, que o líder e os membros dividem (link de teste e chat do site)
+    response_limit_usd: float | None = None
 
 
 def load_team(
@@ -600,7 +612,11 @@ def load_team(
         )
         for member in team.members
     ]
-    return ResolvedTeam(leader=leader, members=members)
+    return ResolvedTeam(
+        leader=leader,
+        members=members,
+        response_limit_usd=suite.max_run_cost_usd if suite else None,
+    )
 
 
 def make_team_factory(config_id: UUID, db: BaseDb | AsyncBaseDb) -> TeamFactory:
@@ -645,6 +661,11 @@ def team_from(
     # e um coletor só: cada membro anota o consumo, que o run do time soma ao do líder
     member_usage = MemberUsage()
     interrupted = InterruptedUsage()
+    response_cap = (
+        ResponseCap(resolved.response_limit_usd, blocks)
+        if resolved.response_limit_usd is not None
+        else None
+    )
 
     model = model_for(required_model(leader.payload), leader.payload)
     team = TrackedTeam(
@@ -657,6 +678,7 @@ def team_from(
         tools=[*leader.mcp_tools, *leader.knowledge_tools],
         pre_hooks=[
             interrupted.hook(),
+            *([response_cap.pre_hook(required_model(leader.payload))] if response_cap else []),
             *(
                 pre_hooks_for(
                     config_id,
@@ -677,6 +699,7 @@ def team_from(
                 blocks=blocks,
                 member_usage=member_usage,
                 interrupted=interrupted,
+                response_cap=response_cap,
             )
             for member_id, member_version in resolved.members
         ],
@@ -684,7 +707,7 @@ def team_from(
         max_iterations=settings.max_iterations,
         share_member_interactions=settings.share_member_interactions,
         tool_call_limit=leader.payload.run.tool_call_limit,
-        tool_hooks=tool_hooks_for(config_id, leader.payload, blocks, model),
+        tool_hooks=tool_hooks_for(config_id, leader.payload, blocks, model, response_cap),
         compression_manager=compression_for(leader.payload),
         output_schema=leader.payload.output_schema,
         add_history_to_context=True,

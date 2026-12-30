@@ -45,7 +45,7 @@ Na homologação, o cliente precisa experimentar o agente antes de existir uma c
 **Limites**
 
 - **Mensagens:** o desconto sai no banco, com a linha do link travada, antes do run. A mensagem que falha não volta.
-- **Custo:** soma do consumo gravado do link. É conferido ao receber a mensagem, antes de cada agente, membro e etapa, e entre as chamadas de ferramenta, com o saldo como teto do run.
+- **Custo:** soma do consumo gravado do link. É conferido ao receber a mensagem, antes de cada agente, time e etapa, e entre as chamadas de ferramenta, com o saldo como teto da resposta. Líder e membros de um time dividem esse teto (revisão de 2026-12-30).
 - **O que ainda passa:** o custo só é conhecido depois da resposta do provedor. Uma chamada ao modelo já começada termina, e até 3 respostas do mesmo link rodam juntas sem ver o gasto uma da outra. O excesso é o dessas chamadas em andamento.
 - **Os orçamentos** do agente, da instância e do link valem juntos: o gasto do link é real e conta nos dois primeiros.
 - **Por minuto:** por IP, 20 aberturas, 5 senhas e 20 mensagens; por link, 30 aberturas, 15 senhas e 30 mensagens. O limite do link só conta depois de o segredo conferir, para quem só conhece o id não derrubar o teste dos outros. O IP é o confiável de sempre (`TRUSTED_PROXIES` e `CLIENT_IP_HEADER`); sem ele, sobra o limite por link.

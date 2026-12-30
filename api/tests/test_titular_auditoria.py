@@ -371,3 +371,59 @@ def test_trava_dos_runs_volta_depois_de_a_conexao_cair(api: TestClient) -> None:
         assert erasing.result(timeout=WAIT_S) == "done"
     # sem run nenhum, a conexão não fica aberta
     assert guard._conn is None
+
+
+@pytest.fixture
+def exports_stay_pending(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A montagem do arquivo não roda, como quando ela demora."""
+    from app.routers import data_subjects as routes
+
+    monkeypatch.setattr(routes, "run_export", lambda _request_id: None)
+
+
+@pytest.mark.usefixtures("exports_stay_pending")
+def test_exportacao_igual_em_andamento_e_devolvida(api: TestClient) -> None:
+    headers, subject = _integration(api, _publish(api, "exportação repetida"))
+    url = f"/api/v1/data-subjects/{subject}/export"
+    first, second = (api.post(url, headers=headers).raise_for_status().json() for _ in range(2))
+    assert first["id"] == second["id"]
+    # outra pessoa da mesma integração tem o pedido dela
+    other = api.post(f"/api/v1/data-subjects/{subject}:ana/export", headers=headers)
+    assert other.raise_for_status().json()["id"] != first["id"]
+
+
+@pytest.mark.usefixtures("exports_stay_pending")
+def test_exportacoes_abertas_tem_limite_por_quem_pede(api: TestClient) -> None:
+    from app.routers.data_subjects import MAX_OPEN_EXPORTS
+
+    agent = _publish(api, "muitas exportações")
+    headers, subject = _integration(api, agent)
+    codes = [
+        api.post(f"/api/v1/data-subjects/{subject}:p{number}/export", headers=headers).status_code
+        for number in range(MAX_OPEN_EXPORTS + 1)
+    ]
+    assert codes == [202] * MAX_OPEN_EXPORTS + [429]
+    # o limite é de quem pediu: outra integração segue
+    other_headers, other = _integration(api, agent)
+    url = f"/api/v1/data-subjects/{other}/export"
+    assert api.post(url, headers=other_headers).status_code == 202
+
+
+def test_rotas_do_titular_tem_limite_por_minuto(
+    api: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.routers import data_subjects as routes
+
+    monkeypatch.setattr(routes, "REQUESTS_PER_MINUTE", 2)
+    headers, subject = _integration(api, _publish(api, "consulta repetida"))
+    url = f"/api/v1/data-subjects/{subject}"
+    codes = [api.get(url, headers=headers).status_code for _ in range(3)]
+    assert codes == [200, 200, 429]
+    body = {"user_ids": [subject]}
+    assert (
+        api.post("/api/v1/data-subjects/inventory", json=body, headers=headers).status_code == 429
+    )
+    assert api.post(f"{url}/export", headers=headers).status_code == 429
+    _, person = _panel_person()
+    codes = [api.get("/api/v1/me/data", headers=person).status_code for _ in range(3)]
+    assert codes == [200, 200, 429]

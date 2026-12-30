@@ -321,6 +321,20 @@ def reserve(link_id: UUID, credential: str, check_rate: Callable[[], None]) -> T
         return turn
 
 
+def renew(visitor_id: UUID) -> None:
+    """Estende a vaga de quem ainda está sendo respondido.
+
+    A vaga já devolvida continua devolvida: a renovação atrasada não a prende de novo.
+    """
+    with Session(get_engine()) as session:
+        session.execute(
+            update(ShareVisitor)
+            .where(ShareVisitor.id == visitor_id, ShareVisitor.running_until.is_not(None))
+            .values(running_until=datetime.now(UTC) + RUNNING_LEASE)
+        )
+        session.commit()
+
+
 def release(visitor_id: UUID) -> None:
     """Devolve a vaga de resposta; a mensagem continua descontada."""
     with Session(get_engine()) as session:

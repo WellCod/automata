@@ -1483,3 +1483,89 @@ def test_exclusao_de_quem_so_participou_apaga_o_resumo_da_sessao_da_thread(
         ]
     assert any("texto da dona" in data for data in kept)
     assert not any("segredo da visita" in data for data in kept)
+
+
+def test_saida_repetida_nao_enche_a_lista_de_pedidos(
+    client: TestClient, fake: FakeProviders
+) -> None:
+    """Acima do limite, a saída espera a retomada, que cumpre todas com um pedido só."""
+    import asyncio
+
+    from app.channels import providers, service
+    from app.data_subjects import subject_hash
+    from app.db import get_engine
+    from app.models.channel import ChannelConversation
+    from app.models.data_subject import DataSubjectRequest
+    from app.rate_limit import MemoryRateLimiter
+
+    channel = _channel(client, "whatsapp", _agent(client, "saída repetida"), WA)
+    sender = "5511900010055"
+    subject = f"whatsapp:{sender}"
+    limiter = MemoryRateLimiter()
+
+    def leave(number: int) -> None:
+        inbound = providers.Inbound(
+            sender=sender,
+            text="SAIR",
+            external_id=f"wamid.sair.{number}",
+            conversation_key=sender,
+            reply_to={"to": sender},
+        )
+        asyncio.run(service.handle(uuid.UUID(channel), [inbound], limiter=limiter))
+
+    def requests() -> int:
+        with Session(get_engine()) as session:
+            return len(
+                session.scalars(
+                    select(DataSubjectRequest).where(
+                        DataSubjectRequest.items.any(subject_hash=subject_hash(subject))
+                    )
+                ).all()
+            )
+
+    for number in range(service.COMMANDS_PER_HOUR + 3):
+        leave(number)
+    assert requests() == service.COMMANDS_PER_HOUR
+
+    for number in range(service.COMMANDS_PER_HOUR, service.COMMANDS_PER_HOUR + 3):
+        _backdate(f"wamid.sair.{number}")
+    asyncio.run(service.retry_stuck())
+    assert requests() == service.COMMANDS_PER_HOUR + 1
+    with Session(get_engine()) as session:
+        left = session.scalars(
+            select(ChannelConversation).where(ChannelConversation.user_id == subject)
+        ).all()
+    assert left == []
+
+
+def test_pedido_de_atendente_acima_do_limite_fica_para_a_retomada(
+    client: TestClient, fake: FakeProviders
+) -> None:
+    import asyncio
+
+    from fastapi import HTTPException
+
+    from app.channels import providers, service
+
+    class CommandLimitReached:
+        """Limitador que só recusa a conta dos pedidos."""
+
+        def check(self, key: str, limit: int, window: int = 60) -> None:
+            if key.startswith("channel-command:"):
+                raise HTTPException(status_code=429)
+
+    channel = _channel(client, "whatsapp", _agent(client, "atendente repetido"), WA)
+    sender = "5511900010056"
+    inbound = providers.Inbound(
+        sender=sender,
+        text="atendente",
+        external_id="wamid.atendente.limite",
+        conversation_key=sender,
+        reply_to={"to": sender},
+    )
+    fake.sent.clear()
+    asyncio.run(service.handle(uuid.UUID(channel), [inbound], limiter=CommandLimitReached()))
+    waiting = _backdate("wamid.atendente.limite")
+    assert (_message_status(waiting), fake.sent) == ("received", [])
+    asyncio.run(service.retry_stuck())
+    assert _message_status(waiting) == "attendant"

@@ -167,7 +167,7 @@ flowchart LR
 
 - **Versão fixa.** O link guarda o id da versão, e membros e etapas que seguem a vigente são fixados na criação. Piso de guardrails, bases e orçamentos continuam os atuais.
 - **Visitante.** A abertura troca o segredo do endereço por um id e um token gerados no servidor. O run usa `share:<link>:<visitante>` como usuário e uma sessão por visitante.
-- **Limites.** A mensagem é descontada com a linha do link travada, antes do run. O custo é o consumo gravado, conferido ao receber a mensagem, antes de cada agente, membro ou etapa e entre as chamadas de ferramenta.
+- **Limites.** A mensagem é descontada com a linha do link travada, antes do run. O custo é o consumo gravado, conferido ao receber a mensagem, antes de cada agente, time ou etapa e entre as chamadas de ferramenta. Num time, líder e membros dividem o saldo ([módulo 10](../10-custo-e-orcamento/README.md#teto-do-link-de-teste)). A vaga de resposta é renovada enquanto a mensagem espera ou roda.
 - **Corte.** Durante a resposta, a API relê o link a cada meio segundo. Revogado, cancela o run e não entrega o texto.
 - **Fora dos números.** `is_conversation`, em `AgentRun` e `UsageEvent`, tira suíte e link das conversas, da satisfação, dos alertas e dos resultados. Consulta nova sobre conversas usa essa condição, e não `eval_run_id`.
 
@@ -213,6 +213,12 @@ flowchart LR
 - **Sintoma:** com o link revogado, uma mensagem já aceita ainda chamava o modelo e gastava.
 - **Causa:** a revogação era conferida ao aceitar a mensagem e depois que o run começava, mas não na saída da fila.
 - **Solução:** link e visitante são conferidos de novo antes de montar o agente.
+- **Onde:** Fase 67.
+
+### Mais de três respostas do mesmo link ao mesmo tempo
+
+- **Causa:** a vaga de cada resposta vencia 4 minutos depois de a mensagem ser aceita, mesmo ainda na fila. Com o processo cheio, a contagem recomeçava, e respostas demais rodavam sobre o mesmo saldo.
+- **Solução:** a vaga é renovada até a resposta terminar. O prazo só vale para o processo que cai.
 - **Onde:** Fase 67.
 
 ### Orçamento do juiz

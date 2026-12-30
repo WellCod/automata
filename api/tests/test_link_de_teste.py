@@ -952,3 +952,53 @@ def test_corte_durante_a_espera_por_vaga_nao_chama_o_modelo(
     monkeypatch.setattr(chat, "_target", lambda turn: built.append(turn) or build(turn))
     assert _say(client, link_id, visitor).status_code == 404
     assert not built and not seen and not _runs(link_id)
+
+
+def test_saldo_do_link_e_um_so_para_o_lider_e_os_membros(client: TestClient) -> None:
+    """Cada um gasta menos que o saldo, mas a soma passa: a ferramenta do membro não roda."""
+    member, _ = _config(client, _with_tools("buscar_cliente"))
+    team, version_id = _config(
+        client, {"model_id": HAIKU, "team": {"members": [{"agent_id": member}]}}, "team"
+    )
+    link_id, secret = _link(client, team, version_id, max_cost_usd=0.1, accepted_tools=[SEARCH])
+    visitor, _ = _enter(client, link_id, secret)
+    # US$ 0,06 por chamada: o líder delega, e a primeira chamada do membro chega a US$ 0,12
+    script.update(member=member, tool=SEARCH, tokens=60_000)
+    _say(client, link_id, visitor).raise_for_status()
+    assert mcp_fake_server.calls == []
+
+
+def test_vaga_do_link_nao_vence_com_a_resposta_na_fila(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import contextlib
+    from collections.abc import AsyncIterator
+
+    from app.models.share import ShareVisitor
+    from app.share import chat, links
+
+    config_id, version_id = _config(client)
+    link_id, secret = _link(client, config_id, version_id)
+    visitor, _ = _enter(client, link_id, secret)
+    still_held: list[bool] = []
+    monkeypatch.setattr(links, "RUNNING_LEASE", timedelta(seconds=1))
+
+    def held() -> bool:
+        with _session() as session:
+            [row] = session.scalars(
+                select(ShareVisitor).where(ShareVisitor.link_id == UUID(link_id))
+            )
+            return row.running_until is not None and row.running_until > datetime.now(UTC)
+
+    @contextlib.asynccontextmanager
+    async def long_queue() -> AsyncIterator[None]:
+        # espera maior que o prazo da vaga
+        await asyncio.sleep(2.5)
+        still_held.append(await asyncio.to_thread(held))
+        yield
+
+    monkeypatch.setattr(chat, "_slot", long_queue)
+    _say(client, link_id, visitor).raise_for_status()
+    assert still_held == [True]
+    # e a vaga volta no fim
+    assert not held()
