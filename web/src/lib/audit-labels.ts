@@ -79,6 +79,7 @@ const LABELS: [RegExp, string][] = [
   [/^GET \/api\/v1\/approvals\/?$/, "Viu as aprovações pendentes"],
   [/^GET \/api\/v1\/me\/data\/requests$/, "Viu os próprios pedidos de dados"],
   [/^GET \/api\/v1\/data-subject/, "Viu dados ou pedidos de titular"],
+  [/^GET \/api\/v1\/conversations\/?$/, "Viu a lista de conversas dos canais"],
   [/^GET \/api\/v1\/conversations\//, "Leu conversa de canal"],
   [/^GET \/sessions\//, "Leu uma conversa"],
   [/^GET (\/api\/v1)?\/memories/, "Viu memórias"],

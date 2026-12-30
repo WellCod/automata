@@ -9,8 +9,10 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from sqlalchemy import delete, func, select, update
 
+from app.models.share import ShareLink
 from app.models.user import PasswordReset, User, UserInvite, UserRole
 from app.repositories.user import UserRepository
+from app.schemas.user import may_have_links
 from app.settings import get_settings
 from app.user_sessions import close_after_cutoff
 
@@ -216,6 +218,13 @@ class UserService:
             # senão quem deixa de ser owner guarda um link de owner para voltar
             self._repo._session.execute(
                 delete(UserInvite).where(UserInvite.created_by == str(user.id))
+            )
+        if not may_have_links(new_role, new_active):
+            # o endereço e a senha do link abrem o agente sem conta nenhuma
+            self._repo._session.execute(
+                update(ShareLink)
+                .where(ShareLink.created_by == str(user.id), ShareLink.revoked_at.is_(None))
+                .values(revoked_at=datetime.now(UTC))
             )
         user.role = new_role
         user.is_active = new_active

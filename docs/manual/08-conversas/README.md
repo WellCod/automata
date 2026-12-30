@@ -277,6 +277,26 @@ Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso
 
 ## 7. Problemas e bugs que resolvemos
 
+### Canal desligado continuava respondendo a fila
+
+- **Sintoma:** o owner desligava o canal no meio de um abuso, e as mensagens que esperavam vaga ainda chamavam o modelo, usavam ferramentas e eram respondidas.
+- **Causa:** o canal era lido uma vez, ao receber a mensagem. Depois da espera, só a situação da conversa era conferida.
+- **Solução:** canal e agente são lidos de novo quando a mensagem sai da fila, também na transcrição de áudio. Com o canal desligado, ela fica `cancelled`. O "SAIR" pendente é cumprido mesmo assim.
+- **Onde:** Fase 67.
+
+### O bot do Slack mencionava o canal inteiro a pedido de alguém
+
+- **Sintoma:** quem fizesse o agente repetir `<!channel>` ou `<https://...|rótulo>` conseguia uma menção geral, ou um link com nome falso, em nome do bot da empresa.
+- **Causa:** o texto do modelo ia ao Slack sem escapar `&`, `<` e `>`, que lá são comandos.
+- **Solução:** o envio escapa os três, e o corte de tamanho não parte um escape. A entrada desfaz o escape que o Slack aplica, para o agente ler `<` e não `&lt;`.
+- **Onde:** Fase 67.
+
+### Sessão aberta durante a troca da chave de identificação
+
+- **Causa:** a sessão era gravada depois de conferir a assinatura com a chave antiga, e a troca só encerrava as que já enxergava. Uma sessão no meio do caminho valia por até 12 horas.
+- **Solução:** a entrada identificada prende a linha do canal antes de ler a chave, e a troca espera por ela. A linha é presa antes de apagar as sessões vencidas, para as duas não se travarem.
+- **Onde:** Fase 67.
+
 ### Um canal cheio parava os outros
 
 - **Sintoma:** algumas conversas longas num canal deixavam WhatsApp, Slack e chat do site esperando, até a mensagem vencer sem resposta.

@@ -41,6 +41,7 @@ Na homologação, o cliente precisa experimentar o agente antes de existir uma c
 - **O segredo e a senha vão no corpo** da abertura. Erro de validação não repete o que foi enviado. A trilha registra a criação e a revogação com os limites, sem segredo, e não registra a conversa do visitante.
 - **Credencial do visitante:** a abertura gera um id e um token no servidor. O painel guarda os dois num cookie `httpOnly`, `SameSite=Strict`, com `Path` só daquele link. O JavaScript da página nunca lê a credencial.
 - **Recusa igual** para link que não existe, vencido, revogado, arquivado ou com segredo errado. A página só diz que há senha para quem já tem o segredo.
+- **Quem cria** (revisão de 2026-12-30): vale a regra da publicação para versão que dispensa confirmação de ferramenta, e o link cai quando a conta de quem o criou é desativada ou perde a edição.
 
 **Limites**
 

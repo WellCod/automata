@@ -1002,3 +1002,70 @@ def test_vaga_do_link_nao_vence_com_a_resposta_na_fila(
     assert still_held == [True]
     # e a vaga volta no fim
     assert not held()
+
+
+def test_link_segue_a_mesma_regra_de_dispensa_da_publicacao(client: TestClient) -> None:
+    """Quem não pode publicar a versão sem confirmação também não a entrega a um visitante."""
+    confirmed = _with_tools("buscar_cliente", confirm=("buscar_cliente",))
+    config_id, _ = _config(client, confirmed)
+    waived = _save(client, config_id, _with_tools("buscar_cliente"))
+    root = f"/api/v1/configs/{config_id}/share-links"
+    body = {"version_id": waived, "title": "Sem confirmação", "accepted_tools": [SEARCH]}
+    editor = _role("editor")
+
+    assert client.post(f"/api/v1/configs/{config_id}/publish", headers=editor).status_code == 403
+    refused = client.post(root, json=body, headers=editor)
+    assert refused.status_code == 403 and "proprietário" in refused.json()["detail"]
+    # a tela já avisa antes de a pessoa preencher o resto
+    preview = client.get(f"{root}/preview", params={"version_id": waived}, headers=editor).json()
+    assert "proprietário" in preview["problem"]
+    assert client.get(root).json() == []
+    assert client.post(root, json=body).status_code == 201
+
+
+def _editor_account() -> tuple[str, dict[str, str]]:
+    """Conta de editor gravada no banco e o cabeçalho dela."""
+    from app.models.user import User, UserRole
+    from app.schemas.user import ROLE_SCOPES
+
+    with _session() as session:
+        user = User(email=f"{uuid4().hex}@exemplo.com", hashed_password=None, role=UserRole.editor)
+        session.add(user)
+        session.commit()
+        return str(user.id), _h(str(user.id), list(ROLE_SCOPES[UserRole.editor]))
+
+
+@pytest.mark.parametrize("change", [{"is_active": False}, {"role": "viewer"}])
+def test_link_cai_com_a_conta_de_quem_criou(client: TestClient, change: dict[str, Any]) -> None:
+    config_id, version_id = _config(client)
+    user_id, headers = _editor_account()
+    root = f"/api/v1/configs/{config_id}/share-links"
+    body = {"version_id": version_id, "title": "Do editor"}
+    created = client.post(root, json=body, headers=headers).raise_for_status().json()
+    secret = created["link"].partition("#")[2]
+    kept_id, kept_secret = _link(client, config_id, version_id)
+    visitor, _ = _enter(client, created["id"], secret)
+
+    client.patch(f"/api/v1/users/{user_id}", json=change).raise_for_status()
+    assert _open(client, created["id"], secret).status_code == 404
+    assert _say(client, created["id"], visitor).status_code == 404
+    listed = {link["id"]: link["status"] for link in client.get(root).json()}
+    assert listed == {created["id"]: "revoked", kept_id: "active"}
+    # o link de outra pessoa continua
+    _enter(client, kept_id, kept_secret)
+
+
+def test_link_nao_nasce_depois_da_desativacao(client: TestClient) -> None:
+    """O pedido que passou pela autorização antes do corte confere a conta de novo."""
+    from app.models.user import User
+    from app.share import links
+
+    config_id, version_id = _config(client)
+    user_id, headers = _editor_account()
+    with _session() as session:
+        # sem o corte de sessão: é a janela entre a autorização e a gravação
+        session.get_one(User, UUID(user_id)).is_active = False
+        session.commit()
+    root = f"/api/v1/configs/{config_id}/share-links"
+    refused = client.post(root, json={"version_id": version_id, "title": "Tarde"}, headers=headers)
+    assert (refused.status_code, refused.json()["detail"]) == (403, links.CREATOR_REFUSED)

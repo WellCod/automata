@@ -836,6 +836,12 @@ async def _answer(
         return False
     if not await asyncio.to_thread(_begin_turn, message_ids, user_id):
         return False
+    # o canal também pode ter sido desligado, ou trocado de agente, durante a espera
+    loaded = await asyncio.to_thread(_load, channel.id)
+    if loaded is None:
+        await asyncio.to_thread(_mark_turn, message_ids, "cancelled", CHANNEL_OFF)
+        return True
+    channel, config = loaded
     asked: list[str] = []
     try:
         await asyncio.to_thread(_welcome, channel, saved.conversation_id, reply)
@@ -910,11 +916,16 @@ async def _answer(
     return True
 
 
-def _load(channel_id: UUID) -> tuple[Channel, AgentConfig] | None:
-    """Canal ligado e o config que responde por ele, fora da sessão."""
+def _load(
+    channel_id: UUID, *, include_disabled: bool = False
+) -> tuple[Channel, AgentConfig] | None:
+    """Canal ligado e o config que responde por ele, fora da sessão.
+
+    `include_disabled` é só para cumprir o que a pessoa pediu antes de o canal ser desligado.
+    """
     with Session(get_engine()) as session:
         channel = session.get(Channel, channel_id)
-        if channel is None or not channel.enabled:
+        if channel is None or not (channel.enabled or include_disabled):
             return None
         config = session.get(AgentConfig, channel.config_id)
         if config is None:
@@ -1178,6 +1189,7 @@ async def drain(channel: Channel, config: AgentConfig, conversation_id: UUID) ->
 STUCK_AFTER = timedelta(minutes=2)
 STUCK_GIVE_UP = timedelta(hours=1)
 RETRYING = "retrying"
+CHANNEL_OFF = "canal desligado antes da resposta"
 
 
 def _claim_stuck(now: datetime) -> list[UUID]:
@@ -1256,7 +1268,8 @@ def _stuck_context(message_id: UUID) -> tuple[Channel, AgentConfig, Accepted] | 
         )
         saved = Saved(conversation.id, conversation.user_id, conversation.status, message.id)
         channel_id = conversation.channel_id
-    loaded = _load(channel_id)
+    # a saída é um pedido de exclusão: desligar o canal não a cancela
+    loaded = _load(channel_id, include_disabled=meta.get("command") == EXIT)
     if loaded is None:
         return None
     return *loaded, Accepted(saved, inbound, meta.get("command"))

@@ -56,7 +56,7 @@ Os casos podem ser escritos à mão, nascer de conversas reais (com dados pessoa
 
 1. Na aba **Versões**, clique em **Criar link de teste** (owner e editor).
 2. Escolha a versão, o título que o visitante vai ver, a validade (até 30 dias), o limite de mensagens, o teto de custo e, se quiser, uma senha.
-3. A tela lista as ferramentas que alteram dados de verdade e pede a confirmação. As que precisam de aprovação ficam fora do link.
+3. A tela lista as ferramentas que alteram dados de verdade e pede a confirmação. As que precisam de aprovação ficam fora do link. A versão que só o owner pode publicar também só ele pode pôr num link.
 4. Copie o endereço: ele não aparece de novo. A senha vai por outro canal.
 5. **Ver conversas** mostra as mensagens, e **Só com comentário** filtra as comentadas. **Virar caso de teste** leva a mensagem à suíte.
 6. **Revogar** corta na hora, inclusive a resposta que estava sendo escrita.
@@ -207,6 +207,18 @@ flowchart LR
 | [0021](../../adr/0021-orcamento-e-alertas.md), [0027](../../adr/0027-controle-do-run.md), [0040](../../adr/0040-liberacao-gradual-de-versao.md) | Avisos nos destinos da instância; checagem de schema; gate também no canário | — |
 
 ## 7. Problemas e bugs que resolvemos
+
+### Link de teste com uma versão que o editor não pode publicar
+
+- **Causa:** publicar, voltar versão e canário recusam ao editor uma versão que dispensa a confirmação de uma ferramenta. Criar o link não conferia essa regra, e a ferramenta rodava sem aprovação a pedido de um visitante.
+- **Solução:** a mesma regra (`require_mcp_version_policy`) vale na criação, e a prévia já mostra o motivo.
+- **Onde:** Fase 67.
+
+### Link que sobrevivia à conta de quem o criou
+
+- **Causa:** desativar a conta encerrava as sessões, mas o endereço e a senha do link abrem o agente sem conta.
+- **Solução:** desativar a conta ou passá-la a leitor revoga os links que ela criou. A criação confere a conta de novo com a linha presa, para o link não nascer logo depois do corte.
+- **Onde:** Fase 67.
 
 ### Link revogado enquanto a mensagem esperava vaga
 

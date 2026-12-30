@@ -40,6 +40,11 @@ ROLE_SCOPES: dict[UserRole, list[str]] = {
 }
 
 
+def may_have_links(role: UserRole, is_active: bool) -> bool:
+    """Se a conta pode ter link de teste no ar: ativa e com papel que edita (ADR-0059)."""
+    return is_active and (role == UserRole.owner or Scope.CONFIGS_WRITE in ROLE_SCOPES[role])
+
+
 class LoginInput(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1)
