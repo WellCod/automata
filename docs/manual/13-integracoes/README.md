@@ -196,6 +196,12 @@ O modo OAuth do MCP (#413) não tem ADR próprio.
 
 ## 7. Problemas e bugs que resolvemos
 
+### Um destino lento parava o webhook de todas as integrações
+
+- **Causa:** o prazo de 10 segundos vale para cada operação de rede. Um servidor que manda um byte por vez nunca o estoura e segurava um dos quatro executores por horas.
+- **Solução:** cada tentativa tem 30 segundos no total, menos que os 2 minutos da reserva da entrega.
+- **Onde:** Fase 67.
+
 ### `/mcp` respondia 500 com token válido
 
 Ver [módulo 09](../09-execucao-e-observabilidade/README.md#o-lifespan-do-agentos-montado-não-rodava) (#158).

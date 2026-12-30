@@ -550,3 +550,32 @@ def test_endereco_da_api(client: TestClient, monkeypatch: pytest.MonkeyPatch) ->
     assert [item["status"] for item in seen] == ["ok", *["unreachable"] * 3]
     assert {item["base_url"] for item in seen} == {"https://api.exemplo.com"}
     assert set(asked) == {"https://api.exemplo.com/health"}
+
+
+@pytest.mark.parametrize("from_queue", [True, False])
+def test_destino_a_conta_gotas_nao_prende_a_entrega(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, from_queue: bool
+) -> None:
+    """O prazo por operação nunca vence se chega um byte por vez: vale o da tentativa inteira."""
+    from app import outbound
+    from tests.test_envio_da_trilha import _raw_server
+
+    def drip(connection: Any) -> None:
+        for byte in b"HTTP/1.1 200 OK\r\nX-A: " + b"a" * 60:
+            connection.sendall(bytes([byte]))
+            time.sleep(0.1)
+
+    assert timedelta(seconds=outbound.DEADLINE_S) < outbound.LEASE
+    monkeypatch.setattr(outbound, "DEADLINE_S", 1.0)
+    issued = issue(client, agent_ids=[publish_agent(client, f"conta-gotas {from_queue}")])
+    _webhook(client, issued["id"], _raw_server(drip), ["run.finished"])
+    started = time.monotonic()
+    if from_queue:
+        now = datetime.now(UTC)
+        _pending(issued["id"], now)
+        assert outbound.deliver_next(now)
+        result = _deliveries(issued["id"])[0].last_result
+    else:
+        result = client.post(_path(issued["id"], "/test"), headers=_owner()).json()["status"]
+    assert result == "erro: ReadTimeout"
+    assert time.monotonic() - started < 4

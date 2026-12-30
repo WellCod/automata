@@ -39,6 +39,9 @@ PENDING, DELIVERED, FAILED = "pending", "delivered", "failed"
 RETRY_WAITS = tuple(timedelta(minutes=minutes) for minutes in (1, 5, 30, 120, 360))
 # prazo de quem reservou a entrega: se o processo cair, outra réplica a retoma
 LEASE = timedelta(minutes=2)
+# prazo da tentativa inteira, menor que o da reserva: um destino que manda um byte por vez
+# nunca estoura o prazo de cada operação e prenderia um dos executores
+DEADLINE_S = 30.0
 # entrega encerrada fica uns dias para conferência e sai
 KEEP_FINISHED = timedelta(days=7)
 WORKERS = 4
@@ -261,6 +264,7 @@ def _send(claimed: _Claimed) -> str:
         claimed.body.encode(),
         attempts=1,
         delivery_id=str(claimed.delivery_id),
+        deadline_s=DEADLINE_S,
     )
 
 
@@ -338,5 +342,10 @@ def send_test(encrypted: str) -> str:
         TEST, {"delivery_id": delivery_id}, "Teste do webhook: a entrega está funcionando."
     )
     return webhook.deliver(
-        webhook.unseal(encrypted), TEST, body, attempts=1, delivery_id=delivery_id
+        webhook.unseal(encrypted),
+        TEST,
+        body,
+        attempts=1,
+        delivery_id=delivery_id,
+        deadline_s=DEADLINE_S,
     )

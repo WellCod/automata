@@ -83,6 +83,12 @@ def _process(
     pending = _begin(saved.message_id, sender)
     if pending is None:
         return False
+    # a espera por vaga pode ter sido longa: o canal pode ter sido desligado nesse meio tempo
+    loaded = service._load(channel.id)
+    if loaded is None:
+        _drop(saved.message_id, "cancelled", service.CHANNEL_OFF)
+        return True
+    channel, config = loaded
     notified = service._welcome(channel, saved.conversation_id, reply_to)
     try:
         # vale só nesta thread, que tem uma cópia do contexto (ADR-0065)
@@ -172,6 +178,19 @@ def _keep_text(channel: Channel, message_id: UUID, text: str) -> None:
         session.commit()
 
 
+def _drop(message_id: UUID, status: str, error: str) -> bool:
+    """Encerra a mensagem sem texto e esquece o áudio; False quando outro já a tratou."""
+    with Session(get_engine()) as session:
+        message = session.get(ChannelMessage, message_id, with_for_update=True)
+        if message is None or message.status != service.TRANSCRIBING:
+            return False
+        message.status = status
+        message.error = error
+        message.meta = service.without_media_id(message)
+        session.commit()
+        return True
+
+
 def _refuse(
     channel: Channel,
     saved: service.Saved,
@@ -179,12 +198,5 @@ def _refuse(
     reason: str,
     answer: str,
 ) -> None:
-    with Session(get_engine()) as session:
-        message = session.get(ChannelMessage, saved.message_id, with_for_update=True)
-        if message is None or message.status != service.TRANSCRIBING:
-            return
-        message.status = "ignored"
-        message.error = f"{NOT_TRANSCRIBED}: {reason}"
-        message.meta = service.without_media_id(message)
-        session.commit()
-    service.deliver(channel, saved.conversation_id, reply_to, answer, "system")
+    if _drop(saved.message_id, "ignored", f"{NOT_TRANSCRIBED}: {reason}"):
+        service.deliver(channel, saved.conversation_id, reply_to, answer, "system")

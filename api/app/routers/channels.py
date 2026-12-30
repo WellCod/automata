@@ -413,8 +413,11 @@ def delete_channel(channel_id: UUID, session: SessionDep) -> Response:
     return Response(status_code=204)
 
 
-def _site_channel_or_409(session: SessionDep, channel_id: UUID) -> Channel:
+def _site_channel_to_change_key(session: SessionDep, channel_id: UUID) -> Channel:
+    """Canal do site com a linha presa: nenhuma sessão abre com a chave que está saindo."""
     channel = _channel_or_404(session, channel_id)
+    # sem travar quem só referencia o canal, como a gravação de mensagens
+    session.refresh(channel, with_for_update={"key_share": True})
     if channel.kind != "web":
         raise HTTPException(status_code=409, detail="Só o chat do site identifica pessoas assim")
     return channel
@@ -426,7 +429,7 @@ def create_identity_key(channel_id: UUID, request: Request, session: SessionDep)
 
     A anterior para de valer na hora, e quem entrou com ela precisa entrar de novo.
     """
-    channel = _site_channel_or_409(session, channel_id)
+    channel = _site_channel_to_change_key(session, channel_id)
     try:
         key = new_identity_key(channel)
     except SecretsKeyMissing as exc:
@@ -440,7 +443,7 @@ def create_identity_key(channel_id: UUID, request: Request, session: SessionDep)
 @router.delete("/{channel_id}/identity-key", status_code=204)
 def delete_identity_key(channel_id: UUID, request: Request, session: SessionDep) -> Response:
     """Desliga a identificação: o chat do site volta a ter só visitantes anônimos."""
-    channel = _site_channel_or_409(session, channel_id)
+    channel = _site_channel_to_change_key(session, channel_id)
     channel.credentials_encrypted = _seal({})
     end_identified(session, channel_id)
     note(request, identity_key="removida")

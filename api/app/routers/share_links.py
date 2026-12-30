@@ -21,6 +21,7 @@ from app.models.feedback import RunFeedback
 from app.models.run import AgentRun
 from app.models.share import ShareLink, ShareVisitor
 from app.repositories.config import ConfigRepository
+from app.routers.configs import require_mcp_version_policy
 from app.schemas.share import (
     LinkStatus,
     ShareComment,
@@ -142,14 +143,21 @@ def list_links(config_id: UUID, session: SessionDep) -> list[ShareLinkResponse]:
 
 
 @router.get("/preview", response_model=ShareLinkPreview)
-def preview_link(config_id: UUID, version_id: UUID, session: SessionDep) -> ShareLinkPreview:
+def preview_link(
+    config_id: UUID, version_id: UUID, request: Request, session: SessionDep
+) -> ShareLinkPreview:
     """Ferramentas que o visitante alcançaria nesta versão, para o aceite antes de criar."""
-    _config_or_404(session, config_id)
+    config = _config_or_404(session, config_id)
     try:
         found = links.preview(session, config_id, version_id)
     except links.LinkProblem as problem:
         raise HTTPException(status_code=problem.status, detail=str(problem)) from problem
-    return ShareLinkPreview(writes=found.writes, removed=found.removed, problem=found.problem)
+    blocked_by = found.problem
+    try:
+        require_mcp_version_policy(request, config, version_id, session)
+    except HTTPException as refusal:
+        blocked_by = str(refusal.detail)
+    return ShareLinkPreview(writes=found.writes, removed=found.removed, problem=blocked_by)
 
 
 @router.post("", response_model=ShareLinkCreated, status_code=201)
@@ -160,6 +168,8 @@ def create_link(
     config = ConfigRepository(session).get_config_to_link(config_id)
     if config is None:
         raise HTTPException(status_code=404, detail="Config não encontrada")
+    # o link põe a versão na mão de quem não tem conta: vale a regra da publicação
+    require_mcp_version_policy(request, config, body.version_id, session)
     try:
         link, secret = links.create(
             session,

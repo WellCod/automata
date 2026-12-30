@@ -58,7 +58,9 @@ SECRET = "segredo-do-prompt-7781"
         # Fase 54: leituras de dado pessoal entram, as de configuração não (COM-07)
         ("GET", "/api/v1/data-subjects/x/inventory", True),
         ("GET", "/api/v1/conversations/c1", True),
-        ("GET", "/api/v1/conversations", False),
+        # a lista traz o telefone e o começo da última mensagem de cada conversa
+        ("GET", "/api/v1/conversations", True),
+        ("GET", "/api/v1/conversations/", True),
         ("GET", "/sessions/s1", True),
         # Agno 3.2.1: os resumos da compactação também são a conversa
         ("GET", "/sessions/s1/compactions", True),

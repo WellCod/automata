@@ -358,6 +358,29 @@ def slack_signature_ok(
 _LEADING_MENTIONS = re.compile(r"^(?:\s*<@[A-Z0-9]+(?:\|[^>]*)?>[\s,:]*)+")
 
 
+# os três caracteres que o Slack reserva para menção, link e aviso ao canal
+_SLACK_ESCAPES = (("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"))
+_CUT_ESCAPE = re.compile(r"&[a-z]*$")
+
+
+def _slack_escape(text: str) -> str:
+    """Texto que o Slack mostra como está, sem virar menção nem link com outro nome.
+
+    Quem conversa pode fazer o agente repetir `<!channel>` ou `<https://...|rótulo>`.
+    """
+    for character, escaped in _SLACK_ESCAPES:
+        text = text.replace(character, escaped)
+    # o corte no tamanho máximo pode cair no meio de um escape
+    return _CUT_ESCAPE.sub("", text[:SLACK_MAX_TEXT])
+
+
+def _slack_unescape(text: str) -> str:
+    # o "&" por último, para "&amp;lt;" voltar a ser o "&lt;" que a pessoa digitou
+    for character, escaped in reversed(_SLACK_ESCAPES):
+        text = text.replace(escaped, character)
+    return text
+
+
 def slack_messages(payload: dict[str, Any]) -> list[Inbound]:
     """Mensagem direta ou menção ao app; mensagem de bot (inclusive a nossa) fica de fora."""
     if payload.get("type") != "event_callback":
@@ -371,7 +394,7 @@ def slack_messages(payload: dict[str, Any]) -> list[Inbound]:
     if not user or not channel:
         return []
     # quem só menciona o app, sem mais nada, ainda recebe resposta
-    text = _LEADING_MENTIONS.sub("", str(text)) or str(text) if text else None
+    text = _slack_unescape(_LEADING_MENTIONS.sub("", str(text)) or str(text)) if text else None
     is_dm = event.get("channel_type") == "im"
     message_ts = event.get("ts")
     thread = str(event.get("thread_ts") or message_ts or "")
@@ -437,7 +460,7 @@ def slack_send(creds: dict[str, str], reply_to: dict[str, str], text: str) -> st
         with _http() as client:
             response = client.post(
                 f"{SLACK_URL}/chat.postMessage",
-                json={**reply_to, "text": _single_star_bold(text)[:SLACK_MAX_TEXT]},
+                json={**reply_to, "text": _slack_escape(_single_star_bold(text))},
                 headers={"Authorization": f"Bearer {creds['bot_token']}"},
             )
     except (httpx.HTTPError, ValueError) as exc:

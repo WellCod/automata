@@ -69,7 +69,7 @@ def is_from_automata(raw_body: bytes, signature: str, secret: str) -> bool:
     return hmac.compare_digest(expected, signature)
 ```
 
-- Responda 2xx em até 10 segundos e processe depois.
+- Responda 2xx em até 10 segundos e processe depois. A tentativa inteira tem no máximo 30 segundos.
 - A entrega é ao menos uma vez e pode chegar fora de ordem. Guarde o `delivery_id` e descarte o repetido.
 - Falha de rede, 5xx, 408 e 429 são repetidos até seis vezes em cerca de oito horas e meia. Outro 4xx encerra a entrega.
 - A URL precisa ser https e pública; redirect não é seguido.

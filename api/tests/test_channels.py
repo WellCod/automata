@@ -1569,3 +1569,136 @@ def test_pedido_de_atendente_acima_do_limite_fica_para_a_retomada(
     assert (_message_status(waiting), fake.sent) == ("received", [])
     asyncio.run(service.retry_stuck())
     assert _message_status(waiting) == "attendant"
+
+
+def _turn_off(channel: str) -> None:
+    from app.db import get_engine
+    from app.models.channel import Channel
+
+    with Session(get_engine()) as session:
+        session.get_one(Channel, UUID(channel)).enabled = False
+        session.commit()
+
+
+def _whatsapp_inbound(sender: str, text: str, external_id: str) -> Any:
+    from app.channels import providers
+
+    return providers.Inbound(
+        sender=sender,
+        text=text,
+        external_id=external_id,
+        conversation_key=sender,
+        reply_to={"to": sender},
+    )
+
+
+def test_canal_desligado_durante_a_espera_nao_chama_o_agente(
+    client: TestClient, fake: FakeProviders, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A mensagem aceita pode esperar vaga por minutos: o canal vale de novo na hora de rodar."""
+    import asyncio
+    from collections.abc import AsyncIterator
+    from contextlib import asynccontextmanager
+
+    from app.channels import service
+    from app.models.channel import ChannelMessage
+
+    agent = _agent(client, "desligado na espera")
+    channel = _channel(client, "whatsapp", agent, WA)
+    sender = "5511900010061"
+    fake.sent.clear()
+
+    @asynccontextmanager
+    async def turned_off_while_waiting(_channel_id: UUID) -> AsyncIterator[None]:
+        await asyncio.to_thread(_turn_off, channel)
+        yield
+
+    monkeypatch.setattr(service, "slot", turned_off_while_waiting)
+    inbound = [_whatsapp_inbound(sender, text, f"wamid.off.{text}") for text in ("oi", "alguém?")]
+    asyncio.run(service.handle(UUID(channel), inbound))
+    assert (_runs(agent), fake.sent) == ([], [])
+    from app.db import get_engine
+
+    with Session(get_engine()) as session:
+        messages = session.scalars(
+            select(ChannelMessage).where(ChannelMessage.channel_id == UUID(channel))
+        ).all()
+        assert [(message.status, message.error) for message in messages] == [
+            ("cancelled", service.CHANNEL_OFF)
+        ] * 2
+
+
+def test_saida_pendente_e_cumprida_com_o_canal_desligado(
+    client: TestClient, fake: FakeProviders
+) -> None:
+    """Desligar o canal não cancela a exclusão que a pessoa já tinha pedido."""
+    import asyncio
+
+    from app.channels import service
+    from app.db import get_engine
+    from app.models.channel import ChannelConversation
+    from tests.test_canais_fila import NothingAllowed
+
+    channel = _channel(client, "whatsapp", _agent(client, "saída com canal desligado"), WA)
+    sender = "5511900010062"
+    inbound = _whatsapp_inbound(sender, "SAIR", "wamid.sair.desligado")
+
+    class CommandLimitReached(NothingAllowed):
+        """Limitador que só recusa a conta dos pedidos: a saída fica para a retomada."""
+
+        def check(self, key: str, *args: Any, **kwargs: Any) -> None:
+            from fastapi import HTTPException
+
+            if key.startswith("channel-command:"):
+                raise HTTPException(status_code=429)
+
+    asyncio.run(service.handle(UUID(channel), [inbound], limiter=CommandLimitReached()))
+    _backdate("wamid.sair.desligado")
+    _turn_off(channel)
+    asyncio.run(service.retry_stuck())
+    with Session(get_engine()) as session:
+        left = session.scalars(
+            select(ChannelConversation).where(ChannelConversation.user_id == f"whatsapp:{sender}")
+        ).all()
+    assert left == []
+
+
+def test_resposta_no_slack_nao_menciona_nem_disfarca_link(fake: FakeProviders) -> None:
+    """O texto do modelo sai como texto: quem manda o que ele repete não ganha a voz do bot."""
+    from app.channels import providers
+
+    providers.slack_send(
+        SLACK, {"channel": "C1"}, "<!channel> **R&D** <https://mal.example|banco.com.br> <@U1>"
+    )
+    assert fake.sent[-1][1]["text"] == (
+        "&lt;!channel&gt; *R&amp;D* &lt;https://mal.example|banco.com.br&gt; &lt;@U1&gt;"
+    )
+
+
+@pytest.mark.parametrize("before", range(5))
+def test_corte_da_resposta_do_slack_nao_quebra_o_escape(fake: FakeProviders, before: int) -> None:
+    import html
+
+    from app.channels import providers
+
+    text = "a" * before + "<" * providers.SLACK_MAX_TEXT
+    providers.slack_send(SLACK, {"channel": "C1"}, text)
+    sent = fake.sent[-1][1]["text"]
+    assert len(sent) <= providers.SLACK_MAX_TEXT
+    assert set(html.unescape(sent).lstrip("a")) == {"<"}
+
+
+def test_mensagem_do_slack_chega_ao_agente_sem_o_escape() -> None:
+    """O Slack manda `<` como `&lt;`: sem desfazer, a resposta mostraria o código."""
+    from app.channels import providers
+
+    event = {
+        "type": "message",
+        "channel_type": "im",
+        "user": "U1",
+        "channel": "D1",
+        "ts": "1.1",
+        "text": "<@U0BOT> P&amp;D: 1 &lt; 2 &amp;lt; 3",
+    }
+    [inbound] = providers.slack_messages({"type": "event_callback", "event": event})
+    assert inbound.text == "P&D: 1 < 2 &lt; 3"

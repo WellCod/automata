@@ -1135,3 +1135,38 @@ def test_resposta_cancelada_segura_a_reserva_ate_terminar(client: TestClient) ->
         session.commit()
     share = budget.reserve(UUID(channel_id), message_ids[1])
     assert share == pytest.approx(8 / budget.RESERVED_FRACTION, abs=0.01)
+
+
+@pytest.mark.parametrize("change", ["rotate", "remove"])
+def test_troca_da_chave_alcanca_a_sessao_que_abria_ao_mesmo_tempo(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """Quem conferiu a assinatura com a chave antiga não escapa do corte dela."""
+    from threading import Thread
+
+    from app.widget import visitors
+
+    channel_id = _channel(client)
+    identity = _sign(_identity_key(client, channel_id), channel_id, "pessoa-1")
+    path = f"/api/v1/channels/{channel_id}/identity-key"
+    changed: list[int] = []
+
+    def change_key() -> None:
+        response = client.post(path) if change == "rotate" else client.delete(path)
+        changed.append(response.status_code)
+
+    worker = Thread(target=change_key)
+    check_person = visitors.person_of
+
+    def key_changes_after_the_check(*args: Any) -> str:
+        person = check_person(*args)
+        worker.start()
+        # sem a trava, a troca termina aqui; com ela, espera a sessão ser gravada
+        worker.join(1)
+        return person
+
+    monkeypatch.setattr(visitors, "person_of", key_changes_after_the_check)
+    visitor, _ = _visitor(client, channel_id, identity)
+    worker.join(10)
+    assert len(changed) == 1 and changed[0] < 300
+    assert _read(client, channel_id, visitor).status_code == 401

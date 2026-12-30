@@ -150,6 +150,11 @@ def enter(session: Session, site: SiteChannel, identity: str | None) -> tuple[Wi
     """Abre a sessão. O id anônimo é sorteado aqui: ninguém escolhe o próprio."""
     channel = site.channel
     now = datetime.now(UTC)
+    if identity is not None:
+        # a chave é lida de novo com a linha presa: a troca espera esta sessão ser gravada e
+        # a encerra, ou esta entrada já vê a chave nova. Vem antes de apagar as vencidas,
+        # que a troca também alcança, para as duas não se esperarem
+        session.refresh(channel, with_for_update={"read": True})
     # nenhuma rotina lê a sessão vencida; a entrada seguinte a leva
     session.execute(delete(WidgetVisitor).where(WidgetVisitor.expires_at < now))
     visitor_id = uuid4()

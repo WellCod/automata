@@ -678,3 +678,27 @@ def test_titular_leva_o_texto_do_audio(client: TestClient, fake: FakeCloud) -> N
     assert exported[0]["messages"][0]["text"] == SPOKEN
     erase(subject)
     assert inventory(subject)["channel_messages"] == 0 and _messages(channel) == []
+
+
+def test_canal_desligado_durante_a_espera_nao_transcreve(
+    client: TestClient, fake: FakeCloud, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collections.abc import AsyncIterator
+    from contextlib import asynccontextmanager
+
+    from app.channels import service
+    from tests.test_channels import _turn_off
+
+    agent, channel = _listening(client, "áudio com canal desligado")
+
+    @asynccontextmanager
+    async def turned_off_while_waiting(_channel_id: uuid.UUID) -> AsyncIterator[None]:
+        await asyncio.to_thread(_turn_off, channel)
+        yield
+
+    monkeypatch.setattr(service, "slot", turned_off_while_waiting)
+    _wa_post(client, channel, _audio_body("5511700000063"))
+    assert fake.downloads == [] and fake.transcriptions == [] and _texts(fake) == []
+    assert _usage(agent) == []
+    [message] = _messages(channel)
+    assert message.status == "cancelled" and "audio" not in (message.meta or {})

@@ -22,12 +22,15 @@ from app.db import get_engine
 from app.evals.real_tools import cited_versions, exposed_tools, payloads
 from app.models.config import AgentConfig, AgentConfigVersion
 from app.models.share import ShareLink, ShareVisitor
+from app.models.user import User
 from app.pricing import missing_prices
 from app.public_route import PublicRefused, digest, matches, new_secret
 from app.schemas.config import ConfigPayload
+from app.schemas.user import may_have_links
 from app.schemas.workflow import LoopNode, StepNode, walk
 from app.share.budget import SHARE_LIMIT_MESSAGE, spent
 
+CREATOR_REFUSED = "Esta conta não pode mais criar links de teste"
 MAX_ACTIVE_LINKS = 20
 MAX_VISITORS = 200
 # respostas ao mesmo tempo no link inteiro: é o que o custo pode passar do teto
@@ -128,6 +131,21 @@ def preview(session: Session, config_id: UUID, version_id: UUID) -> Preview:
     return Preview(writes, removed, None)
 
 
+def _check_creator(session: Session, created_by: str) -> None:
+    """Recusa a conta desativada ou sem edição, presa até o link ser gravado.
+
+    O pedido pode ter passado pela autorização um instante antes do corte da conta, e a
+    revogação dos links dela não alcançaria o que ainda ia nascer.
+    """
+    try:
+        user_id = UUID(created_by)
+    except ValueError:
+        return
+    creator = session.get(User, user_id, with_for_update={"read": True})
+    if creator is not None and not may_have_links(creator.role, creator.is_active):
+        raise LinkProblem(CREATOR_REFUSED, 403)
+
+
 def create(
     session: Session,
     config: AgentConfig,
@@ -171,6 +189,7 @@ def create(
         raise LinkProblem(
             "Confirme as ferramentas que alteram dados de verdade: " + ", ".join(not_accepted), 409
         )
+    _check_creator(session, created_by)
     secret = new_secret()
     link = ShareLink(
         config_id=config.id,

@@ -23,7 +23,7 @@ Token de integração e canal só aceitam agente e time. O integrador que dispar
 
 **No máximo uma vez no canal, ao menos uma vez no webhook.** Uma queda entre reservar e enviar a resposta do canal deixa a mensagem como falha, porque não dá para saber se saiu, e repetir para um cliente é pior. No webhook é o contrário: a entrega repete com o mesmo `delivery_id`, e o destino descarta.
 
-**Fila própria no Postgres.** O evento entra em `integration_delivery` na mesma transação do run ou da passagem. Um executor de quatro threads entrega logo depois, uma por vez para cada integração, e o poller retoma o que sobrou. São seis tentativas em cerca de oito horas e meia; 4xx encerra, menos 408 e 429. O envio, a assinatura e a conferência de endereço são os de `app/evals/webhook.py`. A entrega encerrada sai em sete dias.
+**Fila própria no Postgres.** O evento entra em `integration_delivery` na mesma transação do run ou da passagem. Um executor de quatro threads entrega logo depois, uma por vez para cada integração, e o poller retoma o que sobrou. São seis tentativas em cerca de oito horas e meia; 4xx encerra, menos 408 e 429. O envio, a assinatura e a conferência de endereço são os de `app/evals/webhook.py`. A entrega encerrada sai em sete dias. Cada tentativa tem 30 segundos no total, além dos 10 por operação (revisão de 2026-12-30).
 
 **O que gera evento.** Só o run pedido pela integração: etapa de workflow e caso da suíte não geram. A passagem para atendente avisa as integrações que têm liberado o config do canal.
 

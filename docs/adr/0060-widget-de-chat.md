@@ -55,7 +55,7 @@ As chamadas do `iframe` chegam com a origem do painel. O site é provado assim:
 
 - **Garante,** num navegador comum: outro site não mostra a janela, não lê a resposta e não abre sessão em nome do visitante.
 - **Não garante:** um programa forja o `Referer` e conversa com o agente. Quem segura isso são os limites e o teto.
-- **Sessão já aberta** continua até 12 horas depois de o site sair da lista. Desligar o canal corta todas na hora.
+- **Sessão já aberta** continua até 12 horas depois de o site sair da lista. Desligar o canal corta todas na hora. As mensagens que esperavam vaga são canceladas (revisão de 2026-12-30); a resposta que o modelo já começou ainda termina.
 
 **Enquadramento**
 

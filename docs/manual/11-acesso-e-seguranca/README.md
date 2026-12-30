@@ -46,7 +46,7 @@ Com `PASSWORD_LOGIN=false`, só dá para convidar owner: as outras contas nascem
 
 1. Para criar a conta já com senha, clique em **Novo usuário** e informe o e-mail e o papel. A senha inicial é provisória.
 2. No primeiro acesso, a pessoa é levada a **Trocar senha** antes de qualquer outra tela.
-3. Para mudar o papel ou desativar, edite a linha. A sessão aberta cai na hora.
+3. Para mudar o papel ou desativar, edite a linha. A sessão aberta cai na hora. Desativar, ou passar a leitor, também revoga os links de teste que a pessoa criou.
 4. Só dá para remover uma conta já desativada, e nunca a própria. O último owner ativo não pode ser rebaixado nem desativado.
 
 ### Sessões
@@ -187,7 +187,7 @@ O `/widget.js` é público, com cache de 5 minutos.
 O `AuditMiddleware` (`api/app/audit.py`) grava depois da resposta, sem o corpo da requisição:
 
 - toda escrita, inclusive as nativas do AgentOS, e o continue das aprovações;
-- leituras sensíveis (titulares, memórias, conversas, traces), no máximo uma linha por pessoa e rota a cada 10 minutos. O download da exportação e do comprovante de um titular entra sempre;
+- leituras sensíveis (titulares, memórias, conversas, traces), no máximo uma linha por pessoa e rota a cada 10 minutos. O download da exportação e do comprovante de um titular entra sempre. A lista de conversas dos canais também entra, porque mostra o telefone e o começo da última mensagem;
 - login, SSO e renovação, pela própria rota. Da renovação entram a troca de token e a recusa, com o motivo, e não cada aviso de uso.
 
 Nas ações de produção (publicar, rollback, canário, usuários, piso), a rota acrescenta o antes e o depois. A retenção é de 365 dias (`AUDIT_RETENTION_DAYS`; zero guarda sem limite), e só o owner lê.
