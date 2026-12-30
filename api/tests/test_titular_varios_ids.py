@@ -30,6 +30,8 @@ REQUESTS = "/api/v1/data-subject-requests"
 
 @pytest.fixture(name="api")
 def _api(client: TestClient) -> TestClient:  # noqa: F811
+    # os testes pedem com o mesmo owner: juntos passariam do limite por minuto dele
+    client.app.state.rate_limiter._attempts.clear()  # type: ignore[attr-defined]
     return client
 
 

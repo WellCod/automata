@@ -151,6 +151,8 @@ Para um `end_user`, a consulta, a exportação e a exclusão incluem somente as 
 
 Enquanto a exclusão de um titular não termina, a exportação dele e novas execuções em nome dele respondem 409 (em stream, um evento de erro). A resposta que estava em andamento é cancelada. Tente de novo quando o pedido estiver `done`.
 
+As rotas de titular aceitam 30 chamadas por minuto por integração, e até 10 exportações dela em andamento; acima disso, 429. Repetir uma exportação que ainda não terminou devolve o mesmo `id`.
+
 As rotas acima não mudaram. Para juntar ids da sua integração num pedido só, mande até 10 no corpo:
 
 ```
@@ -190,4 +192,4 @@ O servidor exige `iss`, `aud`, `exp`, `iat`, `sub`, `client_id` e `jti`. O limit
 | 401 | Token inválido, vencido, revogado ou com a sobreposição encerrada |
 | 403 | Recurso não liberado na integração, ou versão específica sem `configs:write` |
 | 409 | Aprovação com tool diferente da pendente, ou exclusão dos dados do titular em andamento |
-| 429 | Limite de execuções por minuto |
+| 429 | Limite de execuções por minuto, de chamadas às rotas de titular ou de exportações em andamento |

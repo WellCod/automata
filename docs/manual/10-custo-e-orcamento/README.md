@@ -113,15 +113,15 @@ O `CostCap` é o primeiro gancho de ferramenta. Antes de cada ferramenta, soma o
 
 ### Teto do link de teste
 
-O link de teste ([módulo 07](../07-testes-e-evals/README.md#link-de-teste)) tem teto próprio, somado em `usage_event.share_link_id`. O saldo vira o teto do run, e um guardrail confere antes de cada agente, membro ou etapa. O mesmo gasto conta no orçamento do agente e no da instância. No **Detalhamento de custos** ele aparece junto do das suítes, e o CSV mensal exclui os dois.
+O link de teste ([módulo 07](../07-testes-e-evals/README.md#link-de-teste)) tem teto próprio, somado em `usage_event.share_link_id`. O saldo vira o teto da resposta, que num time é **um só para o líder e os membros** (`ResponseCap`): antes de cada ferramenta, e delegar é uma ferramenta do líder, a conta soma todos. Um guardrail confere a soma do banco antes de cada agente, time ou etapa. O mesmo gasto conta no orçamento do agente e no da instância. No **Detalhamento de custos** ele aparece junto do das suítes, e o CSV mensal exclui os dois.
 
 ### Teto do chat do site
 
 O canal `web` ([módulo 08](../08-conversas/README.md#chat-do-site)) tem teto mensal obrigatório, somado em `usage_event.channel_id`, com membros, etapas e custos laterais. São três barreiras:
 
-1. **Reserva.** Antes de responder, com a linha do canal travada, a resposta reserva 1/8 do saldo livre, já descontadas as reservas das outras. Juntas, as reservas nunca passam do saldo.
-2. **Teto do run.** O reservado vira o teto por run daquela resposta, conferido antes de cada ferramenta. Vale o menor entre ele e o do agente.
-3. **`ChannelBudgetGuardrail`.** Soma o banco de novo antes de cada agente, membro e etapa. No teto, a pessoa recebe uma frase sem valores.
+1. **Reserva.** Antes de responder, com a linha do canal travada, a resposta reserva 1/8 do saldo livre, já descontadas as reservas das outras. Juntas, as reservas nunca passam do saldo. A resposta cancelada mantém a dela até o run terminar.
+2. **Teto do run.** O reservado vira o teto daquela resposta, conferido antes de cada ferramenta e dividido entre o líder e os membros de um time. Vale o menor entre ele e o do agente.
+3. **`ChannelBudgetGuardrail`.** Soma o banco de novo antes de cada agente, time e etapa. No teto, a pessoa recebe uma frase sem valores.
 
 Modelo sem preço cadastrado é barrado, porque entraria como zero. O gasto conta também no orçamento do agente, no da instância e no por pessoa.
 
@@ -196,9 +196,28 @@ Se o dia tem consumo de origem desconhecida ou a origem comparada tem eventos se
 - **Solução:** a marca do mês só entra quando algum destino recebe. Sem entrega, tenta de novo na hora seguinte.
 - **Onde:** Fase 60.
 
+### O time gastava o saldo mais de uma vez
+
+- **Sintoma:** no chat do site e no link de teste, uma resposta de time podia custar várias vezes o que foi reservado para ela.
+- **Causa:** o teto da resposta era passado inteiro ao líder e a cada membro, e cada um só somava as próprias mensagens. A soma do banco não ajudava: o gasto só é gravado no fim do run.
+- **Solução:** uma conta só (`ResponseCap`), com os runs do líder e dos membros.
+- **Onde:** Fase 67.
+
+### Modelo auxiliar sem preço escapava do bloqueio
+
+- **Causa:** a exigência de preço do orçamento que bloqueia olhava só o modelo principal e os reservas. O resumo da conversa, o de ferramenta e os classificadores gastavam sem contar.
+- **Solução:** `budget_model_ids` devolve todos os modelos que a versão pode chamar. Uma versão com auxiliar sem preço e orçamento bloqueante passa a ser barrada até o preço entrar em `MODEL_PRICES`.
+- **Onde:** Fase 67.
+
+### Resposta cancelada soltava a reserva antes da hora
+
+- **Causa:** a reserva contava só mensagens em `processing`. A cancelada muda de status na hora, mas a chamada ao modelo continua e é cobrada.
+- **Solução:** `cancel_requested` também conta, por até 6 minutos, para o processo que caiu não prender o saldo.
+- **Onde:** Fase 67.
+
 ### Modelo sem preço
 
-O painel sinaliza os modelos sem preço na versão ativa, incluindo os membros de um time e os modelos reserva. Com teto bloqueante, todos os modelos da composição escolhida para o run precisam de preço. Sem teto bloqueante, o custo exibido pode ser parcial.
+O painel sinaliza os modelos sem preço na versão ativa, incluindo os membros de um time, os modelos reserva e os auxiliares: resumo da conversa, resumo de ferramenta e classificadores. Com teto bloqueante, todos os modelos da composição escolhida para o run precisam de preço. Sem teto bloqueante, o custo exibido pode ser parcial.
 
 ### Custo vazio com provedor real
 
@@ -276,7 +295,7 @@ Ver [módulo 02](../02-times/README.md#o-run-do-time-contava-só-o-líder) (#437
 
 ## 8. Limitações conhecidas
 
-- **Estimativa do teto por run:** usa o preço do modelo principal. A estimativa é checada antes de chamadas de ferramentas e fica sem preço para modelos fora da tabela. Reserva, compressão, classificador, HyDE e membros ficam fora dessa estimativa. A checagem de preço do orçamento mensal vale também quando o run não chama ferramentas.
+- **Estimativa do teto por run:** usa o preço do modelo principal. A estimativa é checada antes de chamadas de ferramentas e fica sem preço para modelos fora da tabela. Reserva, compressão, classificador e HyDE ficam fora dessa estimativa. O teto por run da versão vale para cada agente do time; só o saldo do link de teste e do chat do site é dividido entre eles. A checagem de preço do orçamento mensal vale também quando o run não chama ferramentas.
 - **Run interrompido depois de uma retomada:** no agente, a chamada em andamento só entra na estimativa depois de entregar mais texto do que as chamadas terminadas informaram. No time, o membro que retomava e foi interrompido fica de fora.
 - **Time que terminou em erro e é retomado só pelo id:** o que o líder gastou antes do erro é gravado de novo.
 - **Orçamento checado antes do run:** um run longo passa do limite. O cache de 30 segundos é por réplica.
@@ -284,7 +303,7 @@ Ver [módulo 02](../02-times/README.md#o-run-do-time-contava-só-o-líder) (#437
 - **Teto da instância não corta run em andamento**, e o bloqueio com modelo sem preço para os agentes que usam esse modelo.
 - **Cobertura de preço.** O valor parcial do detalhamento representa a soma disponível. Confira os eventos sem preço antes de usar o valor como total do recorte.
 - **Limite por pessoa e orçamento de workflow não reservam valor:** execuções simultâneas leem o mesmo gasto e passam juntas. O excesso é, no máximo, o que já estava rodando, como nos outros orçamentos.
-- **Teto do chat do site:** pode passar por uma chamada ao modelo por resposta em andamento, até `CHANNEL_MAX_CONCURRENT` (8) em cada processo. Em time e workflow, o teto do run vale para cada agente, membro ou etapa, e a soma do banco é refeita entre eles. Resposta à espera de revisão solta a reserva.
+- **Teto do chat do site:** pode passar por uma chamada ao modelo por resposta em andamento, até `CHANNEL_MAX_CONCURRENT` (8) em cada processo. Em time, líder e membros dividem o teto da resposta. Em workflow, ele vale para cada etapa, e a soma do banco é refeita entre elas. Resposta à espera de revisão solta a reserva.
 - **Teto do link de teste:** pode passar pelo custo das chamadas em andamento, até 3 respostas por link.
 - **Integração que pausa antes de gastar:** o consumo depois da aprovação conta no agente e na integração, mas não no limite da pessoa, porque nada gravado até ali diz quem ela é. No canal isso não acontece.
 - **Limite por pessoa depende do integrador:** se ele trocar o `end_user` da mesma pessoa, ela vira outra.
@@ -308,6 +327,7 @@ Ver [módulo 02](../02-times/README.md#o-run-do-time-contava-só-o-líder) (#437
 | `api/tests/test_alertas_com_limite.py` | Padrões de antes, exceção, p95 só das respostas, base parada e MCP sem repetir aviso, réplicas |
 | `api/tests/test_consumo_e_precos_visiveis.py` | Parte de cada membro e tabela de preços com modelo em uso sem preço |
 | `api/tests/test_instance.py` | Teto barra todos os agentes, previsão, avisos uma vez por mês e de novo com teto novo |
+| `api/tests/test_auditoria_custo.py` | Modelos auxiliares na exigência de preço; `/health` com uma leitura por vez |
 | `api/tests/test_run_cost.py`, `test_evals_controle_de_custo.py` | Teto com o Agent de verdade, corte na chamada certa, `stop_reason` |
 | `api/tests/test_alerts.py`, `test_email_destination.py` | Aviso uma vez por janela, destino sem a URL, e-mail sem SMTP |
 | `api/tests/test_reconciliation.py`, `test_migracao_0073_conciliacao.py` | Fatura, cobertura de preço, origem registrada e preservação do histórico |

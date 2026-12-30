@@ -8,6 +8,7 @@ bloqueio vale do seguinte em diante.
 """
 
 import asyncio
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from time import monotonic
@@ -140,13 +141,27 @@ def hard_limit(config: AgentConfig) -> float | None:
 
 
 def budget_model_ids(*payloads: ConfigPayload) -> tuple[str, ...]:
-    """Modelos principais e reserva das versões que podem executar no run."""
-    return tuple(
-        model_id
-        for payload in payloads
-        for model_id in (payload.model_id, *payload.run.fallback_models)
-        if model_id
+    """Modelos que as versões podem chamar no run, sem repetição.
+
+    Entram os auxiliares, que também gastam: resumo da conversa, resumo de ferramenta e
+    classificadores. Sem preço, o gasto deles ficaria fora de um orçamento que bloqueia.
+    """
+    return tuple(dict.fromkeys(model_id for each in payloads for model_id in _model_ids(each)))
+
+
+def _model_ids(payload: ConfigPayload) -> Iterator[str]:
+    guardrails = payload.guardrails
+    conversation = payload.conversation
+    compression = payload.run.compress_tool_results
+    model_ids = (
+        payload.model_id,
+        *payload.run.fallback_models,
+        conversation.summary_model if conversation.compaction else None,
+        compression.model_id if compression else None,
+        guardrails.classifier.model_id if guardrails.classifier else None,
+        guardrails.output.classifier.model_id if guardrails.output.classifier else None,
     )
+    yield from (model_id for model_id in model_ids if model_id)
 
 
 def require_prices(model_ids: tuple[str, ...]) -> None:

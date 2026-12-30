@@ -92,6 +92,10 @@ Conta, por SQL, as tabelas do Agno que têm `user_id` (sessões, runs, memórias
 5. Com vários ids, o arquivo tem um bloco por id em `subjects`. Se um id falha, não há arquivo: cópia incompleta não passa por completa.
 6. O download sanitiza de novo (cobre arquivos antigos). Vencidos os 7 dias, o arquivo e o id em claro somem.
 
+### Limites dos pedidos
+
+Consulta, exportação, exclusão e refazer aceitam 30 chamadas por minuto de quem pede (token, owner ou a própria pessoa em **Meus dados**). Cada um pode ter até 10 exportações em andamento; acima disso, 429. Pedir de novo a mesma exportação antes de ela terminar devolve o pedido que já existe.
+
 ### Exclusão
 
 O pedido é gravado **sem** o id em claro; ele só existe no argumento da tarefa em segundo plano. Com vários ids, cada um é uma transação: a falha de um não desfaz os outros, e o pedido termina `failed` com a situação de cada um. A exclusão invalida as exportações pendentes, em andamento e concluídas do titular. Para um usuário final de integração, o pedido também invalida as exportações da integração inteira e preserva os arquivos individuais dos outros titulares.
@@ -196,6 +200,12 @@ Uma vez por dia, com prazo maior que zero:
 - **Sintoma:** quem abriu a thread escrevia "sair" e as mensagens de todos sumiam. Quem só participou saía, mas o texto dele continuava no resumo da conversa.
 - **Causa:** a conversa e a sessão do agente são de quem abriu a thread, e a exclusão seguia esse dono. A resposta do atendente nem dizia a quem respondia.
 - **Solução:** a exclusão segue o remetente de cada mensagem, e a resposta do atendente é gravada com ele.
+- **Onde:** Fase 67.
+
+### Exportações sem limite
+
+- **Causa:** cada chamada abria um pedido e montava o arquivo na memória da API. Um token com a opção de titular podia ocupar a instância e guardar cópias iguais por 7 dias.
+- **Solução:** limite por minuto, teto de exportações em andamento e reaproveitamento do pedido igual.
 - **Onde:** Fase 67.
 
 ### Cópia feita durante a exclusão

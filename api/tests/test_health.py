@@ -59,6 +59,10 @@ def test_health_com_versao_migration_e_poller(monkeypatch: pytest.MonkeyPatch) -
 
     import app.alerts as alerts
     from alembic import command
+    from app.routers import health
+
+    # o teste lê dois estados em seguida
+    monkeypatch.setattr(health, "CACHE_S", 0)
 
     with PostgresContainer("pgvector/pgvector:pg17") as pg:
         monkeypatch.setenv("DATABASE_URL", pg.get_connection_url().replace("psycopg2", "psycopg"))

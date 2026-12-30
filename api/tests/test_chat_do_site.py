@@ -1101,3 +1101,37 @@ def test_reserva_vira_o_teto_do_run(client: TestClient) -> None:
     _responder(config, str(uuid4()), "whatsapp:5511900000001")
     patched.undo()
     assert caps == [0.25]
+
+
+def test_resposta_cancelada_segura_a_reserva_ate_terminar(client: TestClient) -> None:
+    """O modelo segue rodando depois do pedido de cancelamento: o saldo dela não está livre."""
+    from app.channels import budget, service
+    from app.models.channel import ChannelMessage
+
+    channel_id = _channel(client, web_settings=_settings(monthly_usd=8))
+    message_ids = []
+    for _ in range(2):
+        visitor, _ = _visitor(client, channel_id)
+        _say(client, channel_id, visitor).raise_for_status()
+    now = datetime.now(UTC).timestamp()
+    with _session() as session:
+        first, second = session.scalars(
+            select(ChannelMessage).where(
+                ChannelMessage.channel_id == UUID(channel_id), ChannelMessage.direction == "in"
+            )
+        )
+        first.status = service.CANCEL_REQUESTED
+        first.meta = {**first.meta, budget.RESERVED: 4.0, "processing_since": now}
+        second.status = service.PROCESSING
+        message_ids = [first.id, second.id]
+        session.commit()
+    share = budget.reserve(UUID(channel_id), message_ids[1])
+    assert share == pytest.approx(4 / budget.RESERVED_FRACTION, abs=0.01)
+
+    # um processo que caiu no meio não prende o saldo para sempre
+    with _session() as session:
+        stuck = session.get_one(ChannelMessage, message_ids[0])
+        stuck.meta = {**stuck.meta, "processing_since": now - 3600}
+        session.commit()
+    share = budget.reserve(UUID(channel_id), message_ids[1])
+    assert share == pytest.approx(8 / budget.RESERVED_FRACTION, abs=0.01)

@@ -36,7 +36,9 @@ class NothingAllowed:
     """Limitador que recusa tudo."""
 
     def check(self, key: str, limit: int, window: int = 60) -> None:
-        raise HTTPException(status_code=429)
+        # a conta dos pedidos de saída e de atendente é outra
+        if not key.startswith("channel-command:"):
+            raise HTTPException(status_code=429)
 
 
 def _inbound(sender: str, text: str | None) -> Any:

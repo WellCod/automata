@@ -139,7 +139,7 @@ flowchart LR
 
 - **Log:** uma linha JSON por evento, com `request_id`. Campos de diagnóstico brutos (`error`, `traceback`) são descartados; da exceção sobra só o tipo. Tudo passa pela máscara de dado pessoal.
 - **Request-id:** o `X-Request-ID` do cliente só vale se for `[A-Za-z0-9-]{1,64}`; senão a API gera um.
-- **`/health`:** versão, revisão, migration, banco, Redis e idade do poller. 503 só com o banco fora; `degraded` com Redis fora ou poller parado há mais de 10 minutos.
+- **`/health`:** versão, revisão, migration, banco, Redis e idade do poller. 503 só com o banco fora; `degraded` com Redis fora ou poller parado há mais de 10 minutos. A rota é pública (no painel, `/api/health`), então o estado lido vale por 5 segundos e só uma leitura roda por vez; quem chega durante ela recebe o último estado. Leitura presa por mais de 30 segundos vira 503 com `db: timeout`.
 
 ## 5. Onde está o código
 

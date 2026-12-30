@@ -76,6 +76,8 @@ UNDELIVERED = "failed"
 # pedidos tratados na entrada, na frente do limite e da fila
 EXIT = "exit"
 HUMAN = "human"
+# pedidos de uma pessoa atendidos na hora; os seguintes esperam a retomada do poller
+COMMANDS_PER_HOUR = 5
 # mensagens seguidas da mesma pessoa que viram um turno só
 MAX_BATCH = 20
 # falas do atendente que o agente recebe ao retomar a conversa
@@ -406,12 +408,19 @@ def wants_out(channel: Channel, text: str) -> bool:
     )
 
 
-def _erase_request(channel_id: UUID, user_id: str) -> tuple[UUID, list[str]]:
-    """Registra a exclusão da pessoa e devolve o pedido e todos os ids dela (ADR-0070)."""
+def _erase_request(channel_id: UUID, user_id: str) -> tuple[UUID, list[str]] | None:
+    """Registra a exclusão da pessoa e devolve o pedido e todos os ids dela (ADR-0070).
+
+    None com uma exclusão dela já em andamento: enquanto ela dura, nenhuma mensagem nova da
+    pessoa é gravada, então a mensagem deste pedido também sai nela.
+    """
     from app.data_subjects import new_erase_request
 
     with Session(get_engine()) as session:
         user_ids = identity.with_linked(session, [user_id])
+        # em ordem, como no pedido: cada id segura uma trava até o fim da sessão
+        if all(erase_in_progress(session, each) for each in sorted(user_ids)):
+            return None
         request_id = new_erase_request(session, user_ids, f"channel:{channel_id}", "channel")
         return request_id, user_ids
 
@@ -932,6 +941,21 @@ def _over_limit(limiter: Any, channel_id: UUID, sender: str) -> str | None:
     return None
 
 
+def _repeats_command(limiter: Any, channel_id: UUID, sender: str) -> bool:
+    """Se a pessoa já fez muitos pedidos nesta hora.
+
+    Cada saída cria um pedido de exclusão e apaga em várias tabelas, e a passagem para
+    atendente avisa as integrações: repetidas, enchiam a lista de titulares.
+    """
+    try:
+        limiter.check(
+            f"channel-command:{channel_id}:{sender}", limit=COMMANDS_PER_HOUR, window=3600
+        )
+    except HTTPException:
+        return True
+    return False
+
+
 def without_media_id(message: ChannelMessage) -> dict[str, Any]:
     """O id dá acesso ao áudio na Meta: some assim que ele deixa de ser preciso (ADR-0061)."""
     return {key: value for key, value in (message.meta or {}).items() if key != "audio"}
@@ -1002,7 +1026,14 @@ async def process(channel_id: UUID, accepted: Sequence[Accepted], limiter: Any =
     for item in sorted(accepted, key=lambda entry: entry.command is None):
         saved, inbound = item.saved, item.inbound
         sender = providers.user_id(channel.kind, inbound.sender)
-        # saída e pedido de atendente valem mesmo acima do limite e com o agente ocupado
+        # saída e pedido de atendente valem mesmo acima do limite de mensagens e com o agente
+        # ocupado. O repetido fica gravado, e a retomada o cumpre em minutos: nenhum se perde
+        if (
+            item.command is not None
+            and limiter is not None
+            and await asyncio.to_thread(_repeats_command, limiter, channel.id, inbound.sender)
+        ):
+            continue
         if item.command == EXIT:
             await _exit(channel, saved, inbound.reply_to, sender)
             continue
@@ -1036,7 +1067,13 @@ async def process(channel_id: UUID, accepted: Sequence[Accepted], limiter: Any =
 
 async def _exit(channel: Channel, saved: Saved, reply_to: dict[str, str], sender: str) -> None:
     """Encerra e apaga; vale também com uma pessoa atendendo (ADR-0045)."""
-    request_id, user_ids = await asyncio.to_thread(_erase_request, channel.id, sender)
+    if await asyncio.to_thread(_message_status, saved.message_id) is None:
+        # outra saída da mesma pessoa já apagou esta mensagem com o resto
+        return
+    requested = await asyncio.to_thread(_erase_request, channel.id, sender)
+    if requested is None:
+        return
+    request_id, user_ids = requested
     # só depois de o pedido existir: numa queda antes disso, a retomada o cumpre
     await asyncio.to_thread(_mark, saved.message_id, ANSWERED)
     try:

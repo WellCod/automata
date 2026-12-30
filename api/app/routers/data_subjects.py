@@ -257,6 +257,45 @@ def _note(request: Request, kind: str, digests: list[str]) -> None:
     audit.note(request, kind=kind, subjects=[pseudonym_of_hash(digest) for digest in digests])
 
 
+# por quem pede: painel, token de integração ou a própria pessoa
+REQUESTS_PER_MINUTE = 30
+# exportações pedidas por alguém e ainda não prontas; cada uma monta o arquivo na memória
+MAX_OPEN_EXPORTS = 10
+
+
+def _limit(request: Request) -> None:
+    """Limite por minuto das rotas que varrem os dados do titular ou abrem um pedido."""
+    limiter = getattr(request.app.state, "rate_limiter", None)
+    if limiter is not None:
+        limiter.check(f"data-subject:{_actor(request)}", limit=REQUESTS_PER_MINUTE)
+
+
+def _open_export(session: Session, user_ids: list[str], actor: str) -> DataSubjectRequest | None:
+    """Exportação igual ainda em andamento, para não montar o mesmo arquivo duas vezes.
+
+    429 quando quem pede já tem exportações demais à espera.
+    """
+    open_exports = session.scalars(
+        select(DataSubjectRequest)
+        .where(
+            DataSubjectRequest.kind == "export",
+            DataSubjectRequest.requested_by == actor,
+            DataSubjectRequest.status.in_(("pending", "running")),
+        )
+        .order_by(DataSubjectRequest.created_at)
+    ).all()
+    digests = {subject_hash(user_id) for user_id in user_ids}
+    for open_export in open_exports:
+        if {item.subject_hash for item in open_export.items} == digests:
+            return open_export
+    if len(open_exports) >= MAX_OPEN_EXPORTS:
+        raise HTTPException(
+            status_code=429,
+            detail="Há exportações demais em andamento. Espere uma terminar.",
+        )
+    return None
+
+
 def create_export(
     session: Session,
     user_ids: list[str],
@@ -277,6 +316,10 @@ def create_export(
         raise HTTPException(
             status_code=409, detail="Aguarde a exclusão em andamento para exportar os dados."
         )
+    same_export = _open_export(session, user_ids, actor)
+    # o pedido refeito aponta para o original, então é sempre um pedido próprio
+    if same_export is not None and retry is None:
+        return same_export
     subject_request = build_request("export", user_ids, actor, source, retry)
     session.add(subject_request)
     session.commit()
@@ -389,6 +432,7 @@ def _download(request: Request, export_request: DataSubjectRequest | None) -> Re
 @router.get("/data-subjects/{user_id}", response_model=SubjectInventory)
 def get_subject(user_id: str, request: Request) -> SubjectInventory:
     """Quanto de cada tipo de dado existe do titular, sem o conteúdo."""
+    _limit(request)
     _own_subject(request, user_id)
     counts = inventory(user_id)
     return SubjectInventory(user_id=user_id, counts=counts, total=sum(counts.values()))
@@ -402,6 +446,7 @@ def get_subject(user_id: str, request: Request) -> SubjectInventory:
 def export_subject(
     user_id: str, session: SessionDep, request: Request, background: BackgroundTasks
 ) -> DataSubjectRequestResponse:
+    _limit(request)
     _own_subject(request, user_id)
     actor = _actor(request)
     _note(request, "export", [subject_hash(user_id)])
@@ -425,6 +470,7 @@ def erase_subject(
     request: Request,
     background: BackgroundTasks,
 ) -> DataSubjectRequestResponse:
+    _limit(request)
     _own_subject(request, user_id)
     if body.confirm != user_id:
         raise HTTPException(status_code=422, detail="Repita o id do titular para confirmar")
@@ -451,6 +497,7 @@ class SubjectIdsInput(BaseModel):
 @router.post("/data-subjects/inventory", response_model=SubjectsInventory)
 def get_subjects(body: SubjectIdsInput, session: SessionDep, request: Request) -> SubjectsInventory:
     """Consulta de vários ids da mesma pessoa, cada um com as próprias contagens."""
+    _limit(request)
     user_ids = with_linked(session, _checked_ids(request, body.user_ids))
     _note(request, "inventory", [subject_hash(user_id) for user_id in user_ids])
     subjects = []
@@ -475,6 +522,7 @@ def create_request(
     body: SubjectRequestInput, session: SessionDep, request: Request, background: BackgroundTasks
 ) -> DataSubjectRequestResponse:
     """Um pedido para todos os ids da mesma pessoa."""
+    _limit(request)
     user_ids = _checked_ids(request, body.user_ids)
     _note(request, body.kind, [subject_hash(user_id) for user_id in user_ids])
     if body.kind == "erase" and {item.strip() for item in body.confirm or []} != set(user_ids):
@@ -550,6 +598,7 @@ def retry_request(
     body: RetryInput | None = None,
 ) -> DataSubjectRequestResponse:
     """Refaz o pedido que falhou ou a exportação vencida, sem digitar o id de novo."""
+    _limit(request)
     purge_expired(session)
     original = _find(session, request_id, _visible(request), lock=True)
     known = [user_id.strip() for user_id in (body.user_ids if body else [])]
@@ -597,6 +646,7 @@ class MeEraseInput(BaseModel):
 @me_router.get("", response_model=SubjectInventory)
 def my_inventory(request: Request) -> SubjectInventory:
     user_id = _me(request)
+    _limit(request)
     counts = inventory(user_id)
     return SubjectInventory(user_id=user_id, counts=counts, total=sum(counts.values()))
 
@@ -606,6 +656,7 @@ def my_export(
     session: SessionDep, request: Request, background: BackgroundTasks
 ) -> DataSubjectRequestResponse:
     user_id = _me(request)
+    _limit(request)
     return _response(create_export(session, [user_id], user_id, "self", background))
 
 
@@ -614,6 +665,7 @@ def my_erase(
     body: MeEraseInput, session: SessionDep, request: Request, background: BackgroundTasks
 ) -> DataSubjectRequestResponse:
     user_id = _me(request)
+    _limit(request)
     user = session.get(User, UUID(user_id)) if _is_uuid(user_id) else None
     if user is None or body.confirm.strip().lower() != user.email.lower():
         raise HTTPException(status_code=422, detail="Repita o seu e-mail para confirmar")
@@ -654,6 +706,7 @@ def my_retry(
 ) -> DataSubjectRequestResponse:
     """Refaz um pedido da própria pessoa; o id é o da sessão dela."""
     user_id = _me(request)
+    _limit(request)
     purge_expired(session)
     original = _find(session, request_id, _own_requests(user_id), lock=True)
     return _response(_retry(session, request, original, [user_id], background))
