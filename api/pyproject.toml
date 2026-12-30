@@ -6,7 +6,7 @@ dependencies = [
     "agno[os,mcp]==3.3.0",
     "anthropic>=2.23.0",
     "openai>=3.74.1",
-    "psycopg[binary]>=3.3.10",
+    "psycopg[binary]>=3.3.11",
     "alembic>=1.14",
     "pydantic-settings>=2.16.4",
     "cryptography>=51.0.1",
