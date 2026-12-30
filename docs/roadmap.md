@@ -2312,7 +2312,8 @@ Auditoria do que entrou em 2026-12-23 (#540 a #555): 33 achados, nenhum alto, 3 
 - [x] **PR A — `fix(security)`: os três médios (#562).** Texto da conversa conferido pela sessão e pela pessoa do run, limite diário por rede no chat do site e vagas de resposta divididas entre os canais. Fecha também o limite por IPv6 do chat do site.
 - [x] **PR B — `fix(security)`: conta e sessão (#563).** Espera do login por rede conhecida, links de senha anulados no corte de sessão, convite de quem reenviou, limites por rede e escritas em contas conferidas no banco.
 - [x] **PR C — `fix(security)`: dados do titular (#564).** Exclusão que espera os runs em andamento, thread do Slack com várias pessoas, exportação recusada durante a exclusão e sem quem aprovou.
-- [ ] **PRs seguintes — achados baixos, por assunto:** custo e limites, canais e integração. O detalhe de cada um entra no PR que o corrige.
+- [ ] **PR D — `fix(security)`: custo e limites (#565).** Teto da resposta dividido entre líder e membros, preço exigido também dos modelos auxiliares, reserva mantida na resposta cancelada e limites nos pedidos de saída, nas rotas do titular e no `/health`.
+- [ ] **PR seguinte — achados baixos:** canais, link de teste e integração. O detalhe de cada um entra no PR que o corrige.
 
 ## Fase 68 — WhatsApp numa conta real
 
