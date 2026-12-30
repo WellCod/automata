@@ -4,6 +4,9 @@ bootstrap:
 dev:
     docker compose -f docker-compose.yml -f docker-compose.dev.yml up
 
+dev-whatsapp:
+    WHATSAPP_API_URL=http://whatsapp-simulator:9020 docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile simulator up
+
 dev-web:
     pnpm --filter web dev
 

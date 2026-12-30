@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     mcp_secrets_previous_key: str | None = Field(default=None, repr=False)
     # Hosts liberados da checagem de rede interna (separados por vírgula)
     mcp_allowed_hosts: str = ""
+    # Origem do simulador da Cloud API (ADR-0070); vazia fala com a Meta. Só em desenvolvimento
+    whatsapp_api_url: str = ""
     # URL pública da API, usada para montar o endereço do /mcp nas integrações
     public_base_url: str | None = None
     # OAuth do servidor /mcp. Qualquer configuração do provedor ativa o modo exclusivo.
@@ -107,6 +109,21 @@ class Settings(BaseSettings):
     voyage_api_key: str | None = Field(default=None, repr=False)
     knowledge_max_upload_mb: int = 20
     knowledge_allowed_extensions: str = "pdf,docx,md,txt,csv,json"
+
+    @model_validator(mode="after")
+    def validate_whatsapp_api_url(self) -> Self:
+        """Recusa subir com outro provedor fora do desenvolvimento.
+
+        O endereço recebe o token do canal e o texto das conversas, e sai para a rede interna.
+        """
+        if not self.whatsapp_api_url:
+            return self
+        if not self.docs_enabled:
+            raise ValueError("WHATSAPP_API_URL só vale com APP_ENV=development")
+        if not re.fullmatch(r"https?://[A-Za-z0-9.-]+(:\d{1,5})?/?", self.whatsapp_api_url):
+            raise ValueError("WHATSAPP_API_URL deve ter só a origem, como http://host:9020")
+        self.whatsapp_api_url = self.whatsapp_api_url.rstrip("/")
+        return self
 
     @model_validator(mode="after")
     def validate_mcp_oauth(self) -> Self:

@@ -14,15 +14,17 @@ from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import httpx
 
 from app.mcp.egress import guarded_client
+from app.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
 # a Meta desliga cada versão uns dois anos depois da seguinte; esta vale até 29/07/2028
-GRAPH_URL = "https://graph.facebook.com/v25.0"
+GRAPH_VERSION = "v25.0"
 SLACK_URL = "https://slack.com/api"
 # fora das 24 horas depois da última mensagem do contato, a Meta só aceita modelo aprovado
 WINDOW_CLOSED_CODE = 131047
@@ -118,8 +120,14 @@ def _event_time(value: Any) -> datetime | None:
         return None
 
 
+def graph_url() -> str:
+    """Endereço da Graph API; em desenvolvimento pode ser o do simulador."""
+    return f"{get_settings().whatsapp_api_url or 'https://graph.facebook.com'}/{GRAPH_VERSION}"
+
+
 def _http() -> httpx.Client:
-    return guarded_client(timeout=TIMEOUT_S)
+    simulator = urlsplit(get_settings().whatsapp_api_url).hostname
+    return guarded_client(timeout=TIMEOUT_S, trusted_host=simulator)
 
 
 def _hmac_ok(secret: str, message: bytes, expected: str) -> bool:
@@ -306,7 +314,7 @@ def _whatsapp_post(
     try:
         with _http() as client:
             response = client.post(
-                f"{GRAPH_URL}/{creds['phone_number_id']}/messages",
+                f"{graph_url()}/{creds['phone_number_id']}/messages",
                 json=payload,
                 headers={"Authorization": f"Bearer {creds['access_token']}"},
             )

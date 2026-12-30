@@ -45,6 +45,7 @@ pnpm --filter web dev
 - A API fica em `127.0.0.1:8000`, com o código montado e `--reload`.
 - **Mudou dependência:** `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build -V api`. Só `-V` não basta, porque o volume do venv é recriado a partir da imagem antiga.
 - **Sem chave de LLM:** `DEMO_REPLAY=true` no mesmo comando.
+- **WhatsApp sem conta na Meta:** `just dev-whatsapp` e `http://localhost:9020` ([passo a passo](../08-conversas/README.md#whatsapp-sem-conta-na-meta)).
 - **Tipos do painel:** `node web/scripts/gen-api.mjs` depois de mudar a API.
 - **Seed:** `docker exec -e SEED_OWNER_EMAIL -e SEED_OWNER_PASSWORD automata-api-1 python scripts/seed.py full`, com a senha pelo ambiente, nunca na linha de comando.
 
@@ -79,7 +80,7 @@ scripts/instance.sh doctor
 | Arquivo | Uso |
 |---|---|
 | `docker-compose.yml` | Produção: imagens do GHCR por `AUTOMATA_VERSION`, `.env` inteiro na API, painel em `127.0.0.1`, limites de CPU e memória, log limitado |
-| `docker-compose.dev.yml` | Override de dev: imagem local, código montado, painel em contêiner só com `--profile docker-web`, worker só com `--profile worker` |
+| `docker-compose.dev.yml` | Override de dev: imagem local, código montado, painel em contêiner só com `--profile docker-web`, worker só com `--profile worker`, [simulador do WhatsApp](../08-conversas/README.md#whatsapp-sem-conta-na-meta) só com `--profile simulator` |
 | `docker-compose.demo.yml` | Demo com `DEMO_REPLAY=true` fixo, painel em `127.0.0.1` e HTTPS com `--profile tls` |
 
 O `.env` inteiro chega à API por `env_file`, e um teste garante que toda variável do `Settings` está no `.env.example`.

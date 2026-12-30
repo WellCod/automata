@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulador do WhatsApp</title>
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#d4d8de, #3a4048); --muted: light-dark(#56606c, #a4adb8);
+    --panel: light-dark(#f5f6f8, #1b1f24); --accent: light-dark(#1f5fbf, #7fb0ff); --mine: light-dark(#dbe8fb, #203a5e); }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, sans-serif; }
+  header, main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 20px; margin: 0; } h2 { font-size: 15px; margin: 0 0 8px; }
+  p { margin: 4px 0; } .muted { color: var(--muted); }
+  main { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 16px; align-items: start; }
+  section { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 16px; }
+  label { display: block; margin: 8px 0 2px; } label.check { display: flex; gap: 8px; align-items: center; }
+  input:not([type=checkbox]), select { width: 100%; padding: 7px 9px; font: inherit; border: 1px solid var(--line); border-radius: 6px; }
+  button { font: inherit; padding: 7px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: inherit; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  dl { margin: 0; } dt { color: var(--muted); } dd { margin: 0 0 6px; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+  #contacts button { display: block; width: 100%; text-align: left; margin-bottom: 6px; }
+  #contacts button[aria-pressed=true] { border-color: var(--accent); }
+  #messages { height: 380px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 4px; }
+  .message { max-width: 75%; padding: 8px 10px; border-radius: 8px; background: var(--panel); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .message.customer { align-self: flex-end; background: var(--mine); }
+  .message footer { font-size: 13px; color: var(--muted); display: flex; gap: 6px; align-items: center; white-space: normal; }
+  .message footer button { padding: 2px 6px; min-height: 24px; min-width: 24px; }
+  .row { display: flex; gap: 8px; align-items: end; margin-top: 8px; flex-wrap: wrap; } .row > .grow { flex: 1; min-width: 160px; }
+  #notice { min-height: 1.5em; color: light-dark(#a32020, #ff9d9d); }
+  #events { margin: 0; padding-left: 18px; max-height: 160px; overflow-y: auto; }
+  @media (max-width: 800px) { main { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Simulador do WhatsApp</h1>
+  <p class="muted">Você é o cliente. Nada sai desta máquina, e tudo some quando o simulador reinicia.</p>
+  <p id="notice" role="status"></p>
+</header>
+<main>
+  <div>
+    <section>
+      <h2>1. Credenciais para o canal</h2>
+      <dl id="credentials"></dl>
+      <p class="muted">O token de verificação é você quem escolhe no canal.</p>
+    </section>
+    <section>
+      <h2>2. Webhook</h2>
+      <p id="webhook" class="muted"></p>
+      <form id="webhook-form">
+        <label for="path">Endereço que o canal mostra</label>
+        <input id="path" required autocomplete="off">
+        <label for="verify">Token de verificação</label>
+        <input id="verify" required autocomplete="off">
+        <div class="row"><button>Verificar e ligar</button></div>
+      </form>
+    </section>
+    <section>
+      <h2>3. Clientes</h2>
+      <div id="contacts"></div>
+      <form id="contact-form">
+        <label for="name">Nome</label>
+        <input id="name" required maxlength="80" autocomplete="off">
+        <label for="phone">Telefone, com país e DDD</label>
+        <input id="phone" required pattern="[0-9]{8,15}" inputmode="numeric" placeholder="5511900000001" autocomplete="off">
+        <label class="check"><input id="hides" type="checkbox"> Não mostra o telefone</label>
+        <div class="row"><button>Criar cliente</button></div>
+      </form>
+    </section>
+  </div>
+  <div>
+    <section>
+      <h2 id="title">Conversa</h2>
+      <div id="messages" tabindex="0" aria-label="Mensagens" aria-live="polite"></div>
+      <form id="write" class="row">
+        <div class="grow"><label for="text">Mensagem do cliente</label>
+        <input id="text" required maxlength="4096" autocomplete="off"></div>
+        <button>Enviar</button>
+      </form>
+      <div class="row">
+        <div class="grow"><label for="outcome">O que acontece com as respostas</label>
+          <select id="outcome">
+            <option value="read">São entregues e lidas</option>
+            <option value="delivered">São entregues e não lidas</option>
+            <option value="failed">Falham depois de aceitas</option>
+            <option value="refused">São recusadas na hora</option>
+          </select></div>
+        <button id="close-window" type="button">Fechar a janela de 24 h</button>
+        <button id="toggle-phone" type="button">Esconder o telefone</button>
+      </div>
+      <p id="window" class="muted"></p>
+    </section>
+    <section>
+      <h2>Webhooks enviados</h2>
+      <ul id="events" class="muted"></ul>
+    </section>
+  </div>
+</main>
+<script>
+const element = (id) => document.getElementById(id);
+const STATUS = { accepted: "aceita", sent: "enviada", delivered: "entregue", read: "lida", failed: "falhou" };
+let state = null;
+let selected = null;
+
+async function call(method, path, body) {
+  const response = await fetch(path, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (response.ok) { element("notice").textContent = ""; return response.json(); }
+  const problem = await response.json().catch(() => ({}));
+  const detail = typeof problem.detail === "string" ? problem.detail : "Confira os campos.";
+  element("notice").textContent = detail;
+  throw new Error(detail);
+}
+
+function create(tag, text, className = "") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = className;
+  return node;
+}
+
+function contact() { return state.contacts.find((known) => known.bsuid === selected); }
+
+// ação de um botão ou formulário: o erro já aparece no aviso do topo
+async function act(work) {
+  try { await work(); await refresh(); } catch (error) { console.warn(error.message); }
+}
+
+function drawMessages(person) {
+  const box = element("messages");
+  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  box.replaceChildren(...(person?.messages ?? []).map((message) => {
+    const bubble = create("div", message.text, `message ${message.side}`);
+    if (message.side === "business") {
+      const footer = create("footer", STATUS[message.status] ?? message.status);
+      for (const [emoji, label] of [["👍", "Reagir com positivo"], ["👎", "Reagir com negativo"], ["", "Tirar a reação"]]) {
+        const button = create("button", emoji || "×");
+        button.type = "button";
+        button.setAttribute("aria-label", label);
+        button.onclick = () => act(() => call("POST", `/simulator/contacts/${selected}/reactions`, { message_id: message.id, emoji }));
+        footer.append(button);
+      }
+      bubble.append(footer);
+    }
+    return bubble;
+  }));
+  if (atEnd) box.scrollTop = box.scrollHeight;
+}
+
+function draw() {
+  element("credentials").replaceChildren(...Object.entries(state.credentials).flatMap(
+    ([name, value]) => [create("dt", name), create("dd", value)]));
+  element("webhook").textContent = state.webhook ? `Ligado em ${state.webhook}` : "Ainda não ligado.";
+  element("contacts").replaceChildren(...state.contacts.map((known) => {
+    const button = create("button", `${known.name} · ${known.phone}${known.hides_phone ? " (escondido)" : ""}`);
+    button.type = "button";
+    button.setAttribute("aria-pressed", String(known.bsuid === selected));
+    button.onclick = () => { selected = known.bsuid; draw(); };
+    return button;
+  }));
+  const person = contact();
+  element("title").textContent = person ? `Conversa de ${person.name}` : "Crie ou escolha um cliente";
+  for (const control of document.querySelectorAll("#write input, #write button, #outcome, #close-window, #toggle-phone"))
+    control.disabled = !person;
+  element("window").textContent = person
+    ? (person.window_open ? "Janela de 24 horas aberta." : "Janela de 24 horas fechada: só modelo de mensagem chega.") : "";
+  if (person) {
+    element("outcome").value = person.outcome;
+    element("toggle-phone").textContent = person.hides_phone ? "Mostrar o telefone" : "Esconder o telefone";
+  }
+  drawMessages(person);
+  element("events").replaceChildren(...state.events.toReversed().map((event) => create("li", event)));
+}
+
+let drawn = "";
+async function refresh() {
+  const response = await fetch("/simulator/state");
+  const text = await response.text();
+  state = JSON.parse(text);
+  // redesenhar sem mudança tiraria o foco do botão que a pessoa está usando
+  if (text + selected === drawn) return;
+  drawn = text + selected;
+  draw();
+}
+
+element("webhook-form").onsubmit = (event) => { event.preventDefault(); act(() =>
+  call("PUT", "/simulator/webhook", { path: element("path").value, verify_token: element("verify").value })); };
+element("contact-form").onsubmit = (event) => { event.preventDefault(); act(async () => {
+  const created = await call("POST", "/simulator/contacts", {
+    name: element("name").value, phone: element("phone").value, hides_phone: element("hides").checked });
+  selected = created.bsuid;
+  event.target.reset();
+}); };
+element("write").onsubmit = (event) => { event.preventDefault(); act(async () => {
+  await call("POST", `/simulator/contacts/${selected}/messages`, { text: element("text").value });
+  event.target.reset();
+}); };
+const change = (body) => act(() => call("PATCH", `/simulator/contacts/${selected}`, body));
+element("outcome").onchange = (event) => change({ outcome: event.target.value });
+element("close-window").onclick = () => change({ close_window: true });
+element("toggle-phone").onclick = () => change({ hides_phone: !contact().hides_phone });
+
+refresh();
+setInterval(() => refresh().catch(() => { element("notice").textContent = "O simulador não respondeu."; }), 1500);
+</script>
+</body>
+</html>

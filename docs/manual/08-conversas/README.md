@@ -44,6 +44,18 @@ Na primeira mensagem do canal, o cliente é avisado de que fala com uma IA. Escr
 4. Clique em **Testar** para conferir a credencial sem mandar mensagem.
 5. No provedor, aponte o webhook para `https://<painel>/hooks/channels/<id do canal>`.
 
+### WhatsApp sem conta na Meta
+
+O simulador atende o canal no lugar da Meta e dá uma tela para escrever como cliente. Só existe no ambiente de desenvolvimento.
+
+1. Suba com `just dev-whatsapp`, ou ponha `WHATSAPP_API_URL=http://whatsapp-simulator:9020` no `.env` e acrescente `--profile simulator` ao comando de desenvolvimento.
+2. Abra `http://localhost:9020`. A tela mostra as credenciais fixas do número simulado.
+3. No painel, crie o canal de WhatsApp com elas e escolha um token de verificação qualquer. **Testar** responde com o número "(simulador)".
+4. Na tela do simulador, cole o endereço do webhook que o canal mostra e o mesmo token.
+5. Crie um cliente, com ou sem telefone visível, e escreva.
+
+Em cada cliente dá para escolher o que acontece com as respostas (lidas, só entregues, falham depois, recusadas na hora), fechar a janela de 24 horas e reagir a uma mensagem. A conta simulada tem um modelo aprovado, `pedido_a_caminho`.
+
 ### Chat no site
 
 Em **Novo canal**, escolha **Chat no site**: endereços do site, aparência, limites e teto do mês. Salve e cole o trecho nas páginas. O passo a passo, com o CSP e a identificação de quem fez login, está em [`docs/chat-no-site.md`](../../chat-no-site.md).
@@ -146,6 +158,12 @@ Quem tem nome de usuário no WhatsApp pode esconder o telefone da empresa. A men
 - A resposta usa o que a última mensagem trouxe: `to` com o telefone, ou `recipient` com o id.
 - Consulta, exportação e exclusão do titular alcançam as duas identidades, seja qual for a informada. "SAIR" também. A ligação sai na exportação, é apagada na exclusão e vence com a retenção.
 
+### Simulador do WhatsApp
+
+`WHATSAPP_API_URL` troca a origem da Graph API nas quatro chamadas do canal (envio, teste, modelos e consulta da mídia). O endereço recebe o token e o texto das conversas, então a API **não sobe** com ele fora de `APP_ENV=development`. O host dele sai sem a conferência de rede interna, e só no cliente do canal: MCP, webhooks e conectores seguem barrados.
+
+O simulador é um processo à parte, com tudo em memória. Assina os eventos como a Meta, manda um por segundo e segue os formatos da referência de 2026-12-30: quem esconde o telefone não aparece com ele em campo nenhum, e o evento de falha vai sem `contacts`. Ele só manda webhook para `/hooks/channels/<id>` da API do próprio compose.
+
 ### Áudio vira texto
 
 ```mermaid
@@ -247,6 +265,7 @@ Cliente esperando além de `PENDING_ALERT_MINUTES` (15 por padrão) gera o aviso
 | Retenção e rotas de memória | `api/app/agents/memory_admin.py`, `api/app/routers/memories.py` |
 | Schemas | `api/app/schemas/config.py` (`ConversationSettings`, `MemorySettings`) |
 | Canal: provedores e envio | `api/app/channels/providers.py` |
+| Simulador da Cloud API (desenvolvimento) | `api/scripts/whatsapp_simulator/` (`server.py`, `page.html`) |
 | Canal: processamento, passagem, saída | `api/app/channels/service.py` |
 | Canal: resposta depois da revisão | `api/app/channels/reviews.py` |
 | Dias de conversa e atendente | `api/app/channels/activity.py`, `api/app/models/channel_activity.py` |
@@ -482,13 +501,14 @@ O prazo também podia vencer durante a montagem do agente. A reserva da mensagem
 - **Encerrar não abre conversa nova:** a próxima mensagem volta ao agente com a mesma sessão e o mesmo histórico. Só "SAIR" apaga.
 - **Quem troca de número vira pessoa nova:** o BSUID muda junto, e juntar por engano entregaria o histórico de alguém a outra pessoa. O mesmo vale entre empresas com portfólios diferentes na Meta.
 - **Conversa anterior à ligação:** se a pessoa já conversou pelo telefone e a primeira mensagem depois da atualização chega sem ele, não há como saber que é ela, e a conversa começa de novo.
-- **Versão da Graph API:** `GRAPH_URL` usa a v25.0, que a Meta mantém até 2028-07-29. Depois do prazo as chamadas passam sozinhas à versão seguinte.
+- **Versão da Graph API:** `GRAPH_VERSION` usa a v25.0, que a Meta mantém até 2028-07-29. Depois do prazo as chamadas passam sozinhas à versão seguinte.
 - **Áudio só do WhatsApp e só gravação de voz** (ogg): arquivo mp3 ou m4a, imagem e documento recebem o "só texto". Teto de 2 MB e 5 minutos.
 - **"Sair" falado acima do limite** de mensagens não é ouvido: o áudio nem é transcrito.
 - **Queda durante a transcrição:** a OpenAI pode ter cobrado um áudio cujo custo não foi gravado. A pessoa recebe o pedido para escrever.
 - **Workflow decidido depois da janela de 24 horas:** a resposta falha. Só o atendente manda modelo.
 - **Modelos do WhatsApp:** até 1.000 lidos por conta, sem mídia nem variável em botão. O que a Meta cobra pelo envio não entra no custo.
 - **Nada conferido com conta real:** o host da mídia e o formato dos modelos vêm da documentação da Meta de 2026-12-23.
+- **O simulador não é prova:** repete o que a documentação diz, não o que a Meta faz. Não tem áudio, imagem, botão nem cobrança, não reenvia webhook que falhou, e esquece tudo ao reiniciar. Que a janela fechada chega como falha depois do aceite é suposição: a referência não diz.
 - **Chat do site aberto a programas:** a lista de sites não segura um cliente HTTP forjado, e o visitante anônimo recomeça como outro. O teto do canal é o que limita o gasto.
 - **Resposta do atendente depois de a aba fechar:** o anônimo não a vê. A tela avisa quando a sessão terminou.
 - **Últimas 100 mensagens** na janela do site, sem anexo e sem stream.
@@ -509,6 +529,7 @@ O prazo também podia vencer durante a montagem do agente. A reserva da mensagem
 | `api/tests/test_padroes_seguros.py` | Memória por usuário final do integrador |
 | `api/tests/test_canais_fila.py` | Gravação antes do 200, turno único em ordem, teto, "sair" e atendente acima do limite, aviso de IA, entrega recusada, contexto do atendente |
 | `api/tests/test_channels.py`, `test_evals_canais.py` | Cadastro, assinatura, reenvio, passagem pelos três caminhos, atendente, "SAIR", remetente da thread, mensagem presa, canário por pessoa, time no Slack |
+| `api/tests/test_simulador_do_whatsapp.py` | Endereço da Meta trocado só em desenvolvimento e só para um host, estados, falha, recusa e janela do simulador, telefone escondido fora dos eventos, conversa completa com o canal |
 | `api/tests/test_whatsapp_sem_telefone.py` | Resposta pelo id, mesma conversa quando o telefone some ou aparece, reação, atendente, "SAIR", titular pelas duas identidades, retenção |
 | `api/tests/test_audio_no_whatsapp.py` | Desligado por padrão, token só para a Meta, tetos de bytes e duração, custo do agente e da pessoa, orçamento estourado, reenvio e queda sem cobrar duas vezes, aviso, "sair" falado, exclusão no meio |
 | `api/tests/test_modelos_de_mensagem.py` | Só aprovados, paginação e teto, formatos não suportados, variáveis conferidas na API, janela, clique repetido, quem saiu, trilha sem as variáveis |

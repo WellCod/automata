@@ -468,7 +468,7 @@ def test_channel(channel_id: UUID, session: SessionDep) -> ChannelTest:
             if channel.kind == "whatsapp":
                 # leitura do número na Graph API: falha se o token não vale para ele
                 graph_response = client.get(
-                    f"{providers.GRAPH_URL}/{credentials['phone_number_id']}",
+                    f"{providers.graph_url()}/{credentials['phone_number_id']}",
                     params={"fields": "display_phone_number"},
                     headers={"Authorization": f"Bearer {credentials['access_token']}"},
                 )
