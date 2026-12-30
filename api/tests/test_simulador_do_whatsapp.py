@@ -294,6 +294,8 @@ def test_envio_recusado_na_hora(simulator: TestClient, webhook: Webhook) -> None
     assert response.status_code == 400
     assert response.json()["error"]["code"] == 131026
     assert webhook.statuses() == []
+    # sem estado nem mensagem, só o registro diz a quem estuda o que houve
+    assert "recusada" in simulator.get("/simulator/state").json()["events"][-1]
 
 
 def test_janela_fechada_so_deixa_passar_modelo(simulator: TestClient, webhook: Webhook) -> None:

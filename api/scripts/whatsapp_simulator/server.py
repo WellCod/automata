@@ -273,6 +273,7 @@ class Simulator:
             (known for known in self.contacts.values() if known.phone == target), None
         )
         if contact is not None and contact.outcome == "refused":
+            self.events.append("resposta do canal recusada na hora, como você escolheu")
             raise CloudError(UNDELIVERABLE, "contato configurado para recusar")
 
         message_id = _message_id()
